@@ -6,6 +6,8 @@ import { LessonFailed, createLesson } from './lessonSource';
 const DEMOS = [
   { id: 'p01', title: '四棱锥二面角', blurb: '求二面角 B-PC-D 的大小' },
   { id: 'p02', title: '直三棱柱线面角', blurb: '求直线 A₁M 与平面 ABC 所成角的正弦值' },
+  { id: 'p03', title: '函数的单调性与最值', blurb: 'f(x)=x³−3x+1 的单调区间和 [−2,2] 上的最值' },
+  { id: 'p04', title: '氧化还原配平', blurb: '配平 KMnO₄ 与浓盐酸的反应，画双线桥' },
 ];
 
 export function Home() {
@@ -44,7 +46,7 @@ export function Home() {
     <div className="home">
       <header>
         <h1>讲题导师</h1>
-        <p>上传一道立体几何题，听老师边讲边写；听不懂随时打断。</p>
+        <p>上传一道题，听老师边讲边写、边画图；听不懂随时打断。</p>
       </header>
       <form className="card upload" onSubmit={(e) => void submit(e)}>
         <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="把题目文字粘贴到这里，或者在下面选一张照片 / PDF" rows={5} disabled={busy || !!file} />

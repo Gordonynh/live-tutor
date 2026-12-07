@@ -1,0 +1,234 @@
+{
+  "name": "G",
+  "fig": {
+    "kind": "plot2d",
+    "window": {"x0": -2.6, "x1": 2.6, "y0": -1.6, "y1": 3.6},
+    "xticks": [{"v": -2.0, "tex": "-2"}, {"v": -1.0, "tex": "-1"}, {"v": 1.0, "tex": "1"}, {"v": 2.0, "tex": "2"}],
+    "yticks": [{"v": -1.0, "tex": "-1"}, {"v": 1.0, "tex": "1"}, {"v": 2.0, "tex": "2"}, {"v": 3.0, "tex": "3"}],
+    "curves": {
+      "f": {
+        "tex": "f(x)",
+        "paths": [
+          [
+            [-2.0639,-1.6], [-2.0583,-1.5456], [-2.0042,-1.0376], [-2.0,-1.0], [-1.95,-0.5649], [-1.8958,-0.1265], [-1.8417,0.2786], [-1.7875,0.6512],
+            [-1.7333,0.9923], [-1.6792,1.3029], [-1.625,1.584], [-1.5708,1.8364], [-1.5167,2.0612], [-1.4625,2.2593], [-1.4083,2.4317], [-1.3542,2.5793],
+            [-1.3,2.703], [-1.2458,2.8038], [-1.1917,2.8828], [-1.1375,2.9407], [-1.0833,2.9786], [-1.0292,2.9974], [-1.0,3.0], [-0.975,2.9981],
+            [-0.9208,2.9817], [-0.8667,2.949], [-0.8125,2.9011], [-0.7583,2.8389], [-0.7042,2.7633], [-0.65,2.6754], [-0.5958,2.576], [-0.5417,2.4661],
+            [-0.4875,2.3466], [-0.4333,2.2186], [-0.3792,2.083], [-0.325,1.9407], [-0.2708,1.7926], [-0.2167,1.6398], [-0.1625,1.4832], [-0.1083,1.3237],
+            [-0.0542,1.1623], [0.0,1.0], [0.0542,0.8377], [0.1083,0.6763], [0.1625,0.5168], [0.2167,0.3602], [0.2708,0.2074], [0.325,0.0593],
+            [0.3792,-0.083], [0.4333,-0.2186], [0.4875,-0.3466], [0.5417,-0.4661], [0.5958,-0.576], [0.65,-0.6754], [0.7042,-0.7633], [0.7583,-0.8389],
+            [0.8125,-0.9011], [0.8667,-0.949], [0.9208,-0.9817], [0.975,-0.9981], [1.0,-1.0], [1.0292,-0.9974], [1.0833,-0.9786], [1.1375,-0.9407],
+            [1.1917,-0.8828], [1.2458,-0.8038], [1.3,-0.703], [1.3542,-0.5793], [1.4083,-0.4317], [1.4625,-0.2593], [1.5167,-0.0612], [1.5708,0.1636],
+            [1.625,0.416], [1.6792,0.6971], [1.7333,1.0077], [1.7875,1.3488], [1.8417,1.7214], [1.8958,2.1265], [1.95,2.5649], [2.0,3.0],
+            [2.0042,3.0376], [2.0583,3.5456], [2.0639,3.6]
+          ]
+        ]
+      },
+      "g": {
+        "tex": "f'(x)",
+        "paths": [
+          [
+            [-1.4832,3.6], [-1.4625,3.4167], [-1.4083,2.9502], [-1.3542,2.5013], [-1.3,2.07], [-1.2458,1.6563], [-1.1917,1.2602], [-1.1375,0.8817],
+            [-1.0833,0.5208], [-1.0292,0.1776], [-0.975,-0.1481], [-0.9208,-0.4562], [-0.8667,-0.7467], [-0.8125,-1.0195], [-0.7583,-1.2748], [-0.7042,-1.5124],
+            [-0.6831,-1.6]
+          ],
+          [
+            [0.6831,-1.6], [0.7042,-1.5124], [0.7583,-1.2748], [0.8125,-1.0195], [0.8667,-0.7467], [0.9208,-0.4562], [0.975,-0.1481], [1.0292,0.1776],
+            [1.0833,0.5208], [1.1375,0.8817], [1.1917,1.2602], [1.2458,1.6563], [1.3,2.07], [1.3542,2.5013], [1.4083,2.9502], [1.4625,3.4167],
+            [1.4832,3.6]
+          ]
+        ]
+      }
+    },
+    "pts": {
+      "A": {"x": -1.0, "y": 3.0, "on": "f", "xtex": "-1", "ytex": "3", "slope": 0.0},
+      "B": {"x": 1.0, "y": -1.0, "on": "f", "xtex": "1", "ytex": "-1", "slope": 0.0},
+      "C": {"x": -2.0, "y": -1.0, "on": "f", "xtex": "-2", "ytex": "-1", "slope": 9.0},
+      "D": {"x": 2.0, "y": 3.0, "on": "f", "xtex": "2", "ytex": "3", "slope": 9.0}
+    },
+    "pieces": {
+      "f": [
+        {"x0": null, "x1": -1.0, "dir": "up", "tex": "(-\\infty,-1)"},
+        {"x0": -1.0, "x1": 1.0, "dir": "down", "tex": "(-1,1)"},
+        {"x0": 1.0, "x1": null, "dir": "up", "tex": "(1,+\\infty)"}
+      ],
+      "g": [{"x0": null, "x1": 0.0, "dir": "down", "tex": "(-\\infty,0)"}, {"x0": 0.0, "x1": null, "dir": "up", "tex": "(0,+\\infty)"}]
+    },
+    "span": {"x0": -2.0, "x1": 2.0, "closed": [true, true], "tex": "[-2,2]"},
+    "tables": {
+      "trend": {
+        "rows": [
+          {
+            "key": "x",
+            "cells": [
+              [{"t": "math", "s": "x"}],
+              [{"t": "math", "s": "(-\\infty,-1)"}],
+              [{"t": "math", "s": "-1"}],
+              [{"t": "math", "s": "(-1,1)"}],
+              [{"t": "math", "s": "1"}],
+              [{"t": "math", "s": "(1,+\\infty)"}]
+            ]
+          },
+          {
+            "key": "d",
+            "cells": [
+              [{"t": "math", "s": "f'(x)"}],
+              [{"t": "math", "s": "+"}],
+              [{"t": "math", "s": "0"}],
+              [{"t": "math", "s": "-"}],
+              [{"t": "math", "s": "0"}],
+              [{"t": "math", "s": "+"}]
+            ]
+          },
+          {
+            "key": "f",
+            "cells": [
+              [{"t": "math", "s": "f(x)"}],
+              [{"t": "math", "s": "\\nearrow"}],
+              [{"t": "text", "s": "极大值 "}, {"t": "math", "s": "3"}],
+              [{"t": "math", "s": "\\searrow"}],
+              [{"t": "text", "s": "极小值 "}, {"t": "math", "s": "-1"}],
+              [{"t": "math", "s": "\\nearrow"}]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pts_exact": {"A": ["-1", "3"], "B": ["1", "-1"], "C": ["-2", "-1"], "D": ["2", "3"]},
+  "params": {},
+  "facts": {
+    "fx": {
+      "exact": "x**3 - 3*x + 1",
+      "latex": "x^{3} - 3 x + 1",
+      "spoken": "x 的立方减三 x 加一",
+      "float": null,
+      "name": "fx",
+      "kind": "expr",
+      "expr": "expr(f)",
+      "deg": null
+    },
+    "gx": {
+      "exact": "3*x**2 - 3",
+      "latex": "3 x^{2} - 3",
+      "spoken": "三 x 的平方减三",
+      "float": null,
+      "name": "gx",
+      "kind": "expr",
+      "expr": "expr(g)",
+      "deg": null
+    },
+    "gfac": {
+      "exact": "3*(x - 1)*(x + 1)",
+      "latex": "3 \\left(x - 1\\right) \\left(x + 1\\right)",
+      "spoken": "三乘括号 x 加一括号完括号 x 减一括号完",
+      "float": null,
+      "name": "gfac",
+      "kind": "expr",
+      "expr": "factored(g)",
+      "deg": null
+    },
+    "x1": {"exact": "-1", "latex": "-1", "spoken": "负一", "float": -1.0, "name": "x1", "kind": "scalar", "expr": "root(g, 1)", "deg": null},
+    "x2": {"exact": "1", "latex": "1", "spoken": "一", "float": 1.0, "name": "x2", "kind": "scalar", "expr": "root(g, 2)", "deg": null},
+    "i1": {
+      "exact": "Interval.open(-oo, -1)",
+      "latex": "(-\\infty,-1)",
+      "spoken": "负无穷到负一",
+      "float": null,
+      "name": "i1",
+      "kind": "interval",
+      "expr": "piece(f, 1)",
+      "deg": null
+    },
+    "i2": {
+      "exact": "Interval.open(-1, 1)",
+      "latex": "(-1,1)",
+      "spoken": "负一到一",
+      "float": null,
+      "name": "i2",
+      "kind": "interval",
+      "expr": "piece(f, 2)",
+      "deg": null
+    },
+    "i3": {
+      "exact": "Interval.open(1, oo)",
+      "latex": "(1,+\\infty)",
+      "spoken": "一到正无穷",
+      "float": null,
+      "name": "i3",
+      "kind": "interval",
+      "expr": "piece(f, 3)",
+      "deg": null
+    },
+    "up": {
+      "exact": "Union(Interval.open(-oo, -1), Interval.open(1, oo))",
+      "latex": "(-\\infty,-1),\\ (1,+\\infty)",
+      "spoken": "负无穷到负一，和一到正无穷",
+      "float": null,
+      "name": "up",
+      "kind": "interval",
+      "expr": "incr(f)",
+      "deg": null
+    },
+    "down": {
+      "exact": "Interval.open(-1, 1)",
+      "latex": "(-1,1)",
+      "spoken": "负一到一",
+      "float": null,
+      "name": "down",
+      "kind": "interval",
+      "expr": "decr(f)",
+      "deg": null
+    },
+    "ya": {"exact": "3", "latex": "3", "spoken": "三", "float": 3.0, "name": "ya", "kind": "scalar", "expr": "value(f, x1)", "deg": null},
+    "yb": {"exact": "-1", "latex": "-1", "spoken": "负一", "float": -1.0, "name": "yb", "kind": "scalar", "expr": "value(f, x2)", "deg": null},
+    "yc": {"exact": "-1", "latex": "-1", "spoken": "负一", "float": -1.0, "name": "yc", "kind": "scalar", "expr": "value(f, lo)", "deg": null},
+    "yd": {"exact": "3", "latex": "3", "spoken": "三", "float": 3.0, "name": "yd", "kind": "scalar", "expr": "value(f, hi)", "deg": null},
+    "dom": {
+      "exact": "Interval(-2, 2)",
+      "latex": "[-2,2]",
+      "spoken": "负二到二",
+      "float": null,
+      "name": "dom",
+      "kind": "interval",
+      "expr": "interval(span)",
+      "deg": null
+    },
+    "a": {"exact": "-2", "latex": "-2", "spoken": "负二", "float": -2.0, "name": "a", "kind": "scalar", "expr": "val(lo)", "deg": null},
+    "b": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "b", "kind": "scalar", "expr": "val(hi)", "deg": null},
+    "t3": {"exact": "-8", "latex": "-8", "spoken": "负八", "float": -8.0, "name": "t3", "kind": "scalar", "expr": "val(lo**3)", "deg": null},
+    "t1": {"exact": "6", "latex": "6", "spoken": "六", "float": 6.0, "name": "t1", "kind": "scalar", "expr": "val(-3*lo)", "deg": null},
+    "fmax": {"exact": "3", "latex": "3", "spoken": "三", "float": 3.0, "name": "fmax", "kind": "scalar", "expr": "max(f, span)", "deg": null},
+    "fmin": {"exact": "-1", "latex": "-1", "spoken": "负一", "float": -1.0, "name": "fmin", "kind": "scalar", "expr": "min(f, span)", "deg": null},
+    "xmax": {
+      "exact": "{-1, 2}",
+      "latex": "-1,\\ 2",
+      "spoken": "负一或二",
+      "float": null,
+      "name": "xmax",
+      "kind": "points",
+      "expr": "argmax(f, span)",
+      "deg": null
+    },
+    "xmin": {
+      "exact": "{-2, 1}",
+      "latex": "-2,\\ 1",
+      "spoken": "负二或一",
+      "float": null,
+      "name": "xmin",
+      "kind": "points",
+      "expr": "argmin(f, span)",
+      "deg": null
+    }
+  },
+  "proofs": {
+    "s1": {"name": "s1", "expr": "pos(g, i1)", "status": "proved", "spoken": "在区间负无穷到负一上，f(x) 的导数大于零", "board": "在 $(-\\infty,-1)$ 上，$f'(x)>0$"},
+    "s2": {"name": "s2", "expr": "neg(g, i2)", "status": "proved", "spoken": "在区间负一到一上，f(x) 的导数小于零", "board": "在 $(-1,1)$ 上，$f'(x)<0$"},
+    "s3": {"name": "s3", "expr": "pos(g, i3)", "status": "proved", "spoken": "在区间一到正无穷上，f(x) 的导数大于零", "board": "在 $(1,+\\infty)$ 上，$f'(x)>0$"},
+    "e1": {"name": "e1", "expr": "localmax(f, A)", "status": "proved", "spoken": "f(x) 在 x 等于负一处取得极大值", "board": "$f(x)$ 在 $x=-1$ 处取得极大值"},
+    "e2": {"name": "e2", "expr": "localmin(f, B)", "status": "proved", "spoken": "f(x) 在 x 等于一处取得极小值", "board": "$f(x)$ 在 $x=1$ 处取得极小值"}
+  },
+  "checks": {"fmax": {"name": "fmax", "expected": "3", "got": "3", "ok": true}, "fmin": {"name": "fmin", "expected": "-1", "got": "-1", "ok": true}},
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

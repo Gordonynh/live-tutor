@@ -1,0 +1,54 @@
+{
+  "name": "R",
+  "kind": "chem",
+  "rxn": {
+    "lhs": [{"formula": "KMnO4", "tag": null, "state": null}, {"formula": "HCl", "tag": "浓", "state": null}],
+    "rhs": [
+      {"formula": "KCl", "tag": null, "state": null},
+      {"formula": "MnCl2", "tag": null, "state": null},
+      {"formula": "Cl2", "tag": null, "state": "gas"},
+      {"formula": "H2O", "tag": null, "state": null}
+    ],
+    "arrow": "->",
+    "line": 8
+  },
+  "asks": [
+    {"name": "kox", "expr": {"fn": "ox", "args": ["K", "KMnO4"], "kw": {}}, "line": 9},
+    {"name": "oox", "expr": {"fn": "ox", "args": ["O", "KMnO4"], "kw": {}}, "line": 10},
+    {"name": "mn7", "expr": {"fn": "ox", "args": ["Mn", "KMnO4"], "kw": {}}, "line": 11},
+    {"name": "mn2", "expr": {"fn": "ox", "args": ["Mn", "MnCl2"], "kw": {}}, "line": 12},
+    {"name": "cl1", "expr": {"fn": "ox", "args": ["Cl", "HCl"], "kw": {}}, "line": 13},
+    {"name": "cl0", "expr": {"fn": "ox", "args": ["Cl", "Cl2"], "kw": {}}, "line": 14},
+    {"name": "gmn", "expr": {"fn": "gain", "args": ["Mn"], "kw": {}}, "line": 15},
+    {"name": "lcl", "expr": {"fn": "loss", "args": ["Cl"], "kw": {}}, "line": 16},
+    {"name": "lcl2", "expr": {"fn": "loss", "args": ["Cl", "Cl2"], "kw": {}}, "line": 17},
+    {"name": "m", "expr": {"fn": "lcm", "args": ["gmn", "lcl2"], "kw": {}}, "line": 18},
+    {"name": "nKMnO4", "expr": {"fn": "coef", "args": ["KMnO4"], "kw": {}}, "line": 19},
+    {"name": "nHCl", "expr": {"fn": "coef", "args": ["HCl"], "kw": {}}, "line": 20},
+    {"name": "nKCl", "expr": {"fn": "coef", "args": ["KCl"], "kw": {}}, "line": 21},
+    {"name": "nMnCl2", "expr": {"fn": "coef", "args": ["MnCl2"], "kw": {}}, "line": 22},
+    {"name": "nCl2", "expr": {"fn": "coef", "args": ["Cl2"], "kw": {}}, "line": 23},
+    {"name": "nH2O", "expr": {"fn": "coef", "args": ["H2O"], "kw": {}}, "line": 24},
+    {"name": "ne", "expr": {"fn": "transfer", "args": [], "kw": {}}, "line": 25},
+    {"name": "kl", "expr": {"fn": "atoms", "args": ["K", "left"], "kw": {}}, "line": 26},
+    {"name": "clkcl", "expr": {"fn": "atoms", "args": ["Cl", "KCl"], "kw": {}}, "line": 27},
+    {"name": "clmn", "expr": {"fn": "atoms", "args": ["Cl", "MnCl2"], "kw": {}}, "line": 28},
+    {"name": "clox", "expr": {"fn": "atoms", "args": ["Cl", "Cl2"], "kw": {}}, "line": 29},
+    {"name": "clr", "expr": {"fn": "atoms", "args": ["Cl", "right"], "kw": {}}, "line": 30},
+    {"name": "acid", "expr": {"fn": "val", "args": ["nHCl-clox"], "kw": {}}, "line": 31},
+    {"name": "times", "expr": {"fn": "val", "args": ["clox/nKMnO4"], "kw": {}}, "line": 32},
+    {"name": "hl", "expr": {"fn": "atoms", "args": ["H", "left"], "kw": {}}, "line": 33},
+    {"name": "olhs", "expr": {"fn": "atoms", "args": ["O", "left"], "kw": {}}, "line": 34},
+    {"name": "orhs", "expr": {"fn": "atoms", "args": ["O", "right"], "kw": {}}, "line": 35},
+    {"name": "full", "expr": {"fn": "equation", "args": [], "kw": {}}, "line": 36}
+  ],
+  "proves": [
+    {"name": "r1", "expr": {"fn": "reduced", "args": ["Mn"], "kw": {}}, "line": 37},
+    {"name": "r2", "expr": {"fn": "oxidized", "args": ["Cl"], "kw": {}}, "line": 38},
+    {"name": "r3", "expr": {"fn": "oxidant", "args": ["KMnO4"], "kw": {}}, "line": 39},
+    {"name": "r4", "expr": {"fn": "reductant", "args": ["HCl"], "kw": {}}, "line": 40},
+    {"name": "r5", "expr": {"fn": "conserved", "args": [], "kw": {}}, "line": 41},
+    {"name": "r6", "expr": {"fn": "balanced", "args": [], "kw": {}}, "line": 42}
+  ],
+  "checks": [{"name": "ne", "expr": "10", "line": 43}]
+}

@@ -1,0 +1,598 @@
+{
+  "$defs": {
+    "AskDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "AskDecl",
+      "type": "object"
+    },
+    "Call": {
+      "additionalProperties": false,
+      "description": "``fn(args…; kw…)``, e.g. ``foot(B, PC)``, ``plane(P,A,C)``, ``square(A,B,C,D; side=2)``.",
+      "properties": {
+        "args": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Call"
+              }
+            ]
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "fn": {
+          "title": "Fn",
+          "type": "string"
+        },
+        "kw": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Kw",
+          "type": "object"
+        }
+      },
+      "required": [
+        "fn",
+        "args"
+      ],
+      "title": "Call",
+      "type": "object"
+    },
+    "CheckDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "description": "expected value as a scalar expression",
+          "title": "Expr",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "name of the ask being checked",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "CheckDecl",
+      "type": "object"
+    },
+    "ChemScene": {
+      "additionalProperties": false,
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "kind": {
+          "const": "chem",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "figure name, e.g. R",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        },
+        "rxn": {
+          "$ref": "#/$defs/RxnDecl"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "rxn",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "ChemScene",
+      "type": "object"
+    },
+    "FuncDecl": {
+      "additionalProperties": false,
+      "description": "``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as\n``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``).",
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/Call"
+            }
+          ],
+          "title": "Expr"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "one lower-case letter plus optional digits",
+          "title": "Name",
+          "type": "string"
+        },
+        "var": {
+          "description": "the variable, \"x\" in v0.2",
+          "title": "Var",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "var",
+        "expr",
+        "line"
+      ],
+      "title": "FuncDecl",
+      "type": "object"
+    },
+    "LetDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "LetDecl",
+      "type": "object"
+    },
+    "ParamDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "cond": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "e.g. \"> 0\"",
+          "title": "Cond"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "cond",
+        "line"
+      ],
+      "title": "ParamDecl",
+      "type": "object"
+    },
+    "PlotScene": {
+      "additionalProperties": false,
+      "description": "Statements are evaluated in source order (``line``): a ``let`` may use an earlier ``ask``.",
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "funcs": {
+          "description": "`func` statements and function-valued `let`s (deriv)",
+          "items": {
+            "$ref": "#/$defs/FuncDecl"
+          },
+          "title": "Funcs",
+          "type": "array"
+        },
+        "kind": {
+          "const": "plot2d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lets": {
+          "description": "point-valued lets: at(f, <scalar>)",
+          "items": {
+            "$ref": "#/$defs/LetDecl"
+          },
+          "title": "Lets",
+          "type": "array"
+        },
+        "name": {
+          "description": "figure name, e.g. G",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpanDecl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "funcs",
+        "span",
+        "lets",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "PlotScene",
+      "type": "object"
+    },
+    "ProveDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "ProveDecl",
+      "type": "object"
+    },
+    "RxnDecl": {
+      "additionalProperties": false,
+      "description": "``rxn KMnO4 + HCl(浓) -> KCl + MnCl2 + Cl2 ^ + H2O``: the unbalanced skeleton.",
+      "properties": {
+        "arrow": {
+          "enum": [
+            "->",
+            "=",
+            "<=>"
+          ],
+          "title": "Arrow",
+          "type": "string"
+        },
+        "lhs": {
+          "items": {
+            "$ref": "#/$defs/SpeciesDecl"
+          },
+          "title": "Lhs",
+          "type": "array"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "rhs": {
+          "items": {
+            "$ref": "#/$defs/SpeciesDecl"
+          },
+          "title": "Rhs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "lhs",
+        "rhs",
+        "arrow",
+        "line"
+      ],
+      "title": "RxnDecl",
+      "type": "object"
+    },
+    "Scene": {
+      "additionalProperties": false,
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "kind": {
+          "const": "solid3d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lets": {
+          "items": {
+            "$ref": "#/$defs/LetDecl"
+          },
+          "title": "Lets",
+          "type": "array"
+        },
+        "name": {
+          "description": "figure name, e.g. F",
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "items": {
+            "$ref": "#/$defs/ParamDecl"
+          },
+          "title": "Params",
+          "type": "array"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        },
+        "segs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Segs",
+          "type": "array"
+        },
+        "solid": {
+          "$ref": "#/$defs/SolidSpec"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "solid",
+        "params",
+        "lets",
+        "segs",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "Scene",
+      "type": "object"
+    },
+    "SolidSpec": {
+      "additionalProperties": false,
+      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``).",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Call"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "title": "Args",
+          "type": "object"
+        },
+        "line": {
+          "description": "1-based source line, for diagnostics",
+          "title": "Line",
+          "type": "integer"
+        },
+        "template": {
+          "enum": [
+            "pyramid",
+            "prism",
+            "cube",
+            "cuboid"
+          ],
+          "title": "Template",
+          "type": "string"
+        }
+      },
+      "required": [
+        "template",
+        "args",
+        "line"
+      ],
+      "title": "SolidSpec",
+      "type": "object"
+    },
+    "SpanDecl": {
+      "additionalProperties": false,
+      "description": "``span [-2, 2]``: the interval a question restricts the function to. ``lo`` / ``hi`` are\nscalar expressions; in later statements the names ``lo`` and ``hi`` stand for them.",
+      "properties": {
+        "closed": {
+          "description": "[ or ] → true, ( or ) → false",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "title": "Closed",
+          "type": "array"
+        },
+        "hi": {
+          "title": "Hi",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "lo": {
+          "title": "Lo",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lo",
+        "hi",
+        "closed",
+        "line"
+      ],
+      "title": "SpanDecl",
+      "type": "object"
+    },
+    "SpeciesDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "formula": {
+          "description": "as written, mhchem style: \"KMnO4\", \"Ca(OH)2\", \"MnO4^-\", \"Fe^3+\"",
+          "title": "Formula",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "enum": [
+                "gas",
+                "ppt"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "trailing ^ (gas) or v (precipitate)",
+          "title": "State"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "annotation in parentheses after the formula: \"浓\", \"稀\", \"aq\" …",
+          "title": "Tag"
+        }
+      },
+      "required": [
+        "formula",
+        "tag",
+        "state"
+      ],
+      "title": "SpeciesDecl",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "chem": "#/$defs/ChemScene",
+      "plot2d": "#/$defs/PlotScene",
+      "solid3d": "#/$defs/Scene"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Scene"
+    },
+    {
+      "$ref": "#/$defs/PlotScene"
+    },
+    {
+      "$ref": "#/$defs/ChemScene"
+    }
+  ]
+}

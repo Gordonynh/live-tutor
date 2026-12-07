@@ -6,7 +6,8 @@ not at the start of the audio). Without them (or when too little of the sentence
 the timeline is interpolated per character with punctuation weights and ``timing`` is
 ``"interp"``; that is also the silent, offline path.
 
-An op lasts until the next later cue of its sentence, clamped per kind (``BOUNDS``). A jotted
+An op lasts until the next later cue of its sentence, clamped per kind (``BOUNDS``; a ``fig.show``
+that draws a curve, an equation or an electron bridge gets the longer ``SLOW_SHOW``). A jotted
 line is clamped to 60–120 ms per written glyph (``glyphs``: what ends up on the board, not the
 length of the TeX source), and board lines (``text``, ``math``) never run more than ``TAIL_MS``
 past the end of their sentence.
@@ -25,12 +26,19 @@ from contracts import Lesson, Run, TtsResult, TtsWord, Utt
 BOUNDS = {
     "fig.show": (400, 900), "fig.pulse": (500, 1000), "fig.mark": (300, 800), "mat.mark": (300, 800),
     "fig.meas": (400, 900), "fig.view": (800, 2000), "mat.view": (400, 900), "math": (600, 2400),
+    "fig.grid": (400, 1200),
 }
+# entities that are drawn stroke by stroke and take longer than a point or a label: a whole curve
+# (`f`, `g1`), a piece of one, an equation skeleton, an electron bridge (docs/V02-ARCH.md §2.5).
+# Told from the entity string alone, whatever the figure kind.
+SLOW_ENT = re.compile(r"(?:[a-z]\d*|arc\(.*\)|eqn|bridge\(.*\)|wire)")
+SLOW_SHOW = (700, 1600)
 TEXT_MS = (60, 120)  # per written glyph
 TAIL_MS = 350  # how far a board line may run past the end of its sentence: the runtime's gap between sentences
-# TeX commands that draw nothing themselves; every other command (\perp, \angle, \sqrt …) is one glyph
+# TeX commands that draw nothing themselves; every other command (\perp, \angle, \sqrt …) is one glyph.
+# \ce (mhchem) only switches notation: \ce{KMnO4} is 5 glyphs.
 TEX_LAYOUT = frozenset({"text", "dfrac", "frac", "tfrac", "mathrm", "mathbf", "mathit", "left", "right", "quad",
-                        "qquad", "displaystyle", "limits"})
+                        "qquad", "displaystyle", "limits", "ce"})
 _TEX_TOKEN = re.compile(r"\\([A-Za-z]+)|\\.|\S")
 MIN_COVERAGE = 0.5  # share of spoken characters the word list must account for
 
@@ -138,6 +146,8 @@ def bake_utt(utt: Utt, words: Sequence[TtsWord] | None = None, *, dur: int | Non
         if op.k == "text":
             n = glyphs(op.runs)
             lo, hi = TEXT_MS[0] * n, TEXT_MS[1] * n
+        elif op.k == "fig.show" and any(SLOW_ENT.fullmatch(ent) for ent in op.ents):
+            lo, hi = SLOW_SHOW
         else:
             lo, hi = BOUNDS[op.k]
         dur = min(max(gap, lo), hi)

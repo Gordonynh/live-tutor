@@ -22,7 +22,7 @@ from typing import Callable
 
 import sympy as sp
 
-from contracts import Call, Camera, CheckResult, Fact, Fig, KernelResult, Proof, Scene
+from contracts import AnyScene, Call, Camera, CheckResult, ChemScene, Fact, Fig, KernelResult, PlotScene, Proof, Scene
 
 from . import geom as g
 from . import reader_zh as rd
@@ -423,6 +423,21 @@ def _declare_params(st: Solved) -> None:
 # ---------------------------------------------------------------- kernel
 
 
+def _route(scene: AnyScene | dict):
+    """``(module, validated scene)`` for the figure kinds solved outside this file, else None.
+    The modules are imported on first use, so a solid-only caller never loads them."""
+    kind = scene.get("kind") if isinstance(scene, dict) else getattr(scene, "kind", None)
+    if kind == "plot2d":
+        from . import func
+
+        return func, scene if isinstance(scene, PlotScene) else PlotScene.model_validate(scene)
+    if kind == "chem":
+        from . import chem
+
+        return chem, scene if isinstance(scene, ChemScene) else ChemScene.model_validate(scene)
+    return None
+
+
 class Kernel:
     """Implements ``contracts.KernelPort``. Thread-safe for independent calls; results are cached
     by scene content, so ``holds`` after ``evaluate`` on the same scene costs one relation test."""
@@ -434,16 +449,29 @@ class Kernel:
 
     # -- public API
 
-    def evaluate(self, scene: Scene | dict) -> KernelResult:
-        """Solve one fig block. Raises ``KernelError`` (with ``.line``) on bad input."""
+    def evaluate(self, scene: AnyScene | dict) -> KernelResult:
+        """Solve one fig block of any kind. Raises ``KernelError`` (with ``.line``) on bad input.
+
+        ``solid3d`` is solved here; ``plot2d`` goes to ``kernel.func`` and ``chem`` to
+        ``kernel.chem`` (v0.2, docs/V02-ARCH.md §2), which share nothing with the solid pipeline
+        but the result type."""
+        other = _route(scene)
+        if other is not None:
+            module, scene = other
+            return module.evaluate(scene, self.op_timeout_s)
         return self._solve(scene)[1].model_copy(deep=True)
 
-    def holds(self, scene: Scene | dict, rel: Call | dict) -> bool | None:
+    def holds(self, scene: AnyScene | dict, rel: Call | dict) -> bool | None:
         """Three-valued test of a relation in the solved scene: ``perp``, ``parallel`` (``par``),
         ``coplanar``, ``collinear``, ``eq`` (``equal``), plus the mark forms ``rt(X,V,Y)`` (right
-        angle at V) and ``ang(X,V,Y)`` (a proper angle). True / False / None = unknown."""
-        st = self._solve(scene)[0]
+        angle at V) and ``ang(X,V,Y)`` (a proper angle). True / False / None = unknown.
+        For ``plot2d`` / ``chem`` scenes the relation vocabulary is that kind's (see the modules)."""
         rel = rel if isinstance(rel, Call) else Call.model_validate(rel)
+        other = _route(scene)
+        if other is not None:
+            module, scene = other
+            return module.holds(scene, rel, self.op_timeout_s)
+        st = self._solve(scene)[0]
         return self._guarded(st, f"holds {rd.show_term(rel)}", None, lambda: st.relation(rel), warn=False)
 
     def solved(self, scene: Scene | dict) -> Solved:
@@ -589,10 +617,10 @@ class Kernel:
 _default = Kernel()
 
 
-def evaluate(scene: Scene | dict) -> KernelResult:
+def evaluate(scene: AnyScene | dict) -> KernelResult:
     """Module-level shortcut on a shared ``Kernel`` (default 2 s per operator)."""
     return _default.evaluate(scene)
 
 
-def holds(scene: Scene | dict, rel: Call | dict) -> bool | None:
+def holds(scene: AnyScene | dict, rel: Call | dict) -> bool | None:
     return _default.holds(scene, rel)

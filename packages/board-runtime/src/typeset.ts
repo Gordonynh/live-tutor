@@ -10,6 +10,9 @@ import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js';
 import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js';
 import '@mathjax/src/js/input/tex/base/BaseConfiguration.js';
 import '@mathjax/src/js/input/tex/ams/AmsConfiguration.js';
+// mhchem (\ce{…}) ships with MathJax; its parser `mhchemparser` (Apache-2.0) is MathJax's own dependency.
+// Reaction arrows inside \ce use glyphs of a font extension that is not installed: lessons write ` = `.
+import '@mathjax/src/js/input/tex/mhchem/MhchemConfiguration.js';
 import '@mathjax/mathjax-newcm-font/js/svg/dynamic/math.js';
 import '@mathjax/mathjax-newcm-font/js/svg/dynamic/symbols.js';
 import '@mathjax/mathjax-newcm-font/js/svg/dynamic/arrows.js';
@@ -52,7 +55,7 @@ function init(): Convert {
   // too late for that formula's measuring pass.
   (svg.font as unknown as { loadDynamicFilesSync(): void }).loadDynamicFilesSync();
   const doc = mathjax.document('', {
-    InputJax: new TeX({ packages: ['base', 'ams'], formatError: (_jax: unknown, err: Error) => { throw err; } }),
+    InputJax: new TeX({ packages: ['base', 'ams', 'mhchem'], formatError: (_jax: unknown, err: Error) => { throw err; } }),
     OutputJax: svg,
   });
   return (tex, display) => adaptor.outerHTML(doc.convert(tex, { display, em: 16, ex: 8, containerWidth: 1280 }));

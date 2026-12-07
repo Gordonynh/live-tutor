@@ -28,4 +28,16 @@ describe('typesetMath', () => {
     expect(m.body).toContain('<text');
     expect(mathMarkup(m, 10, 20, 24, '#000')).toContain('<svg x="10"');
   });
+
+  it('typesets chemical formulas with mhchem', () => {
+    const whole = typesetMath('\\ce{2KMnO4 + 16HCl = 2KCl + 2MnCl2 + 5Cl2 ^ + 8H2O}');
+    expect(whole.body).not.toContain('<text');
+    expect(whole.body).toContain('\\mathrm{KMnO}');
+    expect(whole.w).toBeGreaterThan(20);
+    // pieces typeset one by one add up to the formula typeset whole (the chem figure relies on it)
+    const sum = ['K', 'Mn', 'O4'].reduce((w, s) => w + typesetMath(`\\ce{${s}}`).w, 0);
+    expect(sum).toBeCloseTo(typesetMath('\\ce{KMnO4}').w, 3);
+    expect(typesetMath('\\ce{O4}').d).toBeGreaterThan(typesetMath('\\ce{O}').d); // the subscript hangs below
+    for (const s of ['(', ')2', 'Cl2', 'SO4^2-', 'Fe^3+']) expect(typesetMath(`\\ce{${s}}`).body, s).not.toContain('<text');
+  });
 });

@@ -1,0 +1,132 @@
+{
+  "name": "R",
+  "fig": {
+    "kind": "chem",
+    "terms": [
+      {
+        "id": "KMnO4",
+        "side": "l",
+        "coef": 2,
+        "parts": [{"s": "K", "el": "K", "ox": "+1"}, {"s": "Mn", "el": "Mn", "ox": "+7"}, {"s": "O4", "el": "O", "ox": "-2"}],
+        "tag": null,
+        "state": null
+      },
+      {
+        "id": "HCl",
+        "side": "l",
+        "coef": 16,
+        "parts": [{"s": "H", "el": "H", "ox": "+1"}, {"s": "Cl", "el": "Cl", "ox": "-1"}],
+        "tag": "浓",
+        "state": null
+      },
+      {
+        "id": "KCl",
+        "side": "r",
+        "coef": 2,
+        "parts": [{"s": "K", "el": "K", "ox": "+1"}, {"s": "Cl", "el": "Cl", "ox": "-1"}],
+        "tag": null,
+        "state": null
+      },
+      {
+        "id": "MnCl2",
+        "side": "r",
+        "coef": 2,
+        "parts": [{"s": "Mn", "el": "Mn", "ox": "+2"}, {"s": "Cl2", "el": "Cl", "ox": "-1"}],
+        "tag": null,
+        "state": null
+      },
+      {"id": "Cl2", "side": "r", "coef": 5, "parts": [{"s": "Cl2", "el": "Cl", "ox": "0"}], "tag": null, "state": "gas"},
+      {
+        "id": "H2O",
+        "side": "r",
+        "coef": 8,
+        "parts": [{"s": "H2", "el": "H", "ox": "+1"}, {"s": "O", "el": "O", "ox": "-2"}],
+        "tag": null,
+        "state": null
+      }
+    ],
+    "arrow": "->",
+    "bridges": [
+      {
+        "id": "bridge(Mn)",
+        "style": "double",
+        "src": [0, 1],
+        "dst": [3, 0],
+        "above": true,
+        "label": [{"t": "text", "s": "得到 "}, {"t": "math", "s": "2\\times 5e^-"}]
+      },
+      {
+        "id": "bridge(Cl)",
+        "style": "double",
+        "src": [1, 1],
+        "dst": [4, 0],
+        "above": false,
+        "label": [{"t": "text", "s": "失去 "}, {"t": "math", "s": "10\\times e^-"}]
+      },
+      {"id": "wire", "style": "single", "src": [1, 1], "dst": [0, 1], "above": true, "label": [{"t": "math", "s": "10e^-"}]}
+    ]
+  },
+  "pts_exact": {},
+  "params": {},
+  "facts": {
+    "kox": {"exact": "1", "latex": "+1", "spoken": "正一价", "float": 1.0, "name": "kox", "kind": "oxstate", "expr": "ox(K, KMnO4)", "deg": null},
+    "oox": {"exact": "-2", "latex": "-2", "spoken": "负二价", "float": -2.0, "name": "oox", "kind": "oxstate", "expr": "ox(O, KMnO4)", "deg": null},
+    "mn7": {"exact": "7", "latex": "+7", "spoken": "正七价", "float": 7.0, "name": "mn7", "kind": "oxstate", "expr": "ox(Mn, KMnO4)", "deg": null},
+    "mn2": {"exact": "2", "latex": "+2", "spoken": "正二价", "float": 2.0, "name": "mn2", "kind": "oxstate", "expr": "ox(Mn, MnCl2)", "deg": null},
+    "cl1": {"exact": "-1", "latex": "-1", "spoken": "负一价", "float": -1.0, "name": "cl1", "kind": "oxstate", "expr": "ox(Cl, HCl)", "deg": null},
+    "cl0": {"exact": "0", "latex": "0", "spoken": "零价", "float": 0.0, "name": "cl0", "kind": "oxstate", "expr": "ox(Cl, Cl2)", "deg": null},
+    "gmn": {"exact": "5", "latex": "5", "spoken": "五", "float": 5.0, "name": "gmn", "kind": "count", "expr": "gain(Mn)", "deg": null},
+    "lcl": {"exact": "1", "latex": "1", "spoken": "一", "float": 1.0, "name": "lcl", "kind": "count", "expr": "loss(Cl)", "deg": null},
+    "lcl2": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "lcl2", "kind": "count", "expr": "loss(Cl, Cl2)", "deg": null},
+    "m": {"exact": "10", "latex": "10", "spoken": "十", "float": 10.0, "name": "m", "kind": "count", "expr": "lcm(gmn, lcl2)", "deg": null},
+    "nKMnO4": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "nKMnO4", "kind": "count", "expr": "coef(KMnO4)", "deg": null},
+    "nHCl": {"exact": "16", "latex": "16", "spoken": "十六", "float": 16.0, "name": "nHCl", "kind": "count", "expr": "coef(HCl)", "deg": null},
+    "nKCl": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "nKCl", "kind": "count", "expr": "coef(KCl)", "deg": null},
+    "nMnCl2": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "nMnCl2", "kind": "count", "expr": "coef(MnCl2)", "deg": null},
+    "nCl2": {"exact": "5", "latex": "5", "spoken": "五", "float": 5.0, "name": "nCl2", "kind": "count", "expr": "coef(Cl2)", "deg": null},
+    "nH2O": {"exact": "8", "latex": "8", "spoken": "八", "float": 8.0, "name": "nH2O", "kind": "count", "expr": "coef(H2O)", "deg": null},
+    "ne": {"exact": "10", "latex": "10", "spoken": "十", "float": 10.0, "name": "ne", "kind": "count", "expr": "transfer()", "deg": null},
+    "kl": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "kl", "kind": "count", "expr": "atoms(K, left)", "deg": null},
+    "clkcl": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "clkcl", "kind": "count", "expr": "atoms(Cl, KCl)", "deg": null},
+    "clmn": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "clmn", "kind": "count", "expr": "atoms(Cl, MnCl2)", "deg": null},
+    "clox": {"exact": "10", "latex": "10", "spoken": "十", "float": 10.0, "name": "clox", "kind": "count", "expr": "atoms(Cl, Cl2)", "deg": null},
+    "clr": {"exact": "16", "latex": "16", "spoken": "十六", "float": 16.0, "name": "clr", "kind": "count", "expr": "atoms(Cl, right)", "deg": null},
+    "acid": {"exact": "6", "latex": "6", "spoken": "六", "float": 6.0, "name": "acid", "kind": "count", "expr": "val(nHCl-clox)", "deg": null},
+    "times": {"exact": "5", "latex": "5", "spoken": "五", "float": 5.0, "name": "times", "kind": "count", "expr": "val(clox/nKMnO4)", "deg": null},
+    "hl": {"exact": "16", "latex": "16", "spoken": "十六", "float": 16.0, "name": "hl", "kind": "count", "expr": "atoms(H, left)", "deg": null},
+    "olhs": {"exact": "8", "latex": "8", "spoken": "八", "float": 8.0, "name": "olhs", "kind": "count", "expr": "atoms(O, left)", "deg": null},
+    "orhs": {"exact": "8", "latex": "8", "spoken": "八", "float": 8.0, "name": "orhs", "kind": "count", "expr": "atoms(O, right)", "deg": null},
+    "full": {
+      "exact": "2KMnO4 + 16HCl = 2KCl + 2MnCl2 + 5Cl2 + 8H2O",
+      "latex": "\\ce{2KMnO4 + 16HCl = 2KCl + 2MnCl2 + 5Cl2 ^ + 8H2O}",
+      "spoken": "两个高锰酸钾和十六个浓盐酸反应，生成两个氯化钾、两个氯化锰、五个氯气和八个水",
+      "float": null,
+      "name": "full",
+      "kind": "equation",
+      "expr": "equation()",
+      "deg": null
+    },
+    "KMnO4": {"exact": "KMnO4", "latex": "\\ce{KMnO4}", "spoken": "高锰酸钾", "float": null, "name": "KMnO4", "kind": "species", "expr": "KMnO4", "deg": null},
+    "HCl": {"exact": "HCl", "latex": "\\ce{HCl}", "spoken": "浓盐酸", "float": null, "name": "HCl", "kind": "species", "expr": "HCl", "deg": null},
+    "KCl": {"exact": "KCl", "latex": "\\ce{KCl}", "spoken": "氯化钾", "float": null, "name": "KCl", "kind": "species", "expr": "KCl", "deg": null},
+    "MnCl2": {"exact": "MnCl2", "latex": "\\ce{MnCl2}", "spoken": "氯化锰", "float": null, "name": "MnCl2", "kind": "species", "expr": "MnCl2", "deg": null},
+    "Cl2": {"exact": "Cl2", "latex": "\\ce{Cl2}", "spoken": "氯气", "float": null, "name": "Cl2", "kind": "species", "expr": "Cl2", "deg": null},
+    "H2O": {"exact": "H2O", "latex": "\\ce{H2O}", "spoken": "水", "float": null, "name": "H2O", "kind": "species", "expr": "H2O", "deg": null},
+    "K": {"exact": "K", "latex": "\\ce{K}", "spoken": "钾", "float": null, "name": "K", "kind": "element", "expr": "K", "deg": null},
+    "Mn": {"exact": "Mn", "latex": "\\ce{Mn}", "spoken": "锰", "float": null, "name": "Mn", "kind": "element", "expr": "Mn", "deg": null},
+    "O": {"exact": "O", "latex": "\\ce{O}", "spoken": "氧", "float": null, "name": "O", "kind": "element", "expr": "O", "deg": null},
+    "H": {"exact": "H", "latex": "\\ce{H}", "spoken": "氢", "float": null, "name": "H", "kind": "element", "expr": "H", "deg": null},
+    "Cl": {"exact": "Cl", "latex": "\\ce{Cl}", "spoken": "氯", "float": null, "name": "Cl", "kind": "element", "expr": "Cl", "deg": null}
+  },
+  "proofs": {
+    "r1": {"name": "r1", "expr": "reduced(Mn)", "status": "proved", "spoken": "锰元素化合价降低，被还原", "board": "$\\ce{Mn}$ 化合价降低，被还原"},
+    "r2": {"name": "r2", "expr": "oxidized(Cl)", "status": "proved", "spoken": "氯元素化合价升高，被氧化", "board": "$\\ce{Cl}$ 化合价升高，被氧化"},
+    "r3": {"name": "r3", "expr": "oxidant(KMnO4)", "status": "proved", "spoken": "高锰酸钾是氧化剂", "board": "$\\ce{KMnO4}$ 是氧化剂"},
+    "r4": {"name": "r4", "expr": "reductant(HCl)", "status": "proved", "spoken": "浓盐酸是还原剂", "board": "$\\ce{HCl}$ 是还原剂"},
+    "r5": {"name": "r5", "expr": "conserved()", "status": "proved", "spoken": "得失电子总数相等", "board": "得失电子总数相等"},
+    "r6": {"name": "r6", "expr": "balanced()", "status": "proved", "spoken": "方程式两边各元素的原子个数相等", "board": "两边各元素的原子个数相等"}
+  },
+  "checks": {"ne": {"name": "ne", "expected": "10", "got": "10", "ok": true}},
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

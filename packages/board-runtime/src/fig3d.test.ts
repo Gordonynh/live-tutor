@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Op } from '@lt/contracts';
-import { golden } from './golden';
+import { goldenSolid } from './golden';
 import { classifySegs, figFit, figState, figSvg, frontFaces, parseEnt, project, pulseLevel, segKey, splitPts, viewDir, type FigOp } from './fig3d';
 
-const p01 = golden('p01').figs.F!;
-const p02 = golden('p02').figs.F!;
+const p01 = goldenSolid('p01');
+const p02 = goldenSolid('p02');
 const k = (s: string) => segKey(...(splitPts(s) as [string, string]));
 const pick = (c: Record<string, string>, names: string[]) => Object.fromEntries(names.map((n) => [n, c[k(n)]]));
 

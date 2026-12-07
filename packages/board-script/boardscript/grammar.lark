@@ -1,4 +1,4 @@
-// Board-script line grammar (MVP-ARCH §4.1). The file is line-oriented: parser.py splits it into
+// Board-script line grammar (MVP-ARCH §4.1, docs/V02-ARCH.md §2). The file is line-oriented: parser.py splits it into
 // lines, reads the head word, and parses the rest of each structured line with one of the start
 // rules below. Free text (say lines, titles, triggers, `:=` payloads) never reaches Lark.
 // Keywords (templates, operators, verbs, roles, styles) are whitelisted in parser.py; nothing is
@@ -11,6 +11,14 @@ m_param: ID [CMP expr]                       // param a > 0
 m_def:   ID "=" expr                         // let / ask / prove <name> = <call>
 m_seg:   ID+                                 // seg XY …
 m_check: ID "==" expr                        // check <ask> == <scalar>
+m_func:  ID "(" ID ")" "=" expr              // func f(x) = <scalar in x>          (plot2d)
+m_span:  lbr expr "," expr rbr               // span [-2, 2] | span (0, 1]         (plot2d)
+// `rxn` (chem) is not parsed here: formulas are read by parser.py with regular expressions.
+
+lbr: "["                         -> closed
+   | "("                         -> open
+rbr: "]"                         -> closed
+   | ")"                         -> open
 
 solid_arg: ID "=" expr ("," expr)*
 
@@ -18,9 +26,11 @@ solid_arg: ID "=" expr ("," expr)*
 a_refs: ref+                                 // show / pulse / meas
 a_mark: ref [QUOTE] [ID]                     // mark F.rt(B,E,P) | mark D1.q1.L2 ~"PA=2" ring
 a_view: ID view_opt*                         // view F spin=20 | view D1 focus=q1
+a_grid: ref view_opt*                        // grid G.trend row=d col=1 to=3
 
 ref:      ID ("." ID)* [ref_args]
-ref_args: "(" ID ("," ID)* ")"
+ref_args: "(" ref_arg ("," ref_arg)* ")"     // F.face(P,A,C) | G.arc(f,1) | R.ox(Mn,KMnO4)
+?ref_arg: ID | NUMBER
 view_opt: ID "=" view_val
 view_val: NUMBER                 -> num
         | "-" NUMBER             -> neg_num

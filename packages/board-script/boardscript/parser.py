@@ -1,4 +1,5 @@
-"""``parse(text) -> Script``: line-oriented reader for ``.bs`` files (MVP-ARCH §4.1, §9.2).
+"""``parse(text) -> Script``: line-oriented reader for ``.bs`` files (MVP-ARCH §4.1, §9.2;
+figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2).
 
 Each line is classified by its head word; structured lines are parsed with the Lark grammar in
 ``grammar.lark`` and every name is then checked against a whitelist. Nothing is evaluated.
@@ -14,10 +15,16 @@ from pathlib import Path
 from lark import Lark, Token, Tree
 from lark.exceptions import UnexpectedCharacters, UnexpectedEOF, UnexpectedInput, UnexpectedToken
 
-from contracts import Call, Scene
+from pydantic import TypeAdapter
+
+from contracts import AnyScene, Call
 
 from .errors import Diag, ScriptError
 from .nodes import Action, Cue, FigBlock, Part, Ref, Say, Script, Section, Slot
+
+# Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2). Each kind has its own
+# model-layer statements (``KIND_HEADS``), measures and predicates; the presentation layer is shared.
+FIG_KINDS = frozenset({"solid3d", "plot2d", "chem"})
 
 TEMPLATES = {"pyramid", "prism", "cube", "cuboid"}
 SOLID_KEYS = {"apex", "base", "over", "height", "top"}
@@ -29,10 +36,34 @@ OBJECTS = {"plane", "face"}
 GEOM_FNS = BASES | CONSTRUCTORS | MEASURES | PREDICATES | OBJECTS
 SCALAR_FNS = {"sqrt"}
 
-VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view"}
+# ---- plot2d (V02-ARCH §2.1). Arguments are leaves: names and scalar expressions, never nested calls.
+FUNC_FNS = {"sqrt", "exp", "ln", "sin", "cos", "tan", "abs"}  # allowed inside a function body
+FUNC_NAME_RE = re.compile(r"[a-z][0-9]*")
+PLOT_RESERVED = {"x", "lo", "hi", "span", "pi", "e"}
+PLOT_MEASURES = {"expr", "factored", "root", "value", "val", "piece", "incr", "decr", "interval", "max", "min",
+                 "argmax", "argmin"}
+PLOT_PREDICATES = {"pos", "neg", "rising", "falling", "localmax", "localmin", "eq"}
+
+# ---- chem (V02-ARCH §2.2)
+CHEM_MEASURES = {"ox", "gain", "loss", "lcm", "coef", "transfer", "atoms", "val", "equation"}
+CHEM_PREDICATES = {"reduced", "oxidized", "oxidant", "reductant", "conserved", "balanced", "eq"}
+CHEM_RESERVED = {"left", "right"}
+ARROW_RE = re.compile(r"\s(->|<=>|=)\s")
+_FORMULA = r"(?:[A-Z][a-z]?\d*|\(|\)\d*|\[|\]\d*)+(?:\^\d*[+-])?"
+SPECIES_RE = re.compile(r"(%s)(?:\(([一-鿿]+|aq|s|l|g)\))?(?:\s+([\^v]))?" % _FORMULA)
+FORMULA_TOKEN_RE = re.compile(r"([A-Z][a-z]?)(\d*)|[(\[]|[)\]]\d*")
+STATES = {"^": "gas", "v": "ppt", None: None}
+
+VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid"}
 ROLES = {"headline", "derive", "remark", "conclusion"}
 STYLES = {"rule", "ring", "frame", "shade", "bar"}
-MODEL_HEADS = {"solid", "param", "let", "seg", "ask", "prove", "check"}
+KIND_HEADS = {  # model-layer statements per figure kind, in the order they are listed to the author
+    "solid3d": ("solid", "param", "let", "seg", "ask", "prove", "check"),
+    "plot2d": ("func", "span", "let", "ask", "prove", "check"),
+    "chem": ("rxn", "ask", "prove", "check"),
+}
+MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
+REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn"}  # the statement a fig block cannot do without
 
 POINT = r"[A-Z][0-9]*"
 POINT_RE = re.compile(POINT)
@@ -44,7 +75,11 @@ SLOT_RE = re.compile(r"\{([=?])(%s)\.(%s)(?::(%s))?\}" % (_ID, _ID, _ID))
 SAY_RE = re.compile(r"@(\d+)|" + SLOT_RE.pattern)
 ACTION_RE = re.compile(r"@(\d+)\s+([A-Za-z_]+)\s*(.*)")
 
-STARTS = ["m_fig", "m_solid", "m_param", "m_def", "m_seg", "m_check", "a_refs", "a_mark", "a_view"]
+STARTS = ["m_fig", "m_solid", "m_param", "m_def", "m_seg", "m_check", "m_func", "m_span",
+          "a_refs", "a_mark", "a_view", "a_grid"]
+
+
+_SCENE = TypeAdapter(AnyScene)
 
 
 class _Bad(Exception):
@@ -82,21 +117,35 @@ def _tree(start: str, src: str) -> Tree:
 _OPS = {"add": "+", "sub": "-", "mul": "*", "div": "/", "pow": "**"}
 
 
-def _scalar(node: Tree | Token) -> str:
-    """Write a scalar expression back as text (``2*pi/3``, ``sqrt(6)/3``); no geometry inside."""
+def _scalar(node: Tree | Token, fns: set[str] = SCALAR_FNS) -> str:
+    """Write a scalar expression back as text (``2*pi/3``, ``sqrt(6)/3``, ``x**3-3*x+1``); no
+    geometry inside. ``fns``: the functions that may be called in it."""
     if isinstance(node, Token):
         return str(node)
     if node.data in _OPS:
         a, b = node.children
-        return f"{_scalar(a)}{_OPS[node.data]}{_scalar(b)}"
+        return f"{_scalar(a, fns)}{_OPS[node.data]}{_scalar(b, fns)}"
     if node.data == "neg":
-        return f"-{_scalar(node.children[0])}"
+        return f"-{_scalar(node.children[0], fns)}"
     if node.data == "paren":
-        return f"({_scalar(node.children[0])})"
+        return f"({_scalar(node.children[0], fns)})"
     fn, args, kws = node.children  # call
-    if fn not in SCALAR_FNS or kws is not None or args is None:
-        raise _Bad(f"算式里不能用「{fn}(…)」")
-    return f"{fn}({','.join(_scalar(a) for a in args.children)})"
+    if fn not in fns or kws is not None or args is None:
+        raise _Bad(f"算式里不能用「{fn}(…)」，可用的函数：{'、'.join(sorted(fns))}")
+    return f"{fn}({','.join(_scalar(a, fns) for a in args.children)})"
+
+
+def _flat_call(node: Tree | Token, allowed: set[str], what: str, fns: set[str]) -> Call:
+    """A v0.2 call (plot2d / chem): ``fn(leaf, …)`` where every argument is written back as a
+    string — a name (``f``, ``span``, ``KMnO4``) or a scalar expression (``lo**3``, ``nHCl-clox``)."""
+    if not (isinstance(node, Tree) and node.data == "call") or node.children[0] in fns:
+        raise _Bad(f"{what} 的右边必须是一个算子调用（{'、'.join(sorted(allowed))}）")
+    fn, args, kws = node.children
+    if fn not in allowed:
+        raise _Bad(f"{what} 这里不能用「{fn}(…)」，可用：{'、'.join(sorted(allowed))}")
+    if kws is not None:
+        raise _Bad(f"「{fn}(…)」不带「;」后面的命名参数")
+    return Call(fn=str(fn), args=[_scalar(a, fns) for a in (args.children if args else [])])
 
 
 def _term(node: Tree | Token, allowed: set[str]) -> str | Call:
@@ -124,6 +173,140 @@ def _call(node: Tree | Token, allowed: set[str], what: str) -> Call:
 
 
 def _model_line(head: str, rest: str, no: int, fig: dict) -> None:
+    kind = fig["kind"]
+    if head not in KIND_HEADS[kind]:
+        raise _Bad(f"{kind} 的图里不能写「{head}」，可用的语句：{' '.join(KIND_HEADS[kind])}")
+    if kind == "plot2d":
+        _plot_line(head, rest, no, fig)
+    elif kind == "chem":
+        _chem_line(head, rest, no, fig)
+    else:
+        _solid_line(head, rest, no, fig)
+
+
+def _def(head: str, rest: str) -> tuple[str, Tree | Token]:
+    """``<name> = <expr>`` of an ``ask`` / ``prove`` line; the name starts with a lower-case letter."""
+    name, expr = _tree("m_def", rest).children
+    if not NAME_RE.fullmatch(name):
+        raise _Bad(f"{head} 的名字应以小写字母开头，而不是「{name}」")
+    return str(name), expr
+
+
+def _check(rest: str, no: int, fig: dict, fns: set[str] = SCALAR_FNS) -> None:
+    name, expr = _tree("m_check", rest).children
+    fig["checks"].append({"name": str(name), "expr": _scalar(expr, fns), "line": no})
+
+
+def _plot_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``plot2d`` figure (V02-ARCH §2.1)."""
+    if head == "func":
+        name, var, body = _tree("m_func", rest).children
+        if not FUNC_NAME_RE.fullmatch(name) or name in PLOT_RESERVED:
+            raise _Bad(f"函数名是一个小写字母加可选数字（x、e 除外），而不是「{name}」")
+        if var != "x":
+            raise _Bad(f"func 的自变量固定写 x，而不是「{var}」")
+        fig["funcs"].append({"name": str(name), "var": "x", "expr": _scalar(body, FUNC_FNS), "line": no})
+    elif head == "span":
+        if fig["span"] is not None:
+            raise _Bad("一个 fig 只能有一行 span")
+        lbr, lo, hi, rbr = _tree("m_span", rest).children
+        fig["span"] = {"lo": _scalar(lo, FUNC_FNS), "hi": _scalar(hi, FUNC_FNS),
+                       "closed": [lbr.data == "closed", rbr.data == "closed"], "line": no}
+    elif head == "let":
+        name, expr = _tree("m_def", rest).children
+        if POINT_RE.fullmatch(name):
+            fig["lets"].append({"name": str(name), "expr": _flat_call(expr, {"at"}, "点的 let", FUNC_FNS), "line": no})
+        elif FUNC_NAME_RE.fullmatch(name) and name not in PLOT_RESERVED:
+            call = _flat_call(expr, {"deriv"}, "函数的 let", FUNC_FNS)
+            fig["funcs"].append({"name": str(name), "var": "x", "expr": call, "line": no})
+        else:
+            raise _Bad(f"let 定义的是函数（一个小写字母加可选数字，x、e 除外；右边写 deriv(…)）"
+                       f"或点（一个大写字母加可选数字；右边写 at(…)），而不是「{name}」")
+    elif head in ("ask", "prove"):
+        name, expr = _def(head, rest)
+        if name in PLOT_RESERVED:
+            raise _Bad(f"「{name}」是保留名（{'、'.join(sorted(PLOT_RESERVED))}），不能当作 {head} 的名字")
+        call = _flat_call(expr, PLOT_MEASURES if head == "ask" else PLOT_PREDICATES, head, FUNC_FNS)
+        fig[head + "s"].append({"name": name, "expr": call, "line": no})
+    else:  # check
+        _check(rest, no, fig, FUNC_FNS)
+
+
+def formula_elements(formula: str) -> list[str] | None:
+    """Element symbols of ``KMnO4`` / ``Ca(OH)2`` / ``MnO4^-`` in order of first appearance; None
+    when the text is not a formula (unknown characters, unbalanced brackets, no element)."""
+    body = formula.partition("^")[0]
+    found: list[str] = []
+    stack: list[str] = []
+    pos = 0
+    for m in FORMULA_TOKEN_RE.finditer(body):
+        if m.start() != pos:
+            return None
+        pos = m.end()
+        tok = m.group()
+        if m.group(1):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+        elif tok in "([":
+            stack.append(tok)
+        elif not stack or stack.pop() != {")": "(", "]": "["}[tok[0]]:
+            return None
+    return found if pos == len(body) and not stack and found else None
+
+
+def species_id(formula: str) -> str:
+    """Slot- and entity-safe id of a species: brackets dropped, a charge written ``_np`` / ``_nm``
+    (``Ca(OH)2`` → ``CaOH2``, ``MnO4^-`` → ``MnO4_m``, ``Fe^3+`` → ``Fe_3p``)."""
+    body, _, charge = formula.partition("^")
+    sid = re.sub(r"[()\[\]]", "", body)
+    return sid + ("_" + charge.replace("+", "p").replace("-", "m") if charge else "")
+
+
+def _rxn(rest: str, no: int) -> dict:
+    """``KMnO4 + HCl(浓) -> KCl + MnCl2 + Cl2 ^ + H2O``: the unbalanced skeleton. Read with regular
+    expressions (so the ``+`` of ``Fe^3+`` is not a separator); nothing is computed here."""
+    arrows = list(ARROW_RE.finditer(f" {rest} "))
+    if len(arrows) != 1:
+        raise _Bad("rxn 要写成「反应物 -> 生成物」：恰好一个箭头（->、= 或 <=>），箭头两边留空格")
+    arrow = arrows[0]
+    sides: list[list[dict]] = []
+    seen: set[str] = set()
+    for side in (f" {rest} "[: arrow.start()], f" {rest} "[arrow.end():]):
+        if not side.strip():
+            raise _Bad("rxn 的箭头两边都要有物质")
+        out = []
+        for tok in re.split(r"\s\+\s", side.strip()):
+            m = SPECIES_RE.fullmatch(tok.strip())
+            if not m or formula_elements(m.group(1)) is None:
+                hint = "；系数由内核算，不要写" if re.match(r"\d", tok.strip()) else ""
+                raise _Bad(f"rxn 里的「{tok.strip()}」不是一种物质：写化学式（KMnO4、Ca(OH)2、Fe^3+），后面可带"
+                           f"（浓）之类的标注和「 ^」「 v」，物质之间用两边带空格的 +{hint}")
+            sid = species_id(m.group(1))
+            if sid in seen:
+                raise _Bad(f"物质 {m.group(1)} 在 rxn 里出现了两次")
+            seen.add(sid)
+            out.append({"formula": m.group(1), "tag": m.group(2), "state": STATES[m.group(3)]})
+        sides.append(out)
+    return {"lhs": sides[0], "rhs": sides[1], "arrow": arrow.group(1), "line": no}
+
+
+def _chem_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``chem`` figure (V02-ARCH §2.2)."""
+    if head == "rxn":
+        if fig["rxn"] is not None:
+            raise _Bad("一个 fig 只能有一行 rxn（一张图一条方程式）")
+        fig["rxn"] = _rxn(rest, no)
+    elif head in ("ask", "prove"):
+        name, expr = _def(head, rest)
+        if name in CHEM_RESERVED:
+            raise _Bad(f"「{name}」是保留名（{'、'.join(sorted(CHEM_RESERVED))}），不能当作 {head} 的名字")
+        call = _flat_call(expr, CHEM_MEASURES if head == "ask" else CHEM_PREDICATES, head, SCALAR_FNS)
+        fig[head + "s"].append({"name": name, "expr": call, "line": no})
+    else:  # check
+        _check(rest, no, fig)
+
+
+def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
     if head == "solid":
         if fig["solid"] is not None:
             raise _Bad("一个 fig 只能有一行 solid")
@@ -162,8 +345,7 @@ def _model_line(head: str, rest: str, no: int, fig: dict) -> None:
             fig["segs"].append(str(name))
             fig["seg_lines"].setdefault(str(name), no)
     elif head == "check":
-        name, expr = _tree("m_check", rest).children
-        fig["checks"].append({"name": str(name), "expr": _scalar(expr), "line": no})
+        _check(rest, no, fig)
 
 
 # ---------------------------------------------------------------- presentation layer
@@ -259,13 +441,13 @@ def _action(no: int, cue: int, verb: str, rest: str) -> Action:
         if style is not None and style not in STYLES:
             raise _Bad(f"未知的标注样式「{style}」，可用：{'、'.join(sorted(STYLES))}")
         act.style = str(style) if style is not None else None
-    else:  # view
-        target, *opts = _tree("a_view", rest).children
-        act.refs = [Ref(str(target), ())]
+    else:  # view / grid
+        target, *opts = _tree("a_view" if verb == "view" else "a_grid", rest).children
+        act.refs = [Ref(str(target), ())] if verb == "view" else [_ref(target)]
         for opt in opts:
             key, val = opt.children
             if key in act.opts:
-                raise _Bad(f"view 的选项「{key}」重复")
+                raise _Bad(f"{verb} 的选项「{key}」重复")
             text = ".".join(str(c) for c in val.children)
             act.opts[str(key)] = text if val.data == "path" else float(text) * (-1 if val.data == "neg_num" else 1)
     return act
@@ -279,6 +461,7 @@ def parse(text: str) -> Script:
     diags: list[Diag] = []
     figs: list[dict] = []
     fig: dict | None = None  # the open fig block
+    lost_fig = False  # the last `fig` header was bad: its statements are skipped, not reported one by one
     sec: Section | None = None
     seen_ids: set[tuple[str, str]] = set()
     has_header = False
@@ -317,22 +500,29 @@ def parse(text: str) -> Script:
             elif head == "!unsupported":
                 script.unsupported.append((rest or "未说明原因", no))
             elif head == "fig":
+                fig, lost_fig = None, True
                 if sec is not None:
                     raise _Bad("fig 块必须写在第一个 stanza 之前")
                 name, kind = _tree("m_fig", rest).children
-                if kind != "solid3d":
-                    raise _Bad(f"v0.1 只支持 solid3d，不支持「{kind}」")
+                if kind not in FIG_KINDS:
+                    raise _Bad(f"只支持 {'、'.join(sorted(FIG_KINDS))}，不支持「{kind}」")
                 if any(f["name"] == name for f in figs):
                     raise _Bad(f"图「{name}」重复定义")
-                fig = {"name": str(name), "kind": "solid3d", "solid": None, "params": [], "lets": [], "segs": [],
-                       "asks": [], "proves": [], "checks": [], "line": no, "seg_lines": {}}
+                fig = {"name": str(name), "kind": str(kind), "asks": [], "proves": [], "checks": [], "line": no,
+                       "seg_lines": {}, "bad": set()}
+                fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
+                            "plot2d": {"funcs": [], "span": None, "lets": []},
+                            "chem": {"rxn": None}}[fig["kind"]])
                 figs.append(fig)
+                lost_fig = False
             elif head in MODEL_HEADS:
+                if fig is None and lost_fig:
+                    continue
                 if fig is None:
                     raise _Bad(f"「{head}」只能写在 fig 块里（呈现层不能新增实体或事实）")
                 _model_line(head, rest.split(" #")[0].split("\t#")[0].strip(), no, fig)
             elif head in ("stanza", "qa"):
-                fig = None
+                fig, lost_fig = None, False
                 sid, _, tail = rest.partition(" ")
                 if not IDENT_RE.fullmatch(sid):
                     raise _Bad(f"{head} 要写成「{head} <id> …」，id 由字母、数字、下划线组成")
@@ -352,16 +542,18 @@ def parse(text: str) -> Script:
             diags.append(Diag(no, None, str(e)))
             if line.startswith(">") and sec is not None:
                 sec.says.append(Say(no, []))  # keep the following action lines attached
-            elif head == "solid" and fig is not None and fig["solid"] is None:
-                fig["solid"] = False  # reported already; do not also report "missing solid"
+            elif head in MODEL_HEADS and fig is not None:
+                fig["bad"].add(head)  # reported already; do not also report "missing solid / func / rxn"
 
     for f in figs:
-        if not f["solid"]:
-            if f["solid"] is None:
-                diags.append(Diag(f["line"], None, f"图「{f['name']}」缺少 solid 行"))
+        line, seg_lines, bad = f.pop("line"), f.pop("seg_lines"), f.pop("bad")
+        need = REQUIRED[f["kind"]]
+        if not (f["funcs"] if need == "func" else f[need]):
+            if need not in bad:
+                diags.append(Diag(line, None, f"图「{f['name']}」缺少 {need} 行"))
             continue
-        line, seg_lines = f.pop("line"), f.pop("seg_lines")
-        script.figs.append(FigBlock(Scene.model_validate(f), line, seg_lines))
+        if not diags:
+            script.figs.append(FigBlock(_SCENE.validate_python(f), line, seg_lines))
     if diags:
         raise ScriptError(diags)
     return script

@@ -13,7 +13,7 @@ from contracts import AnchorIndex, Call, KernelPort, KernelResult, Scene
 ROOT = Path(__file__).resolve().parents[3]
 GOLDEN = ROOT / "fixtures" / "golden"
 SCRIPTS = ROOT / "fixtures" / "scripts"
-MATERIAL = {"p01": "d1", "p02": "d2"}
+MATERIAL = {"p01": "d1", "p02": "d2", "p03": "d3", "p04": "d4"}
 
 
 class StubKernel:

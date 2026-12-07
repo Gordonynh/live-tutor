@@ -1,0 +1,48 @@
+{
+  "name": "G",
+  "kind": "plot2d",
+  "funcs": [
+    {"name": "f", "var": "x", "expr": "x**3-3*x+1", "line": 8},
+    {"name": "g", "var": "x", "expr": {"fn": "deriv", "args": ["f"], "kw": {}}, "line": 9}
+  ],
+  "span": {"lo": "-2", "hi": "2", "closed": [true, true], "line": 10},
+  "lets": [
+    {"name": "A", "expr": {"fn": "at", "args": ["f", "x1"], "kw": {}}, "line": 21},
+    {"name": "B", "expr": {"fn": "at", "args": ["f", "x2"], "kw": {}}, "line": 22},
+    {"name": "C", "expr": {"fn": "at", "args": ["f", "lo"], "kw": {}}, "line": 23},
+    {"name": "D", "expr": {"fn": "at", "args": ["f", "hi"], "kw": {}}, "line": 24}
+  ],
+  "asks": [
+    {"name": "fx", "expr": {"fn": "expr", "args": ["f"], "kw": {}}, "line": 11},
+    {"name": "gx", "expr": {"fn": "expr", "args": ["g"], "kw": {}}, "line": 12},
+    {"name": "gfac", "expr": {"fn": "factored", "args": ["g"], "kw": {}}, "line": 13},
+    {"name": "x1", "expr": {"fn": "root", "args": ["g", "1"], "kw": {}}, "line": 14},
+    {"name": "x2", "expr": {"fn": "root", "args": ["g", "2"], "kw": {}}, "line": 15},
+    {"name": "i1", "expr": {"fn": "piece", "args": ["f", "1"], "kw": {}}, "line": 16},
+    {"name": "i2", "expr": {"fn": "piece", "args": ["f", "2"], "kw": {}}, "line": 17},
+    {"name": "i3", "expr": {"fn": "piece", "args": ["f", "3"], "kw": {}}, "line": 18},
+    {"name": "up", "expr": {"fn": "incr", "args": ["f"], "kw": {}}, "line": 19},
+    {"name": "down", "expr": {"fn": "decr", "args": ["f"], "kw": {}}, "line": 20},
+    {"name": "ya", "expr": {"fn": "value", "args": ["f", "x1"], "kw": {}}, "line": 25},
+    {"name": "yb", "expr": {"fn": "value", "args": ["f", "x2"], "kw": {}}, "line": 26},
+    {"name": "yc", "expr": {"fn": "value", "args": ["f", "lo"], "kw": {}}, "line": 27},
+    {"name": "yd", "expr": {"fn": "value", "args": ["f", "hi"], "kw": {}}, "line": 28},
+    {"name": "dom", "expr": {"fn": "interval", "args": ["span"], "kw": {}}, "line": 29},
+    {"name": "a", "expr": {"fn": "val", "args": ["lo"], "kw": {}}, "line": 30},
+    {"name": "b", "expr": {"fn": "val", "args": ["hi"], "kw": {}}, "line": 31},
+    {"name": "t3", "expr": {"fn": "val", "args": ["lo**3"], "kw": {}}, "line": 32},
+    {"name": "t1", "expr": {"fn": "val", "args": ["-3*lo"], "kw": {}}, "line": 33},
+    {"name": "fmax", "expr": {"fn": "max", "args": ["f", "span"], "kw": {}}, "line": 34},
+    {"name": "fmin", "expr": {"fn": "min", "args": ["f", "span"], "kw": {}}, "line": 35},
+    {"name": "xmax", "expr": {"fn": "argmax", "args": ["f", "span"], "kw": {}}, "line": 36},
+    {"name": "xmin", "expr": {"fn": "argmin", "args": ["f", "span"], "kw": {}}, "line": 37}
+  ],
+  "proves": [
+    {"name": "s1", "expr": {"fn": "pos", "args": ["g", "i1"], "kw": {}}, "line": 38},
+    {"name": "s2", "expr": {"fn": "neg", "args": ["g", "i2"], "kw": {}}, "line": 39},
+    {"name": "s3", "expr": {"fn": "pos", "args": ["g", "i3"], "kw": {}}, "line": 40},
+    {"name": "e1", "expr": {"fn": "localmax", "args": ["f", "A"], "kw": {}}, "line": 41},
+    {"name": "e2", "expr": {"fn": "localmin", "args": ["f", "B"], "kw": {}}, "line": 42}
+  ],
+  "checks": [{"name": "fmax", "expr": "3", "line": 43}, {"name": "fmin", "expr": "-1", "line": 44}]
+}

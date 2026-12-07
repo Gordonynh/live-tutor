@@ -1,4 +1,4 @@
-import { BOARD_FONT } from './board';
+import { BOARD_FONT } from './font';
 import { estimateMeasurer, type Measurer } from './layout';
 
 /**

@@ -20,7 +20,8 @@ export interface Measurer {
 }
 
 export type BoardItem =
-  | { id: string; kind: 'fig'; fig: string }
+  | { id: string; kind: 'fig'; fig: string; /** block height; default `figH` */ h?: number }
+  | { id: string; kind: 'table'; fig: string; table: string; /** block height; default `tableH` */ h?: number }
   | { id: string; kind: 'text'; role: TextRole; runs: Run[] }
   | { id: string; kind: 'math'; tex: string };
 
@@ -43,13 +44,15 @@ export interface Line {
 
 export interface Block {
   id: string;
-  kind: 'fig' | 'text' | 'math';
+  kind: 'fig' | 'table' | 'text' | 'math';
   y: number;
   h: number;
   /** font size in px */
   size: number;
   role?: TextRole;
   fig?: string;
+  /** kind=table: name of the table inside `fig` */
+  table?: string;
   lines: Line[];
   /** kind=math: shrink factor when the formula is wider than the column */
   scale: number;
@@ -69,9 +72,10 @@ export interface LayoutOptions {
   padTop: number;
   gap: number;
   figH: number;
+  tableH: number;
 }
 
-export const DEFAULT_LAYOUT: LayoutOptions = { w: COLUMN_W, padX: 26, padTop: 14, gap: 12, figH: 316 };
+export const DEFAULT_LAYOUT: LayoutOptions = { w: COLUMN_W, padX: 26, padTop: 14, gap: 12, figH: 316, tableH: 144 };
 export const ROLE_SIZE: Record<TextRole, number> = { headline: 28, derive: 23, remark: 19, conclusion: 24 };
 export const MATH_SIZE = 22;
 
@@ -91,16 +95,27 @@ export const estimateMeasurer: Measurer = {
   },
 };
 
-/** Board items in the order their ops first appear. A figure is placed by the first op that references it. */
+/** Id of the board block of a figure's table (`fig.grid`). */
+export const tableItemId = (fig: string, table: string): string => `tab:${fig}.${table}`;
+
+/**
+ * Board items in the order their ops first appear. A figure is placed by the first op that
+ * references it; a table (`fig.grid`) is a block of its own, placed by the first op that names it,
+ * and does not place its figure.
+ */
 export function collectItems(utts: Iterable<Utt>): BoardItem[] {
   const items: BoardItem[] = [];
-  const figs = new Set<string>();
+  const seen = new Set<string>();
   for (const utt of utts) {
     for (const op of utt.ops) {
       if (op.k === 'text') items.push({ id: op.id, kind: 'text', role: op.role, runs: op.runs });
       else if (op.k === 'math') items.push({ id: op.id, kind: 'math', tex: op.tex });
-      else if ('fig' in op && !figs.has(op.fig)) {
-        figs.add(op.fig);
+      else if (op.k === 'fig.grid') {
+        const id = tableItemId(op.fig, op.table);
+        if (!seen.has(id)) items.push({ id, kind: 'table', fig: op.fig, table: op.table });
+        seen.add(id);
+      } else if ('fig' in op && !seen.has(`fig:${op.fig}`)) {
+        seen.add(`fig:${op.fig}`);
         items.push({ id: `fig:${op.fig}`, kind: 'fig', fig: op.fig });
       }
     }
@@ -209,8 +224,10 @@ export function layoutColumn(items: BoardItem[], measurer: Measurer, opts: Parti
   for (const item of items) {
     const b: Omit<Block, 'y'> =
       item.kind === 'fig'
-        ? { id: item.id, kind: 'fig', fig: item.fig, size: 0, h: o.figH, lines: [], scale: 1, right: o.w }
-        : item.kind === 'text'
+        ? { id: item.id, kind: 'fig', fig: item.fig, size: 0, h: item.h ?? o.figH, lines: [], scale: 1, right: o.w }
+        : item.kind === 'table'
+          ? { id: item.id, kind: 'table', fig: item.fig, table: item.table, size: 0, h: item.h ?? o.tableH, lines: [], scale: 1, right: o.w }
+          : item.kind === 'text'
           ? layoutText(item, measurer, o)
           : layoutMath(item, measurer, o);
     blocks.push({ ...b, y });

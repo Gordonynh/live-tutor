@@ -21,9 +21,14 @@ Conventions used by every contract:
 /*
 contracts.lesson
 
-Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2.
+Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2;
+v0.2 figure kinds: docs/V02-ARCH.md §3.
 
-Figure entity strings (``ents`` of fig.show / fig.pulse / fig.meas), same spelling as in ``.bs``
+A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``) or ``chem``
+(``ChemFig``); ``AnyFig`` is the union. Figure ops (``fig.show`` / ``fig.pulse`` / ``fig.meas`` …)
+are shared by all kinds, the entity strings they carry are per kind.
+
+solid3d entity strings (``ents`` of fig.show / fig.pulse / fig.meas), same spelling as in ``.bs``
 without the ``F.`` prefix:
 
 * ``"P"``            a point (one capital letter + optional digits, e.g. ``A1``)
@@ -45,6 +50,37 @@ With ψ = yaw and θ = pitch, both in degrees, world right-handed with z up::
 
 A face is front-facing when its outward normal has positive ``toward_viewer``. ``faces`` list
 vertices counter-clockwise seen from outside (right-hand rule gives the outward normal).
+
+plot2d entity strings (``G`` is a ``PlotFig``; maths coordinates, y up, the client only maps the
+window onto the block and never evaluates a function):
+
+* ``"axes"``          both axes with arrow heads, the origin label and the kernel's ticks
+* ``"f"``             the curve of function ``f`` (a key of ``curves``), drawn left to right
+* ``"arc(f,2)"``      the part of that curve over the 2nd monotonic piece (``pieces["f"][1]``, 1-based)
+* ``"zone(f,2)"``     the vertical band over that piece, tinted by its ``dir``, with a ↗ / ↘ glyph
+* ``"A"``             a named point (a key of ``pts``): dot and name
+* ``"drop(A)"``       dashed guides from A to both axes, labelled with ``xtex`` / ``ytex``
+* ``"tan(A)"``        a short tangent stroke through A with slope ``pts["A"].slope``
+* ``"level(A)"``      a dashed horizontal line through A across the window
+* ``"span"``          the interval ``span`` on the x axis: end marks, thick axis stretch, dashed verticals
+
+``fig.meas`` on a plot2d point writes ``tex`` next to it. ``fig.grid`` reveals cells of a kernel-made
+table (``tables``); the table is its own board block, placed by the first op that names it.
+
+chem entity strings (``R`` is a ``ChemFig``: one reaction equation laid out on one line):
+
+* ``"eqn"``           the skeleton: every term's formula, tag and state mark, the ``+`` between
+                      them and the arrow; no coefficients
+* ``"KMnO4"``         one term, by its species id (``ChemTerm.id``)
+* ``"coef(KMnO4)"``   the balanced coefficient in front of that term (a coefficient 1 draws nothing)
+* ``"coefs"``         every coefficient
+* ``"eqsign"``        replaces the arrow with the long equals of a balanced equation
+* ``"ox(Mn)"``        oxidation-state labels above every part whose ``el`` is Mn
+* ``"ox(Mn,KMnO4)"``  the same, in one term only
+* ``"bridge(Mn)"``    the electron-transfer bridge of that id (``ChemBridge.id``), arrow and label
+* ``"wire"``          the single-line bridge (id ``wire``)
+
+Nothing is visible until an op shows it, for every kind.
 */
 
 /*
@@ -60,8 +96,13 @@ relative form: ``q1.L1[22:30]``.
 /*
 contracts.kernel
 
-Kernel contracts: ``Scene`` (parsed model layer of a ``.bs`` fig block) in,
-``KernelResult`` out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary).
+Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
+out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2.
+
+One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
+kept), ``PlotScene`` (``plot2d``) and ``ChemScene`` (``chem``); ``AnyScene`` is the union. The
+result has the same shape for every kind: a figure, facts (every ``ask`` and, for chem, every
+species and element), proofs and checks.
 
 ``Call`` keeps the script's structure; leaves are raw strings: a point (``B``), a line (``PC``),
 a previously defined name (``phi``) or a scalar expression (``2*pi/3``, ``1/3``, ``a``). The
@@ -87,6 +128,9 @@ export type Quad = [number, number, number, number, number, number, number, numb
 /** [x,y,z], right-handed, z up */
 export type Vec3 = [number, number, number];
 
+/** two numbers: a plot2d point [x,y] in maths coordinates (y up) */
+export type Pair = [number, number];
+
 /** [c0, c1, t0, t1]: characters [c0,c1) of say are spoken during [t0,t1) ms */
 export type TimeSpan = [number, number, number, number];
 
@@ -102,7 +146,13 @@ export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "faile
 
 export type Term = string | Call;
 
-export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigView | OpMatMark | OpMatView;
+export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation";
+
+export type AnyFig = Fig | PlotFig | ChemFig;
+
+export type AnyScene = Scene | PlotScene | ChemScene;
+
+export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView;
 
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume;
 
@@ -198,6 +248,61 @@ export interface CheckResult {
   ok: boolean;
 }
 
+/** Electron-transfer arrow from one atom to another. ``src`` / ``dst`` are [term index, part index]. */
+export interface ChemBridge {
+  /** entity name: "bridge(Mn)", "bridge(Cl)" (double-line), "wire" (single-line) */
+  id: string;
+  style: "double" | "single";
+  src: Pair;
+  dst: Pair;
+  /** drawn over the equation (true) or under it (false) */
+  above: boolean;
+  /** e.g. text "得到 " + math "2\times 5e^-" */
+  label: Run[];
+}
+
+export interface ChemFig {
+  kind: "chem";
+  /** left side first, then the right side, in script order */
+  terms: ChemTerm[];
+  /** as written in the script; `eqsign` replaces -> by = */
+  arrow: "->" | "=" | "<=>";
+  bridges: ChemBridge[];
+}
+
+/** One piece of a formula, typeset on its own so that labels and bridges can attach to it. */
+export interface ChemPart {
+  /** mhchem source of the piece (the client typesets \ce{<s>}): "Mn", "O4", "(", ")2", "^2-" */
+  s: string;
+  /** element symbol when the piece is an element (with its subscript) */
+  el: string | null;
+  /** LaTeX of that element's oxidation state here: "+7", "-1", "0"; null for non-elements */
+  ox: string | null;
+}
+
+export interface ChemScene {
+  /** figure name, e.g. R */
+  name: string;
+  kind: "chem";
+  rxn: RxnDecl;
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
+}
+
+export interface ChemTerm {
+  /** species id: the formula made slot-safe (see docs/V02-ARCH.md §2.2) */
+  id: string;
+  side: "l" | "r";
+  /** coefficient of the balanced equation (smallest positive integers) */
+  coef: number;
+  parts: ChemPart[];
+  /** annotation written after the formula in board font, e.g. 浓 → (浓) */
+  tag: string | null;
+  /** ↑ / ↓ after the term */
+  state: "gas" | "ppt" | null;
+}
+
 export interface ClientCaps {
   /** echoCancellation is on for the microphone track */
   aec: boolean;
@@ -214,7 +319,11 @@ export interface ErrorMsg {
   message: string;
 }
 
-/** One ``ask``. For angles the main form is in radians and ``deg`` holds the degree form. */
+/**
+ * One ``ask`` (chem also lists every species and element under its id / symbol). For angles
+ * the main form is in radians and ``deg`` holds the degree form. ``float`` is null for the kinds
+ * expr, interval, points, species, element and equation.
+ */
 export interface Fact {
   /** SymPy str() of the exact value, e.g. "2*sqrt(6)/3" */
   exact: string;
@@ -222,9 +331,10 @@ export interface Fact {
   latex: string;
   /** Chinese reading for TTS */
   spoken: string;
-  float: number;
+  /** numeric value; null for facts that are not one number */
+  float: number | null;
   name: string;
-  kind: "length" | "angle" | "scalar" | "area" | "volume";
+  kind: FactKind;
   /** source expression, e.g. dihedral(B, PC, D) */
   expr: string;
   /** angles only: the same value in degrees */
@@ -238,9 +348,11 @@ export interface FactForm {
   latex: string;
   /** Chinese reading for TTS */
   spoken: string;
-  float: number;
+  /** numeric value; null for facts that are not one number */
+  float: number | null;
 }
 
+/** A solid figure (v0.1). The name is kept; the union of all figure kinds is ``AnyFig``. */
 export interface Fig {
   kind: "solid3d";
   convex: boolean;
@@ -251,6 +363,24 @@ export interface Fig {
   /** auxiliary segments: name -> [point, point] */
   segs: Record<string, [string, string]>;
   camera: Camera;
+}
+
+/** A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function). */
+export interface FigTable {
+  rows: TableRow[];
+}
+
+/**
+ * ``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as
+ * ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``).
+ */
+export interface FuncDecl {
+  /** one lower-case letter plus optional digits */
+  name: string;
+  /** the variable, "x" in v0.2 */
+  var: string;
+  expr: Term;
+  line: number;
 }
 
 export interface Greet {
@@ -269,9 +399,9 @@ export interface Halt {
 export interface KernelResult {
   /** figure name */
   name: string;
-  fig: Fig;
-  /** exact coordinates, SymPy str() */
-  pts_exact: Record<string, [string, string, string]>;
+  fig: AnyFig;
+  /** exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for chem */
+  pts_exact: Record<string, [string, string, string] | [string, string]>;
   /** numeric instance of each param used for fig.pts */
   params: Record<string, number>;
   facts: Record<string, Fact>;
@@ -292,7 +422,7 @@ export interface Lesson {
   /** alias (D1) -> material */
   materials: Record<string, Material>;
   /** figure name (F) -> figure */
-  figs: Record<string, Fig>;
+  figs: Record<string, AnyFig>;
   stanzas: Stanza[];
   qas: Qa[];
 }
@@ -361,7 +491,27 @@ export interface MaterialDetail {
 }
 
 /**
- * Relation mark. ``pts``: right → [X, V, Y] right angle at V; arc → [X, V, Y] angle at V;
+ * ``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``). The table
+ * is a board block of its own; cells already revealed by an earlier op stay.
+ */
+export interface OpFigGrid {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  k: "fig.grid";
+  fig: string;
+  table: string;
+  /** [row, col] indices into FigTable.rows[row].cells[col] */
+  cells: Pair[];
+}
+
+/**
+ * Relation mark (solid3d only). ``pts``: right → [X, V, Y] right angle at V; arc → [X, V, Y] angle at V;
  * parallel → [A, B, C, D] meaning AB ∥ CD; equal → [A, B, C, D] meaning AB = CD.
  */
 export interface OpFigMark {
@@ -424,7 +574,7 @@ export interface OpFigShow {
 }
 
 /**
- * Turn the figure. ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;
+ * Turn the figure (solid3d only). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;
  * all in degrees, eased over ``dur``.
  */
 export interface OpFigView {
@@ -527,6 +677,94 @@ export interface ParamDecl {
   line: number;
 }
 
+export interface PlotCurve {
+  /** label drawn next to the curve, e.g. "f(x)" */
+  tex: string;
+  /** sampled polylines inside the window, x ascending, one per continuous branch; every named point on the curve, every piece boundary and both span ends are sample points */
+  paths: Pair[][];
+}
+
+export interface PlotFig {
+  kind: "plot2d";
+  /** the part of the plane shown, chosen by the kernel */
+  window: PlotWindow;
+  xticks: PlotTick[];
+  yticks: PlotTick[];
+  /** function name -> sampled curve */
+  curves: Record<string, PlotCurve>;
+  /** named points */
+  pts: Record<string, PlotPoint>;
+  /** function name -> monotonic pieces, left to right */
+  pieces: Record<string, PlotPiece[]>;
+  /** the interval declared with `span`, if any */
+  span: PlotSpan | null;
+  /** table name -> table; "trend" belongs to the first func */
+  tables: Record<string, FigTable>;
+}
+
+/** One interval of a function's monotonicity partition. */
+export interface PlotPiece {
+  /** left end; null = unbounded, the client clips to the window */
+  x0: number | null;
+  /** right end; null = unbounded */
+  x1: number | null;
+  /** increasing / decreasing / constant on the piece */
+  dir: "up" | "down" | "flat";
+  /** the interval, e.g. "(-\infty,-1)" */
+  tex: string;
+}
+
+export interface PlotPoint {
+  x: number;
+  y: number;
+  /** name of the curve the point lies on */
+  on: string | null;
+  /** LaTeX of the exact x coordinate */
+  xtex: string;
+  /** LaTeX of the exact y coordinate */
+  ytex: string;
+  /** slope of the curve at the point (for tan(A)); null if there is none */
+  slope: number | null;
+}
+
+/** Statements are evaluated in source order (``line``): a ``let`` may use an earlier ``ask``. */
+export interface PlotScene {
+  /** figure name, e.g. G */
+  name: string;
+  kind: "plot2d";
+  /** `func` statements and function-valued `let`s (deriv) */
+  funcs: FuncDecl[];
+  span: SpanDecl | null;
+  /** point-valued lets: at(f, <scalar>) */
+  lets: LetDecl[];
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
+}
+
+export interface PlotSpan {
+  x0: number;
+  x1: number;
+  /** whether the left / right end belongs to the interval */
+  closed: [boolean, boolean];
+  /** e.g. "[-2,2]" */
+  tex: string;
+}
+
+export interface PlotTick {
+  /** position on the axis */
+  v: number;
+  /** label, LaTeX */
+  tex: string;
+}
+
+export interface PlotWindow {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
 /** Playback position; sent on change and once a second. */
 export interface Pos {
   t: "pos";
@@ -602,6 +840,14 @@ export interface Run {
   s: string;
 }
 
+/** ``rxn KMnO4 + HCl(浓) -> KCl + MnCl2 + Cl2 ^ + H2O``: the unbalanced skeleton. */
+export interface RxnDecl {
+  lhs: SpeciesDecl[];
+  rhs: SpeciesDecl[];
+  arrow: "->" | "=" | "<=>";
+  line: number;
+}
+
 export interface Scene {
   /** figure name, e.g. F */
   name: string;
@@ -626,10 +872,38 @@ export interface SolidSpec {
   line: number;
 }
 
+/**
+ * ``span [-2, 2]``: the interval a question restricts the function to. ``lo`` / ``hi`` are
+ * scalar expressions; in later statements the names ``lo`` and ``hi`` stand for them.
+ */
+export interface SpanDecl {
+  lo: string;
+  hi: string;
+  /** [ or ] → true, ( or ) → false */
+  closed: [boolean, boolean];
+  line: number;
+}
+
+export interface SpeciesDecl {
+  /** as written, mhchem style: "KMnO4", "Ca(OH)2", "MnO4^-", "Fe^3+" */
+  formula: string;
+  /** annotation in parentheses after the formula: "浓", "稀", "aq" … */
+  tag: string | null;
+  /** trailing ^ (gas) or v (precipitate) */
+  state: "gas" | "ppt" | null;
+}
+
 export interface Stanza {
   id: string;
   title: string;
   utts: Utt[];
+}
+
+export interface TableRow {
+  /** row name used by `grid … row=<key>`: "x", "d", "f" in a trend table */
+  key: string;
+  /** cells[0] is the row header; every row has the same length */
+  cells: Run[][];
 }
 
 export interface TurnEnd {

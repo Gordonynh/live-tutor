@@ -6,7 +6,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
-from .kernel import Call, KernelResult, Scene
+from .kernel import AnyScene, Call, KernelResult
 
 
 class TtsWord(BaseModel):
@@ -24,14 +24,15 @@ class TtsResult(BaseModel):
 
 @runtime_checkable
 class KernelPort(Protocol):
-    def evaluate(self, scene: Scene) -> KernelResult:
-        """Solve one fig block. Raises ``KernelError`` (kernel package) with ``.line`` on bad input."""
+    def evaluate(self, scene: AnyScene) -> KernelResult:
+        """Solve one fig block of any kind (``Scene`` / ``PlotScene`` / ``ChemScene``). Raises
+        ``KernelError`` (kernel package) with ``.line`` on bad input."""
         ...
 
-    def holds(self, scene: Scene, rel: Call) -> bool | None:
-        """Three-valued check of a relation in the solved scene, same vocabulary as ``prove``
-        (``perp``, ``parallel``, ``coplanar``, ``eq``). True = proved, False = refuted, None = unknown.
-        The compiler uses it before emitting a relation mark (§4.1 rule 3)."""
+    def holds(self, scene: AnyScene, rel: Call) -> bool | None:
+        """Three-valued check of a relation in the solved scene, same vocabulary as that kind's
+        ``prove`` (solid3d: ``perp``, ``parallel``, ``coplanar``, ``eq``). True = proved, False =
+        refuted, None = unknown. The compiler uses it before emitting a relation mark (§4.1 rule 3)."""
         ...
 
 

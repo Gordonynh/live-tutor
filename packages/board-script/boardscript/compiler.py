@@ -1,8 +1,10 @@
-"""``compile(script, kernel, anchors) -> Lesson`` (unbaked). MVP-ARCH §4.1–§4.3, §9.2.
+"""``compile(script, kernel, anchors) -> Lesson`` (unbaked). MVP-ARCH §4.1–§4.3, §9.2;
+figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2.
 
-The compiler never does geometry itself: coordinates, values, readings and relation checks all
-come from the ``KernelPort``. It enforces the six rules of §4.1 and reports every violation with
-its source line (``ScriptError``); non-fatal findings end up in ``Lesson.warnings``.
+The compiler never does geometry, calculus or chemistry itself: coordinates, values, readings,
+tables, coefficients and relation checks all come from the ``KernelPort``. It enforces the six
+rules of §4.1 (per figure kind: V02-ARCH §2.4) and reports every violation with its source line
+(``ScriptError``); non-fatal findings end up in ``Lesson.warnings``.
 
 Unbaked means: every ``Utt`` has ``audio=None, dur=0, timing="interp", times=[]`` and every op
 ``t=0, dur=0``. ``bake`` fills those in.
@@ -30,16 +32,38 @@ from contracts import (
 
 from .errors import Diag, ScriptError
 from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot
-from .parser import IDENT_RE, SCALAR_FNS, parse, split_points
+from .parser import FUNC_FNS, IDENT_RE, SCALAR_FNS, formula_elements, parse, species_id, split_points
 from .quote import find_quote, normalize, span_quad
 
-QA_VERBS = {"pulse", "mark", "show", "jot", "meas"}  # §9.2
+QA_VERBS = {"pulse", "mark", "show", "jot", "meas", "grid"}  # §9.2, V02-ARCH §2.3
 RESERVED_QA = {"_fallback", "_filler"}
 FULL_PAGE = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
 
 CJK_RE = re.compile(r"[⺀-鿿豈-﫿＀-￯]")
 # a number that is not the digits of a point name (A1, A_1, A_{1}) and not the tail of another number
 NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Z]_)(?<![A-Z]_\{)(?<![\d.])\d+(?:\.\d+)?")
+
+
+# a number of a scalar expression (not the digits of a name such as x1)
+EXPR_NUM_RE = re.compile(r"(?<![A-Za-z_\d.])\d+(?:\.\d+)?")
+
+# Argument kinds of the v0.2 operators, for rule 1 inside the fig block ("defined before used").
+# F function, P point, I interval (`span` or an earlier ask), S scalar expression, N an index;
+# E element, M species id, D species id or a side (left / right). Only the positions listed are
+# checked; the number of arguments and what they mean is the kernel's business.
+PLOT_SIG = {
+    "deriv": "F", "at": "FS",
+    "expr": "F", "factored": "F", "incr": "F", "decr": "F", "root": "FN", "piece": "FN", "value": "FS", "val": "S",
+    "interval": "I", "max": "FI", "min": "FI", "argmax": "FI", "argmin": "FI",
+    "pos": "FI", "neg": "FI", "rising": "FI", "falling": "FI", "localmax": "FP", "localmin": "FP", "eq": "SS",
+}
+CHEM_SIG = {
+    "ox": "EM", "gain": "EM", "loss": "EM", "lcm": "SS", "coef": "M", "transfer": "", "atoms": "ED", "val": "S",
+    "equation": "",
+    "reduced": "E", "oxidized": "E", "oxidant": "M", "reductant": "M", "conserved": "", "balanced": "", "eq": "SS",
+}
+PLOT_ENTS = "axes、函数名、点名、span、arc(f,i)、zone(f,i)、drop(A)、tan(A)、level(A)"
+CHEM_ENTS = "eqn、物质 id、coef(物质)、coefs、eqsign、ox(元素)、ox(元素,物质)、bridge(元素)、wire"
 
 
 def _nfkc(s: str) -> str:
@@ -50,8 +74,12 @@ def _nfkc(s: str) -> str:
 class _Fig:
     block: FigBlock
     result: KernelResult
-    edges: set[frozenset[str]]
+    edges: set[frozenset[str]]  # solid3d: the segments that exist (edges and declared segs)
     used: set[str] = field(default_factory=set)  # asks referenced by slots
+
+    @property
+    def kind(self) -> str:
+        return self.block.scene.kind
 
 
 @dataclass
@@ -148,6 +176,10 @@ class _Compiler:
             self.err(getattr(e, "line", None) or fb.line, None, f"内核无法求解图「{sc.name}」：{e}")
             self.broken.add(sc.name)
             return
+        if res.fig.kind != sc.kind:
+            self.err(fb.line, None, f"内核给图「{sc.name}」返回的是 {res.fig.kind}，脚本写的是 {sc.kind}")
+            self.broken.add(sc.name)
+            return
         self.kernel_warnings += [f"图 {sc.name}：{w}" for w in res.warnings]
         for chk in sc.checks:
             got = res.checks.get(chk.name)
@@ -157,14 +189,122 @@ class _Compiler:
                     self.err(chk.line, 6, msg + "；请改正")
                 else:
                     self.warn(chk.line, 6, msg + "；以内核值为准")
-        edges = {frozenset(pair) for pair in res.fig.segs.values()}
-        for face in res.fig.faces:
-            edges |= {frozenset((a, b)) for a, b in zip(face, face[1:] + face[:1])}
+        edges: set[frozenset[str]] = set()
+        if sc.kind == "solid3d":
+            edges = {frozenset(pair) for pair in res.fig.segs.values()}
+            for face in res.fig.faces:
+                edges |= {frozenset((a, b)) for a, b in zip(face, face[1:] + face[:1])}
         self.figs[sc.name] = _Fig(fb, res, edges)
 
     def _model_ok(self, fb: FigBlock) -> bool:
         """Rule 1 inside the fig block: every point and name is defined before it is used."""
-        sc, n0 = fb.scene, len(self.diags)
+        n0 = len(self.diags)
+        {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok}[fb.scene.kind](fb)
+        return len(self.diags) == n0
+
+    def _plot_ok(self, fb: FigBlock) -> None:
+        """plot2d: statements are evaluated in source order, so a name counts from its line on."""
+        sc = fb.scene
+        funcs: set[str] = set()
+        pts: set[str] = set()
+        asks: set[str] = set()
+        proves: set[str] = set()
+        state = {"span": False}
+
+        def scalar(text: str, line: int, names: set[str]) -> None:
+            for ident in dict.fromkeys(IDENT_RE.findall(text)):
+                if ident in names or ident in FUNC_FNS:
+                    continue
+                if ident in ("lo", "hi"):
+                    self.err(line, 1, f"{ident} 要在 span 行之后才能用")
+                elif ident in funcs or ident in pts or ident == "span":
+                    self.err(line, 1, f"{ident} 不是一个数，不能写在算式里")
+                else:
+                    self.err(line, 1, f"名字 {ident} 还没有定义")
+
+        def values() -> set[str]:
+            return {"pi", "e"} | asks | ({"lo", "hi"} if state["span"] else set())
+
+        def args(call: Call, line: int) -> None:
+            for what, arg in zip(PLOT_SIG.get(call.fn, ""), call.args):
+                arg = arg if isinstance(arg, str) else ""
+                if what == "F" and arg not in funcs:
+                    self.err(line, 1, f"函数 {arg} 还没有定义")
+                elif what == "P" and arg not in pts:
+                    self.err(line, 1, f"点 {arg} 还没有定义")
+                elif what == "I" and arg == "span" and not state["span"]:
+                    self.err(line, 1, "span 要在 span 行之后才能用")
+                elif what == "I" and arg != "span" and arg not in asks:
+                    self.err(line, 1, f"区间 {arg} 还没有定义（写 span，或前面某个区间 ask 的名字）")
+                elif what == "S" or (what == "N" and not arg.isdigit()):
+                    scalar(arg, line, values())
+
+        def define(name: str, line: int, into: set[str]) -> None:
+            if name in funcs or name in asks or name in proves:
+                self.err(line, 1, f"名字 {name} 重复定义")
+            into.add(name)
+
+        stmts = [("func", d) for d in sc.funcs] + [("let", d) for d in sc.lets] + [("ask", d) for d in sc.asks] \
+            + [("prove", d) for d in sc.proves] + ([("span", sc.span)] if sc.span else [])
+        for head, d in sorted(stmts, key=lambda hd: hd[1].line):
+            if head == "span":
+                scalar(d.lo, d.line, values())
+                scalar(d.hi, d.line, values())
+                state["span"] = True
+            elif head == "func":
+                if isinstance(d.expr, Call):
+                    args(d.expr, d.line)
+                else:
+                    scalar(d.expr, d.line, {d.var, "pi", "e"})
+                define(d.name, d.line, funcs)
+            elif head == "let":
+                args(d.expr, d.line)
+                if d.name in pts:
+                    self.err(d.line, 1, f"点 {d.name} 重复定义")
+                pts.add(d.name)
+            else:
+                args(d.expr, d.line)
+                define(d.name, d.line, asks if head == "ask" else proves)
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            scalar(chk.expr, chk.line, values())
+
+    def _chem_ok(self, fb: FigBlock) -> None:
+        """chem: elements and species ids come from the ``rxn`` line; asks count from their line on."""
+        sc = fb.scene
+        species = [sp.formula for sp in [*sc.rxn.lhs, *sc.rxn.rhs]]
+        ids = {species_id(f) for f in species}
+        elements = {el for f in species for el in formula_elements(f) or []}
+        asks: set[str] = set()
+        proves: set[str] = set()
+
+        def scalar(text: str, line: int) -> None:
+            for ident in dict.fromkeys(IDENT_RE.findall(text)):
+                if ident not in asks and ident not in SCALAR_FNS:
+                    what = "不是一个数，不能写在算式里" if ident in ids | elements else "还没有定义"
+                    self.err(line, 1, f"名字 {ident} {what}")
+
+        for head, d in sorted([("ask", d) for d in sc.asks] + [("prove", d) for d in sc.proves], key=lambda hd: hd[1].line):
+            for what, arg in zip(CHEM_SIG.get(d.expr.fn, ""), d.expr.args):
+                arg = arg if isinstance(arg, str) else ""
+                if what == "E" and arg not in elements:
+                    self.err(d.line, 1, f"方程式里没有元素 {arg}；有：{'、'.join(sorted(elements))}")
+                elif (what == "M" or (what == "D" and arg not in ("left", "right"))) and arg not in ids:
+                    side = "（一侧的总数写 left / right）" if what == "D" else ""
+                    self.err(d.line, 1, f"方程式里没有物质 {arg}；有：{'、'.join(species_id(f) for f in species)}{side}")
+                elif what == "S":
+                    scalar(arg, d.line)
+            if d.name in asks or d.name in proves:
+                self.err(d.line, 1, f"名字 {d.name} 重复定义")
+            (asks if head == "ask" else proves).add(d.name)
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            scalar(chk.expr, chk.line)
+
+    def _solid_ok(self, fb: FigBlock) -> None:
+        sc = fb.scene
         pts: set[str] = set()
         for key, val in sc.solid.args.items():
             if isinstance(val, Call):
@@ -212,12 +352,23 @@ class _Compiler:
             if chk.name not in asks:
                 self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
             need(chk.expr, chk.line)
-        return len(self.diags) == n0
 
     def _numbers(self) -> None:
-        """Rule 2 whitelist: the numbers of the problem text (or, without one, of the templates)."""
-        solids = []
+        """Rule 2 whitelist: the numbers of the problem text (or, without one, of the templates,
+        function bodies, spans and formulas). The numbers written on ``solid`` / ``func`` /
+        ``span`` / ``rxn`` lines must be in that text too."""
+        solids: list[tuple[int, str, set[str]]] = []  # (line, what, numbers written there)
         for fb in self.script.figs:
+            sc = fb.scene
+            if sc.kind == "plot2d":
+                solids += [(f.line, "func 行", set(EXPR_NUM_RE.findall(f.expr))) for f in sc.funcs if isinstance(f.expr, str)]
+                if sc.span is not None:
+                    solids.append((sc.span.line, "span 行", set(EXPR_NUM_RE.findall(f"{sc.span.lo},{sc.span.hi}"))))
+                continue
+            if sc.kind == "chem":  # subscripts and charges
+                formulas = " ".join(sp.formula for sp in [*sc.rxn.lhs, *sc.rxn.rhs])
+                solids.append((sc.rxn.line, "rxn 行", set(re.findall(r"\d+", formulas))))
+                continue
             flat: list[str] = []
 
             def walk(v) -> None:
@@ -231,17 +382,17 @@ class _Compiler:
                     flat.append(v)
 
             walk(list(fb.scene.solid.args.values()))
-            solids.append((fb.scene.solid.line, {m.group() for m in NUM_RE.finditer(" ".join(flat))}))
+            solids.append((fb.scene.solid.line, "模板", {m.group() for m in NUM_RE.finditer(" ".join(flat))}))
         text = self.problem_text
         if text is None and self.materials:
             text = "\n".join(m.text for m in self.materials.values())
         if text is None:
-            self.numbers = set().union(*(nums for _, nums in solids))
+            self.numbers = set().union(*(nums for _, _, nums in solids))
             return
         self.numbers = set(re.findall(r"\d+(?:\.\d+)?", _nfkc(text)))
-        for line, nums in solids:
+        for line, what, nums in solids:
             for num in sorted(nums - self.numbers):
-                self.err(line, 2, f"模板里的数 {num} 没有出现在题目原文里")
+                self.err(line, 2, f"{what}里的数 {num} 没有出现在题目原文里")
 
     def _check_numbers(self, text: str, line: int, where: str) -> None:
         for num in sorted({_nfkc(m.group()) for m in NUM_RE.finditer(text)} - self.numbers):
@@ -260,6 +411,12 @@ class _Compiler:
 
             for decl in [*sc.asks, *sc.proves]:
                 scan(decl.expr)
+            if sc.kind == "plot2d":  # an ask a point, a derived function or the span is built on is used
+                for decl in [*sc.lets, *sc.funcs]:
+                    scan(decl.expr)
+                if sc.span is not None:
+                    scan(sc.span.lo)
+                    scan(sc.span.hi)
             for chk in sc.checks:
                 used.add(chk.name)
                 scan(chk.expr)
@@ -340,6 +497,8 @@ class _Compiler:
             return {"k": "text", "role": act.role, "runs": runs} if runs else None
         if act.verb == "eq":
             return {"k": "math", "tex": self._tex(act)}
+        if act.verb == "grid":
+            return self._grid(act)
         if act.verb in ("show", "pulse", "meas"):
             if len({r.head for r in act.refs}) != 1:
                 self.err(act.line, None, "一条动作只能指向同一张图")
@@ -347,9 +506,19 @@ class _Compiler:
             fig = self._figctx(act.refs[0].head, act.line)
             if fig is None:
                 return None
+            if act.verb == "meas" and fig.kind == "chem":
+                self._tex(act)  # still expand the value: its slots count as used, its errors are reported
+                self.err(act.line, None, "meas 只用于立体图的线段和函数图像上的点，方程式（chem）上不能用；"
+                                         "要写数请用 jot 或 show …coef(…)")
+                return None
             ents = [self._ent(fig, r, act.line) for r in act.refs]
             op = {"k": f"fig.{act.verb}", "fig": act.refs[0].head, "ents": ents}
             if act.verb == "meas":
+                if fig.kind == "plot2d":
+                    for ent in ents:
+                        if ent is not None and ent not in fig.result.fig.pts:
+                            self.err(act.line, 1, f"函数图像上 meas 只能标点，{act.refs[0].head}.{ent} 不是点")
+                            ents[ents.index(ent)] = None
                 self._check_numbers("".join(p for p in act.text if isinstance(p, str)), act.line, "meas ")
                 op["tex"] = self._tex(act)
             return None if None in ents else op
@@ -358,6 +527,10 @@ class _Compiler:
             return self._mat_mark(act) if act.verb == "mark" else self._mat_view(act)
         fig = self._figctx(target.head, act.line)
         if fig is None:
+            return None
+        if fig.kind != "solid3d":  # V02-ARCH §2.3: turning and relation marks exist on solids only
+            what = "view（转动）" if act.verb == "view" else "关系标记（mark …rt / ang / eq / par）"
+            self.err(act.line, None, f"{what}只用于立体图（solid3d），图 {target.head} 是 {fig.kind}")
             return None
         if act.verb == "view":
             bad = [k for k, v in act.opts.items() if k not in ("yaw", "pitch", "spin") or not isinstance(v, float)]
@@ -447,6 +620,10 @@ class _Compiler:
 
     def _ent(self, fig: _Fig, ref: Ref, line: int) -> str | None:
         """Entity string for show / pulse / meas (rule 1: it must exist and be an entity)."""
+        if fig.kind == "plot2d":
+            return self._ent_plot(fig, ref, line)
+        if fig.kind == "chem":
+            return self._ent_chem(fig, ref, line)
         name = ref.path[0] if len(ref.path) == 1 else ""
         res = fig.result
         if ref.args is None:
@@ -478,6 +655,139 @@ class _Compiler:
         if len(pts) > 3 and not self._holds(fig, Call(fn="coplanar", args=pts), line, f"{ref} 的点不共面"):
             return None
         return f"{name}({','.join(pts)})"
+
+    def _not_ent(self, fig: _Fig, ref: Ref, line: int, ents: str, hint: str = "") -> None:
+        name = ref.path[0] if len(ref.path) == 1 and ref.args is None else ""
+        kind = "事实" if name in fig.result.facts else "断言" if name in fig.result.proofs else None
+        if kind and not hint:
+            self.err(line, 1, f"{ref} 是{kind}，不是图中的实体（{ents}）")
+        else:
+            self.err(line, 1, f"{ref} 不是图中的实体{hint}（{ents}）")
+
+    def _ent_plot(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """plot2d entities (V02-ARCH §2.3): axes, a curve, a point, span, arc / zone (f,i),
+        drop / tan / level (A). Everything is looked up in the kernel's figure."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        f, args, where = fig.result.fig, ref.args, f"图 {ref.head} "
+        if args is None:
+            if name == "axes" or name in f.curves or name in f.pts:
+                return name
+            if name == "span":
+                if f.span is None:
+                    self.err(line, 1, f"{where}没有 span（模型层没有写 span 行）")
+                    return None
+                return name
+            self._not_ent(fig, ref, line, PLOT_ENTS)
+            return None
+        if name in ("arc", "zone") and len(args) == 2:
+            fn, i = args
+            if fn not in f.pieces:
+                self.err(line, 1, f"{where}里没有函数 {fn}")
+                return None
+            if not i.isdigit() or not 1 <= int(i) <= len(f.pieces[fn]):
+                self.err(line, 1, f"{ref}：函数 {fn} 有 {len(f.pieces[fn])} 个单调区间，序号从 1 起")
+                return None
+            return f"{name}({fn},{int(i)})"
+        if name in ("drop", "tan", "level") and len(args) == 1:
+            pt = f.pts.get(args[0])
+            if pt is None:
+                self.err(line, 1, f"{where}里没有点 {args[0]}")
+                return None
+            if name == "tan" and pt.slope is None:
+                self.err(line, 1, f"{ref}：点 {args[0]} 处没有切线斜率")
+                return None
+            return f"{name}({args[0]})"
+        self._not_ent(fig, ref, line, PLOT_ENTS)
+        return None
+
+    def _ent_chem(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """chem entities (V02-ARCH §2.3): eqn, a species, coef(species), coefs, eqsign, ox(El),
+        ox(El,species), bridge(El), wire."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        f, args = fig.result.fig, ref.args
+        els_of = {t.id: {p.el for p in t.parts if p.el} for t in f.terms}
+        elements = set().union(*els_of.values()) if els_of else set()
+        bridges = [b.id for b in f.bridges]
+        no_species = "方程式里没有物质 {}；有：" + "、".join(els_of)
+        if args is None:
+            if name in ("eqn", "coefs", "eqsign") or name in els_of:
+                return name
+            if name == "wire":
+                if "wire" not in bridges:
+                    self.err(line, 1, f"图 {ref.head} 没有单线桥")
+                    return None
+                return name
+            hint = f"；元素要写成 ox({name}) 或 bridge({name})" if name in elements else ""
+            self._not_ent(fig, ref, line, CHEM_ENTS, hint)
+            return None
+        if name == "coef" and len(args) == 1:
+            if args[0] not in els_of:
+                self.err(line, 1, no_species.format(args[0]))
+                return None
+            return f"coef({args[0]})"
+        if name == "ox" and len(args) in (1, 2):
+            el = args[0]
+            if len(args) == 2 and args[1] not in els_of:
+                self.err(line, 1, no_species.format(args[1]))
+                return None
+            if el not in (els_of[args[1]] if len(args) == 2 else elements):
+                self.err(line, 1, f"{'物质 ' + args[1] + ' ' if len(args) == 2 else '方程式'}里没有元素 {el}")
+                return None
+            return f"ox({','.join(args)})"
+        if name == "bridge" and len(args) == 1:
+            if f"bridge({args[0]})" not in bridges:
+                have = "、".join(b for b in bridges if b != "wire") or "无"
+                self.err(line, 1, f"元素 {args[0]} 没有线桥（它的化合价没有变，或不在方程式里）；有：{have}")
+                return None
+            return f"bridge({args[0]})"
+        self._not_ent(fig, ref, line, CHEM_ENTS)
+        return None
+
+    def _grid(self, act: Action) -> dict | None:
+        """``grid G.trend [row=<key>] [col=<n> [to=<m>]]`` → ``fig.grid`` with explicit cells: the
+        selected rows × columns plus the header cell of every selected row (V02-ARCH §2.3)."""
+        ref = act.refs[0]
+        if ref.head in self.aliases:
+            self.err(act.line, None, f"grid 揭示的是图里的表格，{ref.head} 是材料")
+            return None
+        fig = self._figctx(ref.head, act.line)
+        if fig is None:
+            return None
+        if fig.kind != "plot2d":
+            self.err(act.line, None, f"grid 只用于函数图像（plot2d）的表格，图 {ref.head} 是 {fig.kind}，没有表")
+            return None
+        if bad := sorted(set(act.opts) - {"row", "col", "to"}):
+            self.err(act.line, None, f"grid 只接受 row=、col=、to=，不认识「{bad[0]}=」")
+            return None
+        tables = fig.result.fig.tables
+        if len(ref.path) != 1 or ref.args is not None:
+            self.err(act.line, 1, f"grid 后面要写「<图>.<表>」（如 {ref.head}.{next(iter(tables), 'trend')}），而不是 {ref}")
+            return None
+        table = tables.get(ref.path[0])
+        if table is None:
+            self.err(act.line, 1, f"图 {ref.head} 里没有表 {ref.path[0]}；有：{'、'.join(tables) or '无'}")
+            return None
+        keys = [row.key for row in table.rows]
+        ncol = len(table.rows[0].cells) if table.rows else 0
+        rows = list(range(len(keys)))
+        if "row" in act.opts:
+            if act.opts["row"] not in keys:
+                self.err(act.line, 1, f"表 {ref} 里没有行 {_optstr(act.opts['row'])}；有：{'、'.join(keys)}")
+                return None
+            rows = [keys.index(act.opts["row"])]
+        cols = list(range(ncol))
+        if "col" in act.opts or "to" in act.opts:
+            if "col" not in act.opts:
+                self.err(act.line, 1, "grid 的 to= 要和 col= 一起写（col=n to=m）")
+                return None
+            lo, hi = act.opts["col"], act.opts.get("to", act.opts["col"])
+            if not all(isinstance(v, float) and v == int(v) for v in (lo, hi)) or not 1 <= lo <= hi <= ncol - 1:
+                self.err(act.line, 1, f"表 {ref} 的列号是 1 到 {ncol - 1}（第 0 列是行表头），"
+                                      f"而不是 col={_optstr(lo)}" + (f" to={_optstr(hi)}" if "to" in act.opts else ""))
+                return None
+            cols = list(range(int(lo), int(hi) + 1))
+        cells = sorted({(r, c) for r in rows for c in cols} | {(r, 0) for r in rows})
+        return {"k": "fig.grid", "fig": ref.head, "table": ref.path[0], "cells": cells}
 
     def _rel(self, fig: _Fig, ref: Ref, line: int) -> tuple[str, list[str]] | None:
         """Relation mark (rule 3: the kernel must confirm it)."""
@@ -562,6 +872,10 @@ class _Compiler:
             return None
         block, ln = found
         return {"k": "mat.view", "mat": alias, "page": block.page, "quad": (ln or block).quad}
+
+
+def _optstr(v: float | str) -> str:
+    return v if isinstance(v, str) else f"{v:g}"
 
 
 def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks) -> _Compiler:

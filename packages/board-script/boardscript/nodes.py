@@ -1,11 +1,14 @@
-"""AST of a ``.bs`` file. The model layer is stored as ``contracts.Scene`` (the kernel's input);
-the presentation layer as the small dataclasses below."""
+"""AST of a ``.bs`` file. The model layer is stored as a ``contracts`` scene (the kernel's input:
+``Scene`` for solid3d, ``PlotScene``, ``ChemScene``); the presentation layer as the small
+dataclasses below."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from contracts import Scene
+from contracts import ChemScene, PlotScene, Scene
+
+SceneT = Scene | PlotScene | ChemScene
 
 
 @dataclass(frozen=True)
@@ -34,7 +37,7 @@ Part = str | Cue | Slot
 @dataclass(frozen=True)
 class Ref:
     """``F.PC`` → head F, path [PC]; ``F.face(P,A,C)`` → path [face], args [P,A,C];
-    ``D1.q1.L2`` → head D1, path [q1, L2]."""
+    ``G.arc(f,1)`` → path [arc], args [f, 1]; ``D1.q1.L2`` → head D1, path [q1, L2]."""
 
     head: str
     path: tuple[str, ...]
@@ -57,7 +60,7 @@ class Action:
     text: list[str | Slot] | None = None  # jot / eq payload, meas value
     quote: str | None = None  # material mark
     style: str | None = None  # material mark
-    opts: dict[str, float | str] = field(default_factory=dict)  # view
+    opts: dict[str, float | str] = field(default_factory=dict)  # view, grid
 
 
 @dataclass
@@ -83,9 +86,9 @@ class Section:
 
 @dataclass
 class FigBlock:
-    scene: Scene
+    scene: SceneT
     line: int
-    seg_lines: dict[str, int] = field(default_factory=dict)
+    seg_lines: dict[str, int] = field(default_factory=dict)  # solid3d only
 
 
 @dataclass
@@ -100,5 +103,5 @@ class Script:
     qas: list[Section] = field(default_factory=list)
 
     @property
-    def scenes(self) -> list[Scene]:
+    def scenes(self) -> list[SceneT]:
         return [f.scene for f in self.figs]

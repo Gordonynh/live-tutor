@@ -50,9 +50,232 @@
       "title": "CheckResult",
       "type": "object"
     },
+    "ChemBridge": {
+      "additionalProperties": false,
+      "description": "Electron-transfer arrow from one atom to another. ``src`` / ``dst`` are [term index, part index].",
+      "properties": {
+        "above": {
+          "description": "drawn over the equation (true) or under it (false)",
+          "title": "Above",
+          "type": "boolean"
+        },
+        "dst": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Dst",
+          "type": "array"
+        },
+        "id": {
+          "description": "entity name: \"bridge(Mn)\", \"bridge(Cl)\" (double-line), \"wire\" (single-line)",
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "description": "e.g. text \"得到 \" + math \"2\\times 5e^-\"",
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "title": "Label",
+          "type": "array"
+        },
+        "src": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Src",
+          "type": "array"
+        },
+        "style": {
+          "enum": [
+            "double",
+            "single"
+          ],
+          "title": "Style",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "style",
+        "src",
+        "dst",
+        "above",
+        "label"
+      ],
+      "title": "ChemBridge",
+      "type": "object"
+    },
+    "ChemFig": {
+      "additionalProperties": false,
+      "properties": {
+        "arrow": {
+          "description": "as written in the script; `eqsign` replaces -> by =",
+          "enum": [
+            "->",
+            "=",
+            "<=>"
+          ],
+          "title": "Arrow",
+          "type": "string"
+        },
+        "bridges": {
+          "items": {
+            "$ref": "#/$defs/ChemBridge"
+          },
+          "title": "Bridges",
+          "type": "array"
+        },
+        "kind": {
+          "const": "chem",
+          "title": "Kind",
+          "type": "string"
+        },
+        "terms": {
+          "description": "left side first, then the right side, in script order",
+          "items": {
+            "$ref": "#/$defs/ChemTerm"
+          },
+          "title": "Terms",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "terms",
+        "arrow",
+        "bridges"
+      ],
+      "title": "ChemFig",
+      "type": "object"
+    },
+    "ChemPart": {
+      "additionalProperties": false,
+      "description": "One piece of a formula, typeset on its own so that labels and bridges can attach to it.",
+      "properties": {
+        "el": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "element symbol when the piece is an element (with its subscript)",
+          "title": "El"
+        },
+        "ox": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LaTeX of that element's oxidation state here: \"+7\", \"-1\", \"0\"; null for non-elements",
+          "title": "Ox"
+        },
+        "s": {
+          "description": "mhchem source of the piece (the client typesets \\ce{<s>}): \"Mn\", \"O4\", \"(\", \")2\", \"^2-\"",
+          "title": "S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "s",
+        "el",
+        "ox"
+      ],
+      "title": "ChemPart",
+      "type": "object"
+    },
+    "ChemTerm": {
+      "additionalProperties": false,
+      "properties": {
+        "coef": {
+          "description": "coefficient of the balanced equation (smallest positive integers)",
+          "title": "Coef",
+          "type": "integer"
+        },
+        "id": {
+          "description": "species id: the formula made slot-safe (see docs/V02-ARCH.md §2.2)",
+          "title": "Id",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/ChemPart"
+          },
+          "title": "Parts",
+          "type": "array"
+        },
+        "side": {
+          "enum": [
+            "l",
+            "r"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "enum": [
+                "gas",
+                "ppt"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "↑ / ↓ after the term",
+          "title": "State"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "annotation written after the formula in board font, e.g. 浓 → (浓)",
+          "title": "Tag"
+        }
+      },
+      "required": [
+        "id",
+        "side",
+        "coef",
+        "parts",
+        "tag",
+        "state"
+      ],
+      "title": "ChemTerm",
+      "type": "object"
+    },
     "Fact": {
       "additionalProperties": false,
-      "description": "One ``ask``. For angles the main form is in radians and ``deg`` holds the degree form.",
+      "description": "One ``ask`` (chem also lists every species and element under its id / symbol). For angles\nthe main form is in radians and ``deg`` holds the degree form. ``float`` is null for the kinds\nexpr, interval, points, species, element and equation.",
       "properties": {
         "deg": {
           "anyOf": [
@@ -76,8 +299,16 @@
           "type": "string"
         },
         "float": {
-          "title": "Float",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "numeric value; null for facts that are not one number",
+          "title": "Float"
         },
         "kind": {
           "enum": [
@@ -85,7 +316,15 @@
             "angle",
             "scalar",
             "area",
-            "volume"
+            "volume",
+            "expr",
+            "interval",
+            "points",
+            "count",
+            "oxstate",
+            "species",
+            "element",
+            "equation"
           ],
           "title": "Kind",
           "type": "string"
@@ -127,8 +366,16 @@
           "type": "string"
         },
         "float": {
-          "title": "Float",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "numeric value; null for facts that are not one number",
+          "title": "Float"
         },
         "latex": {
           "description": "board form, no CJK",
@@ -152,6 +399,7 @@
     },
     "Fig": {
       "additionalProperties": false,
+      "description": "A solid figure (v0.1). The name is kept; the union of all figure kinds is ``AnyFig``.",
       "properties": {
         "camera": {
           "$ref": "#/$defs/Camera"
@@ -228,6 +476,350 @@
       "title": "Fig",
       "type": "object"
     },
+    "FigTable": {
+      "additionalProperties": false,
+      "description": "A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function).",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "title": "FigTable",
+      "type": "object"
+    },
+    "PlotCurve": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "description": "sampled polylines inside the window, x ascending, one per continuous branch; every named point on the curve, every piece boundary and both span ends are sample points",
+          "items": {
+            "items": {
+              "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "tex": {
+          "description": "label drawn next to the curve, e.g. \"f(x)\"",
+          "title": "Tex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tex",
+        "paths"
+      ],
+      "title": "PlotCurve",
+      "type": "object"
+    },
+    "PlotFig": {
+      "additionalProperties": false,
+      "properties": {
+        "curves": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlotCurve"
+          },
+          "description": "function name -> sampled curve",
+          "title": "Curves",
+          "type": "object"
+        },
+        "kind": {
+          "const": "plot2d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pieces": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/PlotPiece"
+            },
+            "type": "array"
+          },
+          "description": "function name -> monotonic pieces, left to right",
+          "title": "Pieces",
+          "type": "object"
+        },
+        "pts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlotPoint"
+          },
+          "description": "named points",
+          "title": "Pts",
+          "type": "object"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlotSpan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the interval declared with `span`, if any"
+        },
+        "tables": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FigTable"
+          },
+          "description": "table name -> table; \"trend\" belongs to the first func",
+          "title": "Tables",
+          "type": "object"
+        },
+        "window": {
+          "$ref": "#/$defs/PlotWindow",
+          "description": "the part of the plane shown, chosen by the kernel"
+        },
+        "xticks": {
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Xticks",
+          "type": "array"
+        },
+        "yticks": {
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Yticks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "window",
+        "xticks",
+        "yticks",
+        "curves",
+        "pts",
+        "pieces",
+        "span",
+        "tables"
+      ],
+      "title": "PlotFig",
+      "type": "object"
+    },
+    "PlotPiece": {
+      "additionalProperties": false,
+      "description": "One interval of a function's monotonicity partition.",
+      "properties": {
+        "dir": {
+          "description": "increasing / decreasing / constant on the piece",
+          "enum": [
+            "up",
+            "down",
+            "flat"
+          ],
+          "title": "Dir",
+          "type": "string"
+        },
+        "tex": {
+          "description": "the interval, e.g. \"(-\\infty,-1)\"",
+          "title": "Tex",
+          "type": "string"
+        },
+        "x0": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "left end; null = unbounded, the client clips to the window",
+          "title": "X0"
+        },
+        "x1": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "right end; null = unbounded",
+          "title": "X1"
+        }
+      },
+      "required": [
+        "x0",
+        "x1",
+        "dir",
+        "tex"
+      ],
+      "title": "PlotPiece",
+      "type": "object"
+    },
+    "PlotPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "name of the curve the point lies on",
+          "title": "On"
+        },
+        "slope": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "slope of the curve at the point (for tan(A)); null if there is none",
+          "title": "Slope"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "xtex": {
+          "description": "LaTeX of the exact x coordinate",
+          "title": "Xtex",
+          "type": "string"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "ytex": {
+          "description": "LaTeX of the exact y coordinate",
+          "title": "Ytex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "on",
+        "xtex",
+        "ytex",
+        "slope"
+      ],
+      "title": "PlotPoint",
+      "type": "object"
+    },
+    "PlotSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "description": "whether the left / right end belongs to the interval",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "title": "Closed",
+          "type": "array"
+        },
+        "tex": {
+          "description": "e.g. \"[-2,2]\"",
+          "title": "Tex",
+          "type": "string"
+        },
+        "x0": {
+          "title": "X0",
+          "type": "number"
+        },
+        "x1": {
+          "title": "X1",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x0",
+        "x1",
+        "closed",
+        "tex"
+      ],
+      "title": "PlotSpan",
+      "type": "object"
+    },
+    "PlotTick": {
+      "additionalProperties": false,
+      "properties": {
+        "tex": {
+          "description": "label, LaTeX",
+          "title": "Tex",
+          "type": "string"
+        },
+        "v": {
+          "description": "position on the axis",
+          "title": "V",
+          "type": "number"
+        }
+      },
+      "required": [
+        "v",
+        "tex"
+      ],
+      "title": "PlotTick",
+      "type": "object"
+    },
+    "PlotWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "x0": {
+          "title": "X0",
+          "type": "number"
+        },
+        "x1": {
+          "title": "X1",
+          "type": "number"
+        },
+        "y0": {
+          "title": "Y0",
+          "type": "number"
+        },
+        "y1": {
+          "title": "Y1",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x0",
+        "x1",
+        "y0",
+        "y1"
+      ],
+      "title": "PlotWindow",
+      "type": "object"
+    },
     "Proof": {
       "additionalProperties": false,
       "description": "One ``prove``: three-valued verdict plus its readings.",
@@ -269,6 +861,57 @@
       ],
       "title": "Proof",
       "type": "object"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "s": {
+          "description": "plain text, or LaTeX without the surrounding $ (no CJK inside math)",
+          "title": "S",
+          "type": "string"
+        },
+        "t": {
+          "enum": [
+            "text",
+            "math"
+          ],
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "s"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "TableRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "description": "cells[0] is the row header; every row has the same length",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Run"
+            },
+            "type": "array"
+          },
+          "title": "Cells",
+          "type": "array"
+        },
+        "key": {
+          "description": "row name used by `grid … row=<key>`: \"x\", \"d\", \"f\" in a trend table",
+          "title": "Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "cells"
+      ],
+      "title": "TableRow",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -292,7 +935,26 @@
       "type": "object"
     },
     "fig": {
-      "$ref": "#/$defs/Fig"
+      "discriminator": {
+        "mapping": {
+          "chem": "#/$defs/ChemFig",
+          "plot2d": "#/$defs/PlotFig",
+          "solid3d": "#/$defs/Fig"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Fig"
+        },
+        {
+          "$ref": "#/$defs/PlotFig"
+        },
+        {
+          "$ref": "#/$defs/ChemFig"
+        }
+      ],
+      "title": "Fig"
     },
     "name": {
       "description": "figure name",
@@ -316,22 +978,39 @@
     },
     "pts_exact": {
       "additionalProperties": {
-        "maxItems": 3,
-        "minItems": 3,
-        "prefixItems": [
+        "anyOf": [
           {
-            "type": "string"
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
           },
           {
-            "type": "string"
-          },
-          {
-            "type": "string"
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
           }
-        ],
-        "type": "array"
+        ]
       },
-      "description": "exact coordinates, SymPy str()",
+      "description": "exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for chem",
       "title": "Pts Exact",
       "type": "object"
     },

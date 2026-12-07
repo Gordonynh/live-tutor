@@ -1,5 +1,5 @@
 // End-to-end demo against the real stack (`pnpm dev`: web 5273, tutor 7860, ingest 7862) with the
-// lessons built by `scripts/py tutor-prep p01` / `p02`. Skipped when the stack is not running.
+// lessons built by `scripts/py tutor-prep p01` … `p04`. Skipped when the stack is not running.
 // The screenshots are documentation, not baselines (nothing is compared). They are written to
 // docs/demo/ only with LT_DEMO_SHOTS=1; a normal run puts them in the test's output folder
 // (e2e/.results/) and leaves docs/demo/ alone.
@@ -15,7 +15,8 @@ const DEMO = `${ROOT}docs/demo/`;
 const DEMO_SHOTS = process.env.LT_DEMO_SHOTS === '1';
 const INGEST = (process.env.LT_E2E_INGEST_URL ?? 'http://127.0.0.1:7862').replace(/\/$/, '');
 const P01_TEXT = '如图，在四棱锥 P-ABCD 中，底面 ABCD 是边长为 2 的正方形，PA⊥底面 ABCD，PA=2。\n(1) 求证：BD⊥平面 PAC；\n(2) 求二面角 B-PC-D 的大小。';
-const P03_TEXT = '已知函数 f(x)=x^3-3x+1。\n(1) 求 f(x) 的单调区间；\n(2) 求 f(x) 在区间 [-2,2] 上的最大值和最小值。';
+// a fixture problem that has no hand-written script (p03 and p04 got theirs in v0.2)
+const P05_TEXT = '某常染色体隐性遗传病，I-1 与 I-2 表现正常，生有患病女儿 II-1 和正常儿子 II-2。II-2 与一个基因型为 Aa 的正常女性结婚，求他们生一个患病孩子的概率。';
 
 type Hook = { player: Player; clock: FakeClock | null; ready: boolean };
 const lt = (): Hook => (window as unknown as { __lt: Hook }).__lt;
@@ -27,7 +28,7 @@ let errors: string[] = [];
 test.beforeEach(async ({ page, request }) => {
   const lessons = await request.get('/api/lessons').then((r) => (r.ok() ? (r.json() as Promise<string[]>) : []), () => [] as string[]);
   const ingest = await request.get(`${INGEST}/health`).then((r) => r.ok(), () => false);
-  test.skip(!lessons.includes('p01') || !lessons.includes('p02') || !ingest, 'needs `pnpm dev` and `tutor-prep p01` / `p02`');
+  test.skip(['p01', 'p02', 'p03', 'p04'].some((id) => !lessons.includes(id)) || !ingest, 'needs `pnpm dev` and `tutor-prep p01` … `p04`');
   if (DEMO_SHOTS) mkdirSync(DEMO, { recursive: true });
   errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -170,6 +171,177 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
   expect(errors).toEqual([]);
 });
 
+test('p03: fake clock, trend table, function graph, a matched answer flashes the graph and the sentence replays', async ({ page }) => {
+  await page.goto('/?lesson=p03&mic=0&clock=fake');
+  await ready(page);
+  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.title')).toHaveText('函数的单调性与最值');
+  const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
+  const step = (ms: number): Promise<void> =>
+    page.evaluate((d) => {
+      const h = (window as unknown as { __lt: Hook }).__lt;
+      h.clock!.advance(d);
+      h.player.render();
+    }, ms);
+  const plot = page.locator('.lt-fig-plot2d');
+  const cells = page.locator('.lt-table [data-cell]');
+
+  await seek((await startOf(page, 'b2.u1')) - 50); // b1 done: the function, the two questions and [-2,2] are marked on the photo
+  expect(await marks(page).count()).toBeGreaterThanOrEqual(4);
+  await shot(page, 'p03-1-material-marks');
+
+  // the table: the extremum cells wait for their values to be said
+  await seek((await startOf(page, 'b3.u5')) + 1500);
+  await expect(cells).toHaveCount(16);
+  await seek((await startOf(page, 'b4.u1')) - 50);
+  await expect(cells).toHaveCount(18);
+  await expect(page.locator('.lt-table')).toContainText('极大值');
+  await expect(plot).toBeHidden();
+  await shot(page, 'p03-2-trend-table');
+
+  await seek((await startOf(page, 'b4.u2')) + 4200); // the curve is on its way from A down to B
+  await expect(plot.locator('[data-ent^="arc"]')).toHaveCount(2);
+  await shot(page, 'p03-3-graph-drawing');
+
+  await seek((await startOf(page, 'b5.u1')) - 50); // the three monotonic intervals shaded, horizontal tangents at A and B
+  for (const ent of ['zone(f,1)', 'zone(f,2)', 'zone(f,3)', 'tan(A)', 'tan(B)', 'A', 'B']) await expect(plot.locator(`[data-ent="${ent}"]`), ent).toHaveCount(1);
+  await shot(page, 'p03-4-monotonic-intervals-and-extrema');
+
+  // interrupt b5.u3 with a question no trigger spells out literally
+  const start = await startOf(page, 'b5.u3');
+  await seek(start + 2000);
+  await page.getByTestId('play').click();
+  await ask(page, '极大值和最大值不是一个东西吗');
+  await expect(page.getByTestId('status')).toHaveText('回答中');
+  await expect(page.locator('.msg.tutor', { hasText: '极值只和它附近的点比' })).toHaveCount(1);
+  let answering = false;
+  for (let i = 0; i < 600; i++) {
+    await step(100);
+    const p = await pos(page);
+    if (p.state === 'answering' && p.utt === 'qa.q9.u2' && !answering) {
+      answering = true;
+      // "右端点 D 的函数值也是三": D (the right-most point) and the level line through A flash
+      const flashing = (): Promise<boolean> =>
+        plot.locator('circle[stroke="#f76707"]').evaluateAll((els) => els.some((e) => Number(e.getAttribute('cx')) > 400 && Number(e.getAttribute('r')) > 9));
+      for (let k = 0; k < 160 && !(await flashing()); k++) await step(50);
+      expect(await flashing()).toBe(true);
+      await shot(page, 'p03-5-answering');
+    }
+    if (p.state === 'playing') break;
+  }
+  expect(answering).toBe(true);
+  const back = await pos(page);
+  expect(back.utt).toBe('b5.u3');
+  expect(back.time).toBeGreaterThanOrEqual(start);
+  expect(back.time).toBeLessThan(start + 200);
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('已暂停');
+
+  await seek(1e9);
+  await expect(page.locator('.stanza.on')).toContainText('闭区间上的最值');
+  for (const ent of ['span', 'C', 'D', 'level(A)', 'level(B)']) await expect(plot.locator(`[data-ent="${ent}"]`), ent).toHaveCount(1);
+  await shot(page, 'p03-6-done');
+  expect(errors).toEqual([]);
+});
+
+test('p04: real audio clock, oxidation states, coefficients, a question draws the single-line bridge and the sentence replays', async ({ page }) => {
+  await page.goto('/?lesson=p04&mic=0');
+  await ready(page);
+  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.title')).toHaveText('氧化还原方程式配平');
+  const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
+  const chem = page.locator('.lt-fig-chem');
+
+  // 1. plays on the audible clock; the equation and the two tasks are marked on the photo
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('讲解中');
+  await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, (await startOf(page, 'b1.u3')) + 500);
+  const audio = await page.evaluate(() => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player;
+    return { live: p.audioLive, active: p.audioActive };
+  });
+  expect(audio.live).toBe(true);
+  expect(audio.active).toBeGreaterThan(0);
+  await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(3); // rule under the equation, ring on 配平, rule under 双线桥…
+  await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, (await startOf(page, 'b2.u1')) - 300); // the plan is on the board
+  await shot(page, 'p04-1-material-marks');
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('已暂停');
+
+  // 2. the skeleton with the oxidation states of Mn and Cl; mhchem typesets every formula
+  await seek((await startOf(page, 'b3.u1')) - 50);
+  await expect(chem.locator('[data-term]')).toHaveCount(6);
+  await expect(chem.locator('[data-ox]')).toHaveCount(4);
+  await expect(chem.locator('[data-coef]')).toHaveCount(0);
+  await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
+  await shot(page, 'p04-2-oxidation-states');
+
+  // 3. coefficients from the electron count, the rest still open
+  await seek((await startOf(page, 'b4.u2')) + 9000);
+  await expect(chem.locator('[data-coef]')).toHaveCount(4);
+  await shot(page, 'p04-3-coefficients');
+
+  // 4. interrupt b5.u5 (both bridges are drawn) and ask for the other notation
+  const start = await startOf(page, 'b5.u5');
+  await seek(start + 1500);
+  await expect(chem.locator('[data-bridge]')).toHaveCount(2);
+  await page.getByTestId('play').click();
+  await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, start + 1900);
+  await ask(page, '那单线桥呢');
+  await expect(page.getByTestId('status')).toHaveText('回答中');
+  await expect(page.locator('.msg.tutor', { hasText: '单线桥只画一条' })).toHaveCount(1);
+  const wire = chem.locator('[data-bridge="wire"]');
+  await expect(wire).toHaveCount(1, { timeout: 20_000 });
+  await page.waitForFunction(() => (window as unknown as { __lt: Hook }).__lt.player.position().utt === 'qa.q7.u2', null, { timeout: 20_000 });
+  await page.waitForTimeout(1200); // the wire is complete, with the total above it
+  await expect(chem.locator('[data-bridge]')).toHaveCount(3);
+  await shot(page, 'p04-4-answering-single-line-bridge');
+
+  // 5. after the answer: the wire is gone, the interrupted sentence starts again
+  await page.waitForFunction(() => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player.position();
+    return p.state === 'playing' && p.utt === 'b5.u5';
+  }, null, { timeout: 30_000, polling: 50 });
+  const back = await pos(page);
+  expect(back.time).toBeGreaterThanOrEqual(start);
+  expect(back.time).toBeLessThan(start + 1500);
+  await expect(wire).toHaveCount(0);
+  await shot(page, 'p04-5-resumed-at-sentence-start');
+
+  // 6. the end: six coefficients, the arrow replaced by the long equals, both bridges with their electron counts
+  await page.getByTestId('play').click();
+  await seek(1e9);
+  await expect(page.locator('.stanza.on')).toContainText('画双线桥');
+  await expect(chem.locator('[data-coef]')).toHaveCount(6);
+  await expect(chem.locator('[data-ent="eqsign"]')).toHaveCount(1);
+  await expect(chem.locator('[data-bridge]')).toHaveCount(2);
+  await shot(page, 'p04-6-done');
+  expect(errors).toEqual([]);
+});
+
+for (const [photo, title, fig, name] of [
+  ['d3.png', '函数的单调性与最值', '.lt-fig-plot2d', 'upload-6-function-photo-ready'],
+  ['d4.png', '氧化还原方程式配平', '.lt-fig-chem', 'upload-7-redox-photo-ready'],
+] as const) {
+  test(`upload ${photo} on the home page: the v0.2 lesson is prepared from the photo`, async ({ page }) => {
+    await page.goto('/');
+    await page.locator('input[type=file]').setInputFiles(`${ROOT}fixtures/golden/${photo}`);
+    await page.getByRole('button', { name: '开始备课' }).click();
+    await page.waitForURL(/lesson=l[0-9a-f]+&material=m[0-9a-f]+/);
+    await ready(page);
+    await expect(page.locator('.title')).toHaveText(title);
+    expect(await page.locator('.lt-material img').getAttribute('src')).toMatch(/^\/api\/materials\/m[0-9a-f]+\/pages\/0\.png$/);
+    await page.getByTestId('play').click();
+    await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, (await startOf(page, 'b1.u2')) + 500);
+    await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(1); // quotes resolved on the uploaded photo
+    await page.getByTestId('play').click();
+    await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.seek(1e9));
+    await expect(page.locator(fig)).toBeVisible();
+    await shot(page, name);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('upload d1.png on the home page: ingest, ReplayModel, compile, TTS, then a playable lesson', async ({ page }) => {
   // LT_DEMO_COLD=1 empties the TTS cache first, so the preparation takes its real time (edge-tts)
   if (process.env.LT_DEMO_COLD === '1') rmSync(`${ROOT}data/cache/tts`, { recursive: true, force: true });
@@ -206,9 +378,9 @@ test('typing the p01 problem text finds the same lesson', async ({ page }) => {
 });
 
 test('an unknown problem (photo or text) is stored and reported as model_not_configured', async ({ page }) => {
-  expect(existsSync(fileURLToPath(new URL('./assets/unknown-p03.png', import.meta.url)))).toBe(true);
+  expect(existsSync(fileURLToPath(new URL('./assets/unknown-p05.png', import.meta.url)))).toBe(true);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p03.png', import.meta.url)));
+  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p05.png', import.meta.url)));
   await page.getByRole('button', { name: '开始备课' }).click();
   await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
@@ -221,7 +393,7 @@ test('an unknown problem (photo or text) is stored and reported as model_not_con
   await shot(page, 'upload-4-unknown-photo-model-not-configured');
 
   await page.goto('/');
-  await page.getByRole('textbox').fill(P03_TEXT);
+  await page.getByRole('textbox').fill(P05_TEXT);
   await page.getByRole('button', { name: '开始备课' }).click();
   await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await shot(page, 'upload-5-unknown-text-model-not-configured');

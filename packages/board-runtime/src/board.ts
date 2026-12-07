@@ -1,14 +1,15 @@
 // DOM side of the board: one <svg> per layout block, updated in place from op progress.
 // Every setter is idempotent, so rendering the same time twice changes nothing.
 import rough from 'roughjs';
-import type { Fig, Lesson, Op, TextRole } from '@lt/contracts';
-import { figState, figSvg, type FigOp } from './fig3d';
-import { COLUMN_W, DEFAULT_LAYOUT, fragProgress, layoutColumn, type Block, type BoardItem, type Measurer } from './layout';
+import type { AnyFig, FigTable, Lesson, Op, TextRole } from '@lt/contracts';
+import { cellProgress, figPlaced, figRenderer, tableHeight, tableSvg, type FigOp, type FigRenderer, type GridOp } from './figs';
+import { BOARD_FONT } from './font';
+import { COLUMN_W, DEFAULT_LAYOUT, fragProgress, layoutColumn, tableItemId, type Block, type BoardItem, type Measurer } from './layout';
 import { mathMarkup, typesetMath } from './typeset';
 import { clamp, clamp01, esc, f2, hashSeed } from './util';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-export const BOARD_FONT = '"LXGW WenKai Screen", "Kaiti SC", KaiTi, STKaiti, serif';
+export { BOARD_FONT };
 export const ROLE_COLOR: Record<TextRole, string> = { headline: '#1f2a44', derive: '#1f2a44', remark: '#5c677d', conclusion: '#c92a2a' };
 const LIVE_COLOR = '#1c6fd1';
 let uid = 0;
@@ -102,14 +103,17 @@ class FigBlock {
   dyaw = 0;
   dpitch = 0;
 
-  constructor(readonly block: Block, readonly fig: Fig, onChange: () => void) {
+  constructor(readonly block: Block, readonly fig: AnyFig, private readonly renderer: FigRenderer, onChange: () => void) {
     this.el = document.createElement('div');
-    this.el.className = 'lt-block lt-fig';
+    this.el.className = `lt-block lt-fig lt-fig-${fig.kind}`;
     this.el.dataset.id = block.id;
-    this.el.title = '拖动旋转，双击复位';
-    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none;position:sticky;top:0;z-index:2;background:var(--lt-board-bg,#fffefb);cursor:grab;touch-action:none;user-select:none`;
+    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none;position:sticky;top:0;z-index:2;background:var(--lt-board-bg,#fffefb);user-select:none`;
     this.svg = blockSvg(block.h);
     this.el.append(this.svg);
+    if (renderer.drag !== 'rotate') return;
+    this.el.title = '拖动旋转，双击复位';
+    this.el.style.cursor = 'grab';
+    this.el.style.touchAction = 'none';
     let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
     this.el.addEventListener('pointerdown', (e) => {
       drag = { x: e.clientX, y: e.clientY, yaw: this.dyaw, pitch: this.dpitch };
@@ -134,16 +138,46 @@ class FigBlock {
     });
   }
 
-  set(ops: (readonly [FigOp, number])[]): void {
+  /** @returns whether the figure is on the board */
+  set(ops: (readonly [FigOp, number])[]): boolean {
     // a figure enters the board with its first `fig.show`; flashes and marks alone do not place it
-    const shown = ops.some(([op]) => op.k === 'fig.show');
+    const shown = figPlaced(this.renderer, ops);
     this.el.style.display = shown ? 'block' : 'none';
-    if (!shown) return;
-    const html = figSvg(this.fig, figState(this.fig, ops), { w: COLUMN_W, h: this.block.h, dyaw: this.dyaw, dpitch: this.dpitch });
+    if (!shown) return false;
+    const html = this.renderer.svg(this.fig, ops, { w: COLUMN_W, h: this.block.h, dyaw: this.dyaw, dpitch: this.dpitch });
     if (html !== this.last) {
       this.last = html;
       this.svg.innerHTML = html;
     }
+    return true;
+  }
+}
+
+/** A kernel-made table of a figure (`fig.grid`): placed in the column flow, cells revealed by op progress. */
+class TableBlock {
+  readonly el: HTMLDivElement;
+  private readonly svg: SVGSVGElement;
+  private last = '';
+
+  constructor(readonly block: Block, readonly table: FigTable) {
+    this.el = document.createElement('div');
+    this.el.className = 'lt-block lt-table';
+    this.el.dataset.id = block.id;
+    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none`;
+    this.svg = blockSvg(block.h);
+    this.el.append(this.svg);
+  }
+
+  /** @returns whether anything of the table is visible */
+  set(ops: (readonly [GridOp, number])[]): boolean {
+    this.el.style.display = ops.length ? 'block' : 'none';
+    if (!ops.length) return false;
+    const html = tableSvg(this.table, cellProgress(ops), COLUMN_W);
+    if (html !== this.last) {
+      this.last = html;
+      this.svg.innerHTML = html;
+    }
+    return true;
   }
 }
 
@@ -158,6 +192,9 @@ export class BoardView {
   private readonly liveBox: HTMLDivElement;
   private lines = new Map<string, LineBlock>();
   private figs = new Map<string, FigBlock>();
+  private tables = new Map<string, TableBlock>();
+  /** block ids in column order (top to bottom) */
+  private order: string[] = [];
   private live: { key: string; blocks: LineBlock[] } = { key: '', blocks: [] };
   private active = '';
 
@@ -172,19 +209,42 @@ export class BoardView {
   }
 
   setLesson(lesson: Lesson, items: BoardItem[]): void {
-    // a figure the lesson does not define is skipped rather than crashing the board
-    const layout = layoutColumn(items.filter((it) => it.kind !== 'fig' || lesson.figs[it.fig]), this.opts.measurer);
+    // a figure the lesson does not define (or of a kind this build cannot draw) is skipped rather than crashing the board
+    const tableOf = (fig: string, table: string): FigTable | undefined => {
+      const f = lesson.figs[fig];
+      return f && 'tables' in f ? f.tables[table] : undefined;
+    };
+    const sized: BoardItem[] = [];
+    for (const it of items) {
+      if (it.kind === 'fig') {
+        const fig = lesson.figs[it.fig];
+        const renderer = fig && figRenderer(fig.kind);
+        if (fig && renderer) sized.push({ ...it, h: renderer.height(fig) });
+      } else if (it.kind === 'table') {
+        const table = tableOf(it.fig, it.table);
+        if (table) sized.push({ ...it, h: tableHeight(table) });
+      } else sized.push(it);
+    }
+    const layout = layoutColumn(sized, this.opts.measurer);
     this.lines.clear();
     this.figs.clear();
+    this.tables.clear();
     this.active = '';
     const els: HTMLElement[] = [];
     layout.blocks.forEach((b, i) => {
-      const view = b.kind === 'fig' ? new FigBlock(b, lesson.figs[b.fig!]!, () => this.opts.onChange?.()) : new LineBlock(b, ROLE_COLOR[b.role ?? 'derive']);
+      const fig = b.kind === 'fig' ? lesson.figs[b.fig!]! : null;
+      const view = fig
+        ? new FigBlock(b, fig, figRenderer(fig.kind)!, () => this.opts.onChange?.())
+        : b.kind === 'table'
+          ? new TableBlock(b, tableOf(b.fig!, b.table!)!)
+          : new LineBlock(b, ROLE_COLOR[b.role ?? 'derive']);
       if (view instanceof FigBlock) this.figs.set(b.fig!, view);
+      else if (view instanceof TableBlock) this.tables.set(b.id, view);
       else this.lines.set(b.id, view);
       view.el.style.marginTop = `${f2(((i === 0 ? DEFAULT_LAYOUT.padTop : DEFAULT_LAYOUT.gap) / COLUMN_W) * 100)}%`;
       els.push(view.el);
     });
+    this.order = layout.blocks.map((b) => b.id);
     this.col.replaceChildren(...els);
     this.root.scrollTop = 0;
   }
@@ -195,17 +255,25 @@ export class BoardView {
    * @param live     text / math ops of the live answer with their progress
    */
   render(progress: (opId: string) => number, figOps: Map<string, (readonly [FigOp, number])[]>, live: (readonly [Op, number])[]): void {
-    let active = '';
+    const on = new Map<string, HTMLElement>();
     for (const [id, view] of this.lines) {
       const p = progress(id);
       view.set(p);
-      if (p > 0) active = id;
+      if (p > 0) on.set(id, view.el);
     }
-    for (const [name, view] of this.figs) view.set(figOps.get(name) ?? []);
+    for (const [name, view] of this.figs) if (view.set(figOps.get(name) ?? [])) on.set(view.block.id, view.el);
+    for (const [id, view] of this.tables) {
+      const ops = (figOps.get(view.block.fig!) ?? []).filter((e): e is readonly [GridOp, number] => e[0].k === 'fig.grid' && tableItemId(e[0].fig, e[0].table) === id);
+      if (view.set(ops)) on.set(id, view.el);
+    }
     this.renderLive(live);
+    // the lowest block that is on the board is the one being worked on: a line being written, or a
+    // figure / table that has just been placed below everything written so far
+    let active = '';
+    for (const id of this.order) if (on.has(id)) active = id;
     if (active !== this.active) {
       this.active = active;
-      this.follow(active ? this.lines.get(active)!.el : null);
+      this.follow(active ? on.get(active)! : null);
     }
   }
 

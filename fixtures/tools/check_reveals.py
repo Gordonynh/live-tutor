@@ -11,7 +11,8 @@ test_fixture_timing.py`` runs the same functions on the silent and on a word-tim
 
 What counts as "shown": a ``meas`` label appears at the start of its op; a jotted line and a
 formula are written left to right in proportion to their glyphs, so a value at the end of a line
-starts to appear when the glyphs before it are done.
+starts to appear when the glyphs before it are done. v0.2: a table cell revealed by ``grid`` and
+the coefficient / oxidation-state labels of a reaction appear at the start of their op.
 """
 
 from __future__ import annotations
@@ -51,28 +52,75 @@ def reveal_of(op, latex: str) -> int | None:
     return None
 
 
+def fig_values(lesson: Lesson, op, seen: set) -> list[str]:
+    """LaTeX of the kernel values a figure op puts on the board at its start (v0.2): the cells a
+    ``fig.grid`` reveals for the first time (``seen`` remembers them), and the coefficient and
+    oxidation-state labels of a ``fig.show`` on a reaction."""
+    fig = lesson.figs.get(getattr(op, "fig", ""))
+    if fig is None:
+        return []
+    if op.k == "fig.grid":
+        rows = fig.tables[op.table].rows
+        new = [(r, c) for r, c in op.cells if c > 0 and (op.fig, op.table, r, c) not in seen]
+        seen.update((op.fig, op.table, r, c) for r, c in new)
+        return [run.s for r, c in new for run in rows[r].cells[c] if run.t == "math"]
+    if op.k != "fig.show" or fig.kind != "chem":
+        return []
+    out = []
+    for ent in op.ents:
+        head, _, args = ent.rstrip(")").partition("(")
+        if ent == "coefs" or head == "coef":
+            out += [str(t.coef) for t in fig.terms if t.coef != 1 and (ent == "coefs" or t.id == args)]
+        elif head == "ox":
+            el, _, sid = args.partition(",")
+            out += [p.ox for t in fig.terms if not sid or t.id == sid for p in t.parts if p.el == el and p.ox is not None]
+    return out
+
+
 def value_reveals(lesson: Lesson, facts: dict) -> list[tuple[str, str, int, int]]:
     """(op id, spoken value, reveal start, start of the spoken value) for every op that shows a
     kernel value its own sentence also says. ``facts``: name -> Fact as JSON."""
     forms = []
     for fact in facts.values():
+        if fact.get("kind") in ("species", "element"):  # names of things (v0.2 chem), not results
+            continue
         forms.append((fact["latex"], fact["spoken"]))
         if fact.get("deg"):
             forms.append((fact["deg"]["latex"], fact["deg"]["spoken"]))
+
+    def said(utt: Utt, op, spoken: str) -> int:
+        k = utt.say.find(spoken, op.at)  # said at or after the cue …
+        return k if k >= 0 else utt.say.find(spoken)  # … or earlier in the sentence
+
     out = []
+    main_seen: set = set()
+    main_known: set[str] = set()  # values an earlier sentence has put on the board
     for sec in [*lesson.stanzas, *lesson.qas]:
+        main = sec in lesson.stanzas  # an answer is an overlay on the finished lesson
+        seen, known = (main_seen, main_known) if main else (set(main_seen), set(main_known))
         for utt in sec.utts:
+            fresh: set[str] = set()
             for op in utt.ops:
                 for latex, spoken in forms:
                     shown = reveal_of(op, latex)
                     if shown is None:
                         continue
-                    k = utt.say.find(spoken, op.at)  # said at or after the cue …
-                    if k < 0:
-                        k = utt.say.find(spoken)  # … or earlier in the sentence
+                    fresh.add(latex)
+                    k = said(utt, op, spoken)
                     if k >= 0:
                         out.append((op.id, spoken, shown, spoken_at(utt, k)))
                     break
+                # a figure value is checked where it first comes up: a table that repeats a number
+                # from an earlier sentence is not revealing it
+                for latex in dict.fromkeys(fig_values(lesson, op, seen)):
+                    fresh.add(latex)
+                    if latex in known:
+                        continue
+                    found = [(k, spoken) for k, spoken in ((utt.say.find(spoken, op.at), spoken) for form, spoken in forms if form == latex) if k >= 0]
+                    if found:
+                        k, spoken = min(found)
+                        out.append((op.id, spoken, op.t, spoken_at(utt, k)))
+            known |= fresh
     return out
 
 
@@ -98,6 +146,8 @@ def turns_away(lesson: Lesson) -> list[tuple[str, str, float]]:
     (``pulse F.face(…)`` on a face of the solid) and that the default camera shows from the front."""
     out = []
     for name, fig in lesson.figs.items():
+        if fig.kind != "solid3d":  # only solids have faces and a camera
+            continue
         yaw, pitch = fig.camera.yaw, fig.camera.pitch
         solid = {frozenset(f) for f in fig.faces}
         key: set[frozenset[str]] = set()

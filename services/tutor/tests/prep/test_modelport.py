@@ -49,7 +49,7 @@ async def test_replay_unknown_problem_is_not_configured(replay):
     with pytest.raises(ModelNotConfigured):
         await replay.complete(script_request("已知数列 {an} 满足 a1=1，求通项公式。", ""))
     with pytest.raises(ModelNotConfigured):  # a known problem without a hand-written script
-        await replay.complete(script_request("x", "", hint="p03"))
+        await replay.complete(script_request("x", "", hint="p05"))
     with pytest.raises(ModelNotConfigured):  # no live model in v0.1
         await replay.complete(ModelRequest(role="live", system="", messages=[Msg(role="user", content="为什么")]))
 

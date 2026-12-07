@@ -1,8 +1,77 @@
 {
   "$defs": {
+    "OpFigGrid": {
+      "additionalProperties": false,
+      "description": "``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``). The table\nis a board block of its own; cells already revealed by an earlier op stay.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "cells": {
+          "description": "[row, col] indices into FigTable.rows[row].cells[col]",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Cells",
+          "type": "array"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.grid",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "table": {
+          "title": "Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig",
+        "table",
+        "cells"
+      ],
+      "title": "OpFigGrid",
+      "type": "object"
+    },
     "OpFigMark": {
       "additionalProperties": false,
-      "description": "Relation mark. ``pts``: right → [X, V, Y] right angle at V; arc → [X, V, Y] angle at V;\nparallel → [A, B, C, D] meaning AB ∥ CD; equal → [A, B, C, D] meaning AB = CD.",
+      "description": "Relation mark (solid3d only). ``pts``: right → [X, V, Y] right angle at V; arc → [X, V, Y] angle at V;\nparallel → [A, B, C, D] meaning AB ∥ CD; equal → [A, B, C, D] meaning AB = CD.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -228,7 +297,7 @@
     },
     "OpFigView": {
       "additionalProperties": false,
-      "description": "Turn the figure. ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;\nall in degrees, eased over ``dur``.",
+      "description": "Turn the figure (solid3d only). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;\nall in degrees, eased over ``dur``.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -658,6 +727,7 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "fig.grid": "#/$defs/OpFigGrid",
             "fig.mark": "#/$defs/OpFigMark",
             "fig.meas": "#/$defs/OpFigMeas",
             "fig.pulse": "#/$defs/OpFigPulse",
@@ -688,6 +758,9 @@
           },
           {
             "$ref": "#/$defs/OpFigMeas"
+          },
+          {
+            "$ref": "#/$defs/OpFigGrid"
           },
           {
             "$ref": "#/$defs/OpFigView"

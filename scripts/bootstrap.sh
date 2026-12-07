@@ -25,12 +25,12 @@ mkdir -p data/materials data/lessons data/sessions data/cache
 # warm. Voicing is all or nothing: sentences edge-tts failed on are retried, and if one is still
 # missing (or edge-tts is unreachable) the lesson is built silent with an interpolated timeline.
 # That is still a playable lesson, so it is reported below rather than treated as an error.
-echo "== demo lessons (p01, p02)"
+echo "== demo lessons (p01 … p04)"
 report=()
 attention=0
 log="$(mktemp "${TMPDIR:-/tmp}/lt-bootstrap.XXXXXX")"
 trap 'rm -f "$log"' EXIT
-for id in p01 p02; do
+for id in p01 p02 p03 p04; do
   if bash scripts/py tutor-prep "$id" 2>&1 | tee "$log"; then
     audio="$(sed -n 's/^audio  *\([0-9][0-9]*\)\/\([0-9][0-9]*\).*/\1 \2/p' "$log" | head -n 1)"
     voiced="${audio%% *}"; total="${audio##* }"

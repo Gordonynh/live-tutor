@@ -1,11 +1,13 @@
 // @lt/board-runtime — board display-list player. No React in this package.
-export const RUNTIME_VERSION = '0.1.0';
+export const RUNTIME_VERSION = '0.2.0';
 
 export { AudioClock, ContextTime, FakeClock, PerfClock, type AudioContextLike, type AudioTimeSource, type Clock } from './clock';
 export { STANZA_GAP, UTT_GAP, appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars, type Located, type Track, type TrackEntry } from './timeline';
-export { COLUMN_W, DEFAULT_LAYOUT, MATH_SIZE, ROLE_SIZE, collectItems, estimateMeasurer, fragProgress, layoutColumn, type Block, type BoardItem, type ColumnLayout, type Frag, type LayoutOptions, type Line, type MathBox, type Measurer } from './layout';
+export { COLUMN_W, DEFAULT_LAYOUT, MATH_SIZE, ROLE_SIZE, collectItems, estimateMeasurer, fragProgress, layoutColumn, tableItemId, type Block, type BoardItem, type ColumnLayout, type Frag, type LayoutOptions, type Line, type MathBox, type Measurer } from './layout';
 export { mathMarkup, typesetMath, type MathSvg } from './typeset';
 export { FIG_COLORS, classifySegs, faceNormal, figExtent, figFit, figState, figSvg, frontFaces, parseEnt, project, pulseLevel, segKey, segVisible, solidEdges, splitPts, viewDir, type Edge, type Ent, type FigFit, type FigOp, type FigState, type FigView } from './fig3d';
+export { CHEM_COLORS, PLOT_COLORS, chemLayout, chemSvg, parsePlotEnt, plotFrame, plotSvg, type ChemLayout, type PlotEnt, type PlotFrame } from './figs';
+export { cellProgress, chemRenderer, figPlaced, figRenderer, plot2dRenderer, registerFigRenderer, solid3dRenderer, tableHeight, tableSvg, type FigBox, type FigKind, type FigOf, type FigOps, type FigRenderer, type GridOp } from './figs';
 export { MARK_COLORS, fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage, type MarkPath, type PageTransform } from './material';
 export { BOARD_FONT, BoardView, ROLE_COLOR } from './board';
 export { MaterialView, type MatOp } from './materialView';

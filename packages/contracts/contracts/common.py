@@ -31,3 +31,4 @@ Quad = Annotated[
     Field(description="[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1"),
 ]
 Vec3 = Annotated[tuple[float, float, float], Field(description="[x,y,z], right-handed, z up")]
+Pair = Annotated[tuple[float, float], Field(description="two numbers: a plot2d point [x,y] in maths coordinates (y up)")]

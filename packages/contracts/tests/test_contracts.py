@@ -46,6 +46,7 @@ def test_every_op_kind_parses():
         "fig.pulse": dict(fig="F", ents=["face(P,A,C)"]),
         "fig.mark": dict(fig="F", rel="right", pts=["B", "E", "P"]),
         "fig.meas": dict(fig="F", ents=["BE", "DE"], tex=r"\dfrac{2\sqrt{6}}{3}"),
+        "fig.grid": dict(fig="G", table="trend", cells=[[0, 0], [1, 2]]),
         "fig.view": dict(fig="F", spin=20),
         "mat.mark": dict(mat="D1", page=0, style="rule", quads=[quad], src="q1.L1[22:30]", coarse=False),
         "mat.view": dict(mat="D1", page=0, quad=quad),
