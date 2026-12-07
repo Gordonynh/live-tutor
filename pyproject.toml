@@ -1,0 +1,40 @@
+# uv workspace root. Environment lives OUTSIDE the repo:
+#   export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/live-tutor-main
+# (see scripts/py and docs/handoff/WP0.md). services/ingest is a separate project.
+[project]
+name = "live-tutor"
+version = "0.1.0"
+description = "Real-time voice + whiteboard tutor (MVP)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["contracts", "boardscript", "kernel", "tutor"]
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.24",
+  "jsonschema>=4",
+  "httpx2>=2",        # starlette's TestClient backend (httpx is kept for application code)
+]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[tool.uv.workspace]
+members = ["packages/contracts", "packages/board-script", "services/kernel", "services/tutor"]
+exclude = ["services/ingest"]
+
+[tool.uv.sources]
+contracts = { workspace = true }
+boardscript = { workspace = true }
+kernel = { workspace = true }
+tutor = { workspace = true }
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

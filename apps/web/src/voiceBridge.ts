@@ -1,0 +1,59 @@
+// Shared seam between the page / player (WP3) and the voice layer (WP5, src/voice/).
+// Created by WP5 because it did not exist yet; keep it small. See docs/handoff/WP5.md.
+//
+// The page talks to the voice layer only through this interface: it calls the methods and maps the
+// events onto the Player. The voice layer never touches the Player directly.
+import type { PlayState, ResumeAt, Utt } from '@lt/contracts';
+
+/** Where the player is: sent upstream as `pos`, and attached to barge.onset / halt. */
+export interface PlaybackPos {
+  beat: string | null;
+  utt: string | null;
+  /** audible ms inside `utt` */
+  ms: number;
+  state: PlayState;
+}
+
+/** off → idle ⇄ ducked → listening → deciding → answering → idle */
+export type VoicePhase = 'off' | 'idle' | 'ducked' | 'listening' | 'deciding' | 'answering';
+
+export type VoiceEvent =
+  | { type: 'phase'; phase: VoicePhase }
+  /** connection: `ready` carries the server's names for asr / tts / model */
+  | { type: 'ready'; session: string; asr: string; tts: string; model: string }
+  | { type: 'closed' }
+  | { type: 'error'; code: string; message: string }
+  /** set the player volume: 0.2 on voice onset, 1 when it turned out to be a false trigger */
+  | { type: 'duck'; volume: number }
+  /** pause the player and remember the position */
+  | { type: 'pause'; by: 'vad' | 'button' }
+  /** discard live utterances that have not started playing (sent with every confirmed interrupt) */
+  | { type: 'drop' }
+  /** continue from the paused position (echo / noise / no speech / student said go on) */
+  | { type: 'resume'; reason: string | null }
+  /** speech recognition subtitle */
+  | { type: 'caption'; text: string; final: boolean }
+  /** the question was accepted: play one cached `_filler` utterance now */
+  | { type: 'commit'; text: string; qa: string | null }
+  /** one sentence of the answer: Player.appendUtt(utt) */
+  | { type: 'live'; seq: number; utt: Utt }
+  /** no more sentences in this answer. When the queued ones have played: clear live marks, wait
+   *  600 ms, replay the lesson from the start of `resume.utt` */
+  | { type: 'turn.end'; resume: ResumeAt | null };
+
+export interface VoiceBridge {
+  readonly phase: VoicePhase;
+  /** open the session socket; then the microphone, VAD and speech recognition (best effort) */
+  start(lessonId: string): Promise<void>;
+  stop(): void;
+  /** subscribe; returns the unsubscribe function */
+  on(listener: (e: VoiceEvent) => void): () => void;
+  /** the player reports its position: call on every change of beat / utt / state, and about once a second */
+  setPosition(pos: PlaybackPos): void;
+  /** space bar / button: pause now and listen; pressed again while listening = never mind, go on */
+  interrupt(): void;
+  /** a typed question */
+  ask(text: string): void;
+  /** the student wants the lesson to go on */
+  resume(): void;
+}

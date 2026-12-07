@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run a command in the main Python env (contracts, boardscript, kernel, tutor).
+#   scripts/py pytest services/kernel -q
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export UV_PROJECT_ENVIRONMENT="${LT_MAIN_VENV:-$HOME/.venvs/live-tutor-main}"
+exec uv run --no-sync --project "$ROOT" "$@"

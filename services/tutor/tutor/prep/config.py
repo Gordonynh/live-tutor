@@ -1,0 +1,62 @@
+"""Runtime settings: repository root, data directory, ingest URL, TTS choice.
+
+Environment variables win over ``config/dev.env`` (plain ``KEY=VALUE`` lines), which wins over
+the built-in defaults.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def repo_root() -> Path:
+    if os.environ.get("LT_ROOT"):
+        return Path(os.environ["LT_ROOT"]).resolve()
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "pnpm-workspace.yaml").is_file():
+            return parent
+    return Path.cwd()
+
+
+def _dev_env(root: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    path = root / "config" / "dev.env"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and not line.lstrip().startswith("#"):
+                out[key.strip()] = value.strip()
+    return out
+
+
+@dataclass(frozen=True)
+class Settings:
+    root: Path
+    data_dir: Path
+    ingest_url: str
+    tts: str  # "edge" | "silent"
+    tts_voice: str
+
+    @property
+    def lessons_dir(self) -> Path:
+        return self.data_dir / "lessons"
+
+    @property
+    def golden_dir(self) -> Path:
+        return self.root / "fixtures" / "golden"
+
+
+def load_settings(**overrides) -> Settings:
+    root = repo_root()
+    env = {**_dev_env(root), **os.environ}
+    values = dict(
+        root=root,
+        data_dir=(root / env.get("LT_DATA_DIR", "data")).resolve(),
+        ingest_url=env.get("LT_INGEST_URL", "http://127.0.0.1:7862").rstrip("/"),
+        tts=env.get("LT_TTS", "edge"),
+        tts_voice=env.get("LT_TTS_VOICE", "zh-CN-XiaoxiaoNeural"),
+    )
+    values.update(overrides)
+    return Settings(**values)

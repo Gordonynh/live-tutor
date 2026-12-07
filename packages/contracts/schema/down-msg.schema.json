@@ -1,0 +1,1007 @@
+{
+  "$defs": {
+    "AsrFinal": {
+      "additionalProperties": false,
+      "description": "Reserved for a server-side AsrPort; unused with browser ASR.",
+      "properties": {
+        "t": {
+          "const": "asr.final",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "text"
+      ],
+      "title": "AsrFinal",
+      "type": "object"
+    },
+    "ErrorMsg": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "t": {
+          "const": "error",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "code",
+        "message"
+      ],
+      "title": "ErrorMsg",
+      "type": "object"
+    },
+    "LiveUtt": {
+      "additionalProperties": false,
+      "description": "One sentence of a live answer: a complete, baked ``Utt``.",
+      "properties": {
+        "seq": {
+          "description": "0-based index within this answer",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "t": {
+          "const": "live.utt",
+          "title": "T",
+          "type": "string"
+        },
+        "utt": {
+          "$ref": "#/$defs/Utt"
+        }
+      },
+      "required": [
+        "t",
+        "seq",
+        "utt"
+      ],
+      "title": "LiveUtt",
+      "type": "object"
+    },
+    "OpFigMark": {
+      "additionalProperties": false,
+      "description": "Relation mark. ``pts``: right → [X, V, Y] right angle at V; arc → [X, V, Y] angle at V;\nparallel → [A, B, C, D] meaning AB ∥ CD; equal → [A, B, C, D] meaning AB = CD.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.mark",
+          "title": "K",
+          "type": "string"
+        },
+        "pts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "rel": {
+          "enum": [
+            "right",
+            "arc",
+            "parallel",
+            "equal"
+          ],
+          "title": "Rel",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig",
+        "rel",
+        "pts"
+      ],
+      "title": "OpFigMark",
+      "type": "object"
+    },
+    "OpFigMeas": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "ents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ents",
+          "type": "array"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.meas",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tex": {
+          "description": "LaTeX of the value shown next to each entity",
+          "title": "Tex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig",
+        "ents",
+        "tex"
+      ],
+      "title": "OpFigMeas",
+      "type": "object"
+    },
+    "OpFigPulse": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "ents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ents",
+          "type": "array"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.pulse",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig",
+        "ents"
+      ],
+      "title": "OpFigPulse",
+      "type": "object"
+    },
+    "OpFigShow": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "ents": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ents",
+          "type": "array"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.show",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig",
+        "ents"
+      ],
+      "title": "OpFigShow",
+      "type": "object"
+    },
+    "OpFigView": {
+      "additionalProperties": false,
+      "description": "Turn the figure. ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;\nall in degrees, eased over ``dur``.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "fig": {
+          "title": "Fig",
+          "type": "string"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "fig.view",
+          "title": "K",
+          "type": "string"
+        },
+        "pitch": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pitch"
+        },
+        "spin": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spin"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "yaw": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Yaw"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "fig"
+      ],
+      "title": "OpFigView",
+      "type": "object"
+    },
+    "OpMatMark": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "coarse": {
+          "description": "true when the quote did not match and the whole line is marked",
+          "title": "Coarse",
+          "type": "boolean"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "mat.mark",
+          "title": "K",
+          "type": "string"
+        },
+        "mat": {
+          "title": "Mat",
+          "type": "string"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "quads": {
+          "description": "one quad per visual line of the quote",
+          "items": {
+            "description": "[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1",
+            "maxItems": 8,
+            "minItems": 8,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Quads",
+          "type": "array"
+        },
+        "src": {
+          "description": "where the quote was found, e.g. \"q1.L1[22:30]\"",
+          "title": "Src",
+          "type": "string"
+        },
+        "style": {
+          "enum": [
+            "rule",
+            "ring",
+            "frame",
+            "shade",
+            "bar"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "mat",
+        "page",
+        "style",
+        "quads",
+        "src",
+        "coarse"
+      ],
+      "title": "OpMatMark",
+      "type": "object"
+    },
+    "OpMatView": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "mat.view",
+          "title": "K",
+          "type": "string"
+        },
+        "mat": {
+          "title": "Mat",
+          "type": "string"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "quad": {
+          "description": "region to scroll / zoom to",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Quad",
+          "type": "array"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "mat",
+        "page",
+        "quad"
+      ],
+      "title": "OpMatView",
+      "type": "object"
+    },
+    "OpMath": {
+      "additionalProperties": false,
+      "description": "``eq``: one display formula.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "math",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tex": {
+          "title": "Tex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tex"
+      ],
+      "title": "OpMath",
+      "type": "object"
+    },
+    "OpText": {
+      "additionalProperties": false,
+      "description": "``jot``: one handwritten line; ``$…$`` parts become math runs.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "text",
+          "title": "K",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "title",
+            "derive",
+            "note",
+            "conclusion"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "title": "Runs",
+          "type": "array"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "role",
+        "runs"
+      ],
+      "title": "OpText",
+      "type": "object"
+    },
+    "Ready": {
+      "additionalProperties": false,
+      "properties": {
+        "asr": {
+          "description": "e.g. \"web-speech\"",
+          "title": "Asr",
+          "type": "string"
+        },
+        "model": {
+          "description": "e.g. \"replay\"",
+          "title": "Model",
+          "type": "string"
+        },
+        "session": {
+          "title": "Session",
+          "type": "string"
+        },
+        "t": {
+          "const": "ready",
+          "title": "T",
+          "type": "string"
+        },
+        "tts": {
+          "description": "e.g. \"edge-tts:zh-CN-XiaoxiaoNeural\" or \"none\"",
+          "title": "Tts",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "session",
+        "asr",
+        "tts",
+        "model"
+      ],
+      "title": "Ready",
+      "type": "object"
+    },
+    "ResumeAt": {
+      "additionalProperties": false,
+      "properties": {
+        "beat": {
+          "title": "Beat",
+          "type": "string"
+        },
+        "utt": {
+          "title": "Utt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "beat",
+        "utt"
+      ],
+      "title": "ResumeAt",
+      "type": "object"
+    },
+    "Ruling": {
+      "additionalProperties": false,
+      "properties": {
+        "qa": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "commit: id of the matched qa branch",
+          "title": "Qa"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "resume: \"echo\" | \"empty\" | \"noise\"",
+          "title": "Reason"
+        },
+        "t": {
+          "const": "ruling",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the accepted question (commit)",
+          "title": "Text"
+        },
+        "verdict": {
+          "enum": [
+            "commit",
+            "resume"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "verdict"
+      ],
+      "title": "Ruling",
+      "type": "object"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "s": {
+          "description": "plain text, or LaTeX without the surrounding $ (no CJK inside math)",
+          "title": "S",
+          "type": "string"
+        },
+        "t": {
+          "enum": [
+            "text",
+            "math"
+          ],
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "s"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "TurnEnd": {
+      "additionalProperties": false,
+      "properties": {
+        "resume": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResumeAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "replay from the start of this utterance"
+        },
+        "t": {
+          "const": "turn.end",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "resume"
+      ],
+      "title": "TurnEnd",
+      "type": "object"
+    },
+    "Utt": {
+      "additionalProperties": false,
+      "properties": {
+        "audio": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "audio URL relative to the lesson base URL; null = silent",
+          "title": "Audio"
+        },
+        "dur": {
+          "description": "ms; audio length, or the interpolated length when silent",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "\"<beat>.u<n>\" in beats, \"qa.<qa id>.u<n>\" in qa branches",
+          "title": "Id",
+          "type": "string"
+        },
+        "ops": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "fig.mark": "#/$defs/OpFigMark",
+                "fig.meas": "#/$defs/OpFigMeas",
+                "fig.pulse": "#/$defs/OpFigPulse",
+                "fig.show": "#/$defs/OpFigShow",
+                "fig.view": "#/$defs/OpFigView",
+                "mat.mark": "#/$defs/OpMatMark",
+                "mat.view": "#/$defs/OpMatView",
+                "math": "#/$defs/OpMath",
+                "text": "#/$defs/OpText"
+              },
+              "propertyName": "k"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/OpText"
+              },
+              {
+                "$ref": "#/$defs/OpMath"
+              },
+              {
+                "$ref": "#/$defs/OpFigShow"
+              },
+              {
+                "$ref": "#/$defs/OpFigPulse"
+              },
+              {
+                "$ref": "#/$defs/OpFigMark"
+              },
+              {
+                "$ref": "#/$defs/OpFigMeas"
+              },
+              {
+                "$ref": "#/$defs/OpFigView"
+              },
+              {
+                "$ref": "#/$defs/OpMatMark"
+              },
+              {
+                "$ref": "#/$defs/OpMatView"
+              }
+            ]
+          },
+          "title": "Ops",
+          "type": "array"
+        },
+        "say": {
+          "description": "final spoken text: slots expanded, cues removed",
+          "title": "Say",
+          "type": "string"
+        },
+        "times": {
+          "items": {
+            "description": "[c0, c1, t0, t1]: characters [c0,c1) of say are spoken during [t0,t1) ms",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Times",
+          "type": "array"
+        },
+        "timing": {
+          "enum": [
+            "tts",
+            "interp"
+          ],
+          "title": "Timing",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "say",
+        "audio",
+        "dur",
+        "timing",
+        "times",
+        "ops"
+      ],
+      "title": "Utt",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "asr.final": "#/$defs/AsrFinal",
+      "error": "#/$defs/ErrorMsg",
+      "live.utt": "#/$defs/LiveUtt",
+      "ready": "#/$defs/Ready",
+      "ruling": "#/$defs/Ruling",
+      "turn.end": "#/$defs/TurnEnd"
+    },
+    "propertyName": "t"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Ready"
+    },
+    {
+      "$ref": "#/$defs/AsrFinal"
+    },
+    {
+      "$ref": "#/$defs/Ruling"
+    },
+    {
+      "$ref": "#/$defs/LiveUtt"
+    },
+    {
+      "$ref": "#/$defs/TurnEnd"
+    },
+    {
+      "$ref": "#/$defs/ErrorMsg"
+    }
+  ]
+}

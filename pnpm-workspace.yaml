@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/contracts
+  - packages/board-runtime
+
+# protobufjs (via onnxruntime-web) only runs a version check in postinstall; not needed.
+ignoredBuiltDependencies:
+  - protobufjs

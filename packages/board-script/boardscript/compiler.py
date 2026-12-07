@@ -1,0 +1,610 @@
+"""``compile(script, kernel, anchors) -> Lesson`` (unbaked). MVP-ARCH §4.1–§4.3, §9.2.
+
+The compiler never does geometry itself: coordinates, values, readings and relation checks all
+come from the ``KernelPort``. It enforces the six rules of §4.1 and reports every violation with
+its source line (``ScriptError``); non-fatal findings end up in ``Lesson.warnings``.
+
+Unbaked means: every ``Utt`` has ``audio=None, dur=0, timing="interp", times=[]`` and every op
+``t=0, dur=0``. ``bake`` fills those in.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Mapping, Sequence
+
+from contracts import (
+    COLUMN_W,
+    CONTRACT_VERSION,
+    AnchorBlock,
+    AnchorIndex,
+    AnchorLine,
+    Call,
+    KernelPort,
+    KernelResult,
+    Lesson,
+    Material,
+)
+
+from .errors import Diag, ScriptError
+from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot
+from .parser import IDENT_RE, SCALAR_FNS, parse, split_points
+from .quote import find_quote, normalize, span_quad
+
+QA_VERBS = {"pulse", "mark", "show", "jot", "meas"}  # §9.2
+RESERVED_QA = {"_fallback", "_filler"}
+FULL_PAGE = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+
+CJK_RE = re.compile(r"[⺀-鿿豈-﫿＀-￯]")
+# a number that is not the digits of a point name (A1, A_1, A_{1}) and not the tail of another number
+NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Z]_)(?<![A-Z]_\{)(?<![\d.])\d+(?:\.\d+)?")
+
+
+def _nfkc(s: str) -> str:
+    return unicodedata.normalize("NFKC", s)
+
+
+@dataclass
+class _Fig:
+    block: FigBlock
+    result: KernelResult
+    edges: set[frozenset[str]]
+    used: set[str] = field(default_factory=set)  # asks referenced by slots
+
+
+@dataclass
+class Compiled:
+    lesson: Lesson
+    results: dict[str, KernelResult]  # figure name -> kernel output
+    diags: list[Diag]  # warnings (errors raise)
+
+
+class _Compiler:
+    def __init__(self, script: Script, kernel: KernelPort, anchors, problem_text: str | None,
+                 materials: Mapping[str, Material] | None, strict_checks: bool):
+        self.script, self.kernel = script, kernel
+        self.problem_text, self.strict_checks = problem_text, strict_checks
+        self.diags: list[Diag] = []
+        self.figs: dict[str, _Fig] = {}
+        self.broken: set[str] = set()  # figures already reported; do not cascade "unknown figure"
+        self.kernel_warnings: list[str] = []
+        self.numbers: set[str] = set()
+        if isinstance(anchors, Mapping):  # a parsed index.json
+            anchors = AnchorIndex.model_validate(anchors)
+        indexes = [anchors] if isinstance(anchors, AnchorIndex) else list(anchors or [])
+        self.aliases = [alias for alias, _ in script.uses]
+        self.index: dict[str, AnchorIndex] = {  # in `use` order; None = a material without anchors
+            alias: ix if isinstance(ix, AnchorIndex) else AnchorIndex.model_validate(ix)
+            for alias, ix in zip(self.aliases, indexes) if ix is not None}
+        self.materials: dict[str, Material] = {}
+        for alias in self.aliases:
+            if materials and alias in materials:
+                self.materials[alias] = materials[alias]
+            elif alias in self.index:
+                ix = self.index[alias]
+                text = "\n".join(ln.text for b in ix.blocks for ln in b.lines)
+                self.materials[alias] = Material(id=ix.material, kind="photo" if ix.pages else "text",
+                                                 pages=ix.pages, text=text)
+
+    def err(self, line: int, rule: int | None, msg: str) -> None:
+        self.diags.append(Diag(line, rule, msg))
+
+    def warn(self, line: int, rule: int | None, msg: str) -> None:
+        self.diags.append(Diag(line, rule, msg, "warning"))
+
+    # ------------------------------------------------------------ driver
+
+    def run(self) -> Lesson:
+        s = self.script
+        for fb in s.figs:
+            self._fig(fb)
+        self._numbers()
+        beats = [{"id": sec.id, "title": sec.title, "utts": self._utts(sec, sec.id)} for sec in s.beats]
+        qas = [{"id": sec.id, "triggers": sec.triggers, "utts": self._utts(sec, f"qa.{sec.id}")} for sec in s.qas]
+        self._structure()
+        self._rule6()
+        errors = [d for d in self.diags if d.severity == "error"]
+        if errors:
+            raise ScriptError(errors)
+        warnings = [f"第{line}行 !unsupported：{why}（本课不带图）" for why, line in s.unsupported]
+        warnings += self.kernel_warnings + [str(d) for d in self.diags]
+        return Lesson.model_validate({
+            "v": CONTRACT_VERSION, "id": s.id or "lesson", "title": s.title, "column_w": COLUMN_W,
+            "warnings": warnings, "materials": self.materials,
+            "figs": {name: f.result.fig for name, f in self.figs.items()},
+            "beats": beats, "qas": qas,
+        })
+
+    def _structure(self) -> None:
+        s = self.script
+        if not s.beats:
+            self.err(s.line, None, "脚本里没有任何 beat")
+        for sec in s.beats + s.qas:
+            if not sec.says:
+                self.err(sec.line, None, f"{sec.kind} {sec.id} 下面没有讲稿（>）")
+        for qa in s.qas:
+            if qa.id.startswith("_"):
+                if qa.id not in RESERVED_QA or qa.triggers:
+                    self.err(qa.line, None, "下划线开头的 qa 只有 _fallback 和 _filler，且不带触发短语")
+            elif not qa.triggers:
+                self.err(qa.line, None, f"qa {qa.id} 至少要有一个触发短语")
+            elif len(qa.says) > 3:
+                self.err(qa.line, None, f"qa {qa.id} 有 {len(qa.says)} 句，问答分支只能有 1–3 句")
+        if not any(qa.id == "_fallback" for qa in s.qas):
+            self.err(s.line, None, "缺少 qa _fallback（每课必须有一条兜底回答）")
+
+    # ------------------------------------------------------------ model layer
+
+    def _fig(self, fb: FigBlock) -> None:
+        sc = fb.scene
+        if not self._model_ok(fb):
+            self.broken.add(sc.name)
+            return
+        try:
+            res = self.kernel.evaluate(sc)
+        except Exception as e:  # KernelError lives in the kernel package; only its .line is used
+            self.err(getattr(e, "line", None) or fb.line, None, f"内核无法求解图「{sc.name}」：{e}")
+            self.broken.add(sc.name)
+            return
+        self.kernel_warnings += [f"图 {sc.name}：{w}" for w in res.warnings]
+        for chk in sc.checks:
+            got = res.checks.get(chk.name)
+            if got is not None and not got.ok:
+                msg = f"check {chk.name}：脚本写的是 {got.expected}，内核算出的是 {got.got}"
+                if self.strict_checks:
+                    self.err(chk.line, 6, msg + "；请改正")
+                else:
+                    self.warn(chk.line, 6, msg + "；以内核值为准")
+        edges = {frozenset(pair) for pair in res.fig.segs.values()}
+        for face in res.fig.faces:
+            edges |= {frozenset((a, b)) for a, b in zip(face, face[1:] + face[:1])}
+        self.figs[sc.name] = _Fig(fb, res, edges)
+
+    def _model_ok(self, fb: FigBlock) -> bool:
+        """Rule 1 inside the fig block: every point and name is defined before it is used."""
+        sc, n0 = fb.scene, len(self.diags)
+        pts: set[str] = set()
+        for key, val in sc.solid.args.items():
+            if isinstance(val, Call):
+                pts.update(a for a in val.args if isinstance(a, str) and split_points(a))
+            elif isinstance(val, list) or key == "apex":
+                pts.update([val] if isinstance(val, str) else val)
+        names = {p.name for p in sc.params} | {"pi"}
+
+        def need(term: str | Call, line: int) -> None:
+            if isinstance(term, Call):
+                for a in term.args:
+                    need(a, line)
+                return
+            found = split_points(term)
+            if found is not None:
+                for p in found:
+                    if p not in pts:
+                        self.err(line, 1, f"点 {p} 还没有定义")
+            elif term != "body":
+                for ident in IDENT_RE.findall(term):
+                    if ident not in names and ident not in SCALAR_FNS:
+                        self.err(line, 1, f"名字 {ident} 还没有定义")
+
+        for let in sc.lets:
+            need(let.expr, let.line)
+            if let.name in pts:
+                self.err(let.line, 1, f"点 {let.name} 重复定义")
+            pts.add(let.name)
+        for seg in sc.segs:
+            need(seg, fb.seg_lines.get(seg, fb.line))
+        asks: set[str] = set()
+        for ask in sc.asks:
+            need(ask.expr, ask.line)
+            if ask.name in names:
+                self.err(ask.line, 1, f"名字 {ask.name} 重复定义")
+            names.add(ask.name)
+            asks.add(ask.name)
+        proves: set[str] = set()
+        for prove in sc.proves:
+            need(prove.expr, prove.line)
+            if prove.name in names or prove.name in proves:
+                self.err(prove.line, 1, f"名字 {prove.name} 重复定义")
+            proves.add(prove.name)
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            need(chk.expr, chk.line)
+        return len(self.diags) == n0
+
+    def _numbers(self) -> None:
+        """Rule 2 whitelist: the numbers of the problem text (or, without one, of the templates)."""
+        solids = []
+        for fb in self.script.figs:
+            flat: list[str] = []
+
+            def walk(v) -> None:
+                if isinstance(v, Call):
+                    for a in [*v.args, *v.kw.values()]:
+                        walk(a)
+                elif isinstance(v, list):
+                    for x in v:
+                        walk(x)
+                else:
+                    flat.append(v)
+
+            walk(list(fb.scene.solid.args.values()))
+            solids.append((fb.scene.solid.line, {m.group() for m in NUM_RE.finditer(" ".join(flat))}))
+        text = self.problem_text
+        if text is None and self.materials:
+            text = "\n".join(m.text for m in self.materials.values())
+        if text is None:
+            self.numbers = set().union(*(nums for _, nums in solids))
+            return
+        self.numbers = set(re.findall(r"\d+(?:\.\d+)?", _nfkc(text)))
+        for line, nums in solids:
+            for num in sorted(nums - self.numbers):
+                self.err(line, 2, f"模板里的数 {num} 没有出现在题目原文里")
+
+    def _check_numbers(self, text: str, line: int, where: str) -> None:
+        for num in sorted({_nfkc(m.group()) for m in NUM_RE.finditer(text)} - self.numbers):
+            self.err(line, 2, f"{where}里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
+
+    def _rule6(self) -> None:
+        for fig in self.figs.values():
+            sc, used = fig.block.scene, set(fig.used)
+
+            def scan(term: str | Call) -> None:
+                if isinstance(term, Call):
+                    for a in term.args:
+                        scan(a)
+                else:
+                    used.update(IDENT_RE.findall(term))
+
+            for decl in [*sc.asks, *sc.proves]:
+                scan(decl.expr)
+            for chk in sc.checks:
+                used.add(chk.name)
+                scan(chk.expr)
+            for ask in sc.asks:
+                if ask.name not in used:
+                    self.err(ask.line, 6, f"ask {ask.name} 没有被引用过；请在讲稿或板书里用 {{={sc.name}.{ask.name}}}，或者删掉它")
+
+    # ------------------------------------------------------------ utterances
+
+    def _utts(self, sec: Section, prefix: str) -> list[dict]:
+        out = []
+        for i, say in enumerate(sec.says, 1):
+            uid = f"{prefix}.u{i}"
+            text, cues = self._say(say)
+            ops: list[dict] = []
+            for act in say.actions:
+                if act.cue not in cues:
+                    self.err(act.line, 1, f"提示点 @{act.cue} 没有出现在上面那句讲稿里")
+                elif sec.kind == "qa" and act.verb not in QA_VERBS:
+                    self.err(act.line, None, f"qa 分支里不能用 {act.verb}，只能用 {' / '.join(sorted(QA_VERBS))}")
+                elif (body := self._op(act)) is not None:
+                    ops.append({"id": f"{uid}.{len(ops) + 1}", "at": cues[act.cue], "t": 0, "dur": 0, **body})
+            out.append({"id": uid, "say": text, "audio": None, "dur": 0, "timing": "interp", "times": [], "ops": ops})
+        return out
+
+    def _say(self, say: Say) -> tuple[str, dict[int, int]]:
+        """Final spoken text and the character offset of every cue in it (``@0`` = 0)."""
+        out, cues = "", {0: 0}
+        for part in say.parts:
+            if isinstance(part, Cue):
+                cues[part.n] = len(out)
+            elif isinstance(part, Slot):
+                out += self._slot(part, "say", say.line)
+            else:
+                self._check_numbers(part, say.line, "讲稿")
+                out += part
+        return out, cues
+
+    def _slot(self, slot: Slot, mode: str, line: int) -> str:
+        """Expand a slot. mode: "say" (Chinese reading), "tex" (LaTeX), "board" (jot source)."""
+        fig = self._figctx(slot.fig, line)
+        if fig is None:
+            return ""
+        facts, proofs = fig.result.facts, fig.result.proofs
+        if slot.kind == "=":
+            fact = facts.get(slot.name)
+            if fact is None:
+                hint = f"它是断言，要写成 {{?{slot.fig}.{slot.name}}}" if slot.name in proofs else \
+                    f"可用的事实：{'、'.join(facts) or '无'}"
+                self.err(line, 1, f"事实 {slot.fig}.{slot.name} 不存在；{hint}")
+                return ""
+            fig.used.add(slot.name)
+            form = fact
+            if slot.fmt == "deg":
+                if fact.deg is None:
+                    self.err(line, 1, f"{slot.fig}.{slot.name} 不是角（{fact.kind}），不能用 :deg")
+                    return ""
+                form = fact.deg
+            return form.spoken if mode == "say" else form.latex
+        proof = proofs.get(slot.name)
+        if proof is None:
+            hint = f"它是事实，要写成 {{={slot.fig}.{slot.name}}}" if slot.name in facts else \
+                f"可用的断言：{'、'.join(proofs) or '无'}"
+            self.err(line, 1, f"断言 {slot.fig}.{slot.name} 不存在；{hint}")
+        elif proof.status != "proved":
+            self.err(line, 3, f"断言 {slot.fig}.{slot.name}（{proof.expr}）没有证成（{proof.status}），这句话不能说")
+        elif mode == "tex":
+            self.err(line, None, f"{slot} 是一句话，不能放进公式里")
+        else:
+            return proof.spoken if mode == "say" else proof.board
+        return ""
+
+    # ------------------------------------------------------------ actions
+
+    def _op(self, act: Action) -> dict | None:
+        if act.verb == "jot":
+            runs = self._runs(act)
+            return {"k": "text", "role": act.role, "runs": runs} if runs else None
+        if act.verb == "eq":
+            return {"k": "math", "tex": self._tex(act)}
+        if act.verb in ("show", "pulse", "meas"):
+            if len({r.head for r in act.refs}) != 1:
+                self.err(act.line, None, "一条动作只能指向同一张图")
+                return None
+            fig = self._figctx(act.refs[0].head, act.line)
+            if fig is None:
+                return None
+            ents = [self._ent(fig, r, act.line) for r in act.refs]
+            op = {"k": f"fig.{act.verb}", "fig": act.refs[0].head, "ents": ents}
+            if act.verb == "meas":
+                self._check_numbers("".join(p for p in act.text if isinstance(p, str)), act.line, "meas ")
+                op["tex"] = self._tex(act)
+            return None if None in ents else op
+        target = act.refs[0]
+        if target.head in self.aliases:
+            return self._mat_mark(act) if act.verb == "mark" else self._mat_view(act)
+        fig = self._figctx(target.head, act.line)
+        if fig is None:
+            return None
+        if act.verb == "view":
+            bad = [k for k, v in act.opts.items() if k not in ("yaw", "pitch", "spin") or not isinstance(v, float)]
+            if bad or not act.opts:
+                self.err(act.line, None, "view <图> 后面要有 yaw=、pitch=、spin= 中的至少一个，值是度数")
+                return None
+            return {"k": "fig.view", "fig": target.head, **{k: act.opts.get(k) for k in ("yaw", "pitch", "spin")}}
+        if act.quote is not None or act.style is not None:
+            self.err(act.line, None, "图上的关系标记不带引文和样式")
+        rel = self._rel(fig, target, act.line)
+        return {"k": "fig.mark", "fig": target.head, "rel": rel[0], "pts": rel[1]} if rel else None
+
+    def _tex(self, act: Action) -> str:
+        tex = "".join(p if isinstance(p, str) else self._slot(p, "tex", act.line) for p in act.text)
+        self._no_cjk(tex, act.line)
+        return tex
+
+    def _no_cjk(self, tex: str, line: int) -> None:
+        if m := CJK_RE.search(tex):
+            self.err(line, 5, f"公式里不能有中文「{m.group()}」（{tex[:30]}）；把中文移到 $…$ 外面")
+
+    def _runs(self, act: Action) -> list[dict]:
+        """Split a jot payload into text / math runs. A value slot outside ``$…$`` becomes its
+        own math run; a proof slot outside math is spliced in as board source."""
+        runs: list[dict] = []
+        math = False
+        buf = ""
+
+        def flush(kind: str) -> None:
+            nonlocal buf
+            if buf and kind == "math":
+                self._no_cjk(buf, act.line)
+            if buf and kind == "text" and runs and runs[-1]["t"] == "text":
+                runs[-1]["s"] += buf
+            elif buf:
+                runs.append({"t": kind, "s": buf})
+            buf = ""
+
+        def feed(src: str) -> None:
+            nonlocal math, buf
+            for i, piece in enumerate(src.split("$")):
+                if i:
+                    flush("math" if math else "text")
+                    math = not math
+                buf += piece
+
+        for part in act.text:
+            if isinstance(part, str):
+                self._check_numbers(part, act.line, "jot ")
+                feed(part)
+            elif math:
+                buf += self._slot(part, "tex", act.line)
+            elif part.kind == "=":
+                flush("text")
+                buf = self._slot(part, "tex", act.line)
+                flush("math")
+            else:
+                feed(self._slot(part, "board", act.line))
+        if math:
+            self.err(act.line, None, "jot 里的 $ 不成对")
+        flush("text")
+        return runs
+
+    # ------------------------------------------------------------ figure references
+
+    def _figctx(self, name: str, line: int) -> _Fig | None:
+        if name not in self.figs and name not in self.broken:
+            what = "是材料，不是图" if name in self.aliases else "不存在"
+            hint = "；!unsupported 的课不能引用图" if self.script.unsupported else ""
+            self.err(line, 1, f"图「{name}」{what}{hint}")
+        return self.figs.get(name)
+
+    def _pts_ok(self, fig: _Fig, names: Sequence[str], line: int) -> bool:
+        missing = [p for p in names if p not in fig.result.fig.pts]
+        for p in missing:
+            self.err(line, 1, f"图 {fig.block.scene.name} 里没有点 {p}")
+        return not missing
+
+    def _holds(self, fig: _Fig, rel: Call, line: int, what: str) -> bool:
+        try:
+            verdict = self.kernel.holds(fig.block.scene, rel)
+        except Exception as e:
+            verdict, what = None, f"{what}（{e}）"
+        if verdict is not True:
+            self.err(line, 3, f"{what}：内核{'判定不成立' if verdict is False else '无法确认'}，不能标注")
+        return verdict is True
+
+    def _ent(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """Entity string for show / pulse / meas (rule 1: it must exist and be an entity)."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        res = fig.result
+        if ref.args is None:
+            pts = split_points(name)
+            if name == "body":
+                return name
+            if pts and len(pts) == 1:
+                return name if self._pts_ok(fig, pts, line) else None
+            if pts and len(pts) == 2:
+                if not self._pts_ok(fig, pts, line):
+                    return None
+                if frozenset(pts) not in fig.edges:
+                    self.err(line, 1, f"线段 {name} 既不是立体的棱，也没有用 seg 声明；呈现层不能新增实体")
+                    return None
+                return name
+            kind = "事实" if name in res.facts else "断言" if name in res.proofs else None
+            self.err(line, 1, f"{ref} 是{kind}，不是图中的实体" if kind else f"{ref} 不是图中的实体（点、线段、face(…)、ang(…)、body）")
+            return None
+        pts = [p for a in ref.args for p in (split_points(a) or ["?"])]
+        if name not in ("face", "ang") or len(pts) != len(ref.args) or "?" in pts:
+            hint = "关系标记只能跟在 mark 后面" if name in ("rt", "eq", "par") else "可用 face(…)、ang(…)"
+            self.err(line, 1, f"{ref} 不是图中的实体；{hint}")
+            return None
+        if (name == "ang" and len(pts) != 3) or len(pts) < 3:
+            self.err(line, 1, f"{ref}：face 至少三个点，ang 恰好三个点")
+            return None
+        if not self._pts_ok(fig, pts, line):
+            return None
+        if len(pts) > 3 and not self._holds(fig, Call(fn="coplanar", args=pts), line, f"{ref} 的点不共面"):
+            return None
+        return f"{name}({','.join(pts)})"
+
+    def _rel(self, fig: _Fig, ref: Ref, line: int) -> tuple[str, list[str]] | None:
+        """Relation mark (rule 3: the kernel must confirm it)."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        args = list(ref.args or [])
+        if name in ("rt", "ang") and len(args) == 3 and all(len(split_points(a) or []) == 1 for a in args):
+            if not self._pts_ok(fig, args, line):
+                return None
+            if len(set(args)) != 3:
+                self.err(line, 1, f"{ref} 的三个点必须互不相同")
+                return None
+            if name == "ang":
+                return "arc", args
+            x, v, y = args
+            ok = self._holds(fig, Call(fn="perp", args=[v + x, v + y]), line, f"{ref}：角 {x}{v}{y} 不是直角")
+            return ("right", args) if ok else None
+        if name in ("eq", "par") and len(args) == 2 and all(len(split_points(a) or []) == 2 for a in args):
+            (a, b), (c, d) = (split_points(s) for s in args)
+            if not self._pts_ok(fig, [a, b, c, d], line):
+                return None
+            if name == "par":
+                ok = self._holds(fig, Call(fn="parallel", args=args), line, f"{ref}：{args[0]} 与 {args[1]} 不平行")
+                return ("parallel", [a, b, c, d]) if ok else None
+            rel = Call(fn="eq", args=[Call(fn="len", args=[a, b]), Call(fn="len", args=[c, d])])
+            ok = self._holds(fig, rel, line, f"{ref}：{args[0]} 与 {args[1]} 不相等")
+            return ("equal", [a, b, c, d]) if ok else None
+        self.err(line, 1, f"mark 后面要么是关系标记 {ref.head}.rt(X,V,Y) / ang(X,V,Y) / eq(AB,CD) / par(AB,CD)，"
+                          f"要么是材料锚点，而不是 {ref}")
+        return None
+
+    # ------------------------------------------------------------ material references
+
+    def _anchor(self, alias: str, aid: str, line: int) -> tuple[AnchorBlock, AnchorLine | None] | None:
+        ids = []
+        for block in self.index[alias].blocks:
+            if block.id == aid:
+                return block, None
+            for ln in block.lines:
+                if ln.id == aid:
+                    return block, ln
+            ids += [block.id, *(ln.id for ln in block.lines)]
+        self.err(line, 1, f"锚点 {alias}.{aid} 不存在；可用：{'、'.join(ids)}")
+        return None
+
+    def _no_index(self, alias: str, line: int) -> bool:
+        if alias not in self.index:
+            self.warn(line, None, f"材料 {alias} 没有锚点索引，这条材料动作已省略")
+        return alias not in self.index
+
+    def _mat_mark(self, act: Action) -> dict | None:
+        ref = act.refs[0]
+        alias, aid = ref.head, ".".join(ref.path)
+        if ref.args is not None or not ref.path:
+            self.err(act.line, 1, f"材料锚点要写成 {alias}.q1.L2，而不是 {ref}")
+            return None
+        if self._no_index(alias, act.line) or (found := self._anchor(alias, aid, act.line)) is None:
+            return None
+        block, ln = found
+        op = {"k": "mat.mark", "mat": alias, "page": block.page, "style": act.style or "rule",
+              "quads": [(ln or block).quad], "src": aid, "coarse": False}
+        if act.quote is None or not normalize(act.quote):
+            return op
+        pages = self.index[alias].pages
+        page = next((p for p in pages if p.n == block.page), None)
+        for cand in [ln] if ln else block.lines:
+            if hit := find_quote(cand, act.quote):
+                quad = span_quad(cand, *hit, page.w if page else 1, page.h if page else 1)
+                return {**op, "quads": [quad], "src": f"{cand.id}[{hit[0]}:{hit[1]}]"}
+        self.warn(act.line, 4, f"引文「{act.quote}」在 {alias}.{aid} 里没有精确匹配，已退为整行侧边条（coarse）")
+        return {**op, "style": "bar", "coarse": True}
+
+    def _mat_view(self, act: Action) -> dict | None:
+        alias, focus = act.refs[0].head, act.opts.get("focus")
+        if set(act.opts) - {"focus"} or (focus is not None and not isinstance(focus, str)):
+            self.err(act.line, None, f"view {alias} 只接受 focus=<锚点>")
+            return None
+        if self._no_index(alias, act.line):
+            return None
+        if focus is None:
+            return {"k": "mat.view", "mat": alias, "page": 0, "quad": FULL_PAGE}
+        if (found := self._anchor(alias, focus, act.line)) is None:
+            return None
+        block, ln = found
+        return {"k": "mat.view", "mat": alias, "page": block.page, "quad": (ln or block).quad}
+
+
+def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks) -> _Compiler:
+    script = parse(source) if isinstance(source, str) else source
+    return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks)
+
+
+def compile_detailed(source: str | Script, kernel: KernelPort,
+                     anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
+                     problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
+                     strict_checks: bool = True) -> Compiled:
+    """Like ``compile`` but also returns the kernel results and the warning diagnostics."""
+    c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks)
+    lesson = c.run()
+    return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags)
+
+
+def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the documented name
+            anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
+            problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
+            strict_checks: bool = True) -> Lesson:
+    """Compile a ``.bs`` source (or a parsed ``Script``) into an unbaked ``Lesson``.
+
+    ``anchors``: the anchor index of the lesson's material(s), in ``use`` order; without it,
+    material actions are dropped with a warning. ``problem_text``: the text rule 2 checks numbers
+    against (default: the anchor lines). ``strict_checks=False`` turns a failed ``check`` into a
+    warning (the kernel value wins). Raises ``ScriptError`` listing every violation with its line.
+    """
+    return compile_detailed(source, kernel, anchors, problem_text=problem_text, materials=materials,
+                            strict_checks=strict_checks).lesson
+
+
+def lint(source: str | Script, kernel: KernelPort,
+         anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
+         problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
+         strict_checks: bool = True) -> list[Diag]:
+    """Every error and warning of a script, without raising."""
+    try:
+        c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks)
+    except ScriptError as e:  # syntax errors
+        return e.diags
+    try:
+        c.run()
+    except ScriptError:
+        pass
+    return sorted(c.diags, key=lambda d: d.line)

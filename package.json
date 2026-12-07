@@ -1,0 +1,20 @@
+{
+  "name": "live-tutor",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.1",
+  "scripts": {
+    "bootstrap": "bash scripts/bootstrap.sh",
+    "dev": "concurrently -k -n web,tutor,ingest -c blue,green,magenta \"pnpm --filter web dev\" \"bash scripts/py uvicorn tutor.app:app --host 127.0.0.1 --port 7860 --reload --reload-dir services/tutor --reload-dir services/kernel --reload-dir packages/board-script --reload-dir packages/contracts\" \"bash scripts/py-ingest uvicorn ingest.app:app --host 127.0.0.1 --port 7862\"",
+    "gen:contracts": "bash scripts/gen-contracts.sh",
+    "test": "bash scripts/test-all.sh",
+    "test:py": "bash scripts/py pytest packages/contracts packages/board-script services/kernel services/tutor -q",
+    "test:ingest": "bash scripts/py-ingest pytest services/ingest -q",
+    "test:web": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "10.1.0",
+    "typescript": "7.0.2"
+  }
+}

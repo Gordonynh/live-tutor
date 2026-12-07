@@ -1,0 +1,98 @@
+{
+  "name": "F",
+  "fig": {
+    "kind": "solid3d",
+    "convex": true,
+    "pts": {
+      "A": [0.0, 0.0, 0.0],
+      "B": [2.0, 0.0, 0.0],
+      "C": [2.0, 2.0, 0.0],
+      "D": [0.0, 2.0, 0.0],
+      "P": [0.0, 0.0, 2.0],
+      "O": [1.0, 1.0, 0.0],
+      "E": [1.333333, 1.333333, 0.666667]
+    },
+    "faces": [["A", "D", "C", "B"], ["P", "A", "B"], ["P", "B", "C"], ["P", "C", "D"], ["P", "D", "A"]],
+    "segs": {"AC": ["A", "C"], "BD": ["B", "D"], "BE": ["B", "E"], "DE": ["D", "E"]},
+    "camera": {"yaw": -12.0, "pitch": 18.0}
+  },
+  "pts_exact": {
+    "A": ["0", "0", "0"],
+    "B": ["2", "0", "0"],
+    "C": ["2", "2", "0"],
+    "D": ["0", "2", "0"],
+    "P": ["0", "0", "2"],
+    "O": ["1", "1", "0"],
+    "E": ["4/3", "4/3", "2/3"]
+  },
+  "params": {},
+  "facts": {
+    "phi": {
+      "exact": "2*pi/3",
+      "latex": "\\dfrac{2 \\pi}{3}",
+      "spoken": "三分之二派",
+      "float": 2.094395102,
+      "name": "phi",
+      "kind": "angle",
+      "expr": "dihedral(B, PC, D)",
+      "deg": {"exact": "120", "latex": "120^\\circ", "spoken": "一百二十度", "float": 120.0}
+    },
+    "cosphi": {
+      "exact": "-1/2",
+      "latex": "- \\dfrac{1}{2}",
+      "spoken": "负二分之一",
+      "float": -0.5,
+      "name": "cosphi",
+      "kind": "scalar",
+      "expr": "cos(phi)",
+      "deg": null
+    },
+    "be": {
+      "exact": "2*sqrt(6)/3",
+      "latex": "\\dfrac{2 \\sqrt{6}}{3}",
+      "spoken": "三分之二倍根号六",
+      "float": 1.632993162,
+      "name": "be",
+      "kind": "length",
+      "expr": "len(B,E)",
+      "deg": null
+    },
+    "bd": {
+      "exact": "2*sqrt(2)",
+      "latex": "2 \\sqrt{2}",
+      "spoken": "二倍根号二",
+      "float": 2.828427125,
+      "name": "bd",
+      "kind": "length",
+      "expr": "len(B,D)",
+      "deg": null
+    },
+    "pb": {
+      "exact": "2*sqrt(2)",
+      "latex": "2 \\sqrt{2}",
+      "spoken": "二倍根号二",
+      "float": 2.828427125,
+      "name": "pb",
+      "kind": "length",
+      "expr": "len(P,B)",
+      "deg": null
+    },
+    "pc": {
+      "exact": "2*sqrt(3)",
+      "latex": "2 \\sqrt{3}",
+      "spoken": "二倍根号三",
+      "float": 3.464101615,
+      "name": "pc",
+      "kind": "length",
+      "expr": "len(P,C)",
+      "deg": null
+    }
+  },
+  "proofs": {
+    "c1": {"name": "c1", "expr": "perp(BD, plane(P,A,C))", "status": "proved", "spoken": "BD 垂直于平面 PAC", "board": "$BD\\perp$ 平面 $PAC$"},
+    "c2": {"name": "c2", "expr": "perp(DE, PC)", "status": "proved", "spoken": "DE 垂直于 PC", "board": "$DE\\perp PC$"}
+  },
+  "checks": {"phi": {"name": "phi", "expected": "2*pi/3", "got": "2*pi/3", "ok": true}},
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

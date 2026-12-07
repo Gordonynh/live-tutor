@@ -505,3 +505,13 @@ qa q1 为什么角BED是平面角 | 平面角 | 为什么是BED | BED
 - WP5：`uv run --package tutor pytest services/tutor/tests/voice -q`（WebSocket 会话回环：`hello` → `ask` → `ruling.commit` → `live.utt` → `turn.end`；回声文本判 `resume`；edge 词表单调且覆盖 ≥ 95% 字符，联网不可用时该测试 skip）。手工 `/aec-test` 照旧。
 - WP6：`uv run tutor-prep fixtures/problems/p01_pyramid_dihedral.md` 用 `ReplayModel` 产出 `ready` 课程包，`F.phi` 为 120°，含 ≥ 4 条 qa；未知题目返回 `model_not_configured`。
 - 课程演示：`/?lesson=p01`、`/?lesson=p02` 能播放、能语音或文字打断并听到匹配的分支回答，答完回到被打断句的句首。
+
+## 10 WP0 落地补充（2026-12-07）
+
+契约、脚手架和样例已落地，细节见 `docs/handoff/WP0.md`，其中对本文的补充：
+
+- 模板写法：`solid prism base=rtri(A,B,C; right=A, AB=2, AC=2) top=A1,B1,C1 height=2`（直棱柱）；`cuboid`、`cube` 同样用 `base=… top=…`。`plane(…)`、`face(…)` 可写三个以上共面的点。
+- 关系标记新增 `F.eq(AB,AC)`、`F.par(AB,CD)`；问答保留 id `_fallback`、`_filler`。
+- 锚点 id 相对于材料（`q1.L1`），脚本里经别名引用（`D1.q1.L1`）。
+- 相机与投影公式、无声时间轴的参考算法、朗读写法，以 `docs/handoff/WP0.md` §4、§6、§7 为准。§4.4 例子里的相机 −28 / 18 只是示意，样例用 −12 / 18。
+- 样例放在 `fixtures/scripts/*.bs` 与 `fixtures/golden/`（比 §3 多了 `p0x.scene.json`、`d2.*`、`p02.*`；v0.1 不含音频文件）。

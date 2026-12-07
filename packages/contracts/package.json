@@ -1,0 +1,13 @@
+{
+  "name": "@lt/contracts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Generated TS types for the live-tutor contracts. Do not edit ts/index.ts by hand: run `pnpm gen:contracts`.",
+  "main": "ts/index.ts",
+  "types": "ts/index.ts",
+  "exports": {
+    ".": "./ts/index.ts",
+    "./schema/*": "./schema/*"
+  }
+}

@@ -1,0 +1,57 @@
+// Board-script line grammar (MVP-ARCH §4.1). The file is line-oriented: parser.py splits it into
+// lines, reads the head word, and parses the rest of each structured line with one of the start
+// rules below. Free text (say lines, titles, triggers, `:=` payloads) never reaches Lark.
+// Keywords (templates, operators, verbs, roles, styles) are whitelisted in parser.py; nothing is
+// ever evaluated.
+
+// ---- model layer
+m_fig:   ID ID                               // fig <name> <kind>
+m_solid: ID solid_arg+                       // solid <template> key=value…
+m_param: ID [CMP expr]                       // param a > 0
+m_def:   ID "=" expr                         // let / ask / prove <name> = <call>
+m_seg:   ID+                                 // seg XY …
+m_check: ID "==" expr                        // check <ask> == <scalar>
+
+solid_arg: ID "=" expr ("," expr)*
+
+// ---- presentation layer (the part of an action line after `@n <verb>`)
+a_refs: ref+                                 // show / pulse / meas
+a_mark: ref [QUOTE] [ID]                     // mark F.rt(B,E,P) | mark D1.q1.L2 ~"PA=2" ring
+a_view: ID view_opt*                         // view F spin=20 | view D1 focus=q1
+
+ref:      ID ("." ID)* [ref_args]
+ref_args: "(" ID ("," ID)* ")"
+view_opt: ID "=" view_val
+view_val: NUMBER                 -> num
+        | "-" NUMBER             -> neg_num
+        | ID ("." ID)*           -> path
+
+// ---- expressions: structure only; names are checked against whitelists afterwards
+?expr: sum
+?sum: product
+    | sum "+" product            -> add
+    | sum "-" product            -> sub
+?product: unary
+    | product "*" unary          -> mul
+    | product "/" unary          -> div
+?unary: "-" unary                -> neg
+    | power
+?power: atom "^" unary           -> pow
+    | atom "**" unary            -> pow
+    | atom
+?atom: NUMBER
+    | ID
+    | call
+    | "(" sum ")"                -> paren
+call: ID "(" [args] [";" kws] ")"
+args: expr ("," expr)*
+kws:  kw ("," kw)*
+kw:   ID "=" expr
+
+ID:     /[A-Za-z_][A-Za-z0-9_]*/
+NUMBER: /\d+(\.\d+)?/
+QUOTE:  /~"[^"]*"/
+CMP:    ">=" | "<=" | ">" | "<"
+
+%import common.WS_INLINE
+%ignore WS_INLINE

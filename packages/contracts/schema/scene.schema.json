@@ -1,0 +1,287 @@
+{
+  "$defs": {
+    "AskDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "AskDecl",
+      "type": "object"
+    },
+    "Call": {
+      "additionalProperties": false,
+      "description": "``fn(args…; kw…)``, e.g. ``foot(B, PC)``, ``plane(P,A,C)``, ``square(A,B,C,D; side=2)``.",
+      "properties": {
+        "args": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Call"
+              }
+            ]
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "fn": {
+          "title": "Fn",
+          "type": "string"
+        },
+        "kw": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Kw",
+          "type": "object"
+        }
+      },
+      "required": [
+        "fn",
+        "args"
+      ],
+      "title": "Call",
+      "type": "object"
+    },
+    "CheckDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "description": "expected value as a scalar expression",
+          "title": "Expr",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "name of the ask being checked",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "CheckDecl",
+      "type": "object"
+    },
+    "LetDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "LetDecl",
+      "type": "object"
+    },
+    "ParamDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "cond": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "e.g. \"> 0\"",
+          "title": "Cond"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "cond",
+        "line"
+      ],
+      "title": "ParamDecl",
+      "type": "object"
+    },
+    "ProveDecl": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Call"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "ProveDecl",
+      "type": "object"
+    },
+    "SolidSpec": {
+      "additionalProperties": false,
+      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``).",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Call"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "title": "Args",
+          "type": "object"
+        },
+        "line": {
+          "description": "1-based source line, for diagnostics",
+          "title": "Line",
+          "type": "integer"
+        },
+        "template": {
+          "enum": [
+            "pyramid",
+            "prism",
+            "cube",
+            "cuboid"
+          ],
+          "title": "Template",
+          "type": "string"
+        }
+      },
+      "required": [
+        "template",
+        "args",
+        "line"
+      ],
+      "title": "SolidSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "asks": {
+      "items": {
+        "$ref": "#/$defs/AskDecl"
+      },
+      "title": "Asks",
+      "type": "array"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/CheckDecl"
+      },
+      "title": "Checks",
+      "type": "array"
+    },
+    "kind": {
+      "const": "solid3d",
+      "title": "Kind",
+      "type": "string"
+    },
+    "lets": {
+      "items": {
+        "$ref": "#/$defs/LetDecl"
+      },
+      "title": "Lets",
+      "type": "array"
+    },
+    "name": {
+      "description": "figure name, e.g. F",
+      "title": "Name",
+      "type": "string"
+    },
+    "params": {
+      "items": {
+        "$ref": "#/$defs/ParamDecl"
+      },
+      "title": "Params",
+      "type": "array"
+    },
+    "proves": {
+      "items": {
+        "$ref": "#/$defs/ProveDecl"
+      },
+      "title": "Proves",
+      "type": "array"
+    },
+    "segs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Segs",
+      "type": "array"
+    },
+    "solid": {
+      "$ref": "#/$defs/SolidSpec"
+    }
+  },
+  "required": [
+    "name",
+    "kind",
+    "solid",
+    "params",
+    "lets",
+    "segs",
+    "asks",
+    "proves",
+    "checks"
+  ],
+  "title": "Scene",
+  "type": "object"
+}

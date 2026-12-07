@@ -1,0 +1,28 @@
+{
+  "name": "F",
+  "kind": "solid3d",
+  "solid": {
+    "template": "pyramid",
+    "args": {"apex": "P", "base": {"fn": "square", "args": ["A", "B", "C", "D"], "kw": {"side": "2"}}, "over": "A", "height": "2"},
+    "line": 7
+  },
+  "params": [],
+  "lets": [
+    {"name": "O", "expr": {"fn": "meet", "args": ["AC", "BD"], "kw": {}}, "line": 8},
+    {"name": "E", "expr": {"fn": "foot", "args": ["B", "PC"], "kw": {}}, "line": 9}
+  ],
+  "segs": ["AC", "BD", "BE", "DE"],
+  "asks": [
+    {"name": "phi", "expr": {"fn": "dihedral", "args": ["B", "PC", "D"], "kw": {}}, "line": 11},
+    {"name": "cosphi", "expr": {"fn": "cos", "args": ["phi"], "kw": {}}, "line": 12},
+    {"name": "be", "expr": {"fn": "len", "args": ["B", "E"], "kw": {}}, "line": 13},
+    {"name": "bd", "expr": {"fn": "len", "args": ["B", "D"], "kw": {}}, "line": 14},
+    {"name": "pb", "expr": {"fn": "len", "args": ["P", "B"], "kw": {}}, "line": 15},
+    {"name": "pc", "expr": {"fn": "len", "args": ["P", "C"], "kw": {}}, "line": 16}
+  ],
+  "proves": [
+    {"name": "c1", "expr": {"fn": "perp", "args": ["BD", {"fn": "plane", "args": ["P", "A", "C"], "kw": {}}], "kw": {}}, "line": 17},
+    {"name": "c2", "expr": {"fn": "perp", "args": ["DE", "PC"], "kw": {}}, "line": 18}
+  ],
+  "checks": [{"name": "phi", "expr": "2*pi/3", "line": 19}]
+}

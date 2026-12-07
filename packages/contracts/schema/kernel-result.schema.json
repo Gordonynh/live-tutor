@@ -1,0 +1,359 @@
+{
+  "$defs": {
+    "Camera": {
+      "additionalProperties": false,
+      "properties": {
+        "pitch": {
+          "description": "degrees, elevation of the viewer above the xy plane",
+          "title": "Pitch",
+          "type": "number"
+        },
+        "yaw": {
+          "description": "degrees, rotation about the world z axis (see module doc)",
+          "title": "Yaw",
+          "type": "number"
+        }
+      },
+      "required": [
+        "yaw",
+        "pitch"
+      ],
+      "title": "Camera",
+      "type": "object"
+    },
+    "CheckResult": {
+      "additionalProperties": false,
+      "properties": {
+        "expected": {
+          "title": "Expected",
+          "type": "string"
+        },
+        "got": {
+          "title": "Got",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "expected",
+        "got",
+        "ok"
+      ],
+      "title": "CheckResult",
+      "type": "object"
+    },
+    "Fact": {
+      "additionalProperties": false,
+      "description": "One ``ask``. For angles the main form is in radians and ``deg`` holds the degree form.",
+      "properties": {
+        "deg": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FactForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "angles only: the same value in degrees"
+        },
+        "exact": {
+          "description": "SymPy str() of the exact value, e.g. \"2*sqrt(6)/3\"",
+          "title": "Exact",
+          "type": "string"
+        },
+        "expr": {
+          "description": "source expression, e.g. dihedral(B, PC, D)",
+          "title": "Expr",
+          "type": "string"
+        },
+        "float": {
+          "title": "Float",
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "length",
+            "angle",
+            "scalar",
+            "area",
+            "volume"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "latex": {
+          "description": "board form, no CJK",
+          "title": "Latex",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading for TTS",
+          "title": "Spoken",
+          "type": "string"
+        }
+      },
+      "required": [
+        "exact",
+        "latex",
+        "spoken",
+        "float",
+        "name",
+        "kind",
+        "expr",
+        "deg"
+      ],
+      "title": "Fact",
+      "type": "object"
+    },
+    "FactForm": {
+      "additionalProperties": false,
+      "properties": {
+        "exact": {
+          "description": "SymPy str() of the exact value, e.g. \"2*sqrt(6)/3\"",
+          "title": "Exact",
+          "type": "string"
+        },
+        "float": {
+          "title": "Float",
+          "type": "number"
+        },
+        "latex": {
+          "description": "board form, no CJK",
+          "title": "Latex",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading for TTS",
+          "title": "Spoken",
+          "type": "string"
+        }
+      },
+      "required": [
+        "exact",
+        "latex",
+        "spoken",
+        "float"
+      ],
+      "title": "FactForm",
+      "type": "object"
+    },
+    "Fig": {
+      "additionalProperties": false,
+      "properties": {
+        "camera": {
+          "$ref": "#/$defs/Camera"
+        },
+        "convex": {
+          "title": "Convex",
+          "type": "boolean"
+        },
+        "faces": {
+          "description": "faces of the solid, CCW seen from outside",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Faces",
+          "type": "array"
+        },
+        "kind": {
+          "const": "solid3d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "description": "[x,y,z], right-handed, z up",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "description": "every named point, solid vertices and derived points",
+          "title": "Pts",
+          "type": "object"
+        },
+        "segs": {
+          "additionalProperties": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "description": "auxiliary segments: name -> [point, point]",
+          "title": "Segs",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind",
+        "convex",
+        "pts",
+        "faces",
+        "segs",
+        "camera"
+      ],
+      "title": "Fig",
+      "type": "object"
+    },
+    "Proof": {
+      "additionalProperties": false,
+      "description": "One ``prove``: three-valued verdict plus its readings.",
+      "properties": {
+        "board": {
+          "description": "jot source with $…$ math, e.g. $BD\\perp$ 平面 $PAC$",
+          "title": "Board",
+          "type": "string"
+        },
+        "expr": {
+          "title": "Expr",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "e.g. \"BD 垂直于平面 PAC\"",
+          "title": "Spoken",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "proved",
+            "refuted",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "status",
+        "spoken",
+        "board"
+      ],
+      "title": "Proof",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "checks": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CheckResult"
+      },
+      "title": "Checks",
+      "type": "object"
+    },
+    "elapsed_ms": {
+      "title": "Elapsed Ms",
+      "type": "number"
+    },
+    "facts": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Fact"
+      },
+      "title": "Facts",
+      "type": "object"
+    },
+    "fig": {
+      "$ref": "#/$defs/Fig"
+    },
+    "name": {
+      "description": "figure name",
+      "title": "Name",
+      "type": "string"
+    },
+    "params": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "numeric instance of each param used for fig.pts",
+      "title": "Params",
+      "type": "object"
+    },
+    "proofs": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Proof"
+      },
+      "title": "Proofs",
+      "type": "object"
+    },
+    "pts_exact": {
+      "additionalProperties": {
+        "maxItems": 3,
+        "minItems": 3,
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "type": "array"
+      },
+      "description": "exact coordinates, SymPy str()",
+      "title": "Pts Exact",
+      "type": "object"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "fig",
+    "pts_exact",
+    "params",
+    "facts",
+    "proofs",
+    "checks",
+    "warnings",
+    "elapsed_ms"
+  ],
+  "title": "KernelResult",
+  "type": "object"
+}

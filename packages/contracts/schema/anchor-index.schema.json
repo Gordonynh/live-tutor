@@ -1,0 +1,267 @@
+{
+  "$defs": {
+    "AnchorBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "\"q<n>\" for a question, \"q<n>.fig<m>\" for its figures",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "question",
+            "figure",
+            "text"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lines": {
+          "description": "empty for figures",
+          "items": {
+            "$ref": "#/$defs/AnchorLine"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "quad": {
+          "description": "[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Quad",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "page",
+        "kind",
+        "quad",
+        "lines"
+      ],
+      "title": "AnchorBlock",
+      "type": "object"
+    },
+    "AnchorChar": {
+      "additionalProperties": false,
+      "properties": {
+        "c": {
+          "description": "one character",
+          "title": "C",
+          "type": "string"
+        },
+        "conf": {
+          "title": "Conf",
+          "type": "number"
+        },
+        "q": {
+          "description": "[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Q",
+          "type": "array"
+        }
+      },
+      "required": [
+        "c",
+        "q",
+        "conf"
+      ],
+      "title": "AnchorChar",
+      "type": "object"
+    },
+    "AnchorLine": {
+      "additionalProperties": false,
+      "properties": {
+        "chars": {
+          "items": {
+            "$ref": "#/$defs/AnchorChar"
+          },
+          "title": "Chars",
+          "type": "array"
+        },
+        "conf": {
+          "title": "Conf",
+          "type": "number"
+        },
+        "id": {
+          "description": "\"<block id>.L<n>\", n from 1",
+          "title": "Id",
+          "type": "string"
+        },
+        "quad": {
+          "description": "[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Quad",
+          "type": "array"
+        },
+        "text": {
+          "description": "exactly the concatenation of chars[i].c, no spaces",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "conf",
+        "quad",
+        "chars"
+      ],
+      "title": "AnchorLine",
+      "type": "object"
+    },
+    "Page": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "description": "pixel height of the page image",
+          "title": "H",
+          "type": "integer"
+        },
+        "img": {
+          "description": "URL of the page PNG, relative to the material base URL",
+          "title": "Img",
+          "type": "string"
+        },
+        "n": {
+          "description": "0-based page number",
+          "title": "N",
+          "type": "integer"
+        },
+        "w": {
+          "description": "pixel width of the page image",
+          "title": "W",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "n",
+        "w",
+        "h",
+        "img"
+      ],
+      "title": "Page",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "blocks": {
+      "items": {
+        "$ref": "#/$defs/AnchorBlock"
+      },
+      "title": "Blocks",
+      "type": "array"
+    },
+    "material": {
+      "description": "material id",
+      "title": "Material",
+      "type": "string"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/Page"
+      },
+      "title": "Pages",
+      "type": "array"
+    },
+    "sha256": {
+      "description": "hex digest of the uploaded file",
+      "title": "Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "material",
+    "sha256",
+    "pages",
+    "blocks"
+  ],
+  "title": "AnchorIndex",
+  "type": "object"
+}

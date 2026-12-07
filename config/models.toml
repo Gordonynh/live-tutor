@@ -1,0 +1,14 @@
+# Model routing (MVP-ARCH §6, §9.1). v0.1: no LLM is configured.
+# Only ReplayModel (hand-written scripts in fixtures/scripts) and the test FakeModel exist.
+
+[default]
+adapter = "replay"
+scripts_dir = "fixtures/scripts"
+problems_dir = "fixtures/problems"
+match_threshold = 0.8          # character similarity between the normalised problem text and a fixture
+
+# Placeholders for later. The adapters are NOT implemented in v0.1.
+# [roles.model]   adapter = "claude-cli"     model = "claude-opus-5-5"
+# [roles.script]  adapter = "claude-cli"     model = "claude-opus-5-5"
+# [roles.repair]  adapter = "claude-cli"     model = "claude-opus-5-5"
+# [roles.live]    adapter = "openai-compat"  model = "..."  base_url = "..."

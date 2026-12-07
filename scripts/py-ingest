@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run a command in the ingest Python env (separate uv project: services/ingest).
+#   scripts/py-ingest pytest services/ingest -q
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export UV_PROJECT_ENVIRONMENT="${LT_INGEST_VENV:-$HOME/.venvs/live-tutor-ingest}"
+exec uv run --no-sync --project "$ROOT/services/ingest" "$@"

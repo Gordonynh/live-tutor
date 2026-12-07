@@ -1,0 +1,91 @@
+{
+  "name": "F",
+  "fig": {
+    "kind": "solid3d",
+    "convex": true,
+    "pts": {
+      "A": [0.0, 0.0, 0.0],
+      "B": [2.0, 0.0, 0.0],
+      "C": [0.0, 2.0, 0.0],
+      "A1": [0.0, 0.0, 2.0],
+      "B1": [2.0, 0.0, 2.0],
+      "C1": [0.0, 2.0, 2.0],
+      "M": [1.0, 1.0, 0.0]
+    },
+    "faces": [["A", "C", "B"], ["A1", "B1", "C1"], ["A", "B", "B1", "A1"], ["B", "C", "C1", "B1"], ["C", "A", "A1", "C1"]],
+    "segs": {"AM": ["A", "M"], "A1M": ["A1", "M"]},
+    "camera": {"yaw": -62.0, "pitch": 20.0}
+  },
+  "pts_exact": {
+    "A": ["0", "0", "0"],
+    "B": ["2", "0", "0"],
+    "C": ["0", "2", "0"],
+    "A1": ["0", "0", "2"],
+    "B1": ["2", "0", "2"],
+    "C1": ["0", "2", "2"],
+    "M": ["1", "1", "0"]
+  },
+  "params": {},
+  "facts": {
+    "theta": {
+      "exact": "asin(sqrt(6)/3)",
+      "latex": "\\arcsin{\\left(\\dfrac{\\sqrt{6}}{3} \\right)}",
+      "spoken": "反正弦三分之根号六",
+      "float": 0.955316618,
+      "name": "theta",
+      "kind": "angle",
+      "expr": "line_plane(A1M, plane(A,B,C))",
+      "deg": {"exact": "180*asin(sqrt(6)/3)/pi", "latex": "\\approx 54.7^\\circ", "spoken": "约五十四点七度", "float": 54.735610317}
+    },
+    "sintheta": {
+      "exact": "sqrt(6)/3",
+      "latex": "\\dfrac{\\sqrt{6}}{3}",
+      "spoken": "三分之根号六",
+      "float": 0.816496581,
+      "name": "sintheta",
+      "kind": "scalar",
+      "expr": "sin(theta)",
+      "deg": null
+    },
+    "am": {
+      "exact": "sqrt(2)",
+      "latex": "\\sqrt{2}",
+      "spoken": "根号二",
+      "float": 1.414213562,
+      "name": "am",
+      "kind": "length",
+      "expr": "len(A,M)",
+      "deg": null
+    },
+    "a1m": {
+      "exact": "sqrt(6)",
+      "latex": "\\sqrt{6}",
+      "spoken": "根号六",
+      "float": 2.449489743,
+      "name": "a1m",
+      "kind": "length",
+      "expr": "len(A1,M)",
+      "deg": null
+    },
+    "aa1": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "aa1", "kind": "length", "expr": "len(A,A1)", "deg": null},
+    "bc": {
+      "exact": "2*sqrt(2)",
+      "latex": "2 \\sqrt{2}",
+      "spoken": "二倍根号二",
+      "float": 2.828427125,
+      "name": "bc",
+      "kind": "length",
+      "expr": "len(B,C)",
+      "deg": null
+    }
+  },
+  "proofs": {
+    "c1": {"name": "c1", "expr": "perp(AM, BC)", "status": "proved", "spoken": "AM 垂直于 BC", "board": "$AM\\perp BC$"},
+    "c2": {"name": "c2", "expr": "perp(BB1, AM)", "status": "proved", "spoken": "BB1 垂直于 AM", "board": "$BB_1\\perp AM$"},
+    "c3": {"name": "c3", "expr": "perp(AM, plane(B,C,C1,B1))", "status": "proved", "spoken": "AM 垂直于平面 BCC1B1", "board": "$AM\\perp$ 平面 $BCC_1B_1$"},
+    "c4": {"name": "c4", "expr": "perp(AA1, plane(A,B,C))", "status": "proved", "spoken": "AA1 垂直于平面 ABC", "board": "$AA_1\\perp$ 平面 $ABC$"}
+  },
+  "checks": {"sintheta": {"name": "sintheta", "expected": "sqrt(6)/3", "got": "sqrt(6)/3", "ok": true}},
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

@@ -1,0 +1,102 @@
+# p01 四棱锥二面角 —— 手写课程脚本（MVP-ARCH §4.4、§4.5、§9.2）
+# 题目：fixtures/problems/p01_pyramid_dihedral.md    材料：fixtures/golden/d1.png
+lesson p01 四棱锥二面角
+use D1
+
+fig F solid3d
+  solid pyramid apex=P base=square(A,B,C,D; side=2) over=A height=2
+  let O = meet(AC, BD)
+  let E = foot(B, PC)
+  seg AC BD BE DE
+  ask phi    = dihedral(B, PC, D)
+  ask cosphi = cos(phi)
+  ask be     = len(B,E)
+  ask bd     = len(B,D)
+  ask pb     = len(P,B)
+  ask pc     = len(P,C)
+  prove c1 = perp(BD, plane(P,A,C))
+  prove c2 = perp(DE, PC)
+  check phi == 2*pi/3
+
+beat b1 审题
+> 先看题目。@1底面是边长为 2 的正方形，@2PA 垂直于底面，而且 PA 等于 2。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"边长为2的正方形" rule
+@2 mark D1.q1.L2 ~"PA⊥底面ABCD" ring
+@2 mark D1.q1.L2 ~"PA=2" shade
+> @1第二问要求的是这个二面角的大小。
+@1 mark D1.q1.L4 ~"二面角B-PC-D" rule
+
+beat b2 第一问
+> @1先把四棱锥画出来。第一问要证 BD 垂直于平面 PAC。
+@1 show F.body
+> @1连接 AC 和 BD，正方形的对角线互相垂直，所以 BD 垂直于 AC。
+@1 show F.AC F.BD F.O
+@1 mark F.rt(B,O,C)
+> @1又因为 PA 垂直于底面，所以 PA 垂直于 BD。
+@1 pulse F.PA
+> BD 垂直于平面 PAC 内两条相交的直线，@1所以 {?F.c1}。
+@1 jot derive := $BD\perp AC$，$BD\perp PA$，$AC\cap PA=A$ $\Rightarrow$ $BD\perp$ 平面 $PAC$
+@1 pulse F.face(P,A,C)
+
+beat b3 第二问：作出平面角
+> 第二问求二面角 B-PC-D。@1棱是 PC，@2过 B 作 PC 的垂线，垂足记为 E，@3再连接 DE。
+@1 pulse F.PC
+@2 show F.BE F.E
+@2 mark F.rt(B,E,P)
+@3 show F.DE
+> 由对称性，{?F.c2}，@1所以角 BED 就是这个二面角的平面角。
+@1 mark F.ang(B,E,D)
+@1 jot derive := $\angle BED$ 是二面角 $B\text{-}PC\text{-}D$ 的平面角
+
+beat b4 计算
+> 在三角形 BED 里，@1BE 和 DE 都等于{=F.be}，@2BD 等于{=F.bd}。
+@1 meas F.BE F.DE = {=F.be}
+@2 meas F.BD = {=F.bd}
+> @1用余弦定理，角 BED 的余弦等于{=F.cosphi}。
+@1 eq := \cos\angle BED=\dfrac{BE^2+DE^2-BD^2}{2\cdot BE\cdot DE}={=F.cosphi}
+> @1所以二面角 B-PC-D 的大小是{=F.phi:deg}。
+@1 jot conclusion := 二面角 $B\text{-}PC\text{-}D$ 的大小为 ${=F.phi:deg}$
+@1 view F spin=20
+
+# ---- 问答分支（§9.2）：打断后按触发短语匹配，未命中走 _fallback ----
+
+qa q1 为什么角BED是平面角 | 平面角 | 为什么是BED | BED
+> 因为 @1BE 和 @2DE 分别在两个半平面里，而且都垂直于棱 PC，这正是二面角平面角的定义。
+@1 pulse F.BE
+@2 pulse F.DE
+
+qa q2 为什么BD垂直于平面PAC | BD为什么垂直PAC | 线面垂直怎么证 | 第一问没听懂
+> 要证直线垂直于平面，只要证它垂直于平面内两条相交的直线。
+> @1BD 垂直于 AC，@2BD 也垂直于 PA，而 AC 和 PA 交于点 A，所以 {?F.c1}。
+@1 pulse F.BD F.AC
+@2 pulse F.BD F.PA
+
+qa q3 为什么DE垂直于PC | DE为什么垂直 | 对称性是什么意思 | 为什么由对称性 | 对称
+> 因为@1三角形 PBC 和三角形 PDC 全等，B 和 D 关于平面 PAC 对称。
+@1 pulse F.face(P,B,C) F.face(P,C,D)
+> 既然 BE 垂直于 PC，对称过去，@1{?F.c2}，垂足是同一个点 E。
+@1 pulse F.DE
+@1 mark F.rt(D,E,P)
+
+qa q4 BE怎么算 | BE等于多少 | BE的长度怎么求 | 根号六怎么来的
+> @1BC 垂直于 PB，所以三角形 PBC 是直角三角形，其中 PB 等于{=F.pb}，PC 等于{=F.pc}。
+@1 mark F.rt(P,B,C)
+> BE 是斜边 PC 上的高，@1用面积相等，BE 等于 PB 乘 BC 再除以 PC，结果是{=F.be}。
+@1 meas F.BE = {=F.be}
+
+qa q5 为什么PA垂直于BD | PA为什么垂直BD | 线面垂直的性质
+> 因为 PA 垂直于底面 ABCD，@1而 BD 在底面内。直线垂直于平面，就垂直于平面内的每一条直线。
+@1 pulse F.PA F.BD
+
+qa q6 能不能用向量法 | 向量 | 建系 | 坐标法 | 法向量
+> 可以。以 A 为原点，@1AB、AD、AP 所在的直线为坐标轴建系，分别求出平面 PBC 和平面 PCD 的法向量。
+@1 pulse F.AB F.AD F.PA
+> 两个法向量夹角的余弦，绝对值是二分之一。再看图，这个二面角是钝角，所以结果还是{=F.phi:deg}。
+
+qa _fallback
+> 这个问题需要接入大模型后我才能现场回答。我们先接着往下讲。
+
+qa _filler
+> 嗯，我看一下。
+> 好，这个问题我来说说。

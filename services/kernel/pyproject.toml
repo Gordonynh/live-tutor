@@ -1,0 +1,19 @@
+[project]
+name = "kernel"
+version = "0.1.0"
+description = "Exact geometry kernel (SymPy + operator layer + zh reader)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["contracts", "sympy==1.14.0", "lark==1.3.1", "numpy>=2"]
+
+[project.scripts]
+kernel-serve = "kernel.serve:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kernel"]
+
+[tool.uv.sources]
+contracts = { workspace = true }

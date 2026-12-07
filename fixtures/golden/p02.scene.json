@@ -1,0 +1,27 @@
+{
+  "name": "F",
+  "kind": "solid3d",
+  "solid": {
+    "template": "prism",
+    "args": {"base": {"fn": "rtri", "args": ["A", "B", "C"], "kw": {"right": "A", "AB": "2", "AC": "2"}}, "top": ["A1", "B1", "C1"], "height": "2"},
+    "line": 7
+  },
+  "params": [],
+  "lets": [{"name": "M", "expr": {"fn": "mid", "args": ["B", "C"], "kw": {}}, "line": 8}],
+  "segs": ["AM", "A1M"],
+  "asks": [
+    {"name": "theta", "expr": {"fn": "line_plane", "args": ["A1M", {"fn": "plane", "args": ["A", "B", "C"], "kw": {}}], "kw": {}}, "line": 10},
+    {"name": "sintheta", "expr": {"fn": "sin", "args": ["theta"], "kw": {}}, "line": 11},
+    {"name": "am", "expr": {"fn": "len", "args": ["A", "M"], "kw": {}}, "line": 12},
+    {"name": "a1m", "expr": {"fn": "len", "args": ["A1", "M"], "kw": {}}, "line": 13},
+    {"name": "aa1", "expr": {"fn": "len", "args": ["A", "A1"], "kw": {}}, "line": 14},
+    {"name": "bc", "expr": {"fn": "len", "args": ["B", "C"], "kw": {}}, "line": 15}
+  ],
+  "proves": [
+    {"name": "c1", "expr": {"fn": "perp", "args": ["AM", "BC"], "kw": {}}, "line": 16},
+    {"name": "c2", "expr": {"fn": "perp", "args": ["BB1", "AM"], "kw": {}}, "line": 17},
+    {"name": "c3", "expr": {"fn": "perp", "args": ["AM", {"fn": "plane", "args": ["B", "C", "C1", "B1"], "kw": {}}], "kw": {}}, "line": 18},
+    {"name": "c4", "expr": {"fn": "perp", "args": ["AA1", {"fn": "plane", "args": ["A", "B", "C"], "kw": {}}], "kw": {}}, "line": 19}
+  ],
+  "checks": [{"name": "sintheta", "expr": "sqrt(6)/3", "line": 20}]
+}

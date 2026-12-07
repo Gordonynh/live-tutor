@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "Ask": {
+      "additionalProperties": false,
+      "description": "A question from the student: final Web Speech transcript, or typed text.",
+      "properties": {
+        "t": {
+          "const": "ask",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "via": {
+          "enum": [
+            "speech",
+            "typed"
+          ],
+          "title": "Via",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "text",
+        "via"
+      ],
+      "title": "Ask",
+      "type": "object"
+    },
+    "BargeOnset": {
+      "additionalProperties": false,
+      "properties": {
+        "ms": {
+          "title": "Ms",
+          "type": "integer"
+        },
+        "t": {
+          "const": "barge.onset",
+          "title": "T",
+          "type": "string"
+        },
+        "utt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Utt"
+        }
+      },
+      "required": [
+        "t",
+        "utt",
+        "ms"
+      ],
+      "title": "BargeOnset",
+      "type": "object"
+    },
+    "ClientCaps": {
+      "additionalProperties": false,
+      "properties": {
+        "aec": {
+          "description": "echoCancellation is on for the microphone track",
+          "title": "Aec",
+          "type": "boolean"
+        },
+        "asr": {
+          "description": "speech = browser Web Speech API",
+          "enum": [
+            "speech",
+            "none"
+          ],
+          "title": "Asr",
+          "type": "string"
+        },
+        "route": {
+          "description": "audio route; v0.1 is always local",
+          "enum": [
+            "local",
+            "rtc"
+          ],
+          "title": "Route",
+          "type": "string"
+        },
+        "vad": {
+          "enum": [
+            "silero",
+            "rms",
+            "none"
+          ],
+          "title": "Vad",
+          "type": "string"
+        }
+      },
+      "required": [
+        "aec",
+        "route",
+        "asr",
+        "vad"
+      ],
+      "title": "ClientCaps",
+      "type": "object"
+    },
+    "Halt": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "enum": [
+            "vad",
+            "button"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "ms": {
+          "title": "Ms",
+          "type": "integer"
+        },
+        "t": {
+          "const": "halt",
+          "title": "T",
+          "type": "string"
+        },
+        "utt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Utt"
+        }
+      },
+      "required": [
+        "t",
+        "by",
+        "utt",
+        "ms"
+      ],
+      "title": "Halt",
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": false,
+      "properties": {
+        "caps": {
+          "$ref": "#/$defs/ClientCaps"
+        },
+        "lesson_id": {
+          "title": "Lesson Id",
+          "type": "string"
+        },
+        "t": {
+          "const": "hello",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "lesson_id",
+        "caps"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "Pos": {
+      "additionalProperties": false,
+      "description": "Playback position; sent on change and once a second.",
+      "properties": {
+        "beat": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Beat"
+        },
+        "ms": {
+          "description": "audible ms inside utt",
+          "title": "Ms",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "playing",
+            "paused",
+            "answering"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "t": {
+          "const": "pos",
+          "title": "T",
+          "type": "string"
+        },
+        "utt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Utt"
+        }
+      },
+      "required": [
+        "t",
+        "beat",
+        "utt",
+        "ms",
+        "state"
+      ],
+      "title": "Pos",
+      "type": "object"
+    },
+    "Resume": {
+      "additionalProperties": false,
+      "properties": {
+        "t": {
+          "const": "resume",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t"
+      ],
+      "title": "Resume",
+      "type": "object"
+    },
+    "Typed": {
+      "additionalProperties": false,
+      "description": "§5 name for a typed question; servers treat it as ``ask`` with via=typed.",
+      "properties": {
+        "t": {
+          "const": "typed",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "text"
+      ],
+      "title": "Typed",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "ask": "#/$defs/Ask",
+      "barge.onset": "#/$defs/BargeOnset",
+      "halt": "#/$defs/Halt",
+      "hello": "#/$defs/Hello",
+      "pos": "#/$defs/Pos",
+      "resume": "#/$defs/Resume",
+      "typed": "#/$defs/Typed"
+    },
+    "propertyName": "t"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/Pos"
+    },
+    {
+      "$ref": "#/$defs/BargeOnset"
+    },
+    {
+      "$ref": "#/$defs/Halt"
+    },
+    {
+      "$ref": "#/$defs/Ask"
+    },
+    {
+      "$ref": "#/$defs/Typed"
+    },
+    {
+      "$ref": "#/$defs/Resume"
+    }
+  ]
+}

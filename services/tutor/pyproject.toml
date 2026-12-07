@@ -1,0 +1,34 @@
+[project]
+name = "tutor"
+version = "0.1.0"
+description = "Tutor service: REST, WebSocket session, prep pipeline, TTS"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "contracts",
+  "boardscript",
+  "kernel",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.9,<3",
+  "edge-tts==7.4.2",
+  "httpx>=0.27",
+  "sse-starlette>=2",
+  "python-multipart>=0.0.9",
+  "websockets>=13",
+  "numpy>=2",
+]
+
+[project.scripts]
+tutor-prep = "tutor.prep.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tutor"]
+
+[tool.uv.sources]
+contracts = { workspace = true }
+boardscript = { workspace = true }
+kernel = { workspace = true }
