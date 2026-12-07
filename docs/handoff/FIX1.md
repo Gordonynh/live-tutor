@@ -42,7 +42,7 @@ WP7 的三条遗留也一并解决（WP8-prep §2、§3）：同一份上传总�
 
 这一轮新增的名字（都过了名表检查）：页面事件 `caps{asr,vad}`、`route{route,reason}`、`listen{mode}`；类 `FailoverVoice`；状态机参数 `asrRetries`、`typeMs`；环境变量 `LT_DEMO_SHOTS`、`LT_E2E_BASE_URL`、`LT_E2E_INGEST_URL`、`LT_LESSON_TTL_DAYS`；课程目录里的 `job.json`。
 
-检查方法：`scripts/py python scripts/check-names.py`（`pnpm test` 的第一步）。命中时报出文件、行号和应该改用的名字；第三方库的成员名在那一行写 `names-ok: <理由>` 豁免（现有两处）。
+检查方法：`scripts/py python scripts/check-names.py`（`pnpm test` 的第一步）。命中时报出文件、行号和应该改用的名字；第三方库的成员名在那一行写 `names-ok: <理由>` 豁免（v0.1 修完时是两处；v0.2 的函数内核又加了一处 SymPy 成员，现有三处）。
 
 ## 3 行为上的变化（给读过 WP0–WP7 的人）
 

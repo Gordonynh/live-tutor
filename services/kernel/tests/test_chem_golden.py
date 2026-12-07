@@ -100,10 +100,11 @@ def test_holds(golden):
     (lambda s: s["asks"][0]["expr"].update(args=["Na", "KMnO4"]), 9),  # ox(Na, KMnO4): no sodium in it
     (lambda s: s["asks"][6]["expr"].update(args=["K"]), 15),  # gain(K): potassium does not change
     (lambda s: s["asks"][10]["expr"].update(args=["NaCl"]), 19),  # coef of a species that is not there
-    (lambda s: s["proves"][0]["expr"].update(fn="perp"), 37),  # a solid3d relation
+    (lambda s: s["proves"][0]["expr"].update(fn="perp"), None),  # a solid3d relation: the line of the first prove
 ])
 def test_bad_input_carries_the_line(patch, line, golden):
     scene = golden("p04.scene.json")
+    line = line or scene["proves"][0]["line"]  # the asks above it grow with the lesson; the rxn and first asks do not move
     patch(scene)
     with pytest.raises(KernelError) as e:
         Kernel().evaluate(scene)

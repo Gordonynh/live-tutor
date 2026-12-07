@@ -22,8 +22,16 @@ through the whitelist grammar of ``exprs``); every statement runs under ``op_tim
 
 What is and is not solved:
 
-* Balancing needs a one-dimensional null space. None (cannot be balanced) or more than one
-  (several independent balancings, e.g. KMnO4 + H2O2 + H2SO4) is a ``KernelError``.
+* Balancing needs a one-dimensional null space. None (cannot be balanced) is a ``KernelError``.
+  More than one (KMnO4 + H2S + H2SO4, KMnO4 + H2O2 + H2SO4: atoms and charge leave two
+  balancings) is settled by electron bookkeeping: states of an element found on both sides keep
+  their atoms, the others pair up without crossing (``_state_rows``); the assumption is recorded
+  as a warning. If that does not leave exactly one positive balancing (two reduction products in
+  a free ratio) it is a ``KernelError``.
+* A bridge is drawn only when each of its ends is one definite term. When the atoms that change
+  are spread over several reactants or products (NH3 + O2: oxygen ends up in NO and in H2O) the
+  bridge is left out of the figure with a warning, and so is the single-line bridge when one of
+  its ends is such a reactant.
 * Electron bookkeeping covers reactions in which exactly one element is reduced and exactly one
   is oxidised, each going from one oxidation state to one other. Disproportionation,
   comproportionation and several elements changing at once are a ``KernelError`` ("not
@@ -166,25 +174,77 @@ def _terms(lhs: list[SpeciesDecl], rhs: list[SpeciesDecl], warnings: list[str]) 
     return terms
 
 
-def _balance(terms: list[Term], elements: list[str]) -> list[int]:
-    """Smallest positive whole coefficients: the null space of the composition matrix."""
+def _whole(vec: sp.Matrix) -> list[int]:
+    """A null-space vector scaled to the smallest whole numbers, the first one positive."""
+    vec = vec * sp.ilcm(*[sp.Rational(v).q for v in vec])
+    vec = vec / sp.igcd(*[int(v) for v in vec])
+    if next(v for v in vec if v != 0) < 0:
+        vec = -vec
+    return [int(v) for v in vec]
+
+
+def _state_rows(terms: list[Term], elements: list[str]) -> tuple[list[list[int]], list[str]]:
+    """Extra rows for an equation that atoms and charge leave open: the electron bookkeeping of
+    school chemistry, written as conservation rows (and what each row assumes, for the warning).
+
+    Per element, the atoms are sorted by oxidation state on each side:
+
+    * a state found on both sides is a spectator and keeps its atoms (the sulfate of H2SO4 next
+      to the sulfide that is oxidised; the oxide oxygen next to the peroxide that turns into O2);
+    * the states found on one side only pair up in order, lowest with lowest: states of one
+      element move towards each other and never cross (H2S + H2SO4: -2 -> 0 and +6 -> +4).
+      With unequal numbers of them there is nothing to pair and no row is added.
+
+    Each pair that carries its atoms across is one "electrons lost = electrons gained" account."""
+    rows: list[list[int]] = []
+    assumed: list[str] = []
+    for el in elements:
+        left = sorted({v for t in terms if t.side == "l" for s, v in zip(t.f.sites, t.ox) if s.el == el})
+        right = sorted({v for t in terms if t.side == "r" for s, v in zip(t.f.sites, t.ox) if s.el == el})
+        if len(set(left) | set(right)) < 2:
+            continue  # one state only: the element row already says it
+
+        def row(a: sp.Rational, b: sp.Rational) -> list[int]:
+            return [t.count(el, a) if t.side == "l" else -t.count(el, b) for t in terms]
+
+        both = [v for v in left if v in right]
+        only_l, only_r = [v for v in left if v not in right], [v for v in right if v not in left]
+        for v in both:
+            rows.append(row(v, v))
+            assumed.append(f"{el} in state {cr.ox_tex(v)} does not change")
+        if len(only_l) == len(only_r) and len(only_l) > 1:
+            for a, b in zip(only_l, only_r):
+                rows.append(row(a, b))
+                assumed.append(f"{el} goes from {cr.ox_tex(a)} to {cr.ox_tex(b)}")
+    return rows, assumed
+
+
+def _balance(terms: list[Term], elements: list[str]) -> tuple[list[int], str | None]:
+    """Smallest positive whole coefficients: the null space of the composition matrix (one row
+    per element, one for the charge). When that leaves more than one balancing, the electron
+    bookkeeping rows of ``_state_rows`` are added; the second value then says what was assumed."""
     rows = [[(1 if t.side == "l" else -1) * t.count(el) for t in terms] for el in elements]
     rows.append([(1 if t.side == "l" else -1) * t.f.charge for t in terms])
     null = sp.Matrix(rows).nullspace()
     if not null:
         raise KernelError("the equation cannot be balanced: no set of coefficients conserves every element and the charge")
+    basis = None
     if len(null) > 1:
-        raise KernelError(f"the equation has {len(null)} independent balancings, so its coefficients are not determined "
-                          "by conservation of atoms and charge alone")
-    vec = null[0] * sp.ilcm(*[sp.Rational(v).q for v in null[0]])
-    vec = vec / sp.igcd(*[int(v) for v in vec])
-    if vec[0] < 0:
-        vec = -vec
-    coefs = [int(v) for v in vec]
+        extra, assumed = _state_rows(terms, elements)
+        picked = sp.Matrix(rows + extra).nullspace() if extra else []
+        coefs = _whole(picked[0]) if len(picked) == 1 else []
+        if not coefs or any(k <= 0 for k in coefs):
+            raise KernelError(f"the equation has {len(null)} independent balancings, so its coefficients are not determined "
+                              "by conservation of atoms and charge alone, and electron bookkeeping (states on both sides "
+                              "stay, the others pair up without crossing) does not single one out")
+        basis = (f"atoms and charge alone allow {len(null)} independent balancings; the coefficients are the ones in which "
+                + ", ".join(dict.fromkeys(assumed)))
+        return coefs, basis
+    coefs = _whole(null[0])
     if any(k <= 0 for k in coefs):
         raise KernelError("the equation cannot be balanced with positive coefficients "
                           f"(conservation gives {', '.join(str(k) for k in coefs)}): a species is on the wrong side or takes no part")
-    return coefs
+    return coefs, basis
 
 
 def _changes(terms: list[Term], elements: list[str]) -> dict[str, Change]:
@@ -224,7 +284,8 @@ def _pick(terms: list[Term], idx: list[int], el: str, state: sp.Rational, n: int
     """Which of the terms ``idx`` (all hold ``el`` in ``state``) the ``n`` changing atoms belong to:
     (term, sure?). One candidate is sure. With several, some hold atoms that only pass through
     (the sulfate of H2SO4 next to the water made from H2O2); if exactly one candidate holds exactly
-    ``n`` atoms it is taken, otherwise the first one is used and the choice is not sure."""
+    ``n`` atoms it is taken, otherwise no single term is right: (first candidate, False), and the
+    bridge that would end there is not drawn."""
     if len(idx) == 1:
         return idx[0], True
     held = [terms[i].coef * terms[i].count(el, state) for i in idx]
@@ -264,8 +325,11 @@ def _reaction(lhs: list[SpeciesDecl], rhs: list[SpeciesDecl], bookkeeping: bool 
     terms = _terms(lhs, rhs, warnings)
     elements = list(dict.fromkeys(s.el for t in terms for s in t.f.sites))
     rx = Reaction(terms=terms, elements=elements, by_id={t.f.id: t for t in terms}, warnings=warnings)
-    for t, k in zip(terms, _balance(terms, elements)):
+    coefs, basis = _balance(terms, elements)
+    for t, k in zip(terms, coefs):
         t.coef = k
+    if basis:
+        warnings.append(basis)
     if not rx.is_balanced():
         raise RuntimeError("chem kernel: the coefficients from the null space do not balance the equation")
     if not bookkeeping:
@@ -287,8 +351,12 @@ def _reaction(lhs: list[SpeciesDecl], rhs: list[SpeciesDecl], bookkeeping: bool 
         for where, idx, sure, state in (("reactants", c.src, c.src_sure, c.old), ("products", c.dst, c.dst_sure, c.new)):
             if not sure:
                 names = ", ".join(terms[i].f.text for i in idx)
-                warnings.append(f"bridge({c.el}): several {where} hold {c.el} in oxidation state {cr.ox_tex(state)} "
-                                f"({names}); the bridge is drawn at the first one")
+                warnings.append(f"bridge({c.el}): not drawn, the {c.el} atoms that change are spread over several {where} "
+                                f"in oxidation state {cr.ox_tex(state)} ({names}) and a bridge has one end on each side")
+    if not (rx.red.src_sure and rx.oxi.src_sure):
+        c = rx.oxi if not rx.oxi.src_sure else rx.red
+        warnings.append(f"wire: not drawn, the {c.el} atoms that change are spread over several reactants "
+                        f"({', '.join(terms[i].f.text for i in c.src)})")
     return rx
 
 
@@ -417,15 +485,22 @@ def _figure(rx: Reaction, arrow: str) -> ChemFig:
         def at(c: Change, i: int, state: sp.Rational) -> tuple[int, int]:
             return i, rx.terms[i].first_part(c.el, state)
 
+        # A bridge has exactly one end on each side. When the atoms that change sit in several
+        # terms (the oxygen of NH3 + O2 ends up in NO and in H2O) no single end is right, so the
+        # bridge is left out; `show R.bridge(O)` is then a compile error instead of a wrong drawing.
         red, oxi = rx.red, rx.oxi
-        bridges = [
-            ChemBridge(id=f"bridge({red.el})", style="double", src=at(red, red.src_at, red.old), dst=at(red, red.dst_at, red.new),
-                       above=True, label=[Run(t="text", s="得到 "), Run(t="math", s=cr.electrons_tex(red.n, red.per))]),
-            ChemBridge(id=f"bridge({oxi.el})", style="double", src=at(oxi, oxi.src_at, oxi.old), dst=at(oxi, oxi.dst_at, oxi.new),
-                       above=False, label=[Run(t="text", s="失去 "), Run(t="math", s=cr.electrons_tex(oxi.n, oxi.per))]),
-            ChemBridge(id="wire", style="single", src=at(oxi, oxi.src_at, oxi.old), dst=at(red, red.src_at, red.old),
-                       above=True, label=[Run(t="math", s=f"{rd.latex(rx.electrons)}e^-")]),
-        ]
+        if red.src_sure and red.dst_sure:
+            bridges.append(ChemBridge(
+                id=f"bridge({red.el})", style="double", src=at(red, red.src_at, red.old), dst=at(red, red.dst_at, red.new),
+                above=True, label=[Run(t="text", s="得到 "), Run(t="math", s=cr.electrons_tex(red.n, red.per))]))
+        if oxi.src_sure and oxi.dst_sure:
+            bridges.append(ChemBridge(
+                id=f"bridge({oxi.el})", style="double", src=at(oxi, oxi.src_at, oxi.old), dst=at(oxi, oxi.dst_at, oxi.new),
+                above=False, label=[Run(t="text", s="失去 "), Run(t="math", s=cr.electrons_tex(oxi.n, oxi.per))]))
+        if oxi.src_sure and red.src_sure:
+            bridges.append(ChemBridge(
+                id="wire", style="single", src=at(oxi, oxi.src_at, oxi.old), dst=at(red, red.src_at, red.old),
+                above=True, label=[Run(t="math", s=f"{rd.latex(rx.electrons)}e^-")]))
     return ChemFig(kind="chem", terms=terms, arrow=arrow, bridges=bridges)
 
 

@@ -103,7 +103,10 @@ class FigBlock {
   dyaw = 0;
   dpitch = 0;
 
-  constructor(readonly block: Block, readonly fig: AnyFig, private readonly renderer: FigRenderer, onChange: () => void) {
+  /** room the block has grown by, as last applied to the DOM */
+  private grown = '0,0';
+
+  constructor(readonly block: Block, readonly fig: AnyFig, private readonly renderer: FigRenderer, onChange: () => void, private readonly used?: ReadonlySet<string>) {
     this.el = document.createElement('div');
     this.el.className = `lt-block lt-fig lt-fig-${fig.kind}`;
     this.el.dataset.id = block.id;
@@ -144,7 +147,17 @@ class FigBlock {
     const shown = figPlaced(this.renderer, ops);
     this.el.style.display = shown ? 'block' : 'none';
     if (!shown) return false;
-    const html = this.renderer.svg(this.fig, ops, { w: COLUMN_W, h: this.block.h, dyaw: this.dyaw, dpitch: this.dpitch });
+    const box = { w: COLUMN_W, h: this.block.h, dyaw: this.dyaw, dpitch: this.dpitch, used: this.used };
+    // a live answer may draw something the block keeps no room for: the block grows while it is there
+    const extra = this.renderer.extra?.(this.fig, ops, box) ?? { top: 0, bottom: 0 };
+    const grown = `${f2(extra.top)},${f2(extra.bottom)}`;
+    if (grown !== this.grown) {
+      this.grown = grown;
+      const h = this.block.h + extra.top + extra.bottom;
+      this.svg.setAttribute('viewBox', `0 ${f2(-extra.top)} ${COLUMN_W} ${f2(h)}`);
+      this.el.style.aspectRatio = `${COLUMN_W}/${f2(h)}`;
+    }
+    const html = this.renderer.svg(this.fig, ops, box);
     if (html !== this.last) {
       this.last = html;
       this.svg.innerHTML = html;
@@ -214,12 +227,21 @@ export class BoardView {
       const f = lesson.figs[fig];
       return f && 'tables' in f ? f.tables[table] : undefined;
     };
+    // what the lesson itself shows on each figure: a block keeps room for that, not for what only an answer draws
+    const used = new Map<string, Set<string>>();
+    for (const stanza of lesson.stanzas)
+      for (const utt of stanza.utts)
+        for (const op of utt.ops) {
+          if (op.k !== 'fig.show') continue;
+          if (!used.has(op.fig)) used.set(op.fig, new Set());
+          for (const e of op.ents) used.get(op.fig)!.add(e);
+        }
     const sized: BoardItem[] = [];
     for (const it of items) {
       if (it.kind === 'fig') {
         const fig = lesson.figs[it.fig];
         const renderer = fig && figRenderer(fig.kind);
-        if (fig && renderer) sized.push({ ...it, h: renderer.height(fig) });
+        if (fig && renderer) sized.push({ ...it, h: renderer.height(fig, used.get(it.fig) ?? new Set()) });
       } else if (it.kind === 'table') {
         const table = tableOf(it.fig, it.table);
         if (table) sized.push({ ...it, h: tableHeight(table) });
@@ -234,7 +256,7 @@ export class BoardView {
     layout.blocks.forEach((b, i) => {
       const fig = b.kind === 'fig' ? lesson.figs[b.fig!]! : null;
       const view = fig
-        ? new FigBlock(b, fig, figRenderer(fig.kind)!, () => this.opts.onChange?.())
+        ? new FigBlock(b, fig, figRenderer(fig.kind)!, () => this.opts.onChange?.(), used.get(b.fig!) ?? new Set())
         : b.kind === 'table'
           ? new TableBlock(b, tableOf(b.fig!, b.table!)!)
           : new LineBlock(b, ROLE_COLOR[b.role ?? 'derive']);

@@ -1,4 +1,5 @@
-// chem renderer: one-line layout from separately typeset pieces, labels over atoms, bridges.
+// chem renderer: layout from separately typeset pieces (one line, or broken when too long), labels
+// over atoms, bridges, and the room the block keeps for them.
 import { describe, expect, it } from 'vitest';
 import type { ChemFig, ChemPart, ChemTerm } from '@lt/contracts';
 import { goldenChem } from '../golden';
@@ -32,8 +33,14 @@ describe('chem layout', () => {
       x = t.x + t.w;
     });
     expect(x).toBeLessThanOrEqual(560 - 14 + 0.01);
-    expect(L.arrow!.x).toBeGreaterThan(L.terms[1]!.x + L.terms[1]!.w - 0.01);
-    expect(L.arrow!.x + L.arrow!.w).toBeLessThanOrEqual(L.terms[2]!.coef!.x + 0.01);
+    expect(L.lines).toHaveLength(1);
+    expect(L.terms.every((t) => t.line === 0)).toBe(true);
+    // the arrow / equals stroke has the same clear space on both sides (review defect 13): the tag
+    // `(浓)` before it is measured glyph by glyph, not estimated
+    const before = L.arrow!.x - (L.terms[1]!.x + L.terms[1]!.w);
+    const after = L.terms[2]!.coef!.x - (L.arrow!.x + L.arrow!.w);
+    expect(before).toBeCloseTo(0.5 * L.size, 6);
+    expect(after).toBeCloseTo(before, 6);
     expect(chemLayout(fig)).toBe(L); // cached: the same figure is laid out once
     expect(chemRenderer.height(fig)).toBe(L.h);
   });
@@ -97,8 +104,13 @@ describe('chem bridges', () => {
 
   it('separates legs that share an atom and keeps a label off the legs that cross its line', () => {
     const mn = L.terms[0]!.parts[1]!.cx;
-    expect(wire.xd).toBeCloseTo(mn - 4.5, 6); // the higher bridge on the outside
-    expect(gain.xs).toBeCloseTo(mn + 4.5, 6);
+    expect(wire.xd).toBeCloseTo(mn - 6, 6); // the higher bridge on the outside
+    expect(gain.xs).toBeCloseTo(mn + 6, 6);
+    // the two legs stand on either side of the middle of the "+7" over Mn, and end clear above it
+    const ox = typesetMath('+7');
+    expect(L.oxBase - ox.h * L.size * 0.62 - wire.yd).toBeGreaterThanOrEqual(6);
+    expect(wire.head).toBe(1);
+    expect(loss.head).toBe(-1);
     expect(wire.xs).toBeCloseTo(L.terms[1]!.parts[1]!.cx, 6); // alone above this atom
     const w = 13 * (2 + 0.3 + typesetMath('2\\times 5e^-').w);
     expect(gain.lx > wire.xs + 4 || gain.lx + w < wire.xs - 4).toBe(true);
@@ -131,7 +143,12 @@ describe('chem reveal', () => {
     expect(two.match(/data-term=/g)).toHaveLength(2);
     expect(two).toContain('data-latex="+"'); // the plus between two terms that are both there
     expect(svg([[show('KMnO4', 'KCl'), 1]])).not.toContain('data-latex="+"');
-    expect(svg([[show('HCl'), 1]])).toContain('(浓)');
+    const hcl = svg([[show('HCl'), 1]]);
+    expect(hcl).toContain('>浓</text>');
+    expect(hcl).toContain('data-latex="("');
+    expect(hcl).toContain('data-latex=")"');
+    const aq: ChemFig = { kind: 'chem', arrow: '->', bridges: [], terms: [term('NaCl', 'l', 1, [part('Na', 'Na'), part('Cl', 'Cl')], 'aq'), term('Na', 'r', 1, [part('Na', 'Na')])] };
+    expect(svg([[show('eqn'), 1]], aq)).toContain('data-latex="(\\mathrm{aq})"'); // a Latin tag is one formula
     expect(svg([[show('Cl2'), 1]])).toContain('\\uparrow');
   });
 
@@ -156,5 +173,143 @@ describe('chem reveal', () => {
       expect(svg([...base, [op({ k: 'fig.pulse', ents: [ent] }), 1]]), ent).toBe(still);
     }
     expect(svg([...base, [op({ k: 'fig.pulse', ents: ['Xe', 'coef(Xe)', 'ox(Xe)'] }), 0.3]])).toBe(still); // unknown names are ignored
+  });
+});
+
+// 2KMnO4 + 10FeSO4 + 8H2SO4 = K2SO4 + 2MnSO4 + 5Fe2(SO4)3 + 8H2O: too long for one line
+const long: ChemFig = {
+  kind: 'chem',
+  arrow: '->',
+  terms: [
+    term('KMnO4', 'l', 2, [part('K', 'K', '+1'), part('Mn', 'Mn', '+7'), part('O4', 'O', '-2')]),
+    term('FeSO4', 'l', 10, [part('Fe', 'Fe', '+2'), part('S', 'S', '+6'), part('O4', 'O', '-2')]),
+    term('H2SO4', 'l', 8, [part('H2', 'H', '+1'), part('S', 'S', '+6'), part('O4', 'O', '-2')]),
+    term('K2SO4', 'r', 1, [part('K2', 'K', '+1'), part('S', 'S', '+6'), part('O4', 'O', '-2')]),
+    term('MnSO4', 'r', 2, [part('Mn', 'Mn', '+2'), part('S', 'S', '+6'), part('O4', 'O', '-2')]),
+    term('Fe2SO43', 'r', 5, [part('Fe2', 'Fe', '+3'), part('('), part('S', 'S', '+6'), part('O4', 'O', '-2'), part(')3')]),
+    term('H2O', 'r', 8, [part('H2', 'H', '+1'), part('O', 'O', '-2')]),
+  ],
+  bridges: [
+    { id: 'bridge(Mn)', style: 'double', src: [0, 1], dst: [4, 0], above: true, label: [{ t: 'text', s: '得到 ' }, { t: 'math', s: '2\\times 5e^-' }] },
+    { id: 'bridge(Fe)', style: 'double', src: [1, 0], dst: [5, 0], above: false, label: [{ t: 'text', s: '失去 ' }, { t: 'math', s: '10\\times e^-' }] },
+    { id: 'wire', style: 'single', src: [1, 0], dst: [0, 1], above: true, label: [{ t: 'math', s: '10e^-' }] },
+  ],
+};
+
+describe('a long equation', () => {
+  const L = chemLayout(long);
+  const [gain, loss, wire] = [L.bridges[0]!, L.bridges[1]!, L.bridges[2]!];
+
+  it('is broken at the arrow instead of being shrunk', () => {
+    expect(L.lines).toHaveLength(2);
+    expect(L.terms.map((t) => t.line)).toEqual([0, 0, 0, 1, 1, 1, 1]);
+    expect(L.arrow!.line).toBe(1);
+    expect(L.size).toBeGreaterThanOrEqual(17); // on one line it would have to be smaller than that
+    expect(L.size).toBeLessThanOrEqual(22);
+    for (const t of L.terms) {
+      expect(t.coef?.x ?? t.x).toBeGreaterThanOrEqual(14 - 0.01);
+      expect(t.x + t.w).toBeLessThanOrEqual(560 - 14 + 0.01);
+    }
+    // the second line starts with the arrow, set in from the left end of the first
+    expect(L.arrow!.x).toBeGreaterThan(L.terms[0]!.coef!.x + L.size);
+    expect(L.arrow!.x + L.arrow!.w).toBeLessThan(L.terms[3]!.x);
+    expect(L.lines[1]!.base).toBeGreaterThan(L.lines[0]!.legBottom);
+    expect(L.h).toBeGreaterThan(L.lines[1]!.legBottom);
+    // short equations are untouched
+    expect(chemLayout(fig).lines).toHaveLength(1);
+  });
+
+  it('runs a bridge between two lines through the gap, each on its own level', () => {
+    for (const bx of [gain, loss]) {
+      expect([bx.line, bx.side]).toEqual([1, 'up']);
+      expect(bx.y0).toBe(L.lines[0]!.legBottom); // down out of the reactant line
+      expect(bx.yd).toBe(L.lines[1]!.legTop); // and down into the product line
+      expect(bx.head).toBe(1);
+      expect(bx.y1).toBeGreaterThan(bx.y0);
+      expect(bx.y1).toBeLessThan(bx.yd);
+      expect(bx.over).toBe(0);
+    }
+    expect(new Set([gain.level, loss.level])).toEqual(new Set([1, 2]));
+    // no leg crosses the other bridge's line: the one ending further left runs lower
+    expect(gain.level).toBe(1);
+    expect(L.lines[1]!.up).toBe(2);
+    // the single-line bridge stays above the reactants, on the first level (no double bridge runs there)
+    expect([wire.line, wire.side, wire.level]).toEqual([0, 'up', 1]);
+    expect(L.lines[0]!.up).toBe(1);
+    // a label never sits on its own leg coming down from the line above
+    const w = 13 * (2 + 0.3 + typesetMath('2\\times 5e^-').w);
+    expect(gain.lx > gain.xs + 4 || gain.lx + w < gain.xs - 4).toBe(true);
+    const s = svg([[show('eqn', 'coefs', 'eqsign', 'bridge(Mn)', 'bridge(Fe)', 'wire'), 1]], long);
+    expect(s.match(/data-bridge=/g)).toHaveLength(3);
+    expect(s.match(/data-term=/g)).toHaveLength(7);
+  });
+});
+
+describe('room for bridges', () => {
+  const used = new Set(['eqn', 'bridge(Mn)', 'bridge(Cl)']); // what p04 shows on its main track
+  const L = chemLayout(fig, 560, used);
+  const all = chemLayout(fig);
+  const box = { w: 560, h: L.h, dyaw: 0, dpitch: 0, used };
+
+  it('keeps no empty level for a bridge the lesson never shows', () => {
+    expect(all.h - L.h).toBe(37); // one level
+    expect(chemRenderer.height(fig, used)).toBe(L.h);
+    expect(L.lines[0]!.up).toBe(1);
+    expect(all.lines[0]!.up).toBe(2);
+    const [gain, loss, wire] = [L.bridges[0]!, L.bridges[1]!, L.bridges[2]!];
+    expect([gain.over, loss.over, wire.over]).toEqual([0, 0, 37]);
+    expect(wire.y1).toBeLessThan(0); // it would run above the block
+    expect(chemLayout(fig, 560, new Set(['eqn'])).h).toBe(L.h - 37 - 41); // no bridge at all: neither level, nor the gap under the lower one
+    expect(L.terms.map((t) => t.x)).toEqual(all.terms.map((t) => t.x)); // only the height differs
+  });
+
+  it('opens the block while an answer draws that bridge', () => {
+    const base: FigOps = [[show('eqn', 'coefs', 'bridge(Mn)', 'bridge(Cl)'), 1]];
+    expect(chemRenderer.extra!(fig, base, box)).toEqual({ top: 0, bottom: 0 });
+    expect(chemRenderer.extra!(fig, [...base, [show('wire'), 1]], box)).toEqual({ top: 37, bottom: 0 });
+    const mid = chemRenderer.extra!(fig, [...base, [show('wire'), 0.05]], box).top;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(37); // it slides open
+    expect(chemRenderer.extra!(fig, [...base, [show('wire'), 1]], { ...box, h: all.h, used: undefined })).toEqual({ top: 0, bottom: 0 });
+    // a flash alone does not draw outside the block
+    const still = chemRenderer.svg(fig, base, box);
+    expect(chemRenderer.svg(fig, [...base, [op({ k: 'fig.pulse', ents: ['wire'] }), 0.3]], box)).toBe(still);
+    expect(chemRenderer.svg(fig, [...base, [show('wire'), 1]], box)).toContain('data-bridge="wire"');
+  });
+});
+
+describe('neighbouring state labels', () => {
+  const L = chemLayout(fig);
+  const spans = (s: string): Map<string, [number, number]> =>
+    new Map([...s.matchAll(/<svg x="([\d.-]+)" y="[\d.-]+" width="([\d.]+)"[^>]*data-ox="([^"]+)"/g)].map((m) => [m[3]!, [Number(m[1]), Number(m[1]) + Number(m[2])]]));
+
+  it('move apart instead of running into each other', () => {
+    const [h, cl] = [L.terms[1]!.parts[0]!.cx, L.terms[1]!.parts[1]!.cx]; // H and Cl of HCl: narrow neighbours
+    const mid = (r: [number, number]): number => (r[0] + r[1]) / 2;
+    const one = spans(svg([[show('eqn', 'ox(Cl,HCl)'), 1]]));
+    expect(mid(one.get('HCl:1')!)).toBeCloseTo(cl, 1); // alone: over its symbol
+    const two = spans(svg([[show('eqn', 'ox(H,HCl)', 'ox(Cl,HCl)'), 1]]));
+    const [a, b] = [two.get('HCl:0')!, two.get('HCl:1')!];
+    expect(cl - (b[1] - b[0]) / 2 - (h + (a[1] - a[0]) / 2)).toBeLessThan(2); // centred on their symbols they would all but touch
+    expect(b[0] - a[1]).toBeCloseTo(3, 1); // now they stand 3 px apart
+    expect(mid(a) + mid(b)).toBeCloseTo(h + cl, 1); // pushed apart by the same amount
+    expect(Math.abs(mid(a) - h)).toBeLessThan(4); // and still over their own symbols
+    // labels with room between them are not touched: K, Mn and O of KMnO4
+    const three = spans(svg([[show('eqn', 'ox(K,KMnO4)', 'ox(Mn,KMnO4)', 'ox(O,KMnO4)'), 1]]));
+    L.terms[0]!.parts.forEach((part, i) => expect(mid(three.get(`KMnO4:${i}`)!), `KMnO4:${i}`).toBeCloseTo(part.cx, 1));
+  });
+
+  it('slide aside as a neighbour fades in, and leave far labels alone', () => {
+    const at = (p: number): number => spans(svg([[show('eqn', 'ox(Mn)', 'ox(Cl)'), 1], [show('ox(H,HCl)'), p]])).get('HCl:1')![0];
+    const alone = spans(svg([[show('eqn', 'ox(Mn)', 'ox(Cl)'), 1]]));
+    expect(at(0.02)).toBeCloseTo(alone.get('HCl:1')![0], 0);
+    expect(at(0.3)).toBeGreaterThan(at(0.02));
+    expect(at(1)).toBeGreaterThan(at(0.3));
+    expect(at(1)).toBe(at(0.5)); // settled once the newcomer is half in
+    const withH = spans(svg([[show('eqn', 'ox(Mn)', 'ox(Cl)', 'ox(H,HCl)'), 1]]));
+    for (const key of ['KMnO4:1', 'MnCl2:0', 'Cl2:0']) expect(withH.get(key), key).toEqual(alone.get(key));
+    // a flash of a label follows it to where it stands now
+    const flash = (ops: FigOps): number => Number(/<rect x="([\d.]+)"/.exec(svg([...ops, [op({ k: 'fig.pulse', ents: ['ox(Cl,HCl)'] }), 0.3]]))![1]);
+    expect(flash([[show('eqn', 'ox(Cl)', 'ox(H,HCl)'), 1]])).toBeGreaterThan(flash([[show('eqn', 'ox(Cl)'), 1]]));
   });
 });

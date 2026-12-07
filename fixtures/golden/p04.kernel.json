@@ -93,6 +93,7 @@
     "clr": {"exact": "16", "latex": "16", "spoken": "十六", "float": 16.0, "name": "clr", "kind": "count", "expr": "atoms(Cl, right)", "deg": null},
     "acid": {"exact": "6", "latex": "6", "spoken": "六", "float": 6.0, "name": "acid", "kind": "count", "expr": "val(nHCl-clox)", "deg": null},
     "times": {"exact": "5", "latex": "5", "spoken": "五", "float": 5.0, "name": "times", "kind": "count", "expr": "val(clox/nKMnO4)", "deg": null},
+    "unit": {"exact": "1", "latex": "1", "spoken": "一", "float": 1.0, "name": "unit", "kind": "count", "expr": "val(nKMnO4/nKMnO4)", "deg": null},
     "hl": {"exact": "16", "latex": "16", "spoken": "十六", "float": 16.0, "name": "hl", "kind": "count", "expr": "atoms(H, left)", "deg": null},
     "olhs": {"exact": "8", "latex": "8", "spoken": "八", "float": 8.0, "name": "olhs", "kind": "count", "expr": "atoms(O, left)", "deg": null},
     "orhs": {"exact": "8", "latex": "8", "spoken": "八", "float": 8.0, "name": "orhs", "kind": "count", "expr": "atoms(O, right)", "deg": null},

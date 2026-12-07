@@ -6,6 +6,13 @@ tables, coefficients and relation checks all come from the ``KernelPort``. It en
 rules of §4.1 (per figure kind: V02-ARCH §2.4) and reports every violation with its source line
 (``ScriptError``); non-fatal findings end up in ``Lesson.warnings``.
 
+Rule 2 (every number comes from the problem text or from a kernel slot) covers, as errors, the
+Arabic numbers of the narration, of ``jot`` / ``meas`` payloads and of ``eq`` lines (there 0 and 1
+and the index of a name are free), and the numbers on ``solid`` / ``func`` / ``span`` / ``rxn``
+lines. Numbers the narration or a ``jot`` writes as Chinese numerals (「最大值是五」) are checked
+against the problem text and the facts of the lesson's figures and reported as warnings: that scan
+reads free text (``spoken_numbers``), so it advises and does not stop the build.
+
 Unbaked means: every ``Utt`` has ``audio=None, dur=0, timing="interp", times=[]`` and every op
 ``t=0, dur=0``. ``bake`` fills those in.
 """
@@ -46,6 +53,72 @@ NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Z]_)(?<![A-Z]_\{)(?<![\d.])\d+(?:\.\d+)?"
 
 # a number of a scalar expression (not the digits of a name such as x1)
 EXPR_NUM_RE = re.compile(r"(?<![A-Za-z_\d.])\d+(?:\.\d+)?")
+# a number written by hand on an `eq` line: as NUM_RE, and the index of a variable (x_1, x_{2}) is a name too
+EQ_NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Za-z]_)(?<![A-Za-z]_\{)(?<![\d.])\d+(?:\.\d+)?")
+EQ_FREE = frozenset({"0", "1"})  # f'(x)=0, x^2+1: structure of a formula, not a computed value
+
+# ---- Chinese numerals in the narration (rule 2 at warning level, see ``_check_spoken``)
+_ZH_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_ZH_UNIT = {"十": 10, "百": 100, "千": 1000}
+_ZH = "零〇一二两三四五六七八九十百千万亿"
+ZH_NUM_RE = re.compile(rf"[{_ZH}]+(?:点[零〇一二三四五六七八九]+)?")
+# Words that contain a numeral but state no quantity; they are blanked before the scan.
+ZH_WORD_RE = re.compile(
+    rf"第[{_ZH}]+"  # ordinals: 第二问, 第一步
+    rf"|[{_ZH}]+(?:角形|角函数|角板|棱柱|棱锥|棱台|边形|面角|面体|视图|象限|等分|线合一|元酸|元碱)"  # 三角形, 四棱锥, 二面角
+    r"|[一二三四五六七八九十]+(?:氧|氯|硫|氟|溴|碘|氮|氢|硼|碳)化(?:[一二三四五六七八九十]+(?=[一-鿿]))?"  # 二氧化锰, 四氧化三铁
+    r"|[一二三四五六七八九十]+水合|过二硫酸|四舍五入|十字|十分(?!之)|千万|万一|万能|百分(?:比|之)"  # 百分之二十: the 20 is the value
+)
+# A small count followed by a measure word counts things in the explanation (两个零点, 分三步, 这四个值);
+# it is not a value of the problem. Counts of ten and more, and counts of particles, are checked.
+ZH_MEASURE = "个条种段步样项次张句道问类组对遍行列边侧端点处层份根只位名块片头件批套颗粒滴支把本页章节题式者弯圈轮回趟眼声口面角线数部方极岸旁级环格元阶维"
+ZH_PARTICLE_RE = re.compile(r"个.{0,3}(?:电子|原子|分子|离子|质子|中子)")
+
+
+def zh_number(run: str) -> str | None:
+    """Value of a run of Chinese numerals as the string rule 2 compares (``十六`` -> ``16``,
+    ``一点五`` -> ``1.5``, ``二零二五`` -> ``2025``); None when it is not one number (``三四`` 个)."""
+    head, _, frac = run.partition("点")
+    if frac:
+        frac = "".join(str(_ZH_DIGIT[ch]) for ch in frac)
+    if all(ch in _ZH_DIGIT for ch in head):  # digit by digit: 二, 二零二五
+        if len(head) > 1 and not head.startswith(("零", "〇")) and "零" not in head and "〇" not in head and not frac:
+            return None  # 三四 (three or four), 一一: not a number
+        whole = int("".join(str(_ZH_DIGIT[ch]) for ch in head))
+    else:
+        whole = section = digit = 0
+        seen_digit = False
+        for ch in head:
+            if ch in _ZH_DIGIT:
+                if seen_digit and _ZH_DIGIT[ch] and digit:
+                    return None  # 十三四: two digits in a row
+                digit, seen_digit = _ZH_DIGIT[ch], True
+            elif ch in _ZH_UNIT:
+                section += (digit if seen_digit and digit else 1 if not seen_digit else 0) * _ZH_UNIT[ch]
+                digit, seen_digit = 0, False
+            else:  # 万, 亿
+                whole = (whole + section + digit or 1) * (10 ** 4 if ch == "万" else 10 ** 8)
+                section = digit = 0
+                seen_digit = False
+        whole += section + digit
+    return f"{whole}.{frac}" if frac else str(whole)
+
+
+def spoken_numbers(text: str) -> list[tuple[str, str]]:
+    """(numeral as written, its value) for every Chinese numeral in ``text`` that states a
+    quantity: not part of a word (三角形, 第二问, 二氧化锰), not a small count before a measure word."""
+    text = ZH_WORD_RE.sub(lambda m: " " * len(m.group()), text)
+    out = []
+    for m in ZH_NUM_RE.finditer(text):
+        value = zh_number(m.group())
+        if value is None:
+            continue
+        rest = text[m.end():]
+        small = "." not in value and int(value) < 10
+        if small and rest[:1] and rest[0] in ZH_MEASURE and not ZH_PARTICLE_RE.match(rest) and not rest.startswith("根号"):
+            continue  # (三根号二 is 3√2, not three roots)
+        out.append((m.group(), value))
+    return out
 
 # Argument kinds of the v0.2 operators, for rule 1 inside the fig block ("defined before used").
 # F function, P point, I interval (`span` or an earlier ask), S scalar expression, N an index;
@@ -99,6 +172,7 @@ class _Compiler:
         self.broken: set[str] = set()  # figures already reported; do not cascade "unknown figure"
         self.kernel_warnings: list[str] = []
         self.numbers: set[str] = set()
+        self._known: set[str] | None = None  # numbers of the problem text and of every kernel fact (lazy)
         if isinstance(anchors, Mapping):  # a parsed index.json
             anchors = AnchorIndex.model_validate(anchors)
         indexes = [anchors] if isinstance(anchors, AnchorIndex) else list(anchors or [])
@@ -398,6 +472,38 @@ class _Compiler:
         for num in sorted({_nfkc(m.group()) for m in NUM_RE.finditer(text)} - self.numbers):
             self.err(line, 2, f"{where}里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
+    def _check_eq(self, act: Action) -> None:
+        """Rule 2 on an ``eq`` line: a number outside a slot must be in the problem text. 0 and 1
+        are free (``f'(x)=0``), and so is the index of a name (``x_1``, ``A_1``)."""
+        for part in act.text:
+            if isinstance(part, str):
+                for num in sorted({_nfkc(m.group()) for m in EQ_NUM_RE.finditer(part)} - self.numbers - EQ_FREE):
+                    self.err(act.line, 2, f"eq 里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
+
+    def _known_numbers(self) -> set[str]:
+        """What a hand-written Chinese numeral may state without a slot: a number of the problem
+        text or one that some kernel fact of this lesson contains (in its exact, board or spoken
+        form). Anything else was neither given nor computed."""
+        if self._known is None:
+            known = set(self.numbers) | {"0", "1"}
+            for fig in self.figs.values():
+                for fact in fig.result.facts.values():
+                    for form in (fact, fact.deg):
+                        if form is not None:
+                            known.update(re.findall(r"\d+(?:\.\d+)?", _nfkc(f"{form.exact} {form.latex}")))
+                            known.update(v for _, v in spoken_numbers(form.spoken))
+            self._known = known
+        return self._known
+
+    def _check_spoken(self, text: str, line: int, where: str) -> None:
+        """Rule 2 for numbers written in Chinese (「最大值是五」「高锰酸钾配三」), at warning level:
+        the scan is a heuristic over free text, so it reports and does not stop the build."""
+        known = self._known_numbers()
+        for word, value in dict.fromkeys(spoken_numbers(text)):
+            if value not in known:
+                self.warn(line, 2, f"{where}里的数「{word}」既不在题目原文里，也不是内核算出的任何一个值；"
+                                   f"算出来的值请用槽位 {{=F.x}}")
+
     def _rule6(self) -> None:
         for fig in self.figs.values():
             sc, used = fig.block.scene, set(fig.used)
@@ -452,6 +558,7 @@ class _Compiler:
                 out += self._slot(part, "say", say.line)
             else:
                 self._check_numbers(part, say.line, "讲稿")
+                self._check_spoken(part, say.line, "讲稿")
                 out += part
         return out, cues
 
@@ -496,6 +603,7 @@ class _Compiler:
             runs = self._runs(act)
             return {"k": "text", "role": act.role, "runs": runs} if runs else None
         if act.verb == "eq":
+            self._check_eq(act)
             return {"k": "math", "tex": self._tex(act)}
         if act.verb == "grid":
             return self._grid(act)
@@ -553,8 +661,10 @@ class _Compiler:
             self.err(line, 5, f"公式里不能有中文「{m.group()}」（{tex[:30]}）；把中文移到 $…$ 外面")
 
     def _runs(self, act: Action) -> list[dict]:
-        """Split a jot payload into text / math runs. A value slot outside ``$…$`` becomes its
-        own math run; a proof slot outside math is spliced in as board source."""
+        """Split a jot payload into text / math runs. A value slot outside ``$…$`` is math; a
+        proof slot outside math is spliced in as board source. Math that follows math with
+        nothing in between is one run (``$x_1=${=G.x1}`` -> ``x_1=-1``): typeset apart, the
+        ``=`` would get its space on one side only."""
         runs: list[dict] = []
         math = False
         buf = ""
@@ -563,24 +673,26 @@ class _Compiler:
             nonlocal buf
             if buf and kind == "math":
                 self._no_cjk(buf, act.line)
-            if buf and kind == "text" and runs and runs[-1]["t"] == "text":
+            if buf and runs and runs[-1]["t"] == kind:
                 runs[-1]["s"] += buf
             elif buf:
                 runs.append({"t": kind, "s": buf})
             buf = ""
 
-        def feed(src: str) -> None:
+        def feed(src: str, written: bool = False) -> None:
             nonlocal math, buf
             for i, piece in enumerate(src.split("$")):
                 if i:
                     flush("math" if math else "text")
                     math = not math
+                if written and not math:  # the author's own words (not a proof the kernel worded)
+                    self._check_spoken(piece, act.line, "jot ")
                 buf += piece
 
         for part in act.text:
             if isinstance(part, str):
                 self._check_numbers(part, act.line, "jot ")
-                feed(part)
+                feed(part, written=True)
             elif math:
                 buf += self._slot(part, "tex", act.line)
             elif part.kind == "=":
@@ -709,12 +821,17 @@ class _Compiler:
         elements = set().union(*els_of.values()) if els_of else set()
         bridges = [b.id for b in f.bridges]
         no_species = "方程式里没有物质 {}；有：" + "、".join(els_of)
+        def refused(ent: str) -> str | None:  # the kernel left this bridge out and says why
+            return next((w for w in fig.result.warnings if w.startswith(f"{ent}: not drawn")), None)
+
         if args is None:
             if name in ("eqn", "coefs", "eqsign") or name in els_of:
                 return name
             if name == "wire":
                 if "wire" not in bridges:
-                    self.err(line, 1, f"图 {ref.head} 没有单线桥")
+                    why = refused("wire")
+                    self.err(line, 1, f"图 {ref.head} 的单线桥画不出来：变价的原子分在几种反应物里，起点或终点定不下来（内核：{why}）"
+                             if why else f"图 {ref.head} 没有单线桥")
                     return None
                 return name
             hint = f"；元素要写成 ox({name}) 或 bridge({name})" if name in elements else ""
@@ -737,7 +854,11 @@ class _Compiler:
         if name == "bridge" and len(args) == 1:
             if f"bridge({args[0]})" not in bridges:
                 have = "、".join(b for b in bridges if b != "wire") or "无"
-                self.err(line, 1, f"元素 {args[0]} 没有线桥（它的化合价没有变，或不在方程式里）；有：{have}")
+                if why := refused(f"bridge({args[0]})"):
+                    self.err(line, 1, f"元素 {args[0]} 的线桥画不出来：变价的原子分在几种物质里，线桥只能有一个起点和一个终点"
+                                      f"（内核：{why}）；有：{have}")
+                else:
+                    self.err(line, 1, f"元素 {args[0]} 没有线桥（它的化合价没有变，或不在方程式里）；有：{have}")
                 return None
             return f"bridge({args[0]})"
         self._not_ent(fig, ref, line, CHEM_ENTS)

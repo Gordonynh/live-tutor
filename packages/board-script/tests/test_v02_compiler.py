@@ -331,7 +331,10 @@ def test_plot2d_entities_depend_on_the_kernel_figure(source, kernel, anchors):
 
     src = source("p03")
     errs = [(d.line, d.rule, d.msg) for d in lint(src, kernel("p03", strip), anchors("p03"))]
-    assert {(line, rule) for line, rule, _ in errs} == {(line_of(src, "G.tan(A)"), 1), (line_of(src, "show G.span"), 1)}
+    # every line that shows the tangent or the span: one in the lesson, more in the answers that draw the span themselves
+    want = {no for no, ln in enumerate(src.splitlines(), 1) if " show " in ln and ("G.tan(A)" in ln or "G.span" in ln)}
+    assert {line_of(src, "G.tan(A)"), line_of(src, "@1 show G.span")} <= want
+    assert {(line, rule) for line, rule, _ in errs} == {(no, 1) for no in want}
     assert any("span" in msg for _, _, msg in errs) and any("切线" in msg for _, _, msg in errs)
 
 

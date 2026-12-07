@@ -93,6 +93,46 @@ test.describe('golden-p03: function graph and trend table', () => {
     await expect(flash).toHaveCount(1); // the pulse on A
     expect(errors).toEqual([]);
   });
+
+  test('the tangents are drawn when they are mentioned, not with the last band', async ({ page }) => {
+    await open(page, 'golden-p03');
+    const plot = page.locator('.lt-fig-plot2d');
+    // 「这三段正好对应增、减、增三个区间，在 A 点和 B 点，切线是水平的。」
+    const cue = await page.evaluate(() => {
+      const u = (window as unknown as { __lt: Hook }).__lt.player.track.entries.find((e) => e.utt.id === 'b4.u3')!.utt;
+      const of = (ent: string) => u.ops.find((op) => op.k === 'fig.show' && op.ents.includes(ent))!;
+      return { band: of('zone(f,3)').t, tan: of('tan(A)').t, said: u.times.find(([c0, c1]) => c0 <= u.say.indexOf('切线') && u.say.indexOf('切线') < c1)![2] };
+    });
+    expect(cue.tan).toBeGreaterThan(cue.band + 1500);
+    expect(cue.tan).toBe(cue.said);
+    await seekUtt(page, 'b4.u3', cue.tan - 50);
+    await expect(plot.locator('[data-ent="zone(f,3)"]')).toHaveCount(1);
+    await expect(plot.locator('[data-ent^="tan"]')).toHaveCount(0);
+    await seekUtt(page, 'b4.u3', cue.tan + 200);
+    await expect(plot.locator('[data-ent^="tan"]')).toHaveCount(2);
+  });
+
+  test('an answer that comes before the graph draws what it talks about', async ({ page }) => {
+    const errors = await open(page, 'golden-p03');
+    const plot = page.locator('.lt-fig-plot2d');
+    await seekUtt(page, 'b3.u6', 3000); // 「所以第一问的答案：增区间是…」; the graph is drawn in the next stanza
+    await expect(plot).toBeHidden();
+    await page.getByTestId('play').click();
+    await page.locator('body').press('Space');
+    await page.getByLabel('提问').fill('能不能用并集'); // q5: 「比如 A 点在 D 点的左边，可这两点的函数值都是三」
+    await page.getByLabel('提问').press('Enter');
+    await expect(page.getByTestId('status')).toHaveText('回答中');
+    const level = plot.locator('[data-ent="level(A)"]');
+    for (let i = 0; i < 80 && (await level.count()) === 0; i++) await step(page, 250);
+    for (const ent of ['axes', 'f', 'A', 'D', 'level(A)']) await expect(plot.locator(`[data-ent="${ent}"]`), ent).toHaveCount(1);
+    await expect(plot).toBeVisible();
+    expect(await inView(page, '.lt-fig-plot2d')).toBe(true); // the board has scrolled it into view
+    // the answer is an overlay: when the lesson resumes, the graph is gone until its own stanza
+    for (let i = 0; i < 60 && (await page.getByTestId('status').textContent()) === '回答中'; i++) await step(page, 500);
+    await expect(page.getByTestId('status')).toHaveText('讲解中');
+    await expect(plot).toBeHidden();
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('golden-p04: reaction equation', () => {
@@ -134,6 +174,9 @@ test.describe('golden-p04: reaction equation', () => {
   test('a question about the single-line bridge draws it over the double one', async ({ page }) => {
     const errors = await open(page, 'golden-p04');
     await seekUtt(page, 'b5.u5', 4000);
+    // the block keeps no empty level for the wire (only this answer draws it): it opens for it
+    const height = (): Promise<number> => page.locator('.lt-fig-chem').evaluate((el) => el.getBoundingClientRect().height);
+    const closed = await height();
     await page.getByTestId('play').click();
     await page.locator('body').press('Space');
     await page.getByLabel('提问').fill('单线桥怎么画');
@@ -143,13 +186,78 @@ test.describe('golden-p04: reaction equation', () => {
     for (let i = 0; i < 60 && (await wire.count()) === 0; i++) await step(page, 250);
     await expect(wire).toHaveCount(1);
     await expect(page.locator('.lt-fig-chem [data-bridge]')).toHaveCount(3);
-    // the answer is an overlay: when the lesson resumes the wire is gone again
+    await step(page, 2000);
+    expect(await height()).toBeGreaterThan(closed + 30);
+    // the wire and its label are inside the block, above the double bridge
+    const box = await page.locator('.lt-fig-chem').boundingBox();
+    const top = await wire.evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThanOrEqual(box!.y);
+    // the answer is an overlay: when the lesson resumes the wire is gone again and the block is as before
     for (let i = 0; i < 120 && (await wire.count()) > 0; i++) await step(page, 500);
     await expect(wire).toHaveCount(0);
     await expect(page.locator('.lt-fig-chem [data-bridge]')).toHaveCount(2);
+    expect(await height()).toBe(closed);
+    expect(errors).toEqual([]);
+  });
+
+  test('a question about the bridges before they are drawn writes the equation and draws them', async ({ page }) => {
+    const errors = await open(page, 'golden-p04');
+    const chem = page.locator('.lt-fig-chem');
+    await seekUtt(page, 'b1.u2', 1000); // nothing on the board yet
+    await expect(chem).toBeHidden();
+    await page.getByTestId('play').click();
+    await page.locator('body').press('Space');
+    await page.getByLabel('提问').fill('双线桥怎么画');
+    await page.getByLabel('提问').press('Enter');
+    await expect(page.getByTestId('status')).toHaveText('回答中');
+    const bridges = chem.locator('[data-bridge]');
+    for (let i = 0; i < 80 && (await bridges.count()) < 2; i++) await step(page, 250);
+    await expect(bridges).toHaveCount(2);
+    await expect(chem.locator('[data-term]')).toHaveCount(6);
+    await expect(chem.locator('[data-coef]')).toHaveCount(6);
+    await expect(chem).toContainText('得到');
+    for (let i = 0; i < 60 && (await page.getByTestId('status').textContent()) === '回答中'; i++) await step(page, 500);
+    await expect(chem).toBeHidden(); // back in the first stanza, the board is empty again
     expect(errors).toEqual([]);
   });
 });
+
+// review defect 6: the header and the caption (both nowrap) used to widen the page at 1024 and 1280
+for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
+  test.describe(`at ${w} × ${h}`, () => {
+    test.use({ viewport: { width: w, height: h } });
+    for (const lesson of ['golden-p03', 'golden-p04']) {
+      test(`${lesson} never scrolls sideways`, async ({ page }) => {
+        await open(page, lesson);
+        const worst = await page.evaluate(async () => {
+          const p = (window as unknown as { __lt: Hook }).__lt.player;
+          let over = 0;
+          for (const e of p.track.entries) {
+            p.seek((e.start + e.end) / 2);
+            await new Promise((r) => requestAnimationFrame(r));
+            over = Math.max(over, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+            const board = document.querySelector('[data-testid="board"]')!;
+            over = Math.max(over, board.scrollWidth - board.clientWidth);
+          }
+          return over;
+        });
+        expect(worst).toBe(0);
+        // the stanza buttons scroll inside the header and the current one is in view
+        await seekEnd(page);
+        const inside = await page.evaluate(() => {
+          const [on, nav] = [document.querySelector('.stanza.on')!.getBoundingClientRect(), document.querySelector('.stanzas')!.getBoundingClientRect()];
+          return on.left >= nav.left - 1 && on.right <= nav.right + 1;
+        });
+        expect(inside).toBe(true);
+        // the whole figure is inside the board card
+        const fig = await page.locator('.lt-fig').boundingBox();
+        const card = await page.locator('.board-card').boundingBox();
+        expect(fig!.x).toBeGreaterThanOrEqual(card!.x);
+        expect(fig!.x + fig!.width).toBeLessThanOrEqual(card!.x + card!.width + 0.5);
+      });
+    }
+  });
+}
 
 test('the home page offers the two v0.2 lessons', async ({ page }) => {
   await page.goto('/');

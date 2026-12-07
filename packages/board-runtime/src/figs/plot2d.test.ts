@@ -219,3 +219,38 @@ describe('plot2d guides and labels', () => {
     }
   });
 });
+
+describe('one stroke per piece of curve', () => {
+  const drawn = (s: string, ent: string): boolean => s.includes(`<g data-ent="${ent}">`);
+
+  it('does not draw the whole curve again over its finished arcs, nor an arc over the whole curve', () => {
+    const arcs = ['arc(f,1)', 'arc(f,2)', 'arc(f,3)'];
+    // an answer sketches `f` on a board that already has the three arcs: nothing is added
+    const both = svg([[show('axes', ...arcs), 1], [show('f'), 0.5]]);
+    expect(drawn(both, 'f')).toBe(false);
+    expect(both).toBe(svg([[show('axes', ...arcs), 1]]));
+    // while an arc is missing the whole curve is drawn, and the arcs it covers are not
+    const part = svg([[show('axes', 'arc(f,1)', 'arc(f,2)'), 1], [show('f'), 1]]);
+    expect([drawn(part, 'f'), drawn(part, 'arc(f,1)'), drawn(part, 'arc(f,2)')]).toEqual([true, false, false]);
+    // the whole curve first, then a flash that brings an arc along
+    expect(drawn(svg([[show('axes', 'f'), 1], [show('arc(f,2)'), 0.4]]), 'arc(f,2)')).toBe(false);
+    // the usual case is untouched: arcs one after the other
+    const main = svg([[show('axes', 'arc(f,1)'), 1], [show('arc(f,2)'), 0.5]]);
+    expect([drawn(main, 'arc(f,1)'), drawn(main, 'arc(f,2)')]).toEqual([true, true]);
+  });
+
+  it('flashes a stroke only as far as it has been drawn', () => {
+    const flash = (p: number): number[] => {
+      const s = svg([[show('axes'), 1], [show('f'), p], [op({ k: 'fig.pulse', ents: ['f'] }), 0.3]]);
+      const d = new RegExp(`<path d="([^"]+)" fill="none" stroke="#f76707"`).exec(s)![1]!;
+      return nums(d);
+    };
+    const fr = plotFrame(fig, box);
+    const right = (p: number): number => Math.max(...flash(p).filter((_, i) => i % 2 === 0));
+    expect(right(0.3)).toBeLessThan(fr.sx(0)); // the stroke has not reached the y axis, neither has the flash
+    expect(right(1)).toBeGreaterThan(fr.sx(1.5));
+    // something that is not shown at all still flashes whole (a lesson's own pulse)
+    const bare = svg([[show('axes'), 1], [op({ k: 'fig.pulse', ents: ['f'] }), 0.3]]);
+    expect(nums(new RegExp(`<path d="([^"]+)" fill="none" stroke="#f76707"`).exec(bare)![1]!).length).toBe(flash(1).length);
+  });
+});

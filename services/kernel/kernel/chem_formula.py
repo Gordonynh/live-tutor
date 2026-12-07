@@ -17,6 +17,10 @@ against the table of ``chem_names``.
 Oxidation states are per *site* (one element token of the formula), not per element, so that
 NH4NO3 can carry -3 and +5; an element whose sites cannot be told apart gets the average
 (Fe3O4: +8/3, Na2S2O3: +2). Each hydrate segment is solved on its own.
+
+Every computed state is range-checked (``state_range``): a value no atom of that element can
+have (Cr +10 from reading CrO5 as an oxide, S +8 in H2SO5) raises ``KernelError`` instead of being
+handed on. The two peroxo compounds of school chemistry are in the tables (``SO5`` group, CrO5).
 """
 
 from __future__ import annotations
@@ -35,9 +39,63 @@ MAX_COUNT = 999
 
 ALKALI = frozenset({"Li", "Na", "K", "Rb", "Cs", "Fr"})
 ALKALINE = frozenset({"Be", "Mg", "Ca", "Sr", "Ba", "Ra"})
-NONMETALS = frozenset({"H", "He", "C", "N", "O", "F", "Ne", "Si", "P", "S", "Cl", "Ar", "As", "Se", "Br", "Kr",
-                       "Te", "I", "Xe", "At", "Rn"})  # boron forms hydrides with H at -1, so it is left out
+NONMETALS = frozenset({"H", "He", "C", "N", "O", "F", "Ne", "P", "S", "Cl", "Ar", "As", "Se", "Br", "Kr",
+                       "Te", "I", "Xe", "At", "Rn"})  # boron and silicon are left out: hydrogen is the more
+#                                                       electronegative partner there (NaBH4, SiH4: H is -1)
 ANION_FORMERS = (("Cl", -1), ("Br", -1), ("I", -1), ("S", -2))  # rule 3, the most electronegative first
+
+# The periodic table, one period per line, for the range check on computed oxidation states.
+_PERIODS = (
+    "H He",
+    "Li Be B C N O F Ne",
+    "Na Mg Al Si P S Cl Ar",
+    "K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr",
+    "Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe",
+    "Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn",
+    "Fr Ra Ac Th Pa U",
+)
+# Elements whose range is not the one their group gives: (lowest, highest) oxidation state.
+_RANGE_OF = {
+    "H": (-1, 1), "O": (-2, 2), "F": (-1, 0), "He": (0, 0), "Ne": (0, 0), "Ar": (0, 0), "Kr": (0, 2),
+    "Cu": (0, 3), "Ag": (0, 3), "Ac": (0, 3), "Th": (0, 4), "Pa": (0, 5), "U": (0, 6),
+}
+_D_BLOCK_TOP = {9: 6, 10: 6, 11: 5, 12: 2}  # past group 8 the group number is no longer reached
+
+
+def _group_of(el: str) -> int:
+    """Group 1-18 of an element; 0 for the lanthanides and the actinides."""
+    for row in _PERIODS:
+        names = row.split()
+        if el in names:
+            i, n = names.index(el), len(names)
+            if n == 2:
+                return (1, 18)[i]
+            if n == 8:
+                return i + 1 if i < 2 else i + 11
+            if n == 18:
+                return i + 1
+            if n == 32:
+                return i + 1 if i < 2 else 0 if i < 17 else i - 13
+            return i + 1 if i < 3 else 0
+    raise KernelError(f"'{el}' is not an element")
+
+
+@lru_cache(maxsize=128)
+def state_range(el: str) -> tuple[int, int]:
+    """(lowest, highest) oxidation state an element can have. The highest is the group maximum
+    (the number of valence electrons: Cl +7, S +6, Mn +7; capped past group 8), the lowest is
+    ``group - 18`` in the p block (Cl -1, S -2, N -3, C -4) and 0 for metals of the s, d and f
+    blocks. Anything outside is not chemistry but a formula the rule table misreads, typically a
+    peroxo group counted as oxide (CrO5 would give Cr +10)."""
+    if el in _RANGE_OF:
+        return _RANGE_OF[el]
+    g = _group_of(el)
+    if g == 0:
+        return 0, 4
+    if g >= 13:
+        return g - 18, g - 10
+    return 0, _D_BLOCK_TOP.get(g, g)
+
 
 _TOKEN = re.compile(r"([A-Z][a-z]?)(\d*)|([(\[])|([)\]])(\d*)|([·.*])(\d*)")
 _CHARGE = re.compile(r"\^(\d*)([+-])$")
@@ -163,6 +221,7 @@ def parse(text: str) -> Formula:
 # values because the fixed value of oxygen is wrong inside them (the peroxo bridge of S2O8).
 _GROUPS: tuple[tuple[str, int, dict[str, sp.Rational] | None, bool], ...] = (
     ("S2O8", -2, {"S": sp.Integer(6), "O": sp.Rational(-7, 4)}, True),
+    ("SO5", -2, {"S": sp.Integer(6), "O": sp.Rational(-8, 5)}, True),  # peroxomonosulfate: H2SO5, KHSO5
     ("CH3COO", -1, None, False), ("H2PO4", -1, None, False), ("HPO4", -2, None, False), ("PO4", -3, None, False),
     ("HSO4", -1, None, False), ("HSO3", -1, None, False), ("SO4", -2, None, False), ("SO3", -2, None, False),
     ("S2O3", -2, None, False), ("HCO3", -1, None, False), ("CO3", -2, None, False), ("C2O4", -2, None, False),
@@ -182,6 +241,11 @@ _WHOLE: dict[tuple[frozenset, int], dict[str, sp.Rational]] = {
     (frozenset({("Fe", 1), ("Cr", 2), ("O", 4)}), 0): {"Fe": sp.Integer(2), "Cr": sp.Integer(3), "O": sp.Integer(-2)},
     (frozenset({("Si", 3), ("N", 4)}), 0): {"Si": sp.Integer(4), "N": sp.Integer(-3)},
     (frozenset({("Si", 1), ("C", 1)}), 0): {"Si": sp.Integer(4), "C": sp.Integer(-4)},
+    # trichlorosilane: hydrogen is -1 on silicon even with chlorine in the molecule
+    (frozenset({("Si", 1), ("H", 1), ("Cl", 3)}), 0): {"Si": sp.Integer(4), "H": sp.Integer(-1), "Cl": sp.Integer(-1)},
+    # chromium peroxide CrO(O2)2: Cr stays +6; four peroxo oxygens (-1) and one oxo (-2) share one
+    # formula token, so oxygen shows their average, like the peroxo bridge of S2O8
+    (frozenset({("Cr", 1), ("O", 5)}), 0): {"Cr": sp.Integer(6), "O": sp.Rational(-6, 5)},
 }
 
 
@@ -306,7 +370,18 @@ def _oxidation(f: Formula) -> tuple[sp.Rational, ...]:
     for seg in sorted({s.seg for s in f.sites}):
         idx = [i for i, s in enumerate(f.sites) if s.seg == seg]
         out.update(zip(idx, _solve(f, idx, f.charge if seg == 0 else 0)))
+    for i, s in enumerate(f.sites):
+        lo, hi = state_range(s.el)
+        if not lo <= out[i] <= hi:
+            raise KernelError(f"cannot assign oxidation states in {f.text}: the rules give {s.el} {_signed(out[i])}, outside "
+                              f"its possible range ({_signed(lo)} to {_signed(hi)}); the formula probably holds a peroxo "
+                              "group or another bond the rule table does not know")
     return tuple(out[i] for i in range(len(f.sites)))
+
+
+def _signed(v) -> str:
+    v = sp.Rational(v)
+    return ("+" if v > 0 else "") + str(v)
 
 
 def oxidation(f: Formula) -> tuple[sp.Rational, ...]:

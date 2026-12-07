@@ -226,9 +226,9 @@ def test_golden_p03_script_examples():
     u = utts["b4.u2"]  # arcs are drawn one after the other
     assert [(o.k, o.ents) for o in u.ops] == [("fig.show", ["arc(f,1)"]), ("fig.show", ["arc(f,2)"]), ("fig.show", ["arc(f,3)"])]
     assert all(700 <= o.dur <= 1600 for o in u.ops)
-    u = utts["b5.u3"]  # a value slot outside $…$ is a math run of its own
+    u = utts["b5.u3"]  # a value slot right after $…$ joins that math run (one formula, even spacing round "=")
     assert u.say == "先看极值点：f(负一) 等于三，f(一) 等于负一。"
-    assert [r.model_dump() for r in u.ops[1].runs] == [{"t": "math", "s": "f(-1)="}, {"t": "math", "s": "3"}]
+    assert [r.model_dump() for r in u.ops[1].runs] == [{"t": "math", "s": "f(-1)=3"}]
     mark = utts["b1.u1"].ops[1]
     assert (mark.k, mark.src, mark.style) == ("mat.mark", "q1.L1[4:16]", "rule")
 

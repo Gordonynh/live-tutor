@@ -289,7 +289,18 @@ def kernel_plot(scene: dict) -> dict:
         return out
 
     def merged(fn: str, want: str) -> list[sp.Interval]:
-        return [iv for iv, way in pieces(fn) if way == want]
+        """The intervals on which fn goes ``want``. Neighbouring pieces of the same direction are
+        one interval: only a stationary point lies between them and a polynomial is continuous
+        there (x³ rises on the whole line)."""
+        out: list[sp.Interval] = []
+        before = None
+        for iv, way in pieces(fn):
+            if way == want and before == want:
+                out[-1] = sp.Interval.open(out[-1].start, iv.end)
+            elif way == want:
+                out.append(iv)
+            before = way
+        return out
 
     def region(t) -> sp.Interval:
         if t == "span":
@@ -772,8 +783,9 @@ class Compiler(base.Compiler):
         return self.k["name"], ents
 
     def runs(self, text: str) -> list[dict]:
-        """jot payload -> runs, as ``boardscript.compiler._runs``: a value slot outside ``$…$`` is a
-        math run of its own, a proof slot outside math is spliced in as board source."""
+        """jot payload -> runs, as ``boardscript.compiler._runs``: a value slot outside ``$…$`` is
+        math, a proof slot outside math is spliced in as board source. Math directly after math is
+        one run (``$x_1=${=G.x1}`` -> ``x_1=-1``), so that the ``=`` is spaced on both sides."""
         runs: list[dict] = []
         state = {"math": False, "buf": ""}
 
@@ -781,7 +793,7 @@ class Compiler(base.Compiler):
             buf = state["buf"]
             if buf and kind == "math":
                 assert not re.search(r"[一-鿿]", buf), f"CJK inside math: {buf}"
-            if buf and kind == "text" and runs and runs[-1]["t"] == "text":
+            if buf and runs and runs[-1]["t"] == kind:
                 runs[-1]["s"] += buf
             elif buf:
                 runs.append({"t": kind, "s": buf})

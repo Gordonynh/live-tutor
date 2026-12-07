@@ -201,9 +201,12 @@ def test_bad_check_carries_its_line():
     ("H2O -> H2 + O2 + Na", "cannot be balanced with positive coefficients"),
     ("Fe^2+ + Cl2 -> Fe^3+ + Cl2", "appears twice"),
     ("H2 + O2 -> H2O + O2", "species O2 appears twice"),
-    ("KMnO4 + H2O2 + H2SO4 -> K2SO4 + MnSO4 + O2 ^ + H2O", "2 independent balancings"),
-    ("Na2S2O3 + H2SO4 -> Na2SO4 + S v + SO2 ^ + H2O", "2 independent balancings"),
+    # two reduction / oxidation products in a free ratio: electron bookkeeping cannot pick one either
     ("KMnO4 + HCl -> KCl + MnCl2 + Cl2 ^ + ClO2 + H2O", "2 independent balancings"),
+    ("Cu + HNO3 -> Cu(NO3)2 + NO ^ + NO2 ^ + H2O", "2 independent balancings"),
+    ("Cl2 + KOH -> KCl + KClO + KClO3 + H2O", "2 independent balancings"),
+    # balanced by electron bookkeeping (1:1:1:1:1:1), then refused for what it is
+    ("Na2S2O3 + H2SO4 -> Na2SO4 + S v + SO2 ^ + H2O", "disproportionation of S"),
     ("Fe^3+ + Cu -> Fe^2+ + Cu", "appears twice"),
     ("Na^+ + Cl^- -> NaCl + H^+", "cannot be balanced"),  # the charge row counts
     ("Kx + O2 -> K2O", "cannot read formula 'Kx'"),

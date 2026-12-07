@@ -1,12 +1,27 @@
-// Local stand-in for the tutor service's qa matcher (MVP-ARCH §9.2, docs/handoff/WP6.md §6), so a
+// Local stand-in for the tutor service's qa matcher (MVP-ARCH §9.2), so a
 // lesson can answer questions with no server: golden fixtures, or the session socket is down.
 //
 // This is a line-by-line mirror of services/tutor/tutor/live/brain.py; the rules are described
-// there. Both are held to fixtures/qa_vectors.json (branch and score of every vector), so change
-// them together and re-run `scripts/py python fixtures/tools/build_qa_vectors.py`.
+// there (reading a phrase, the lexicon of a lesson, stage 1: trigger phrases, stage 2: notions).
+// Both are held to fixtures/qa_vectors.json (branch and score of every vector), so change them
+// together and re-run `scripts/py python fixtures/tools/build_qa_vectors.py`. The substance names in
+// qaNames.ts are written by that tool from the kernel's table.
 import type { Lesson, Qa } from '@lt/contracts';
+import { ELEMENT_ZH, SOLUTION_ZH, SPECIES_ZH } from './qaNames';
 
 export const QA_THRESHOLD = 0.57;
+
+// stage 2 (notions)
+const NAME_WEIGHT = 1.5; // a name against a topic of weight 1
+const UNKNOWN_WEIGHT = 1.0; // a topic no branch has
+const ANSWER_FACT = 0.8; // covered only by the answer, question of fact
+const ANSWER_EXPLAIN = 0.3; // covered only by the answer, why / how
+const TOPIC_MIN = 0.5; // share of the topic weight that must be covered
+const MARGIN = 0.1; // lead over the next branch
+const TEXT_SHARE = 0.15; // how much of the stage-1 score counts when branches are ranked
+const NO_CONTENT = 0.3; // stage 1: question and trigger both have topics and share none
+const NUM_MISS = 0.3; // stage 1: the branch never says a numeral the question says
+const PART_SCORE = 0.6; // a question that only names a part, sent to that part's branch
 
 /** NFKC, lower case, letters and digits only. */
 export function normalizeText(s: string): string {
@@ -19,7 +34,7 @@ export function normalizeText(s: string): string {
 const FOLDS: readonly (readonly [string, string])[] = [
   ['⊥', '垂直'], ['⟂', '垂直'], ['∥', '平行'], ['//', '平行'], ['∠', '角'], ['△', '三角形'], ['√', '根号'],
   ['°', '度'], ['=', '等于'],
-  ['SIN', '正弦'], ['COS', '余弦'], ['TAN', '正切'],
+  ['SIN', '正弦'], ['COS', '余弦'], ['TAN', '正切'], ['MOL', '摩尔'],
   ['互相垂直', '垂直'], ['相互垂直', '垂直'], ['垂直于', '垂直'], ['平行于', '平行'],
   ['为什么会', '为什么'], ['为啥', '为什么'], ['为何', '为什么'], ['凭什么', '为什么'], ['怎么会', '为什么'],
   ['怎么样', '怎么'], ['怎样', '怎么'], ['如何', '怎么'], ['咋', '怎么'], ['是怎么', '怎么'],
@@ -28,47 +43,197 @@ const FOLDS: readonly (readonly [string, string])[] = [
   ['没太明白', '不懂'], ['没听懂', '不懂'], ['听不懂', '不懂'], ['没看懂', '不懂'], ['看不懂', '不懂'],
   ['不太懂', '不懂'], ['没太懂', '不懂'], ['不明白', '不懂'], ['不理解', '不懂'], ['没明白', '不懂'],
   ['没搞懂', '不懂'], ['搞不懂', '不懂'], ['没弄懂', '不懂'], ['弄不懂', '不懂'], ['没懂', '不懂'],
-  ['再说一遍', '再讲一遍'], ['再讲一次', '再讲一遍'], ['再说一次', '再讲一遍'],
+  ['没有跟上', '不懂'], ['没跟上', '不懂'], ['跟不上', '不懂'], ['没听清楚', '不懂'], ['没听清', '不懂'],
+  ['听不清', '不懂'], ['没反应过来', '不懂'],
+  ['再说一遍', '再讲一遍'], ['再讲一次', '再讲一遍'], ['再说一次', '再讲一遍'], ['再讲一下', '再讲一遍'],
+  ['再说一下', '再讲一遍'], ['重新讲', '再讲'], ['重讲', '再讲'],
   ['等于多少', '多少'], ['是多少', '多少'], ['等于几', '多少'], ['有多长', '多少'], ['多长', '多少'], ['多大', '多少'],
+  ['两', '二'],
 ];
 const FILLERS: readonly string[] = [
   '不懂', '老师', '请问', '我想问', '想问', '那个', '这个', '一下', '就是', '到底', '究竟',
   '啊', '呢', '吗', '呀', '吧', '嘛', '哦', '嗯', '呃', '的', '了', '我',
 ];
+// question words, looked for in this order after FOLDS; each occurrence is taken out before the next
+const INTENTS: readonly (readonly [string, string])[] = [
+  ['不懂', 'lost'], ['再讲一遍', 'lost'], ['再讲', 'lost'],
+  ['为什么', 'why'], ['怎么就', 'why'], ['原因', 'why'],
+  ['是不是', 'yn'], ['能不能', 'yn'], ['可不可以', 'yn'], ['行不行', 'yn'], ['对不对', 'yn'], ['要不要', 'yn'],
+  ['是否', 'yn'], ['吗', 'yn'],
+  ['什么意思', 'def'], ['什么叫', 'def'],
+  ['怎么', 'how'], ['多少', 'num'], ['几', 'num'],
+  ['什么', 'what'], ['哪个', 'what'], ['哪些', 'what'], ['哪种', 'what'], ['哪', 'what'], ['谁', 'what'],
+];
+const EXPLAIN: readonly string[] = ['why', 'how', 'def']; // asks for an explanation, not for a fact
+// which trigger intents answer a question that has names and no topics
+const ANSWERS: Record<string, readonly string[]> = {
+  why: ['why'], how: ['how'], num: ['num', 'how'],
+  def: ['def', 'what'], what: ['what'], yn: ['yn'],
+  lost: ['why', 'how', 'def', 'num', 'what', 'yn', 'lost'],
+};
+const CUTS = '是这那就也都里'; // topics do not run across these
+const STOPS: readonly string[] = ['出来', '来的']; // nor across these: they say a result came out, not which
+const CUT = '|';
+const ZH = '零一二三四五六七八九';
 const CN_PART: Record<string, string> = { 一: '1', 二: '2', 三: '3' };
-const PART_RE = /第\(?([一二三123])\)?(?:个)?(?:小)?(?:问题|问|题)|\(([123])\)(?:小)?(?:问题|问|题)?/g;
-const NAME_RE = /([A-Z][0-9]*(?:[ \-_]*[A-Z][0-9]*)*)|#([123])/g;
+const PART_RE = /第\(?([一二三123])\)?(?:个)?(?:小)?(?:问题|问|题)|(?<![A-Z0-9])\(([123])\)(?:小)?(?:问题|问|题)?/g;
+const FUNC_RE = /(?<![A-Z0-9])([A-Z])('?)\(\s*(?:([-+]?)\s*([0-9]+)|(负?)([零一二三四五六七八九十]+)|(X))\s*\)/g;
+const POLARITY_RE = /(?<![A-Z0-9)])([-+])(?=[0-9])/g;
+const DIGITS_RE = /(?<![A-Z0-9#])([0-9]+)(?:\.([0-9]+))?/g;
+const TOKEN_RE = /(?<![A-Z])[A-Z][A-Z0-9]*/g; // a formula, possibly after its coefficient
+const SLOT0 = 0xe000; // private use: the n-th name found before the letters are read
+const NAME_RE = /([A-Z][0-9]*(?:[ \-_]*[A-Z][0-9]*)*)|#([123])|([-])/g;
 const POINT_RE = /[A-Z][0-9]*/g;
+const NUM_RE = /[零一二三四五六七八九十百千]+/g;
 const NOT_TEXT_RE = /[^一-鿿0-9]/g;
+const CLAUSE_RE = /[，。；：？！,;:?!]/;
+const STRENGTHS: readonly string[] = ['浓', '稀'];
+
+/** A run of digits as it is said: 16 → 十六, 120 → 一百二十, 105 → 一百零五; five digits and more,
+ *  or a leading zero, digit by digit. */
+export function zhNumber(digits: string): string {
+  if (digits.length > 4 || (digits.length > 1 && digits[0] === '0')) return [...digits].map((c) => ZH[Number(c)]).join('');
+  const n = Number(digits);
+  if (n === 0) return ZH[0]!;
+  let out = '';
+  let gap = false;
+  for (const [unit, name] of [[1000, '千'], [100, '百'], [10, '十'], [1, '']] as const) {
+    const d = Math.floor(n / unit) % 10;
+    if (d === 0) {
+      gap = out.length > 0;
+      continue;
+    }
+    out += (gap ? ZH[0] : '') + ZH[d] + name;
+    gap = false;
+  }
+  return out.startsWith('一十') ? out.slice(1) : out;
+}
+
+/** 零 … 九十九 as digits (the argument of f(负二)); anything else is kept as it is. */
+function zhValue(s: string): string {
+  const at = s.indexOf('十');
+  if (at >= 0) {
+    const [tens, ones] = [s.slice(0, at), s.slice(at + 1)];
+    const digit = (c: string): boolean => ZH.indexOf(c) >= 1;
+    if (tens.length <= 1 && ones.length <= 1 && [...(tens + ones)].every(digit)) {
+      return String((tens ? ZH.indexOf(tens) : 1) * 10 + (ones ? ZH.indexOf(ones) : 0));
+    }
+    return s;
+  }
+  return s.length === 1 ? String(ZH.indexOf(s)) : s;
+}
+
+const formulaKey = (formula: string): string => formula.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// every substance the kernel can name, for telling "not in this lesson" from "not a substance"
+const ALL_FORMULAS = new Map<string, string>(); // ions: by name only
+for (const f of Object.keys(SPECIES_ZH)) if (!f.includes('^')) ALL_FORMULAS.set(formulaKey(f), '?' + formulaKey(f));
+const ALL_NAMES = new Map<string, string>();
+for (const [f, zh] of Object.entries(SOLUTION_ZH)) ALL_NAMES.set(zh, '?' + formulaKey(f));
+for (const [f, zh] of Object.entries(SPECIES_ZH)) ALL_NAMES.set(zh, '?' + formulaKey(f));
 
 export interface Reading {
-  /** what the phrase points at: point-name runs as sorted point sets (`BD` = `DB`), parts as `#1` */
+  /** what the phrase points at: point-name runs as sorted point sets (`BD` = `DB`), parts as `#1`,
+   *  function values as `F(2)`, substances and elements by their formula (`KMNO4`, `MN`) */
   names: Set<string>;
   /** character bigrams of the rest, taken inside each stretch between two names */
   grams: Set<string>;
+  /** kinds of question: why / how / def / num / what / yn / lost */
+  intents: Set<string>;
+  /** bigrams (and lone characters) once the question words are taken out */
+  topics: Set<string>;
+  /** the numerals it says */
+  nums: Set<string>;
+  /** the names that are words of the lexicon (a substance, an element) */
+  words: Set<string>;
 }
 
-export function readPhrase(phrase: string): Reading {
-  let s = phrase.normalize('NFKC').toUpperCase();
+/** What a lesson's figures let a phrase name (the entity half of the lexicon). */
+interface Entities {
+  formulas: Map<string, string>; // upper-cased token -> name
+  words: Map<string, string>; // Chinese name -> name
+  wordsRe: RegExp | null;
+  loose: Set<string>; // names that say nothing by themselves (the variable x)
+  own: Set<string> | null; // points, functions, substances and elements of the figures (null: unknown)
+}
+const NO_ENTITIES: Entities = { formulas: new Map(), words: new Map(), wordsRe: null, loose: new Set(), own: null };
+
+/** Is this name something the lesson's figures have? */
+function hasName(ents: Entities, name: string): boolean {
+  if (ents.own === null || name[0] === '#' || ents.loose.has(name) || ents.own.has(name)) return true;
+  if (name[0] === '?') return false;
+  if (name.includes('(')) return ents.own.has(name[0]!); // f(2)
+  return (name.match(POINT_RE) ?? []).every((p) => ents.own!.has(p));
+}
+
+function read(phrase: string, ents: Entities): Reading {
+  let s = phrase.split('²').join('的平方').split('³').join('的立方');
+  s = s.normalize('NFKC').toUpperCase().split('−').join('-').split('′').join("'").split('’').join("'");
+  const slots: string[] = [];
+  const words = new Set<string>(); // the slots that are words of the lexicon
+  const slot = (name: string, word = false): string => {
+    slots.push(name);
+    if (word) words.add(name);
+    return String.fromCharCode(SLOT0 + slots.length - 1);
+  };
+  s = s.replace(FUNC_RE, (_m, f: string, prime: string, polarity?: string, digits?: string, neg?: string, zh?: string, x?: string) => {
+    if (x) return prime ? '导数' : slot(f + '(X)');
+    const arg = digits ? (polarity ?? '').replace('+', '') + digits : (neg ? '-' : '') + zhValue(zh ?? '');
+    return slot(`${f}${prime}(${arg})`);
+  });
   s = s.replace(PART_RE, (_m, a: string | undefined, b: string | undefined) => '#' + (a ? (CN_PART[a] ?? a) : b));
+  if (ents.formulas.size) s = s.replace(TOKEN_RE, (m) => (ents.formulas.has(m) ? slot(ents.formulas.get(m)!, true) : m));
+  if (ents.wordsRe) s = s.replace(ents.wordsRe, (m) => slot(ents.words.get(m)!, true));
+  s = s.replace(POLARITY_RE, (_m, polarity: string) => (polarity === '-' ? '负' : '正'));
+  s = s.replace(DIGITS_RE, (_m, whole: string, frac?: string) => zhNumber(whole) + (frac ? '点' + [...frac].map((c) => ZH[Number(c)]).join('') : ''));
   for (const [from, to] of FOLDS) s = s.split(from).join(to);
-  for (const word of FILLERS) s = s.split(word).join('');
+  const intents = new Set<string>();
+  let bare = s; // the phrase without its question words
+  for (const [word, kind] of INTENTS) {
+    if (bare.includes(word)) {
+      intents.add(kind);
+      bare = bare.split(word).join(CUT);
+    }
+  }
+  for (const word of FILLERS) {
+    s = s.split(word).join('');
+    bare = bare.split(word).join('');
+  }
+  for (const word of STOPS) bare = bare.split(word).join(CUT);
+  for (const ch of CUTS) bare = bare.split(ch).join(CUT);
+
+  const scan = (text: string, names: Set<string>, grams: Set<string>, lone: boolean): void => {
+    const stretch = (part: string): void => {
+      for (const piece of part.split(CUT)) {
+        const seg = piece.replace(NOT_TEXT_RE, '');
+        if (lone && seg.length === 1) grams.add(seg); // a topic may be one character standing alone: 配, 算
+        for (let i = 0; i + 1 < seg.length; i++) grams.add(seg.slice(i, i + 2));
+      }
+    };
+    let pos = 0;
+    for (const m of text.matchAll(NAME_RE)) {
+      const at = m.index ?? 0;
+      stretch(text.slice(pos, at));
+      pos = at + m[0].length;
+      if (m[1]) names.add([...new Set(m[1].match(POINT_RE))].sort().join(''));
+      else if (m[2]) names.add('#' + m[2]);
+      else names.add(slots[m[3]!.charCodeAt(0) - SLOT0]!);
+    }
+    stretch(text.slice(pos));
+  };
   const names = new Set<string>();
   const grams = new Set<string>();
-  const stretch = (text: string): void => {
-    const seg = text.replace(NOT_TEXT_RE, '');
-    for (let i = 0; i + 1 < seg.length; i++) grams.add(seg.slice(i, i + 2));
-  };
-  let pos = 0;
-  for (const m of s.matchAll(NAME_RE)) {
-    const at = m.index ?? 0;
-    stretch(s.slice(pos, at));
-    pos = at + m[0].length;
-    if (m[1]) names.add([...new Set(m[1].match(POINT_RE))].sort().join(''));
-    else names.add('#' + m[2]);
-  }
-  stretch(s.slice(pos));
-  return { names, grams };
+  const topics = new Set<string>();
+  scan(s, names, grams, false);
+  scan(bare, new Set(), topics, true);
+  const nums = new Set(bare.replace(NAME_RE, CUT).match(NUM_RE) ?? []);
+  for (const w of [...words]) if (!names.has(w)) words.delete(w);
+  return { names, grams, intents, topics, nums, words };
+}
+
+/** A phrase read without a lexicon (points, parts, function values; no substances). */
+export function readPhrase(phrase: string): Reading {
+  return read(phrase, NO_ENTITIES);
 }
 
 function shared<T>(a: Set<T>, b: Set<T>): number {
@@ -77,50 +242,303 @@ function shared<T>(a: Set<T>, b: Set<T>): number {
   return n;
 }
 
-function readingScore(q: Reading, t: Reading): number {
+function within<T>(a: Set<T>, b: Set<T>): boolean {
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+}
+
+/** It names something, and only words of the lexicon: no point run, no part, no f(2). */
+const worded = (r: Reading): boolean => r.names.size > 0 && r.words.size === r.names.size;
+
+/** It has a topic of two characters (a lone 算 / 做 / 求 says too little to compare). */
+function wordy(r: Reading): boolean {
+  for (const g of r.topics) if (g.length === 2) return true;
+  return false;
+}
+
+// ---- stage 1: the question against one trigger phrase ----
+
+/** `foreign`: the question names something the lesson does not have (a point that is not in the
+ *  figure, a substance that is not in the equation, a garbled formula). */
+function readingScore(q: Reading, t: Reading, foreign = false): number {
   const [qSize, tSize] = [q.names.size + q.grams.size, t.names.size + t.grams.size];
   if (!qSize || !tSize) return 0;
+  // they share question words at most (为什么 … 是 …)
+  const content = wordy(q) && wordy(t) && !shared(q.topics, t.topics) ? NO_CONTENT : 1;
   const common = shared(q.grams, t.grams);
   const union = q.grams.size + t.grams.size - common;
   const j = union ? common / union : q.names.size && t.names.size ? 1 : 0;
-  const inside = t.grams.size > 0 && common === t.grams.size; // every trigger gram is in the question
+  // every trigger gram is in the question; a trigger that is only a word of the lexicon (稀盐酸) counts
+  const inside = common === t.grams.size && (t.grams.size > 0 || worded(t));
   const keyword = 0.6 + (0.4 * tSize) / qSize;
   if (!t.names.size) {
-    if (inside) return keyword;
-    return q.names.size ? 0.8 * j : j;
+    if (foreign) return content * (0.45 * j);
+    if (inside) return content * keyword;
+    return content * (q.names.size ? 0.8 * j : j);
   }
-  if (!q.names.size) return 0.45 * j;
+  if (!q.names.size) return content * (0.45 * j);
   const same = shared(q.names, t.names);
   const [extra, missing] = [q.names.size - same, t.names.size - same];
   let s = (0.4 * same) / (same + 3 * extra + missing) + 0.6 * j;
   if (!extra && !missing && inside) s = Math.max(s, keyword);
   if (extra && missing) s *= 0.3;
-  return s;
+  return content * s;
 }
 
-/** Score of one trigger phrase against the question, 0..1. */
+/** Stage-1 score of one trigger phrase against the question, read without a lexicon, 0..1. */
 export function triggerScore(question: string, trigger: string): number {
   return readingScore(readPhrase(question), readPhrase(trigger));
+}
+
+// ---- the lexicon of a lesson ----
+
+interface FigLike {
+  kind?: string;
+  pts?: Record<string, unknown> | null;
+  curves?: Record<string, unknown> | null;
+  terms?: { id: string; tag?: string | null; parts?: { el: string }[] }[];
+}
+
+function entitiesOf(figs: Record<string, FigLike>): Entities {
+  let formulas = new Map<string, string>();
+  let words = new Map<string, string>();
+  const loose = new Set<string>();
+  const own = new Set<string>();
+  let chem = false;
+  for (const fig of Object.values(figs)) {
+    for (const p of Object.keys(fig.pts ?? {})) own.add(p.toUpperCase());
+    if (fig.kind === 'plot2d') {
+      loose.add('X').add('Y');
+      for (const f of Object.keys(fig.curves ?? {})) own.add(f.toUpperCase());
+    }
+    if (fig.kind !== 'chem') continue;
+    chem = true;
+    for (const term of fig.terms ?? []) {
+      const [formula, tag] = [term.id, term.tag ?? null];
+      const name = formulaKey(formula);
+      formulas.set(name, name);
+      if (formula in SPECIES_ZH) words.set(SPECIES_ZH[formula]!, name);
+      if (formula in SOLUTION_ZH) {
+        words.set(SOLUTION_ZH[formula]!, name);
+        // 浓盐酸 is the lesson's HCl(浓), read 浓 + 盐酸; 稀盐酸 is something else
+        for (const strength of STRENGTHS) if (strength !== tag) words.set(strength + SOLUTION_ZH[formula]!, strength + name);
+      }
+      for (const part of term.parts ?? []) {
+        const el = part.el;
+        if (!formulas.has(el.toUpperCase())) formulas.set(el.toUpperCase(), el.toUpperCase());
+        if (el in ELEMENT_ZH && !words.has(ELEMENT_ZH[el]!)) words.set(ELEMENT_ZH[el]!, el.toUpperCase());
+      }
+    }
+  }
+  if (!chem) return { formulas: new Map(), words: new Map(), wordsRe: null, loose, own };
+  for (const name of formulas.values()) own.add(name);
+  for (const name of words.values()) own.add(name);
+  formulas = new Map([...ALL_FORMULAS, ...formulas]);
+  words = new Map([...ALL_NAMES, ...words]);
+  // longest first; an element's name is not the element inside 氧化 / 氯气 / 盐酸 / 氨水
+  const alts = [...words.keys()]
+    .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0))
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (w.length === 1 && w !== '水' ? '(?![化气酸水])' : ''));
+  return { formulas, words, wordsRe: new RegExp(alts.join('|'), 'g'), loose, own };
+}
+
+interface Branch {
+  qa: Qa;
+  triggers: Reading[];
+  names: Set<string>; // of the triggers
+  topics: Set<string>;
+  saidNames: Set<string>; // of the answer
+  saidTopics: Set<string>;
+  nums: Set<string>; // triggers and answer
+  part: string | null; // "#1" when a trigger is that part and nothing else
+  clauses: Reading[]; // the answer, clause by clause
+  known: Set<string>; // names | saidNames
+}
+
+export interface Lexicon {
+  entities: Entities;
+  branches: Branch[];
+  weights: Map<string, number>;
+}
+
+type LessonLike = Pick<Lesson, 'qas'> & { figs?: Lesson['figs'] };
+
+function addAll<T>(into: Set<T>, from: Iterable<T>): void {
+  for (const x of from) into.add(x);
+}
+
+/** The lexicon of a lesson: its entities, and per branch the notion set of its triggers and answer. */
+export function buildLexicon(lesson: LessonLike): Lexicon {
+  const entities = entitiesOf((lesson.figs ?? {}) as unknown as Record<string, FigLike>);
+  const branches: Branch[] = [];
+  for (const qa of lesson.qas) {
+    if (qa.id.startsWith('_') || !qa.utts.length) continue;
+    const b: Branch = {
+      qa, triggers: qa.triggers.map((t) => read(t, entities)), names: new Set(), topics: new Set(),
+      saidNames: new Set(), saidTopics: new Set(), nums: new Set(), part: null, clauses: [], known: new Set(),
+    };
+    for (const t of b.triggers) {
+      addAll(b.names, t.names);
+      addAll(b.topics, t.topics);
+      addAll(b.nums, t.nums);
+      const [only] = t.names;
+      if (t.names.size === 1 && !t.grams.size && only!.startsWith('#')) b.part = only!;
+    }
+    for (const utt of qa.utts) {
+      for (const clause of utt.say.split(CLAUSE_RE)) {
+        const said = read(clause, entities);
+        if (said.names.size || said.topics.size) b.clauses.push(said);
+        addAll(b.saidNames, said.names);
+        addAll(b.saidTopics, said.topics);
+        addAll(b.nums, said.nums);
+      }
+    }
+    addAll(b.known, b.names);
+    addAll(b.known, b.saidNames);
+    branches.push(b);
+  }
+  const n = branches.length;
+  const df = new Map<string, number>();
+  for (const b of branches) for (const g of new Set([...b.topics, ...b.saidTopics])) df.set(g, (df.get(g) ?? 0) + 1);
+  const weights = new Map<string, number>();
+  for (const [g, k] of df) weights.set(g, Math.log((n + 1) / k) / Math.log(n + 1));
+  return { entities, branches, weights };
+}
+
+// ---- stage 2: the question against a branch's notion set ----
+
+/** 什么意思 / 什么叫 wants a branch that explains the term itself: one of its triggers asks the same
+ *  about a topic of the question, or is a bare keyword the question contains. */
+function defines(q: Reading, b: Branch): boolean {
+  for (const t of b.triggers) {
+    if (t.intents.has('def') || t.topics.has('定义')) {
+      if (shared(q.topics, t.topics)) return true;
+    } else if (!t.intents.size && t.topics.size && within(t.topics, q.topics) && within(t.names, q.names)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function notionScore(lex: Lexicon, q: Reading, b: Branch): number {
+  const loose = lex.entities.loose;
+  const minus = (names: Set<string>): Set<string> => new Set([...names].filter((x) => !loose.has(x)));
+  const names = minus(q.names);
+  if (!names.size && !q.topics.size) return 0;
+  if (!within(names, b.known) || !within(q.nums, b.nums)) return 0;
+  if (!q.topics.size) {
+    if (!q.intents.size) return 0; // a name alone is not a question
+    const wanted = new Set<string>();
+    for (const i of q.intents) addAll(wanted, ANSWERS[i] ?? []);
+    for (const t of b.triggers) {
+      // a trigger that asks the same kind of thing about just these names
+      const own = minus(t.names);
+      if (own.size === names.size && within(names, own) && shared(wanted, t.intents) && [...t.topics].every((g) => g.length === 1)) return 1;
+    }
+    return 0;
+  }
+  const explain = EXPLAIN.some((i) => q.intents.has(i));
+  const said = explain || !names.size ? ANSWER_EXPLAIN : ANSWER_FACT;
+  const about = b.triggers.filter((t) => within(names, t.names)); // the triggers about these names together
+  let credit = 1;
+  if (names.size && !about.length) {
+    if (explain) return 0;
+    credit = said;
+  }
+  const pairs = new Set([...q.topics].filter((g) => g.length === 2));
+  const weights = [...q.topics].sort().map((g) => [g, lex.weights.get(g) ?? UNKNOWN_WEIGHT] as const);
+  let topicTotal = 0;
+  for (const [, w] of weights) topicTotal += w;
+  const total = NAME_WEIGHT * names.size;
+  let topicGot = 0;
+  let strong = names.size > 0 && credit === 1;
+  for (const [g, w] of weights) {
+    if (!b.topics.has(g)) {
+      topicGot += b.saidTopics.has(g) ? w * said : 0;
+    } else if (g.length === 2) {
+      topicGot += w;
+      strong = true;
+    } else if (about.some((t) => t.topics.has(g) && (names.size > 0 || shared(pairs, t.topics) > 0))) {
+      topicGot += w; // a lone character counts in full only next to something else the question says
+    } else {
+      topicGot += w * said;
+    }
+  }
+  if (!strong && names.size && !explain) {
+    // a question of fact: one clause of the answer that has the names and most of the topics states it
+    for (const c of b.clauses) {
+      let inClause = 0;
+      for (const [g, w] of weights) if (c.topics.has(g)) inClause += w;
+      if (within(names, c.names) && inClause >= TOPIC_MIN * topicTotal) {
+        strong = true;
+        break;
+      }
+    }
+  }
+  if (topicGot < TOPIC_MIN * topicTotal || !strong) return 0;
+  if (q.intents.has('def') && !defines(q, b)) return 0;
+  return (total * credit + topicGot) / (total + topicTotal);
 }
 
 export interface QaMatch {
   /** the branch to play: the best match, `_fallback` when nothing matches, null when the lesson has neither */
   qa: Qa | null;
+  /** 0..1: the trigger score, or the notion score when `via` says so */
   score: number;
   hit: boolean;
+  /** which rule selected the branch; '' for the fallback */
+  via: 'trigger' | 'notion' | 'part' | '';
 }
 
-export function matchQa(lesson: Pick<Lesson, 'qas'>, text: string): QaMatch {
-  const q = readPhrase(text);
+const lexicons = new WeakMap<object, Lexicon>();
+
+/** The lexicon of a lesson, built on first use and kept with the lesson object (which must not be
+ *  changed afterwards; lessons are loaded once and never edited). */
+export function lexiconOf(lesson: LessonLike): Lexicon {
+  let lex = lexicons.get(lesson);
+  if (!lex) {
+    lex = buildLexicon(lesson);
+    lexicons.set(lesson, lex);
+  }
+  return lex;
+}
+
+export function matchQa(lesson: LessonLike, text: string): QaMatch {
+  const lex = lexiconOf(lesson);
+  const q = read(text, lex.entities);
+  const foreign = ![...q.names].every((name) => hasName(lex.entities, name));
+  // a keyword trigger does not speak for a substance its branch never mentions (水 against 配十六); a branch
+  // that never says a numeral of the question (配五 against 零价) is held to 0.3 of its score
+  const texts = lex.branches.map((b) => {
+    const alien = foreign || !within(q.words, b.known);
+    let s = 0;
+    for (const t of b.triggers) s = Math.max(s, readingScore(q, t, alien));
+    return s * (within(q.nums, b.nums) ? 1 : NUM_MISS);
+  });
   let best: Qa | null = null;
   let score = 0;
-  for (const qa of lesson.qas) {
-    if (qa.id.startsWith('_') || !qa.utts.length) continue;
-    let s = 0;
-    for (const trigger of qa.triggers) s = Math.max(s, readingScore(q, readPhrase(trigger)));
-    if (s > score) [best, score] = [qa, s];
+  lex.branches.forEach((b, i) => {
+    if (texts[i]! > score) [best, score] = [b.qa, texts[i]!];
+  });
+  if (best && score >= QA_THRESHOLD) return { qa: best, score, hit: true, via: 'trigger' };
+  const names = [...q.names].filter((x) => !lex.entities.loose.has(x));
+  if (names.length === 1 && q.names.size === 1 && names[0]!.startsWith('#') && (q.grams.size || q.intents.size)) {
+    for (const b of lex.branches) {
+      if (b.part === names[0] && PART_SCORE >= QA_THRESHOLD) return { qa: b.qa, score: PART_SCORE, hit: true, via: 'part' };
+    }
   }
-  if (best && score >= QA_THRESHOLD) return { qa: best, score, hit: true };
+  let top: Branch | null = null;
+  let [topRank, topScore, nextRank] = [0, 0, 0];
+  lex.branches.forEach((b, i) => {
+    const c = notionScore(lex, q, b);
+    if (c <= 0) return;
+    const rank = c + TEXT_SHARE * texts[i]!;
+    if (rank > topRank) [top, topRank, topScore, nextRank] = [b, rank, c, topRank];
+    else if (rank > nextRank) nextRank = rank;
+  });
+  if (top && topScore >= QA_THRESHOLD && topRank - nextRank >= MARGIN) {
+    return { qa: (top as Branch).qa, score: topScore, hit: true, via: 'notion' };
+  }
   const fallback = lesson.qas.find((x) => x.id === '_fallback' && x.utts.length) ?? null;
-  return { qa: fallback, score, hit: false };
+  return { qa: fallback, score, hit: false, via: '' };
 }

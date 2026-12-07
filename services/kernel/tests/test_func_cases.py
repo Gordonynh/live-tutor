@@ -90,8 +90,9 @@ def test_repeated_root_keeps_both_pieces_and_is_no_extremum():
     """)
     assert r.facts["x0"].exact == "0"  # the double zero of 3x² is listed once
     assert [(p.tex, p.dir) for p in r.fig.pieces["f"]] == [(r"(-\infty,0)", "up"), (r"(0,+\infty)", "up")]
-    assert forms(r.facts["up"]) == ("Union(Interval.open(-oo, 0), Interval.open(0, oo))", r"(-\infty,0),\ (0,+\infty)",
-                                    "负无穷到零，和零到正无穷")  # listed one by one, not merged
+    # the pieces stay two (table, arcs), but the increasing interval is the whole line: x³ is
+    # defined and continuous at 0, so it keeps rising across the stationary point
+    assert forms(r.facts["up"]) == ("Interval(-oo, oo)", r"(-\infty,+\infty)", "负无穷到正无穷")
     assert (r.facts["top"].exact, r.facts["where"].exact, r.facts["low"].exact) == ("1", "{1}", "{-1}")
     assert [r.proofs[k].status for k in "abcd"] == ["refuted", "refuted", "proved", "refuted"]  # g(0) = 0 inside the span
     assert table(r) == {"x": ["x", r"(-\infty,0)", "0", r"(0,+\infty)"], "d": ["f'(x)", "+", "0", "+"],
@@ -513,3 +514,81 @@ def test_a_slow_statement_times_out_with_its_line(monkeypatch):
         func.evaluate(plot("ask a = val(1)\nfunc f(x) = x + 41"), op_timeout_s=0.05)
     assert e.value.line == 2
     assert func.evaluate(plot("func f(x) = x + 42"), op_timeout_s=None).fig.curves["f"].tex == "f(x)"  # None = no limit
+
+
+# ================================================================ regressions: independent v0.2 review
+# Every expected value below was worked out by hand (the derivation is in the comment next to it),
+# not read off the kernel.
+
+# ---------------------------------------------------------------- 7: incr / decr across a stationary point
+
+
+def test_cubic_rises_on_the_whole_line():
+    """f = x³, f' = 3x² ≥ 0 with the one zero x = 0, where f is defined: increasing on (-∞, +∞)."""
+    r = solve("""
+        func f(x) = x^3
+        ask up = incr(f)
+        ask p1 = piece(f, 1)
+        ask p2 = piece(f, 2)
+    """)
+    assert forms(r.facts["up"]) == ("Interval(-oo, oo)", r"(-\infty,+\infty)", "负无穷到正无穷")
+    # the partition itself is unchanged: table columns, arc(f,1) / arc(f,2) and piece() still see two pieces
+    assert (r.facts["p1"].latex, r.facts["p2"].latex) == (r"(-\infty,0)", r"(0,+\infty)")
+    assert [(p.tex, p.dir) for p in r.fig.pieces["f"]] == [(r"(-\infty,0)", "up"), (r"(0,+\infty)", "up")]
+    assert table(r)["f"] == ["f(x)", r"\nearrow", "无极值", r"\nearrow"]
+
+
+def test_falling_cubic():
+    """f = -x³: f' = -3x² ≤ 0, decreasing on the whole line, no increasing interval."""
+    text = """
+        func f(x) = -x^3
+        ask down = decr(f)
+    """
+    assert forms(solve(text).facts["down"]) == ("Interval(-oo, oo)", r"(-\infty,+\infty)", "负无穷到正无穷")
+    assert "no increasing interval" in fails(text + "ask up = incr(f)").msg
+
+
+def test_double_zero_next_to_a_turning_point():
+    """f = x⁴ - 4x³, f' = 4x²(x - 3): zeros 0 (double, no change of direction) and 3 (minimum).
+    f' < 0 on (-∞, 0) and (0, 3), f' > 0 on (3, +∞): decreasing on (-∞, 3), increasing on (3, +∞)."""
+    r = solve("""
+        func f(x) = x^4 - 4*x^3
+        ask down = decr(f)
+        ask up = incr(f)
+    """)
+    assert forms(r.facts["down"]) == ("Interval.open(-oo, 3)", r"(-\infty,3)", "负无穷到三")
+    assert forms(r.facts["up"]) == ("Interval.open(3, oo)", r"(3,+\infty)", "三到正无穷")
+    assert [p.dir for p in r.fig.pieces["f"]] == ["down", "down", "up"]
+
+
+def test_only_the_touching_same_direction_pieces_are_joined():
+    """f = x⁵ - 5x³/3, f' = 5x²(x² - 1): zeros -1, 0, 1. Up, down, down, up: the two falling pieces
+    join into (-1, 1); the two rising ones are apart and stay listed one by one."""
+    r = solve("""
+        func f(x) = x^5 - 5*x^3/3
+        ask down = decr(f)
+        ask up = incr(f)
+    """)
+    assert forms(r.facts["down"]) == ("Interval.open(-1, 1)", "(-1,1)", "负一到一")
+    assert forms(r.facts["up"]) == ("Union(Interval.open(-oo, -1), Interval.open(1, oo))", r"(-\infty,-1),\ (1,+\infty)",
+                                    "负无穷到负一，和一到正无穷")
+
+
+def test_a_hole_in_the_domain_keeps_the_pieces_apart():
+    """f = 1/x falls on (-∞, 0) and on (0, +∞) but not across 0, where it is not defined."""
+    r = solve("""
+        func f(x) = 1/x
+        ask down = decr(f)
+    """)
+    assert forms(r.facts["down"]) == ("Union(Interval.open(-oo, 0), Interval.open(0, oo))", r"(-\infty,0),\ (0,+\infty)",
+                                      "负无穷到零，和零到正无穷")
+
+
+def test_p03_is_unchanged():
+    """x³ - 3x + 1: the rising pieces (-∞, -1) and (1, +∞) have a falling piece between them."""
+    r = solve("""
+        func f(x) = x^3 - 3*x + 1
+        ask up = incr(f)
+        ask down = decr(f)
+    """)
+    assert (r.facts["up"].latex, r.facts["down"].latex) == (r"(-\infty,-1),\ (1,+\infty)", "(-1,1)")

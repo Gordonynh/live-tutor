@@ -85,6 +85,23 @@ class Layout:
     def stationary(self) -> list[sp.Expr]:
         return [c[0] for c in self.cuts if c is not None and c[1] == "zero"]
 
+    def runs(self, want: str) -> list[sp.Interval]:
+        """The intervals on which the function goes ``want`` (``up`` / ``down``), left to right.
+        Two neighbouring pieces of that direction are one interval when only a stationary point
+        lies between them: the function is defined and continuous there, so it keeps rising (or
+        falling) across it (x³ rises on the whole line, not on two halves). A point missing from
+        the domain keeps them apart (1/x falls on each side of 0, not across it)."""
+        out: list[sp.Interval] = []
+        for i, (iv, way) in enumerate(self.pieces):
+            if way != want:
+                continue
+            cut = self.cuts[i - 1] if i else None
+            if out and cut is not None and cut[1] == "zero" and self.pieces[i - 1][1] == want:
+                out[-1] = sp.Interval.open(out[-1].start, iv.end)
+            else:
+                out.append(iv)
+        return out
+
 
 # ---------------------------------------------------------------- exact helpers
 
@@ -250,7 +267,8 @@ class Solved:
 
     def layout(self, f: Fn) -> Layout:
         """The domain cut at the real zeros of the derivative; each piece gets the direction read
-        off one inner point. Same-direction neighbours are kept apart (docs/V02-ARCH.md §4.1)."""
+        off one inner point. Same-direction neighbours stay two pieces here (the trend table and
+        ``arc`` / ``zone`` are per piece); ``incr`` / ``decr`` join them (``Layout.runs``)."""
         if f.name in self._layouts:
             return self._layouts[f.name]
         d = sp.expand(sp.diff(f.expr, X))
@@ -328,7 +346,7 @@ class Solved:
             return kind, [pieces[i - 1][0]]
         if fn in ("incr", "decr"):
             want = "up" if fn == "incr" else "down"
-            ivs = [iv for iv, way in self.layout(f).pieces if way == want]
+            ivs = self.layout(f).runs(want)
             if not ivs:
                 raise KernelError(f"{f.name} has no {'increasing' if fn == 'incr' else 'decreasing'} interval")
             return kind, ivs

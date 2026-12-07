@@ -7,7 +7,7 @@ export { COLUMN_W, DEFAULT_LAYOUT, MATH_SIZE, ROLE_SIZE, collectItems, estimateM
 export { mathMarkup, typesetMath, type MathSvg } from './typeset';
 export { FIG_COLORS, classifySegs, faceNormal, figExtent, figFit, figState, figSvg, frontFaces, parseEnt, project, pulseLevel, segKey, segVisible, solidEdges, splitPts, viewDir, type Edge, type Ent, type FigFit, type FigOp, type FigState, type FigView } from './fig3d';
 export { CHEM_COLORS, PLOT_COLORS, chemLayout, chemSvg, parsePlotEnt, plotFrame, plotSvg, type ChemLayout, type PlotEnt, type PlotFrame } from './figs';
-export { cellProgress, chemRenderer, figPlaced, figRenderer, plot2dRenderer, registerFigRenderer, solid3dRenderer, tableHeight, tableSvg, type FigBox, type FigKind, type FigOf, type FigOps, type FigRenderer, type GridOp } from './figs';
+export { FLASH_DRAW, cellProgress, chemRenderer, figPlaced, figRenderer, flashBasis, plot2dRenderer, registerFigRenderer, solid3dRenderer, tableHeight, tableSvg, type FigBox, type FigKind, type FigOf, type FigOps, type FigRenderer, type GridOp } from './figs';
 export { MARK_COLORS, fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage, type MarkPath, type PageTransform } from './material';
 export { BOARD_FONT, BoardView, ROLE_COLOR } from './board';
 export { MaterialView, type MatOp } from './materialView';

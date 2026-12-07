@@ -74,6 +74,7 @@ export function LessonPage({ id }: { id: string }) {
   const timeRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const playerRef = useRef<Player | null>(null);
   const voiceRef = useRef<VoiceBridge | null>(null);
 
@@ -255,6 +256,16 @@ export function LessonPage({ id }: { id: string }) {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [log]);
 
+  // on a narrow window the stanza buttons scroll sideways: keep the current one in view
+  useEffect(() => {
+    const nav = navRef.current;
+    const on = nav?.querySelector<HTMLElement>('.stanza.on');
+    if (!nav || !on) return;
+    const [left, right] = [on.offsetLeft - nav.offsetLeft, on.offsetLeft - nav.offsetLeft + on.offsetWidth];
+    if (left < nav.scrollLeft) nav.scrollLeft = Math.max(0, left - 8);
+    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth + 8;
+  }, [stanza, lesson]);
+
   const ready = load.phase === 'ready';
   const listening = phase === 'listening';
   const playing = state === 'playing' || state === 'answering';
@@ -292,7 +303,7 @@ export function LessonPage({ id }: { id: string }) {
           讲题导师
         </a>
         <h1 className="title">{lesson?.title ?? (load.phase === 'failed' ? '' : '正在准备…')}</h1>
-        <nav className="stanzas">
+        <nav className="stanzas" ref={navRef}>
           {lesson?.stanzas.map((b, i) => (
             <button key={b.id} className={b.id === stanza ? 'stanza on' : 'stanza'} onClick={() => playerRef.current?.seekStanza(b.id)} title="跳到这一段">
               <span className="n">{i + 1}</span>

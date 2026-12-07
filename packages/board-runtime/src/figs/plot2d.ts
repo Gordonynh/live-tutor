@@ -326,6 +326,11 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
         layer.ticks.push(`<g opacity="${f2(pl)}">${haloMath(m, spot.x, spot.y + m.h * TICK_SIZE, TICK_SIZE, C.axis, ` data-tick="${t.key}"`)}</g>`);
       }
     } else if (e.t === 'curve' || e.t === 'arc') {
+      // one stroke per piece of curve: the whole curve is not drawn again over its finished arcs
+      // (an answer sketching `f` on a board that already has them), nor an arc over the whole curve
+      const done = (key: string): boolean => (st.shown.get(key)?.p ?? 0) >= 1;
+      const arcs = (fig.pieces[e.f] ?? []).map((_, k) => `arc(${e.f},${k + 1})`);
+      if (e.t === 'curve' ? arcs.length > 0 && arcs.every(done) : done(e.f) && !arcs.every(done)) continue;
       const lines = cutPolylines(curvePolylines(fig, fr, e.f, e.t === 'arc' ? pieceRange(fig, e.f, e.i) : undefined), p);
       layer.curves.push(ent(key, lines.map((ln) => `<path d="${polyD(ln)}" fill="none" stroke="${C.curve}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`).join('')));
     } else if (e.t === 'zone') {
@@ -418,7 +423,12 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
       `<path d="${d}" fill="none" stroke="${PULSE}" stroke-width="${f2(base + 1.4 * v)}" stroke-opacity="${f2(v)}" stroke-linecap="round" stroke-linejoin="round"/>`);
   };
   for (const { ent: e, v } of st.pulses) {
-    if (e.t === 'curve' || e.t === 'arc') for (const ln of curvePolylines(fig, fr, e.f, e.t === 'arc' ? pieceRange(fig, e.f, e.i) : undefined)) glow(polyD(ln), v);
+    if (e.t === 'curve' || e.t === 'arc') {
+      // a stroke that is still being drawn flashes as far as it has got
+      const key = e.t === 'arc' ? `arc(${e.f},${e.i})` : e.f;
+      const lines = curvePolylines(fig, fr, e.f, e.t === 'arc' ? pieceRange(fig, e.f, e.i) : undefined);
+      for (const ln of cutPolylines(lines, st.shown.get(key)?.p ?? 1)) glow(polyD(ln), v);
+    }
     else if (e.t === 'zone') {
       const [x0, x1] = pieceRange(fig, e.f, e.i);
       flashes.push(`<rect x="${f2(fr.sx(x0))}" y="${f2(fr.top)}" width="${f2(fr.sx(x1) - fr.sx(x0))}" height="${f2(fr.bottom - fr.top)}" fill="${PULSE}" fill-opacity="${f2(0.2 * v)}" stroke="${PULSE}" stroke-opacity="${f2(0.8 * v)}" stroke-width="1.5"/>`);
@@ -452,4 +462,20 @@ export const plot2dRenderer: FigRenderer<'plot2d'> = {
   drag: null,
   height: () => PLOT_H,
   svg: plotSvg,
+  // a flash needs the axes; a point, and a line through one, also the curve the point lies on;
+  // a band also its piece of curve
+  basis: (fig, ents) => {
+    const out = new Set<string>(['axes']);
+    for (const s of ents) {
+      const e = parsePlotEnt(fig, s);
+      if (!e) continue;
+      if (e.t === 'pt' || e.t === 'drop' || e.t === 'tan' || e.t === 'level') {
+        const on = fig.pts[e.p]!.on;
+        if (on && fig.curves[on]) out.add(on);
+        out.add(e.p);
+      } else if (e.t === 'zone') out.add(`arc(${e.f},${e.i})`);
+      out.add(s);
+    }
+    return [...out];
+  },
 };

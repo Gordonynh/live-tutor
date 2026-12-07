@@ -46,9 +46,13 @@ def reveal_of(op, latex: str) -> int | None:
         return op.t + round(op.dur * before / glyphs([Run(t="math", s=op.tex)]))
     if op.k == "text":
         for i, run in enumerate(op.runs):
-            if run.t == "math" and run.s == latex:
-                before = glyphs(op.runs[:i]) if i else 0
-                return op.t + round(op.dur * before / glyphs(op.runs))
+            if run.t != "math":
+                continue
+            # the whole run, or its right-hand side: the compiler joins `$x_1=${=G.x1}` into one run
+            lhs = run.s[: -len(latex)] if run.s.endswith(latex) and run.s != latex else ""
+            if run.s == latex or lhs.endswith("="):
+                lead = [*op.runs[:i], *([Run(t="math", s=lhs)] if lhs else [])]
+                return op.t + round(op.dur * (glyphs(lead) if lead else 0) / glyphs(op.runs))
     return None
 
 

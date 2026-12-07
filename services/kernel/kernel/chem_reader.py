@@ -4,6 +4,7 @@ labels -> what the tutor says (``spoken``) and writes (``latex``). Formats: docs
     ox_form(7)                  -> +7 / 正七价            ox_form(Rational(8, 3)) -> +\\dfrac{8}{3} / 正三分之八价
     species_name(parse("HCl"), "浓") -> ("浓盐酸", True)
     electrons_tex(2, 5)         -> 2\\times 5e^-          electrons_tex(10, 1)    -> 10\\times e^-
+    electrons_tex(3, Rational(8, 3)) -> 8e^-            (a fractional count per atom: the total)
 
 Numbers are read by ``reader_zh`` (v0.1); only the chemistry-specific wording lives here.
 """
@@ -104,8 +105,12 @@ def equation_form(sides: tuple[list[tuple[int, Formula, str | None, str]], list[
 
 
 def electrons_tex(n, per) -> str:
-    """Bridge label ``n\\times ke^-``: n atoms, k electrons each; a factor of 1 is left out."""
+    """Bridge label ``n\\times ke^-``: n atoms, k electrons each; a factor of 1 is left out. When
+    k is not a whole number (an averaged state: each Fe of Fe3O4 "gives" 8/3) the label is the
+    total instead, ``8e^-``: nobody writes a fraction of an electron on a bridge."""
     n, per = sp.Rational(n), sp.Rational(per)
+    if not per.is_Integer:
+        return f"{rd.latex(n * per)}e^-"
     return (f"{rd.latex(n)}\\times " if n != 1 else "") + (f"{rd.latex(per)}e^-" if per != 1 else "e^-")
 
 

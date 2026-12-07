@@ -11,6 +11,7 @@
 // A renderer is a pure function of (fig, ops with progress, box): rendering the same time twice
 // gives the same string, and nothing is kept between frames.
 import type { AnyFig, Op } from '@lt/contracts';
+import { clamp01 } from '../util';
 
 export type FigOp = Extract<Op, { fig: string }>;
 export type FigKind = AnyFig['kind'];
@@ -24,16 +25,33 @@ export interface FigBox {
   /** user drag offset in degrees; only renderers with `drag: 'rotate'` receive non-zero values */
   dyaw: number;
   dpitch: number;
+  /**
+   * Entity strings the lesson shows on its main track. A renderer may keep room in the block only
+   * for these and let a live answer that draws something else grow the block (`extra`).
+   * Undefined: room for everything the figure has.
+   */
+  used?: ReadonlySet<string>;
 }
 
 export interface FigRenderer<K extends FigKind = FigKind> {
   kind: K;
   /** 'rotate': dragging the block turns the figure, double click resets it */
   drag: 'rotate' | null;
-  /** logical height of the block in the 560-wide column */
-  height(fig: FigOf<K>): number;
+  /** logical height of the block in the 560-wide column; `used` as in `FigBox` */
+  height(fig: FigOf<K>, used?: ReadonlySet<string>): number;
   /** whether the block is on the board yet (default: after the first `fig.show`) */
   placed?(ops: FigOps): boolean;
+  /**
+   * Room the block needs right now beyond its height, in logical px above and below (default:
+   * none). The board grows the block by it; the renderer draws there at y < 0 or y > box.h.
+   */
+  extra?(fig: FigOf<K>, ops: FigOps, box: FigBox): { top: number; bottom: number };
+  /**
+   * What must be on the board for a flash of `ents` to be seen: the entities themselves and what
+   * they stand on (the axes under a point, the equation under a bridge). Default: the entities.
+   * Used for live answers, which may point at things the lesson has not drawn yet (`flashBasis`).
+   */
+  basis?(fig: FigOf<K>, ents: readonly string[]): string[];
   /** inner SVG markup for a `box.w × box.h` viewBox */
   svg(fig: FigOf<K>, ops: FigOps, box: FigBox): string;
 }
@@ -50,3 +68,22 @@ export function figRenderer(kind: string): FigRenderer | undefined {
 }
 
 export const figPlaced = <K extends FigKind>(r: FigRenderer<K>, ops: FigOps): boolean => (r.placed ? r.placed(ops) : ops.some(([op]) => op.k === 'fig.show'));
+
+/** Share of a flash's duration in which the things it needs are drawn. */
+export const FLASH_DRAW = 0.4;
+
+/**
+ * A live answer may flash something the lesson has not drawn yet (the question came early). Its
+ * `fig.pulse` then also shows what it points at, for as long as the answer lasts: this returns
+ * that `fig.show` with its progress, to go in front of the pulse. Showing is idempotent (a
+ * renderer keeps the largest progress of an entity), so nothing changes for what is already
+ * there; and being a `fig.show`, it places a figure that is not on the board yet.
+ */
+export function flashBasis(fig: AnyFig | undefined, op: FigOp, p: number): readonly [FigOp, number] | null {
+  if (!fig || op.k !== 'fig.pulse' || p <= 0) return null;
+  const r = renderers.get(fig.kind);
+  if (!r) return null;
+  const ents = r.basis ? r.basis(fig, op.ents) : [...op.ents];
+  if (!ents.length) return null;
+  return [{ id: `${op.id}+`, at: op.at, t: op.t, dur: op.dur * FLASH_DRAW, k: 'fig.show', fig: op.fig, ents }, clamp01(p / FLASH_DRAW)];
+}

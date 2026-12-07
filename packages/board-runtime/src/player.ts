@@ -6,6 +6,7 @@ import { AudioEngine } from './audio';
 import { BoardView } from './board';
 import { AudioClock, ContextTime, PerfClock, type Clock } from './clock';
 import type { FigOp } from './fig3d';
+import { flashBasis } from './figs';
 import { collectItems, estimateMeasurer, type Measurer } from './layout';
 import { MaterialView, type MatOp } from './materialView';
 import { appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars, type Track, type TrackEntry } from './timeline';
@@ -366,6 +367,10 @@ export class Player {
         for (const op of entry.utt.ops) {
           const p = opProgress(entry, op, t);
           live.push([op, p]);
+          // an answer may point at something the lesson has not drawn yet: its flash shows it,
+          // and places the figure, until the answer is over
+          const basis = op.k === 'fig.pulse' ? flashBasis(this.lesson.figs[op.fig], op, p) : null;
+          if (basis) collect(basis[0], basis[1]);
           collect(op, p);
         }
     }

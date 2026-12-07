@@ -37,18 +37,19 @@
     {"name": "clr", "expr": {"fn": "atoms", "args": ["Cl", "right"], "kw": {}}, "line": 30},
     {"name": "acid", "expr": {"fn": "val", "args": ["nHCl-clox"], "kw": {}}, "line": 31},
     {"name": "times", "expr": {"fn": "val", "args": ["clox/nKMnO4"], "kw": {}}, "line": 32},
-    {"name": "hl", "expr": {"fn": "atoms", "args": ["H", "left"], "kw": {}}, "line": 33},
-    {"name": "olhs", "expr": {"fn": "atoms", "args": ["O", "left"], "kw": {}}, "line": 34},
-    {"name": "orhs", "expr": {"fn": "atoms", "args": ["O", "right"], "kw": {}}, "line": 35},
-    {"name": "full", "expr": {"fn": "equation", "args": [], "kw": {}}, "line": 36}
+    {"name": "unit", "expr": {"fn": "val", "args": ["nKMnO4/nKMnO4"], "kw": {}}, "line": 33},
+    {"name": "hl", "expr": {"fn": "atoms", "args": ["H", "left"], "kw": {}}, "line": 34},
+    {"name": "olhs", "expr": {"fn": "atoms", "args": ["O", "left"], "kw": {}}, "line": 35},
+    {"name": "orhs", "expr": {"fn": "atoms", "args": ["O", "right"], "kw": {}}, "line": 36},
+    {"name": "full", "expr": {"fn": "equation", "args": [], "kw": {}}, "line": 37}
   ],
   "proves": [
-    {"name": "r1", "expr": {"fn": "reduced", "args": ["Mn"], "kw": {}}, "line": 37},
-    {"name": "r2", "expr": {"fn": "oxidized", "args": ["Cl"], "kw": {}}, "line": 38},
-    {"name": "r3", "expr": {"fn": "oxidant", "args": ["KMnO4"], "kw": {}}, "line": 39},
-    {"name": "r4", "expr": {"fn": "reductant", "args": ["HCl"], "kw": {}}, "line": 40},
-    {"name": "r5", "expr": {"fn": "conserved", "args": [], "kw": {}}, "line": 41},
-    {"name": "r6", "expr": {"fn": "balanced", "args": [], "kw": {}}, "line": 42}
+    {"name": "r1", "expr": {"fn": "reduced", "args": ["Mn"], "kw": {}}, "line": 38},
+    {"name": "r2", "expr": {"fn": "oxidized", "args": ["Cl"], "kw": {}}, "line": 39},
+    {"name": "r3", "expr": {"fn": "oxidant", "args": ["KMnO4"], "kw": {}}, "line": 40},
+    {"name": "r4", "expr": {"fn": "reductant", "args": ["HCl"], "kw": {}}, "line": 41},
+    {"name": "r5", "expr": {"fn": "conserved", "args": [], "kw": {}}, "line": 42},
+    {"name": "r6", "expr": {"fn": "balanced", "args": [], "kw": {}}, "line": 43}
   ],
-  "checks": [{"name": "ne", "expr": "10", "line": 43}]
+  "checks": [{"name": "ne", "expr": "10", "line": 44}]
 }

@@ -63,7 +63,7 @@ stanza b4 计算
 @5 pulse F.A1M
 @6 meas F.A1M = {=F.a1m}
 > @1角 A1MA 的正弦等于对边 AA1 比斜边 A1M，也就是@2{=F.sintheta}。
-@1 eq := \sin\angle A_1MA=\dfrac{AA_1}{A_1M}=\dfrac{2}{\sqrt{6}}
+@1 eq := \sin\angle A_1MA=\dfrac{AA_1}{A_1M}=\dfrac{{=F.aa1}}{{=F.a1m}}
 @2 eq := ={=F.sintheta}
 > 所以直线 A1M 与平面 ABC @1所成角的正弦值是{=F.sintheta}。
 @1 jot conclusion := $A_1M$ 与平面 $ABC$ 所成角的正弦值为 ${=F.sintheta}$

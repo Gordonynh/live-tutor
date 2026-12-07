@@ -232,6 +232,29 @@ describe('Player', () => {
     expect(player.position().utt).toBe('b1.u1');
   });
 
+  it('places the figure for an answer that comes before it, with the lines the answer points at', () => {
+    // review defect 4: asked during the first stanza, q1 flashes BE and DE, which are constructed in b3
+    player.seek(startOf('b1.u2') + 500);
+    expect(visible('.lt-fig')).toHaveLength(0);
+    player.play();
+    player.playQa('q1');
+    step(8000);
+    expect(visible('.lt-fig')).toHaveLength(1);
+    expect(board.querySelectorAll('.lt-fig line')).toHaveLength(10); // the 8 edges of the pyramid, BE and DE
+    expect([...board.querySelectorAll('.lt-fig text')].map((t) => t.textContent).sort().join('')).toBe('ABCDEP');
+    step(890 + ANSWER_TAIL_MS);
+    expect(player.state).toBe('playing');
+    expect(player.time).toBe(startOf('b1.u2'));
+    expect(visible('.lt-fig')).toHaveLength(0); // gone with the answer
+
+    // once the lesson has drawn them, the same answer adds nothing but its flashes
+    player.seek(player.duration);
+    const done = board.querySelector('.lt-fig svg')!.innerHTML;
+    player.playQa('q1');
+    step(8890); // both flashes are over
+    expect(board.querySelector('.lt-fig svg')!.innerHTML).toBe(done);
+  });
+
   it('rotates the figure by dragging', () => {
     player.seek(startOf('b2.u2') + 2000);
     const fig = board.querySelector<HTMLElement>('.lt-fig')!;

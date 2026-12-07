@@ -7,7 +7,8 @@ import { FakeClock } from '../clock';
 import { golden, goldenChem, goldenPlot, goldenSolid } from '../golden';
 import { collectItems, estimateMeasurer, layoutColumn, tableItemId } from '../layout';
 import { Player } from '../player';
-import { cellProgress, chemRenderer, figPlaced, figRenderer, plot2dRenderer, solid3dRenderer, tableHeight, tableSvg, type FigOp, type FigOps, type GridOp } from './index';
+import { ANSWER_TAIL_MS } from '../player';
+import { FLASH_DRAW, cellProgress, chemRenderer, figPlaced, figRenderer, flashBasis, plot2dRenderer, solid3dRenderer, tableHeight, tableSvg, type FigOp, type FigOps, type GridOp } from './index';
 
 const op = (o: Record<string, unknown>): FigOp => ({ id: 'x.1', at: 0, t: 0, dur: 500, ...o }) as unknown as FigOp;
 const show = (fig: string, ...ents: string[]): FigOp => op({ k: 'fig.show', fig, ents });
@@ -57,6 +58,59 @@ describe('figure renderers', () => {
     expect(ch).toBeGreaterThan(100);
     expect(chemRenderer.svg(chem, chemOps, { ...box, h: ch }).length).toBeGreaterThan(20);
     expect(chemRenderer.svg(chem, chemOps, { ...box, h: ch })).toBe(chemRenderer.svg(chem, chemOps, { ...box, h: ch }));
+  });
+});
+
+describe('what a flash in a live answer needs on the board (flashBasis)', () => {
+  const pulse = (fig: string, ...ents: string[]): FigOp => op({ id: 'qa.q1.u1.2', k: 'fig.pulse', fig, ents, dur: 1000 });
+  const ents = (fig: Parameters<typeof flashBasis>[0], o: FigOp): string[] => {
+    const b = flashBasis(fig, o, 0.2)![0];
+    return b.k === 'fig.show' ? b.ents : [];
+  };
+
+  it('is a quick fig.show in front of the pulse, and nothing for other ops', () => {
+    const fig = goldenPlot();
+    const [b, p] = flashBasis(fig, pulse('G', 'A'), FLASH_DRAW / 2)!;
+    expect(b).toMatchObject({ k: 'fig.show', fig: 'G', id: 'qa.q1.u1.2+' });
+    expect(p).toBeCloseTo(0.5, 6);
+    expect(flashBasis(fig, pulse('G', 'A'), FLASH_DRAW)![1]).toBe(1); // drawn by then, and it stays
+    expect(flashBasis(fig, pulse('G', 'A'), 1)![1]).toBe(1);
+    expect(flashBasis(fig, pulse('G', 'A'), 0)).toBeNull();
+    expect(flashBasis(fig, show('G', 'A'), 0.5)).toBeNull();
+    expect(flashBasis(undefined, pulse('G', 'A'), 0.5)).toBeNull();
+    expect(figPlaced(plot2dRenderer, [flashBasis(fig, pulse('G', 'A'), 0.1)!])).toBe(true); // it places the figure
+  });
+
+  it('adds what the entities stand on, by figure kind', () => {
+    const plot = goldenPlot();
+    expect(ents(plot, pulse('G', 'A'))).toEqual(['axes', 'f', 'A']); // a point: the axes and its curve
+    expect(ents(plot, pulse('G', 'D', 'level(A)'))).toEqual(['axes', 'f', 'D', 'A', 'level(A)']);
+    expect(ents(plot, pulse('G', 'zone(f,2)'))).toEqual(['axes', 'arc(f,2)', 'zone(f,2)']);
+    expect(ents(plot, pulse('G', 'span', 'Z', 'zone(f,9)'))).toEqual(['axes', 'span']); // unknown names are dropped
+    const chem = goldenChem();
+    expect(ents(chem, pulse('R', 'bridge(Mn)', 'coef(HCl)'))).toEqual(['eqn', 'bridge(Mn)', 'coef(HCl)']);
+    expect(ents(chem, pulse('R', 'eqn'))).toEqual(['eqn']);
+    const solid = goldenSolid('p01');
+    expect(ents(solid, pulse('F', 'BE'))).toEqual(['body', 'B', 'E', 'BE']);
+    expect(ents(solid, pulse('F', 'ang(B,E,D)'))).toEqual(['body', 'B', 'E', 'D', 'EB', 'ED']);
+    expect(ents(solid, pulse('F', 'face(P,A,C)'))).toEqual(['body', 'P', 'A', 'C']); // no tint: that would stay
+  });
+
+  it('changes nothing for what is already on the board', () => {
+    const plot = goldenPlot();
+    const h = plot2dRenderer.height(plot);
+    const base: FigOps = [[show('G', 'axes', 'arc(f,1)', 'arc(f,2)', 'arc(f,3)', 'A', 'D'), 1]];
+    const still = plot2dRenderer.svg(plot, base, { ...box, h });
+    for (const o of [pulse('G', 'A'), pulse('G', 'arc(f,2)'), pulse('G', 'D')]) {
+      expect(plot2dRenderer.svg(plot, [...base, flashBasis(plot, o, 1)!, [o, 1]], { ...box, h }), o.id).toBe(still);
+    }
+    const chem = goldenChem();
+    const ch = chemRenderer.height(chem);
+    const cbase: FigOps = [[show('R', 'eqn', 'coefs', 'ox(Mn)', 'bridge(Mn)'), 1]];
+    const cstill = chemRenderer.svg(chem, cbase, { ...box, h: ch });
+    for (const o of [pulse('R', 'Cl2'), pulse('R', 'coef(HCl)'), pulse('R', 'ox(Mn,KMnO4)'), pulse('R', 'bridge(Mn)')]) {
+      expect(chemRenderer.svg(chem, [...cbase, flashBasis(chem, o, 1)!, [o, 1]], { ...box, h: ch })).toBe(cstill);
+    }
   });
 });
 
@@ -117,6 +171,80 @@ describe('p03 and p04 in the player', () => {
     expect(board.querySelector('.lt-fig-chem')!.getAttribute('title')).toBeNull(); // not draggable
     expect(player.playQa('q7')).toBe(true); // `show R.wire` in a qa branch
     expect(player.state).toBe('answering');
+  });
+
+  // review defect 4: an answer may point at things the lesson has not drawn yet
+  const run = (player: Player, ms: number): void => {
+    (player.clock as FakeClock).advance(ms);
+    player.render();
+  };
+  const answerMs = (id: 'p03' | 'p04', qa: string): number => golden(id).qas.find((q) => q.id === qa)!.utts.reduce((t, u) => t + u.dur + 350, -350);
+  const has = (board: HTMLElement, sel: string): boolean => board.querySelector(sel) !== null;
+
+  it('draws the graph for an answer that comes before the graph, and takes it away again', async () => {
+    const { player, board } = await play('p03');
+    const start = player.track.entries.find((e) => e.utt.id === 'b3.u6')!.start;
+    player.seek(start + 2000); // the conclusion of part one is being written; the graph comes in b4
+    expect(visible(board, '.lt-fig-plot2d')).toHaveLength(0);
+    player.play();
+    player.playQa('q5'); // 「能不能用并集」: "A 点在 D 点的左边…"
+    run(player, answerMs('p03', 'q5') - 200);
+    expect(visible(board, '.lt-fig-plot2d')).toHaveLength(1);
+    for (const ent of ['axes', 'f', 'A', 'D', 'level(A)']) expect(has(board, `.lt-fig-plot2d [data-ent="${ent}"]`), ent).toBe(true);
+    expect(has(board, '.lt-fig-plot2d [data-ent="B"]')).toBe(false); // only what the answer talks about
+    run(player, 200 + ANSWER_TAIL_MS);
+    expect(player.state).toBe('playing');
+    expect(player.time).toBe(start); // back at the start of the interrupted sentence
+    expect(visible(board, '.lt-fig-plot2d')).toHaveLength(0); // the overlay is gone
+  });
+
+  it('shows what a flash points at even when the branch does not say so', async () => {
+    const { player, board } = await play('p03');
+    player.seekStanza('b2');
+    player.play();
+    // q7 only pulses the three bands in its second sentence; the runtime draws them (and their arcs)
+    const q7 = golden('p03').qas.find((q) => q.id === 'q7')!;
+    expect(q7.utts[1]!.ops.map((o) => o.k)).toEqual(['fig.pulse']);
+    player.playQa('q7');
+    run(player, q7.utts[0]!.dur + 350 + q7.utts[1]!.ops[0]!.t + q7.utts[1]!.ops[0]!.dur + 50);
+    for (const ent of ['axes', 'zone(f,1)', 'zone(f,2)', 'zone(f,3)']) expect(has(board, `.lt-fig-plot2d [data-ent="${ent}"]`), ent).toBe(true);
+    // a lesson's own pulse on something that is not there stays what it was: a flash and nothing else
+    player.seekStanza('b2');
+    expect(visible(board, '.lt-fig-plot2d')).toHaveLength(0);
+  });
+
+  it('writes the equation and its bridges for an early answer, and opens the block for the wire', async () => {
+    const { player, board } = await play('p04');
+    const chem = (): HTMLElement => board.querySelector<HTMLElement>('.lt-fig-chem')!;
+    const ratio = (): number => {
+      const [w, h] = chem().style.aspectRatio.split('/').map(Number);
+      return h! / w!;
+    };
+    player.seekStanza('b1');
+    player.play();
+    expect(visible(board, '.lt-fig-chem')).toHaveLength(0);
+    player.playQa('q6'); // 「双线桥怎么画」 before anything is on the board
+    run(player, answerMs('p04', 'q6') - 100);
+    expect(visible(board, '.lt-fig-chem')).toHaveLength(1);
+    expect(chem().querySelectorAll('[data-term]')).toHaveLength(6);
+    expect(chem().querySelectorAll('[data-coef]')).toHaveLength(6);
+    expect([...chem().querySelectorAll('[data-bridge]')].map((e) => e.getAttribute('data-bridge'))).toEqual(['bridge(Mn)', 'bridge(Cl)']);
+    const closed = ratio();
+    run(player, 100 + ANSWER_TAIL_MS);
+    expect(visible(board, '.lt-fig-chem')).toHaveLength(0);
+
+    // the block keeps no room for the single-line bridge (only q7 draws it): it opens while q7 is on
+    player.seek(player.duration);
+    expect(ratio()).toBe(closed);
+    expect(chem().querySelector('svg')!.getAttribute('viewBox')).toBe(`0 0 560 ${Math.round(closed * 560 * 100) / 100}`);
+    player.playQa('q7');
+    run(player, answerMs('p04', 'q7') - 100);
+    expect(has(board, '.lt-fig-chem [data-bridge="wire"]')).toBe(true);
+    expect(ratio() - closed).toBeCloseTo(37 / 560, 6);
+    expect(chem().querySelector('svg')!.getAttribute('viewBox')!.startsWith('0 -37 560 ')).toBe(true);
+    run(player, 100 + ANSWER_TAIL_MS);
+    expect(has(board, '.lt-fig-chem [data-bridge="wire"]')).toBe(false);
+    expect(ratio()).toBe(closed);
   });
 });
 
