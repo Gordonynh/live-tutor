@@ -101,7 +101,7 @@ class _Compiler:
         for fb in s.figs:
             self._fig(fb)
         self._numbers()
-        beats = [{"id": sec.id, "title": sec.title, "utts": self._utts(sec, sec.id)} for sec in s.beats]
+        stanzas = [{"id": sec.id, "title": sec.title, "utts": self._utts(sec, sec.id)} for sec in s.stanzas]
         qas = [{"id": sec.id, "triggers": sec.triggers, "utts": self._utts(sec, f"qa.{sec.id}")} for sec in s.qas]
         self._structure()
         self._rule6()
@@ -114,14 +114,14 @@ class _Compiler:
             "v": CONTRACT_VERSION, "id": s.id or "lesson", "title": s.title, "column_w": COLUMN_W,
             "warnings": warnings, "materials": self.materials,
             "figs": {name: f.result.fig for name, f in self.figs.items()},
-            "beats": beats, "qas": qas,
+            "stanzas": stanzas, "qas": qas,
         })
 
     def _structure(self) -> None:
         s = self.script
-        if not s.beats:
-            self.err(s.line, None, "脚本里没有任何 beat")
-        for sec in s.beats + s.qas:
+        if not s.stanzas:
+            self.err(s.line, None, "脚本里没有任何 stanza")
+        for sec in s.stanzas + s.qas:
             if not sec.says:
                 self.err(sec.line, None, f"{sec.kind} {sec.id} 下面没有讲稿（>）")
         for qa in s.qas:

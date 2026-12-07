@@ -51,20 +51,20 @@ def zh_int(n: int) -> str:
 def spoken(e: sp.Expr) -> str:
     e = sp.nsimplify(e)
     if e.is_Rational:
-        sign, e = ("负", -e) if e < 0 else ("", e)
-        return sign + (zh_int(e.p) if e.q == 1 else f"{zh_int(e.q)}分之{zh_int(e.p)}")
+        neg, e = ("负", -e) if e < 0 else ("", e)
+        return neg + (zh_int(e.p) if e.q == 1 else f"{zh_int(e.q)}分之{zh_int(e.p)}")
     r, rest = e.as_coeff_Mul()
-    sign, r = ("负", -r) if r < 0 else ("", r)
+    neg, r = ("负", -r) if r < 0 else ("", r)
     if rest == pi:
         core, times = "派", ""
     elif rest.is_Pow and rest.exp == Rational(1, 2) and rest.base.is_Integer:
         core, times = f"根号{zh_int(int(rest.base))}", "倍"
     elif rest.func in (sp.asin, sp.acos, sp.atan) and r == 1:
-        return sign + {"asin": "反正弦", "acos": "反余弦", "atan": "反正切"}[rest.func.__name__] + spoken(rest.args[0])
+        return neg + {"asin": "反正弦", "acos": "反余弦", "atan": "反正切"}[rest.func.__name__] + spoken(rest.args[0])
     else:
         raise ValueError(f"reader: unsupported {e}")
     num = core if r.p == 1 else f"{zh_int(r.p)}{times}{core}"
-    return sign + (num if r.q == 1 else f"{zh_int(r.q)}分之{num}")
+    return neg + (num if r.q == 1 else f"{zh_int(r.q)}分之{num}")
 
 
 def latex(e: sp.Expr) -> str:
@@ -149,6 +149,8 @@ def problem_p01() -> dict:
         proofs={
             "c1": is_zero((D - B).cross(n_pac)),
             "c2": is_zero((E - D).dot(C - P)),
+            "c3": is_zero((E - B).dot(C - P)),
+            "c4": is_zero((D - B).dot(C - A)),
         },
         expect={"phi": 2 * pi / 3, "cosphi": Rational(-1, 2), "be": 2 * sqrt(6) / 3, "bd": 2 * sqrt(2),
                 "pb": 2 * sqrt(2), "pc": 2 * sqrt(3)},
@@ -322,7 +324,28 @@ SLOT = re.compile(r"\{([=?])([A-Za-z]\w*)\.(\w+)(?::(\w+))?\}")
 CUE = re.compile(r"@(\d+)")
 DUR = {"fig.show": (400, 900), "fig.pulse": (500, 1000), "fig.mark": (300, 800), "fig.meas": (400, 900),
        "fig.view": (800, 2000), "mat.mark": (300, 800), "mat.view": (400, 900), "math": (600, 2400)}
-TEXT_MS = (60, 120)  # per character of a jot line
+TEXT_MS = (60, 120)  # per written glyph of a jot line
+TAIL_MS = 350  # a board line may run this far past the end of its sentence (the runtime's gap between sentences)
+TEX_LAYOUT = {"text", "dfrac", "frac", "tfrac", "mathrm", "mathbf", "mathit", "left", "right", "quad", "qquad",
+              "displaystyle", "limits"}
+TEX_TOKEN = re.compile(r"\\([A-Za-z]+)|\\.|\S")
+
+
+def glyphs(runs: list[dict]) -> int:
+    """Written glyphs of a jot line: characters of the text runs, and for a math run what MathJax
+    draws: a symbol command (``\\perp``, ``\\sqrt``) is one glyph, layout commands, braces, ``_``
+    and ``^`` are none. Mirrors ``boardscript.bake.glyphs``."""
+    n = 0
+    for run in runs:
+        if run["t"] != "math":
+            n += sum(not ch.isspace() for ch in run["s"])
+            continue
+        for m in TEX_TOKEN.finditer(run["s"]):
+            if m.group(1):
+                n += m.group(1) not in TEX_LAYOUT
+            elif not m.group().startswith("\\"):
+                n += m.group() not in "{}_^&~$"
+    return max(n, 1)
 
 
 def char_ms(ch: str) -> int:
@@ -386,13 +409,13 @@ class Compiler:
         return src["spoken"] if mode == "say" else src["latex"]
 
     def say(self, text: str) -> tuple[str, dict[int, int]]:
-        text = SLOT.sub(lambda m: self.slot(m, "say"), text)
+        # cues are read before the slots are filled in: a value may start with a digit
         out, cues, pos = "", {0: 0}, 0
         for m in CUE.finditer(text):
-            out += text[pos:m.start()]
+            out += SLOT.sub(lambda s: self.slot(s, "say"), text[pos:m.start()])
             cues[int(m.group(1))] = len(out)
             pos = m.end()
-        return out + text[pos:], cues
+        return out + SLOT.sub(lambda s: self.slot(s, "say"), text[pos:]), cues
 
     def ents(self, toks: list[str]) -> tuple[str, list[str]]:
         fig = {t.split(".", 1)[0] for t in toks}
@@ -479,11 +502,13 @@ class Compiler:
         for o in ops:
             gap = next((t for t in starts if t > o["t"]), dur) - o["t"]
             if o["k"] == "text":
-                n = sum(len(r["s"]) for r in o["runs"])
+                n = glyphs(o["runs"])
                 lo, hi = TEXT_MS[0] * n, TEXT_MS[1] * n
             else:
                 lo, hi = DUR[o["k"]]
             o["dur"] = int(min(max(gap, lo), hi))
+            if o["k"] in ("text", "math"):  # board lines end with the sentence
+                o["dur"] = min(o["dur"], dur + TAIL_MS - o["t"])
         return {"id": uid, "say": say, "audio": None, "dur": dur, "timing": "interp", "times": times, "ops": ops}
 
 
@@ -502,7 +527,7 @@ def read_script(path: Path) -> dict:
             out["use"] = rest.strip()
         elif head == "fig" or (raw.startswith(" ") and sec is None):
             out["fig"].append((no, raw))
-        elif head in ("beat", "qa"):
+        elif head in ("stanza", "qa"):
             sid, _, tail = rest.partition(" ")
             sec = {"type": head, "id": sid, "tail": tail.strip(), "utts": []}
             out["sections"].append(sec)
@@ -518,12 +543,12 @@ def read_script(path: Path) -> dict:
 
 def build_lesson(script: dict, kernel: dict, index: dict) -> dict:
     comp = Compiler(kernel, script["use"], index)
-    beats, qas = [], []
+    stanzas, qas = [], []
     for sec in script["sections"]:
-        prefix = sec["id"] if sec["type"] == "beat" else f"qa.{sec['id']}"
+        prefix = sec["id"] if sec["type"] == "stanza" else f"qa.{sec['id']}"
         utts = [comp.utt(f"{prefix}.u{i}", u["text"], u["actions"]) for i, u in enumerate(sec["utts"], 1)]
-        if sec["type"] == "beat":
-            beats.append({"id": sec["id"], "title": sec["tail"], "utts": utts})
+        if sec["type"] == "stanza":
+            stanzas.append({"id": sec["id"], "title": sec["tail"], "utts": utts})
         else:
             triggers = [t.strip() for t in sec["tail"].split("|") if t.strip()]
             qas.append({"id": sec["id"], "triggers": triggers, "utts": utts})
@@ -533,7 +558,7 @@ def build_lesson(script: dict, kernel: dict, index: dict) -> dict:
         "warnings": [],
         "materials": {script["use"]: {"id": index["material"], "kind": "photo", "pages": index["pages"], "text": text}},
         "figs": {kernel["name"]: kernel["fig"]},
-        "beats": beats, "qas": qas,
+        "stanzas": stanzas, "qas": qas,
     }
     return c.Lesson.model_validate(lesson).model_dump(mode="json")
 
@@ -571,9 +596,9 @@ def main() -> int:
             assert json.loads(text) == obj
             path.write_text(text, encoding="utf-8")
             print(f"wrote {path.relative_to(ROOT)}")
-        n_utt = sum(len(b["utts"]) for b in lesson["beats"])
-        total = sum(u["dur"] for b in lesson["beats"] for u in b["utts"])
-        print(f"  {pid}: {len(lesson['beats'])} beats, {n_utt} utts, {total / 1000:.1f}s silent, {len(lesson['qas'])} qa")
+        n_utt = sum(len(b["utts"]) for b in lesson["stanzas"])
+        total = sum(u["dur"] for b in lesson["stanzas"] for u in b["utts"])
+        print(f"  {pid}: {len(lesson['stanzas'])} stanzas, {n_utt} utts, {total / 1000:.1f}s silent, {len(lesson['qas'])} qa")
         for name, f in kernel["facts"].items():
             print(f"    {name:9s} {f['exact']:18s} {f['spoken']:12s} {f['latex']}" + (f"   [{f['deg']['spoken']}]" if f["deg"] else ""))
         for name, p in kernel["proofs"].items():

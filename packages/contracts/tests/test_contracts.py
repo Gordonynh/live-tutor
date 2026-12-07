@@ -84,8 +84,8 @@ def test_session_messages_roundtrip():
     up = TypeAdapter(c.UpMsg)
     down = TypeAdapter(c.DownMsg)
     ups = [
-        {"t": "hello", "lesson_id": "p01", "caps": {"aec": True, "route": "local", "asr": "speech", "vad": "silero"}},
-        {"t": "pos", "beat": "b3", "utt": "b3.u1", "ms": 1200, "state": "playing"},
+        {"t": "greet", "lesson_id": "p01", "caps": {"aec": True, "route": "local", "asr": "speech", "vad": "silero"}},
+        {"t": "pos", "stanza": "b3", "utt": "b3.u1", "ms": 1200, "state": "playing"},
         {"t": "barge.onset", "utt": "b3.u1", "ms": 1300},
         {"t": "halt", "by": "button", "utt": "b3.u1", "ms": 1300},
         {"t": "ask", "text": "为什么角BED是平面角", "via": "speech"},
@@ -102,7 +102,7 @@ def test_session_messages_roundtrip():
         {"t": "ruling", "verdict": "commit", "text": "为什么", "reason": None, "qa": "q1"},
         {"t": "ruling", "verdict": "resume", "text": None, "reason": "echo", "qa": None},
         {"t": "live.utt", "seq": 0, "utt": utt},
-        {"t": "turn.end", "resume": {"beat": "b3", "utt": "b3.u1"}},
+        {"t": "turn.end", "resume": {"stanza": "b3", "utt": "b3.u1"}},
         {"t": "error", "code": "bad_request", "message": "x"},
     ]
     for m in downs:
@@ -216,7 +216,7 @@ def test_golden_lesson(pid):
     qa_ids = [q.id for q in lesson.qas]
     assert "_fallback" in qa_ids and len([i for i in qa_ids if not i.startswith("_")]) >= 4
     seen: set[str] = set()
-    utts = [u for b in lesson.beats for u in b.utts] + [u for q in lesson.qas for u in q.utts]
+    utts = [u for b in lesson.stanzas for u in b.utts] + [u for q in lesson.qas for u in q.utts]
     for u in utts:
         assert u.id not in seen
         seen.add(u.id)
@@ -237,9 +237,9 @@ def test_golden_lesson(pid):
 def test_golden_p01_cue_offsets():
     """MVP-ARCH §4.4: the cues of b3.u1 sit at characters 15, 21, 21, 41."""
     lesson = c.Lesson.model_validate(load("p01.lesson.json"))
-    u = next(u for b in lesson.beats for u in b.utts if u.id == "b3.u1")
+    u = next(u for b in lesson.stanzas for u in b.utts if u.id == "b3.u1")
     assert u.say == "第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂足记为 E，再连接 DE。"
     assert [o.at for o in u.ops] == [15, 21, 21, 41]
     assert [o.k for o in u.ops] == ["fig.pulse", "fig.show", "fig.mark", "fig.show"]
-    mark = next(o for b in lesson.beats for u in b.utts for o in u.ops if o.k == "mat.mark")
+    mark = next(o for b in lesson.stanzas for u in b.utts for o in u.ops if o.k == "mat.mark")
     assert mark.src == "q1.L1[22:30]" and mark.style == "rule" and not mark.coarse

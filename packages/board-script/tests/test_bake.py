@@ -3,8 +3,8 @@
 import pytest
 
 from boardscript import bake, bake_utt, compile
-from boardscript.bake import BOUNDS, align, char_ms, interp
-from contracts import TtsResult, TtsWord
+from boardscript.bake import BOUNDS, TAIL_MS, align, char_ms, glyphs, interp
+from contracts import Run, TtsResult, TtsWord
 
 SAY = "第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂足记为 E，再连接 DE。"
 # what a TTS engine reports: words only, no punctuation, no spaces
@@ -18,7 +18,7 @@ def words(pieces, step=300, gap=50, start=100):
 
 @pytest.fixture
 def utt(source, kernel, anchors):
-    return compile(source(), kernel(), anchors()).beats[2].utts[0]
+    return compile(source(), kernel(), anchors()).stanzas[2].utts[0]
 
 
 def test_interp_reference_numbers():
@@ -30,7 +30,7 @@ def test_interp_reference_numbers():
 
 def test_interp_bake_matches_golden_numbers(utt, golden):
     baked = bake_utt(utt)
-    want = golden("p01.lesson.json")["beats"][2]["utts"][0]
+    want = golden("p01.lesson.json")["stanzas"][2]["utts"][0]
     assert baked.model_dump(mode="json") == want
     assert (baked.timing, baked.audio, baked.dur) == ("interp", None, 9030)
     assert [(op.at, op.t, op.dur) for op in baked.ops] == [(15, 2970, 1000), (21, 4130, 900), (21, 4130, 800), (41, 7500, 900)]
@@ -38,7 +38,7 @@ def test_interp_bake_matches_golden_numbers(utt, golden):
 
 def test_times_cover_say_contiguously_and_monotonically(pid, source, kernel, anchors):
     lesson = bake(compile(source(pid), kernel(pid), anchors(pid)))
-    for sec in [*lesson.beats, *lesson.qas]:
+    for sec in [*lesson.stanzas, *lesson.qas]:
         for u in sec.utts:
             assert u.times[0][0] == 0 and u.times[-1][1] == len(u.say) and u.times[-1][3] == u.dur
             for a, b in zip(u.times, u.times[1:]):
@@ -69,11 +69,12 @@ def test_tts_bake_starts_ops_at_the_word_covering_the_cue(utt):
     assert SAY[baked.times[3][0]:baked.times[3][1]] == "二面角 "  # trailing space joins the word
 
 
-def test_cue_at_offset_zero_starts_with_the_audio(source, kernel, anchors):
-    u = compile(source(), kernel(), anchors()).beats[1].utts[0]  # "> @1先把四棱锥画出来。…"
+def test_cue_at_offset_zero_fires_with_the_first_word(source, kernel, anchors):
+    u = compile(source(), kernel(), anchors()).stanzas[1].utts[0]  # "> @1先把四棱锥画出来。…"
     ws = [TtsWord(text="先把四棱锥画出来", t0=120, t1=1500), TtsWord(text="第一问要证BD垂直于平面PAC", t0=1900, t1=4000)]
     baked = bake_utt(u, ws)
-    assert (baked.ops[0].at, baked.ops[0].t, baked.times[0][2]) == (0, 0, 120)
+    assert (baked.ops[0].at, baked.ops[0].t, baked.times[0][2]) == (0, 120, 120)  # not at 0: the audio starts with silence
+    assert bake_utt(u).ops[0].t == 0  # the silent timeline has no lead-in
 
 
 def test_op_durations_are_clamped(utt):
@@ -83,11 +84,47 @@ def test_op_durations_are_clamped(utt):
     assert [op.dur for op in fast.ops] == [BOUNDS["fig.pulse"][0], BOUNDS["fig.show"][0], BOUNDS["fig.mark"][0], BOUNDS["fig.show"][0]]
 
 
-def test_text_op_duration_is_per_character(source, kernel, anchors):
-    u = bake(compile(source(), kernel(), anchors())).beats[2].utts[1]  # mark + jot at the same cue
+@pytest.mark.parametrize("kind, src, n", [
+    ("text", " 是二面角 ", 4),  # spaces are not written
+    ("math", r"B\text{-}PC\text{-}D", 6),  # \text{-} is one stroke, not nine characters
+    ("math", r"\dfrac{2 \sqrt{6}}{3}", 4),  # 2, the radical, 6, 3
+    ("math", r"\angle A_1MA", 5),
+    ("math", r"120^\circ", 4),
+    ("math", r"AC\cap PA=A", 7),
+    ("math", r"\Rightarrow", 1),
+    ("math", r"{}", 1),  # never zero
+])
+def test_glyphs_counts_what_is_written_not_the_tex_source(kind, src, n):
+    assert glyphs([Run(t=kind, s=src)]) == n
+
+
+def test_text_op_duration_is_per_written_glyph(source, kernel, anchors):
+    u = bake(compile(source(), kernel(), anchors())).stanzas[2].utts[1]  # mark + jot at the same cue
     jot = u.ops[1]
-    chars = sum(len(r.s) for r in jot.runs)
-    assert jot.k == "text" and 60 * chars <= jot.dur <= 120 * chars and jot.dur == u.dur - jot.t
+    n = glyphs(jot.runs)
+    assert jot.k == "text" and n == 18 and sum(len(r.s) for r in jot.runs) == 41
+    assert u.dur - jot.t > 120 * n and jot.dur == 120 * n  # the cue gap is longer: the line is done before the sentence
+    quick = bake_utt(u.model_copy(update={"ops": [jot]}), words(["由", "对称性", "DE", "垂直于", "PC", "所以", "角", "BED",
+                                                                 "就是", "这个", "二面角", "的", "平面角"], step=130, gap=10))
+    assert quick.dur - quick.ops[0].t == 900 and quick.ops[0].dur == 60 * n  # never faster than 60 ms a glyph …
+
+
+def test_board_lines_end_with_their_sentence(source, kernel, anchors):
+    """Review defect 12: the derive line of b2.u4 ran 680 ms past its 7 s sentence."""
+    u = compile(source(), kernel(), anchors()).stanzas[1].utts[3]
+    assert u.say.startswith("BD 垂直于平面 PAC 内两条相交的直线，所以") and [op.k for op in u.ops] == ["text", "fig.pulse"]
+    ws = [TtsWord(text="BD垂直于平面PAC内两条相交的直线", t0=100, t1=3900), TtsWord(text="所以", t0=4088, t1=4400),
+          TtsWord(text="BD垂直于平面PAC", t0=4400, t1=6900)]
+    baked = bake_utt(u, ws, dur=7008)
+    jot = baked.ops[0]
+    assert jot.t == 4088 and 60 * glyphs(jot.runs) <= jot.dur and jot.t + jot.dur <= 7008 + TAIL_MS
+    # … except when the sentence is over: a line that starts on the last word is cut at the tail
+    late = bake_utt(u, [TtsWord(text="BD垂直于平面PAC内两条相交的直线", t0=100, t1=3900), TtsWord(text="所以BD垂直于平面PAC", t0=6500, t1=6900)], dur=7008)
+    assert (late.ops[0].t, late.ops[0].dur) == (6500, 7008 + TAIL_MS - 6500)
+    for pid in ("p01", "p02"):
+        for sec in (lesson := bake(compile(source(pid), kernel(pid), anchors(pid)))).stanzas + lesson.qas:
+            for utt in sec.utts:
+                assert all(op.t + op.dur <= utt.dur + TAIL_MS for op in utt.ops if op.k in ("text", "math")), utt.id
 
 
 def test_alignment_tolerates_merged_split_and_unknown_words(utt):
@@ -116,10 +153,10 @@ def test_bake_lesson_mixes_tts_and_silent_utts(source, kernel, anchors):
            "qa._filler.u1": [TtsWord(text="嗯", t0=0, t1=300), TtsWord(text="我看一下", t0=400, t1=1100)],
            "b2.u1": TtsResult(audio=b"mp3", dur=5000, words=[])}  # audio without word boundaries
     baked = bake(lesson, tts, audio={"qa._filler.u1": "audio/filler1.mp3"})
-    by_id = {u.id: u for sec in [*baked.beats, *baked.qas] for u in sec.utts}
+    by_id = {u.id: u for sec in [*baked.stanzas, *baked.qas] for u in sec.utts}
     assert (by_id["b3.u1"].timing, by_id["b3.u1"].audio, by_id["b3.u1"].dur) == ("tts", "audio/b3.u1.mp3", 6800)
     assert (by_id["qa._filler.u1"].timing, by_id["qa._filler.u1"].audio, by_id["qa._filler.u1"].dur) == ("tts", "audio/filler1.mp3", 1100)
     assert (by_id["b2.u1"].timing, by_id["b2.u1"].audio, by_id["b2.u1"].dur) == ("interp", "audio/b2.u1.mp3", 5000)
     assert (by_id["b1.u1"].timing, by_id["b1.u1"].audio) == ("interp", None)
-    assert lesson.beats[2].utts[0].dur == 0  # the input lesson is not modified
+    assert lesson.stanzas[2].utts[0].dur == 0  # the input lesson is not modified
     assert bake(baked, tts, audio={"qa._filler.u1": "audio/filler1.mp3"}) == baked  # idempotent

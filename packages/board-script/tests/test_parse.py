@@ -1,4 +1,4 @@
-"""parse(.bs) -> AST: model layer (Scene), beats, qa branches; syntax errors carry line numbers."""
+"""parse(.bs) -> AST: model layer (Scene), stanzas, qa branches; syntax errors carry line numbers."""
 
 import pytest
 
@@ -11,35 +11,37 @@ def test_model_layer_equals_golden_scene(pid, source, golden):
     assert [s.model_dump(mode="json") for s in script.scenes] == [golden(f"{pid}.scene.json")]
 
 
-def test_header_beats_and_qas(source):
+def test_header_stanzas_and_qas(source):
     script = parse(source("p01"))
     assert (script.id, script.title, script.uses) == ("p01", "四棱锥二面角", [("D1", 4)])
-    assert [b.id for b in script.beats] == ["b1", "b2", "b3", "b4"]
-    assert script.beats[2].title == "第二问：作出平面角"
-    assert [q.id for q in script.qas] == ["q1", "q2", "q3", "q4", "q5", "q6", "_fallback", "_filler"]
-    assert script.qas[0].triggers == ["为什么角BED是平面角", "平面角", "为什么是BED", "BED"]
+    assert [b.id for b in script.stanzas] == ["b1", "b2", "b3", "b4"]
+    assert script.stanzas[2].title == "第二问：作出平面角"
+    assert [q.id for q in script.qas] == [*(f"q{i}" for i in range(1, 14)), "_fallback", "_filler"]
+    assert script.qas[0].triggers == ["为什么角BED是平面角", "平面角", "为什么是BED", "角BED怎么来的", "BED"]
+    assert script.qas[9].triggers[2:4] == ["为什么是120度", "为什么是一百二十度"]  # digits are fine in a trigger
     assert script.qas[-2].triggers == [] and len(script.qas[-1].says) == 2
 
 
 def test_say_and_action_lines(source):
-    b3 = parse(source("p01")).beats[2]
+    b3 = parse(source("p01")).stanzas[2]
     say = b3.says[0]
-    assert say.line == 43 and [p.n for p in say.parts if isinstance(p, Cue)] == [1, 2, 3]
-    assert [(a.line, a.cue, a.verb) for a in say.actions] == [(44, 1, "pulse"), (45, 2, "show"), (46, 2, "mark"), (47, 3, "show")]
+    assert say.line == 45 and [p.n for p in say.parts if isinstance(p, Cue)] == [1, 2, 3]
+    assert [(a.line, a.cue, a.verb) for a in say.actions] == [(46, 1, "pulse"), (47, 2, "show"), (48, 2, "mark"), (49, 3, "show")]
     assert say.actions[1].refs == [Ref("F", ("BE",)), Ref("F", ("E",))]
     assert say.actions[2].refs == [Ref("F", ("rt",), ("B", "E", "P"))]
     assert Slot("?", "F", "c2") in b3.says[1].parts
-    b1, b4 = parse(source("p01")).beats[0], parse(source("p01")).beats[3]
+    b1, b4 = parse(source("p01")).stanzas[0], parse(source("p01")).stanzas[3]
     mark = b1.says[0].actions[2]
     assert (mark.refs, mark.quote, mark.style) == ([Ref("D1", ("q1", "L2"))], "PA⊥底面ABCD", "ring")
     assert b1.says[0].actions[0].opts == {"focus": "q1"} and b4.says[2].actions[1].opts == {"spin": 20.0}
-    assert b4.says[0].actions[0].text == [Slot("=", "F", "be")]
+    assert b4.says[0].parts[3:5] == [Cue(2), Slot("=", "F", "be")]  # a cue right in front of the value it reveals
+    assert b4.says[0].actions[0].text is None and b4.says[0].actions[1].text == [Slot("=", "F", "be")]
     assert Slot("=", "F", "phi", "deg") in b4.says[2].actions[0].text
 
 
 def test_cue_digits_are_greedy_and_point_follows():
-    script = parse("beat b1 t\n> 所以@1A1 在底面上，@12B 也是。\n@12 pulse F.B\n")
-    assert script.beats[0].says[0].parts == ["所以", Cue(1), "A1 在底面上，", Cue(12), "B 也是。"]
+    script = parse("stanza b1 t\n> 所以@1A1 在底面上，@12B 也是。\n@12 pulse F.B\n")
+    assert script.stanzas[0].says[0].parts == ["所以", Cue(1), "A1 在底面上，", Cue(12), "B 也是。"]
 
 
 def test_scalar_expressions_are_rewritten_not_evaluated():
@@ -60,7 +62,7 @@ fig F solid3d
   ask q = len(A,B) + 1
   check phi == __import__("os").system("x")
   let m = mid(A,B)
-beat b1 标题
+stanza b1 标题
 > 一句 @1 话 @1 重复 {x}
 @1 fly F.A
 > 好的一句。
@@ -82,13 +84,13 @@ def test_all_syntax_errors_are_reported_with_lines():
 
 
 @pytest.mark.parametrize("src, line", [
-    ("> 没有 beat 的讲稿\n", 1),
-    ("beat b1 t\n@1 show F.A\n", 2),
-    ("beat b1 t\n> 讲稿\nask x = len(A,B)\n", 3),
-    ("beat b1 t\n> 讲稿\nbeat b1 t\n> 讲稿\n", 3),
-    ("fig F solid3d\n  let O = mid(A,B)\nbeat b1 t\n> 讲稿\n", 1),
-    ("beat b1 t\n> 讲稿 {=F.x:rad}\n", 2),
-    ("beat b1 t\n> 讲稿\n@1 meas F.AB\n", 3),
+    ("> 没有 stanza 的讲稿\n", 1),
+    ("stanza b1 t\n@1 show F.A\n", 2),
+    ("stanza b1 t\n> 讲稿\nask x = len(A,B)\n", 3),
+    ("stanza b1 t\n> 讲稿\nstanza b1 t\n> 讲稿\n", 3),
+    ("fig F solid3d\n  let O = mid(A,B)\nstanza b1 t\n> 讲稿\n", 1),
+    ("stanza b1 t\n> 讲稿 {=F.x:rad}\n", 2),
+    ("stanza b1 t\n> 讲稿\n@1 meas F.AB\n", 3),
 ])
 def test_structural_errors(src, line):
     with pytest.raises(ScriptError) as e:

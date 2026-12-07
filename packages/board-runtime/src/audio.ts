@@ -92,7 +92,7 @@ export class AudioEngine {
     this.scheduled.clear();
   }
 
-  /** 1 = full, 0.2 = ducked while the student may be speaking. */
+  /** 1 = full, 0.2 = dipped while the student may be speaking. */
   setVolume(v: number): void {
     const t = this.ctx.currentTime;
     this.gain.gain.cancelScheduledValues(t);

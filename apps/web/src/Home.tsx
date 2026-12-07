@@ -4,8 +4,8 @@ import { LessonFailed, createLesson } from './lessonSource';
 // `id` is the lesson prepared by `tutor-prep` (voiced, answered through the session); when the tutor
 // service does not have it, the card opens the silent golden fixture instead.
 const DEMOS = [
-  { id: 'p01', title: '四棱锥二面角', note: '求二面角 B-PC-D 的大小' },
-  { id: 'p02', title: '直三棱柱线面角', note: '求直线 A₁M 与平面 ABC 所成角的正弦值' },
+  { id: 'p01', title: '四棱锥二面角', blurb: '求二面角 B-PC-D 的大小' },
+  { id: 'p02', title: '直三棱柱线面角', blurb: '求直线 A₁M 与平面 ABC 所成角的正弦值' },
 ];
 
 export function Home() {
@@ -64,7 +64,7 @@ export function Home() {
         {DEMOS.map((d) => (
           <a key={d.id} className="card demo" href={`/?lesson=${hosted.includes(d.id) ? d.id : `golden-${d.id}`}`}>
             <strong>{d.title}</strong>
-            <span>{d.note}</span>
+            <span>{d.blurb}</span>
             <span className="tag">{hosted.includes(d.id) ? '有配音 · 可打断提问' : '无声样例（讲题服务未就绪）'}</span>
           </a>
         ))}

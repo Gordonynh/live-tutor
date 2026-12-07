@@ -2,7 +2,7 @@
 export const RUNTIME_VERSION = '0.1.0';
 
 export { AudioClock, ContextTime, FakeClock, PerfClock, type AudioContextLike, type AudioTimeSource, type Clock } from './clock';
-export { BEAT_GAP, UTT_GAP, appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars, type Located, type Track, type TrackEntry } from './timeline';
+export { STANZA_GAP, UTT_GAP, appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars, type Located, type Track, type TrackEntry } from './timeline';
 export { COLUMN_W, DEFAULT_LAYOUT, MATH_SIZE, ROLE_SIZE, collectItems, estimateMeasurer, fragProgress, layoutColumn, type Block, type BoardItem, type ColumnLayout, type Frag, type LayoutOptions, type Line, type MathBox, type Measurer } from './layout';
 export { mathMarkup, typesetMath, type MathSvg } from './typeset';
 export { FIG_COLORS, classifySegs, faceNormal, figExtent, figFit, figState, figSvg, frontFaces, parseEnt, project, pulseLevel, segKey, segVisible, solidEdges, splitPts, viewDir, type Edge, type Ent, type FigFit, type FigOp, type FigState, type FigView } from './fig3d';

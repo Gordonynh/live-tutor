@@ -35,10 +35,11 @@ class CachedTts:
 
 
 def load_tts(kind: str, voice: str, cache_dir: Path | None = None) -> TtsPort:
-    """``kind``: "edge" (edge-tts, silent when unreachable) or "silent" / "none"."""
-    from ..tts import EdgeTts, FallbackTts, SilentTts
+    """``kind``: "edge" (edge-tts) or "silent" / "none". The edge engine raises ``TtsUnavailable``
+    when it cannot be reached; ``pipeline.voice`` retries and decides what a lesson does without it."""
+    from ..tts import EdgeTts, SilentTts
 
     if kind in ("silent", "none"):
         return SilentTts()
-    tts = FallbackTts(EdgeTts(voice))
+    tts = EdgeTts(voice)
     return CachedTts(tts, cache_dir) if cache_dir else tts

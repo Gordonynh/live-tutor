@@ -30,7 +30,7 @@ export interface LoadOptions {
 }
 
 export interface Position {
-  beat: string | null;
+  stanza: string | null;
   utt: string | null;
   /** audible ms inside `utt` */
   ms: number;
@@ -194,13 +194,13 @@ export class Player {
     return !!e;
   }
 
-  seekBeat(beatId: string): boolean {
-    const e = this.main.entries.find((x) => x.beat === beatId);
+  seekStanza(stanzaId: string): boolean {
+    const e = this.main.entries.find((x) => x.stanza === stanzaId);
     if (e) this.seek(e.start);
     return !!e;
   }
 
-  /** 1 = normal, 0.2 = ducked (page VAD heard a voice). */
+  /** 1 = normal, 0.2 = dipped (page VAD heard a voice). */
   setVolume(v: number): void {
     this.audio?.setVolume(v);
   }
@@ -242,14 +242,18 @@ export class Player {
 
   /**
    * No more utterances will come (`turn.end`). After the last one has played and a short rest, the
-   * lesson resumes from the start of the interrupted utterance, or from `resume.utt` when given.
+   * lesson resumes from the player's own resume point: the start of the utterance that was cut
+   * off, or where it stopped when nothing was (between two utterances, or after the last one).
+   * `resume.utt` can only move that point forward. One that starts earlier is ignored: the sender
+   * knows the position from reports up to a second old, and following it would replay a sentence
+   * that had already finished.
    */
   endAnswer(resume?: { utt: string } | null): void {
     const a = this.answer;
     if (!a) return;
     a.ended = true;
     const e = resume && this.main.entries.find((x) => x.utt.id === resume.utt);
-    if (e) a.resumeAt = e.start;
+    if (e && e.start > a.resumeAt) a.resumeAt = e.start;
     if (this.wantPlay) {
       this.clock.start();
       this.startLoop();
@@ -301,7 +305,7 @@ export class Player {
     const { entry, inside, ms } = locate(track, t);
     const cur = entry ?? (this.answer ? null : track.entries[0]) ?? null;
     return {
-      beat: (this.answer ? locate(this.main, this.mainT).entry?.beat : cur?.beat) ?? null,
+      stanza: (this.answer ? locate(this.main, this.mainT).entry?.stanza : cur?.stanza) ?? null,
       utt: cur?.utt.id ?? null,
       ms: entry ? ms : 0,
       chars: entry ? (inside ? spokenChars(entry.utt, ms) : entry.utt.say.length) : 0,
@@ -329,7 +333,9 @@ export class Player {
         this.clock.stop(); // wait for the next live.utt or turn.end
         this.clock.set(a.track.dur);
       }
-    } else if (this.wantPlay && this.clock.now() >= this.main.dur) {
+    }
+    // not `else`: an answer given after the last sentence returns to the end of the lesson
+    if (!this.answer && this.wantPlay && this.clock.now() >= this.main.dur) {
       this.wantPlay = false;
       this.clock.stop();
       this.clock.set(this.main.dur);

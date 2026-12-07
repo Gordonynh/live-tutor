@@ -152,14 +152,14 @@ fig <名> solid3d
 **呈现层**（备课的「讲稿」调用和临场回答都能写，不能新增实体或事实）：
 
 ```
-beat <id> <标题>
+stanza <id> <标题>
 > 讲稿，可含 @n 提示点与槽位
 @n <动词> <对象…> [键=值…] [:= 文本或 LaTeX]
 ```
 
 | 动词 | 作用 | 例 |
 |---|---|---|
-| `jot <角色>` | 写一行字，`$…$` 内是公式；角色取 title / derive / note / conclusion | `@1 jot derive := $\angle BED$ 是平面角` |
+| `jot <角色>` | 写一行字，`$…$` 内是公式；角色取 headline / derive / remark / conclusion | `@1 jot derive := $\angle BED$ 是平面角` |
 | `eq` | 写一条独立公式 | `@1 eq := \cos\angle BED={=F.cosphi}` |
 | `show` | 让图中实体出现 | `@2 show F.BE F.E` |
 | `pulse` | 闪动强调图中实体 | `@1 pulse F.PC` |
@@ -186,9 +186,9 @@ beat <id> <标题>
 编译器的输出，也是客户端唯一读的东西。结构由 `packages/contracts` 定义：
 
 ```
-Lesson   { v, id, title, column_w:560, warnings[], materials{}, figs{}, beats[] }
+Lesson   { v, id, title, column_w:560, warnings[], materials{}, figs{}, stanzas[] }
 Fig      { kind:"solid3d", convex, pts{名:[x,y,z]}, faces[[点名…]]（外法向朝外；立体的棱由面表推出）, segs{辅助线名:[点,点]}, camera{yaw,pitch} }
-Beat     { id, title, utts[] }
+Stanza   { id, title, utts[] }
 Utt      { id, say, audio, dur, timing:"tts"|"interp", times[[c0,c1,t0,t1]…], ops[] }
 Op       { id, at（say 中的字符偏移）, t, dur（毫秒，相对本句起点）, k, …按 k 而定 }
 ```
@@ -212,7 +212,7 @@ Op       { id, at（say 中的字符偏移）, t, dur（毫秒，相对本句起
 
 1. **编译**：槽位展开、朗读器规范化后得到 `say`；去掉 `@n`，记下它在 `say` 里的字符偏移 `at`。
 2. **配音**：`TtsPort.synthesize(say)` 返回音频和词表 `[(词, t0, t1)]`。
-3. **对齐**（`bake`）：按顺序把每个词定位到 `say` 的字符区间，得到 `times`。`t` 取第一个字符区间盖过 `at` 的词的 `t0`。`dur` 取到本句下一个提示点的间隔，按类型夹在上下限内（text 每字 60–120 毫秒，fig.show 400–900，mark 300–800）。
+3. **对齐**（`bake`）：按顺序把每个词定位到 `say` 的字符区间，得到 `times`。`t` 取第一个字符区间盖过 `at` 的词的 `t0`。`dur` 取到本句下一个提示点的间隔，按类型夹在上下限内（text 每个写出来的字形 60–120 毫秒，fig.show 400–900，mark 300–800）；板书行（text、math）最晚在句末后 350 毫秒写完。
 4. **无时间戳时**：按字符数在句内线性插值（标点加权），`timing` 记为 `interp`。
 5. **播放**：可听时钟 = `AudioContext.currentTime − 起播时刻 − outputLatency`。每帧对当前句的每个 op 算 `progress = clamp((now − t)/dur, 0, 1)` 并调用 `render(op, progress)`；之前的句子一律为 1。暂停、打断、拖动进度、重播都只是改时钟。
 6. **临场回答**走同一条路：服务端整句合成后把 `Utt`（含音频地址、`times`、已烘焙的 `ops`）整个发来。
@@ -236,7 +236,7 @@ fig F solid3d
   prove c2 = perp(DE, PC)
   check phi == 2*pi/3
 
-beat b2 第一问
+stanza b2 第一问
 > @1先把四棱锥画出来。第一问要证 BD 垂直于平面 PAC。
 @1 show F.body
 > @1连接 AC 和 BD，正方形的对角线互相垂直，所以 BD 垂直于 AC。
@@ -248,7 +248,7 @@ beat b2 第一问
 @1 jot derive := $BD\perp AC$，$BD\perp PA$，$AC\cap PA=A$ $\Rightarrow$ $BD\perp$ 平面 $PAC$
 @1 pulse F.face(P,A,C)
 
-beat b3 第二问：作出平面角
+stanza b3 第二问：作出平面角
 > 第二问求二面角 B-PC-D。@1棱是 PC，@2过 B 作 PC 的垂线，垂足记为 E，@3再连接 DE。
 @1 pulse F.PC
 @2 show F.BE F.E
@@ -258,7 +258,7 @@ beat b3 第二问：作出平面角
 @1 mark F.ang(B,E,D)
 @1 jot derive := $\angle BED$ 是二面角 $B\text{-}PC\text{-}D$ 的平面角
 
-beat b4 计算
+stanza b4 计算
 > 在三角形 BED 里，@1BE 和 DE 都等于{=F.be}，@2BD 等于{=F.bd}。
 @1 meas F.BE F.DE = {=F.be}
 @2 meas F.BD = {=F.bd}
@@ -279,7 +279,7 @@ beat b4 计算
   "faces":[["A","D","C","B"],["P","A","B"],["P","B","C"],["P","C","D"],["P","D","A"]],
   "segs":{"AC":["A","C"],"BD":["B","D"],"BE":["B","E"],"DE":["D","E"]},
   "camera":{"yaw":-28,"pitch":18}}},
- "beats":[{"id":"b3","title":"第二问：作出平面角","utts":[
+ "stanzas":[{"id":"b3","title":"第二问：作出平面角","utts":[
   {"id":"b3.u1","say":"第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂足记为 E，再连接 DE。",
    "audio":"audio/b3.u1.mp3","dur":8420,"timing":"tts",
    "times":[[0,3,0,520],[3,4,520,700],[4,7,700,1280]],
@@ -306,7 +306,7 @@ beat b4 计算
 讲稿：
 
 ```
-beat b1 审题
+stanza b1 审题
 > 先看题目。@1底面是边长为 2 的正方形，@2PA 垂直于底面，而且 PA 等于 2。
 @0 view D1 focus=q1
 @1 mark D1.q1.L1 ~"边长为2的正方形" rule
@@ -346,8 +346,8 @@ beat b1 审题
 
 | 方向 | `t` | 内容 |
 |---|---|---|
-| 上行 | `hello` | `lesson_id`、客户端能力（回声消除是否开启、音频路由） |
-| 上行 | `pos` | 当前 `beat`、`utt`、可听毫秒、状态（playing / paused / answering）；变化时发，另每秒一次 |
+| 上行 | `greet` | `lesson_id`、客户端能力（回声消除是否开启、音频路由） |
+| 上行 | `pos` | 当前 `stanza`、`utt`、可听毫秒、状态（playing / paused / answering）；变化时发，另每秒一次 |
 | 上行 | `barge.onset` | 页面 VAD 检出人声，附 `utt`、毫秒 |
 | 上行 | `halt` | 提交打断：`by` 取 vad / button，附 `utt`、毫秒 |
 | 上行 | `typed` | 文字提问 |
@@ -356,7 +356,7 @@ beat b1 审题
 | 下行 | `asr.partial` / `asr.final` | 识别文本（字幕用） |
 | 下行 | `ruling` | `commit`（确认是提问，附文本）或 `resume`（噪声或回声，附原因） |
 | 下行 | `live.utt` | 一句临场回答：完整的 `Utt`（音频地址、`times`、`ops`） |
-| 下行 | `turn.end` | 回答结束，附建议的续播位置 |
+| 下行 | `turn.end` | 回答结束，附建议的续播位置；提问时没有打断任何一句（讲完以后、两句之间）则 `resume` 为 null，客户端不重播 |
 | 下行 | `error` | 错误码与说明 |
 
 ### 打断流程
@@ -370,7 +370,7 @@ beat b1 审题
             └ 否则 → ruling.commit → 客户端立刻播一句本地缓存的垫话（「嗯，我看一下」）
 回答        服务端逐句产出 live.utt → 同一个播放器播放并执行板书
             期间再次打断 → halt → 服务端取消任务，客户端丢弃未播的句子
-结束        turn.end → 停 600 ms，从被打断那句的句首重播；临场加的闪动与标记清除
+结束        turn.end → 停 600 ms，从被打断那句的句首重播（resume 为 null 时留在原处）；临场加的闪动与标记清除
 手动        空格或按钮 = 立即暂停 + halt{by:"button"}。这条路不依赖回声消除，任何时候可用
 ```
 
@@ -408,14 +408,14 @@ Anthropic 不向中国大陆提供服务；claude-cli 只是开发期工具，�
 ### 备课（离线，两次调用加修复）
 
 1. **建模**（role=model，effort high）。输入：题目原文、模板与构造子速查表、一个例子。输出：只有 `fig` 块。编译 → 内核求值。报错则把带行号的诊断发回去修，最多两次。
-2. **讲稿**（role=script）。输入：题目原文、锚点摘要、内核事实表（`F.phi = 2π/3（120°）`、`F.c1 已证：BD⊥平面PAC`）、实体清单、动词速查表、一个例子。输出：全部 `beat`。编译与规则检查，同样最多修两次。
+2. **讲稿**（role=script）。输入：题目原文、锚点摘要、内核事实表（`F.phi = 2π/3（120°）`、`F.c1 已证：BD⊥平面PAC`）、实体清单、动词速查表、一个例子。输出：全部 `stanza`。编译与规则检查，同样最多修两次。
 3. **配音**：逐句 `TtsPort`，并发 4；对齐、烘焙，写出课程包 `data/lessons/<id>/{lesson.json, script.bs, audio/}`。
 
 提示词放在 `services/tutor/tutor/prep/prompts/*.md`，带版本号。系统提示的固定结构：角色 → 输出格式（只许输出脚本）→ 速查表 → 硬规则（§4.1 的六条）→ 例子。
 
 ### 临场回答（role=live）
 
-- 输入：题目原文、事实表与实体清单、当前 `beat` 的脚本与播放位置、最近三轮对话、学生的话。
+- 输入：题目原文、事实表与实体清单、当前 `stanza` 的脚本与播放位置、最近三轮对话、学生的话。
 - 输出：1–3 句呈现层脚本，只许用 `pulse`、`mark`、`show`、`jot`，不许出现事实表之外的数。
 - 流式处理：每凑齐一句（下一行 `>` 出现或输出结束）就编译、合成、下发。编译失败的句子去掉动作行只保留讲稿；讲稿里有非法数字则整句丢弃，改说「这个我需要再算一下」。
 - 例：学生问「为什么角 BED 就是平面角」→
@@ -489,8 +489,8 @@ qa q1 为什么角BED是平面角 | 平面角 | 为什么是BED | BED
 @2 pulse F.DE
 ```
 
-- `qa <id> <触发短语1> | <触发短语2> …`，下面是 1–3 句呈现层脚本，规则同 `beat`（只许 pulse / mark / show / jot / meas，不许新增实体）。
-- 匹配：学生的话规范化（去标点、全半角、大小写）后，与每个触发短语算字符二元组 Jaccard 加子串命中，取最高分；≥ 0.35 命中。未命中走 `qa _fallback`（每课必有一条，比如「这个问题需要接入大模型后我才能现场回答。我们先接着往下讲。」）。
+- `qa <id> <触发短语1> | <触发短语2> …`，下面是 1–3 句呈现层脚本，规则同 `stanza`（只许 pulse / mark / show / jot / meas，不许新增实体）。
+- 匹配（2026-12-07 按评审缺陷 1 改过，细则见 `docs/handoff/WP6.md` §6）：问题和触发短语各自读成「点到的名字」（点名串如 `BD`、`A1M`、`B-PC-D`，以及第几问）和其余文字的字符二元组；名字对不上（`BD` 对 `BE`、`AM⊥BB1` 对 `AM⊥BC`、第二问对第一问）就不算命中，对得上再看二元组的 Jaccard；取最高分，≥ 0.57 命中。未命中走 `qa _fallback`（每课必有一条，比如「这个问题需要接入大模型后我才能现场回答。我们先接着往下讲。」）。
 - 每个 p01/p02 脚本至少 4 条问答分支 + `_fallback`。
 - `Lesson` 增加 `qas: [{id, triggers[], utts[]}]`，`Utt` 结构不变。
 
@@ -502,7 +502,7 @@ qa q1 为什么角BED是平面角 | 平面角 | 为什么是BED | BED
 - **TTS**：edge-tts（联网服务，无需本地模型）不变；全部讲稿、问答分支、垫话、fallback 在备课时合成并缓存。edge-tts 不可用时，降级为无声 + 按字数插值时间轴（`timing:"interp"`），播放器照常运行（这也是离线测试路径）。
 
 ### 9.4 验收改动
-- WP5：`uv run --package tutor pytest services/tutor/tests/voice -q`（WebSocket 会话回环：`hello` → `ask` → `ruling.commit` → `live.utt` → `turn.end`；回声文本判 `resume`；edge 词表单调且覆盖 ≥ 95% 字符，联网不可用时该测试 skip）。手工 `/aec-test` 照旧。
+- WP5：`uv run --package tutor pytest services/tutor/tests/voice -q`（WebSocket 会话回环：`greet` → `ask` → `ruling.commit` → `live.utt` → `turn.end`；回声文本判 `resume`；edge 词表单调且覆盖 ≥ 95% 字符，联网不可用时该测试 skip）。手工 `/aec-test` 照旧。
 - WP6：`uv run tutor-prep fixtures/problems/p01_pyramid_dihedral.md` 用 `ReplayModel` 产出 `ready` 课程包，`F.phi` 为 120°，含 ≥ 4 条 qa；未知题目返回 `model_not_configured`。
 - 课程演示：`/?lesson=p01`、`/?lesson=p02` 能播放、能语音或文字打断并听到匹配的分支回答，答完回到被打断句的句首。
 
@@ -515,3 +515,27 @@ qa q1 为什么角BED是平面角 | 平面角 | 为什么是BED | BED
 - 锚点 id 相对于材料（`q1.L1`），脚本里经别名引用（`D1.q1.L1`）。
 - 相机与投影公式、无声时间轴的参考算法、朗读写法，以 `docs/handoff/WP0.md` §4、§6、§7 为准。§4.4 例子里的相机 −28 / 18 只是示意，样例用 −12 / 18。
 - 样例放在 `fixtures/scripts/*.bs` 与 `fixtures/golden/`（比 §3 多了 `p0x.scene.json`、`d2.*`、`p02.*`；v0.1 不含音频文件）。
+
+## 11 命名与名表检查（2026-12-07，评审缺陷 2 的修订）
+
+本项目的协议名、文法关键字和接口名避开一张保留名表。v0.1 评审发现本文早先的 §4、§5 自己写回了几个重名，实现照着做了。现已全仓库改名，本文、各交接文档、契约、文法、样例与数据都以下表为准：
+
+| 位置 | 现用名 |
+|---|---|
+| 脚本里的讲解段关键字；`Lesson` 的段列表；契约类；`pos` 与 `turn.end.resume` 的段字段 | `stanza`；`stanzas`；`Stanza`；`stanza`（段 id 仍写 `b1`…，句 id 仍是 `b1.u2`） |
+| `jot` 的角色（`text` 动作的 `role`） | `headline` / `derive` / `remark` / `conclusion` |
+| 页面侧「压低音量」事件、对应的阶段、可调参数 | `dip{volume}`、`dipped`、`dip` |
+| 会话首帧；它缺失时的错误码 | `greet`；`no_greet` |
+| 运行时与页面里跟着改的名字 | `seekStanza`、`STANZA_GAP`、`TrackEntry.stanza`、样式类 `.stanza` / `.stanzas` |
+
+其余名字（`utt`、`ops`、`pos`、`halt`、`ruling`、`live.utt`、`turn.end`、材料标注样式 `rule / ring / frame / shade / bar` 等）未变。
+
+**机械检查。** `scripts/check-names.py` 在 `pnpm test` 的第一步运行（`scripts/test-all.sh`），`packages/contracts/tests/test_name_guard.py` 是它的单测：
+
+- 名表只存规范化名字的 SHA-256，不存原名。每行附「应该改用什么」，报错时直接给出。
+- 检查范围：`apps/`、`packages/`、`services/`、`fixtures/`、`scripts/`、`config/`、`README.md`、本文和 `docs/handoff/`，含注释、字符串、JSON 键和样式类；不查 `node_modules`、锁文件、二进制文件和 `docs/GITHUB-SURVEY.md`。
+- 比对方式：把每个标识符按下划线、连字符、驼峰和数字边界拆成词，任意连续 1–4 个词转小写后拼起来算哈希。所以 `fooBar`、`foo_bar`、`FOO-BAR` 算同一个名字，藏在 `currentFoo`、`foo_of` 里也会命中。
+- 豁免：只给第三方库的成员名用，在那一行写 `names-ok: <理由>`（现有两处：SymPy 与 NumPy 各一个成员）。自己起的名字不豁免，改名。
+- 加名字：`echo <名字> | scripts/py python scripts/check-names.py --digest` 得到一行哈希，填上替代名后加进表里。不要把原名写进仓库，包括注释、文档和提交说明。
+
+名表目前是设计阶段列出的重名、评审指出的重名和它们的规则变形，共 20 行；以后加名字也只交哈希。

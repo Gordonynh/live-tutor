@@ -8,7 +8,7 @@
 pnpm bootstrap          # pnpm install + 两个 uv sync + 生成契约（已跑过，一般不用再跑）
 pnpm dev                # web 5273、tutor 7860、ingest 7862（已实测三个端口都通，/api 代理到 7860，/ws 代理到 ws://7860）
 pnpm gen:contracts      # pydantic → packages/contracts/schema/*.json + ts/index.ts
-pnpm test               # 契约新鲜度 + 全部 pytest（两个环境）+ tsc + vitest
+pnpm test               # 名表检查 + 契约新鲜度 + 全部 pytest（两个环境）+ tsc + vitest
 ```
 
 Python 一律走包装脚本（内部是 `uv run --no-sync`，并设好 `UV_PROJECT_ENVIRONMENT`），在任何目录下都能用：
@@ -64,8 +64,8 @@ Python 3.12.11，uv 0.13.13，Node 25.9，pnpm 10.28.1。全部与 MVP-ARCH §2 
 
 唯一来源是 pydantic 模型；`ts/index.ts` 和 `schema/*.json` 是生成物，勿手改。所有模型 `extra="forbid"`。字段说明都在源码的 `Field(description=…)` 里，也生成到了 TS 注释里。要点：
 
-- `Lesson { v:1, id, title, column_w:560, warnings[], materials{别名→Material}, figs{名→Fig}, beats[], qas[] }`
-- `Utt { id, say, audio|null, dur, timing, times[[c0,c1,t0,t1]], ops[] }`。`Utt.id`：讲解是 `<beat>.u<n>`，问答是 `qa.<qa id>.u<n>`。`audio` 是相对课程根地址的路径（`audio/b3.u1.mp3`），`null` 表示无声。
+- `Lesson { v:1, id, title, column_w:560, warnings[], materials{别名→Material}, figs{名→Fig}, stanzas[], qas[] }`
+- `Utt { id, say, audio|null, dur, timing, times[[c0,c1,t0,t1]], ops[] }`。`Utt.id`：讲解是 `<stanza>.u<n>`，问答是 `qa.<qa id>.u<n>`。`audio` 是相对课程根地址的路径（`audio/b3.u1.mp3`），`null` 表示无声。
 - `Op` 是按 `k` 区分的联合，九种：`text`、`math`、`fig.show`、`fig.pulse`、`fig.mark`、`fig.meas`、`fig.view`、`mat.mark`、`mat.view`。`Op.id = <utt id>.<n>`，按动作行在脚本里的顺序编号。
 - `fig.mark.pts`：`right` / `arc` 是 `[X, 顶点, Y]`；`parallel` / `equal` 是 `[A,B,C,D]`，表示 AB∥CD / AB=CD。
 - 图内实体字符串（`ents`）：`"P"` 点、`"PC"` / `"A1M"` 线段（两端点顺序不限）、`"face(P,A,C)"`、`"ang(B,E,D)"`、`"body"`。图上的东西在被 `fig.show` 之前都不可见。
@@ -77,7 +77,7 @@ Python 3.12.11，uv 0.13.13，Node 25.9，pnpm 10.28.1。全部与 MVP-ARCH §2 
 - 端口（`contracts.ports`，仅 Python）：
   - `KernelPort.evaluate(scene) -> KernelResult`；`KernelPort.holds(scene, rel: Call) -> bool | None`（编译器在输出关系标记前调用，规则 3）。
   - `TtsPort.synthesize(say) -> TtsResult{audio: bytes, mime, dur, words[TtsWord{text,t0,t1}]}`（毫秒）。
-- 会话消息（`/ws/session`，每帧一个 `{t,…}`）：上行 `hello`、`pos`、`barge.onset`、`halt`、`ask`、`typed`、`resume`；下行 `ready`、`asr.final`（保留，浏览器 ASR 下不用）、`ruling`、`live.utt`、`turn.end`、`error`。客户端提问一律发 `ask {text, via: "speech"|"typed"}`；`typed` 只为兼容 §5，服务端按 `ask` 处理。`ruling` 带 `verdict`、`text`、`reason`（`echo`/`empty`/`noise`）、`qa`（命中的分支 id）。TS 里 `error` 消息的类型名是 `ErrorMsg`。
+- 会话消息（`/ws/session`，每帧一个 `{t,…}`）：上行 `greet`、`pos`、`barge.onset`、`halt`、`ask`、`typed`、`resume`；下行 `ready`、`asr.final`（保留，浏览器 ASR 下不用）、`ruling`、`live.utt`、`turn.end`、`error`。客户端提问一律发 `ask {text, via: "speech"|"typed"}`；`typed` 只为兼容 §5，服务端按 `ask` 处理。`ruling` 带 `verdict`、`text`、`reason`（`echo`/`empty`/`noise`）、`qa`（命中的分支 id）。TS 里 `error` 消息的类型名是 `ErrorMsg`。
 - REST：`MaterialCreated`、`MaterialDetail{material, index, summary}`、`LessonCreate`、`LessonCreated`、`LessonState{id, status, reason, message, lesson}`（SSE 每个事件也是它）。未配置模型：`status="failed"`、`reason="model_not_configured"`。
 
 ### 相机与投影（内核打分与客户端绘制必须一致）
@@ -97,7 +97,7 @@ toward_viewer = −y'·cosθ + z·sinθ          （越大越靠近观察者）
 
 | 文件 | 内容 |
 |---|---|
-| `fixtures/scripts/p01.bs`、`p02.bs` | 手写课程脚本：4 个 beat（b1 审题带材料标注）、6 条问答分支、`_fallback`、`_filler` |
+| `fixtures/scripts/p01.bs`、`p02.bs` | 手写课程脚本：4 个 stanza（b1 审题带材料标注）、问答分支（p01 13 条、p02 11 条）、`_fallback`、`_filler` |
 | `fixtures/golden/d1.png`、`d2.png` | 1600×900 的「题面照片」（宋体、旋转 0.6°、光照不均、噪声、带题图） |
 | `fixtures/golden/d1.index.json`、`d2.index.json` | RapidOCR 实跑出的逐字框；题图区域里的顶点字母已剔除，题图块是 `q1.fig1` |
 | `fixtures/golden/p0x.scene.json` | `.bs` 里 fig 块应解析成的 `Scene`（含行号） |
@@ -105,6 +105,8 @@ toward_viewer = −y'·cosθ + z·sinθ          （越大越靠近观察者）
 | `fixtures/golden/p0x.lesson.json` | 期望的显示列表，`timing:"interp"`、`audio:null`，可直接喂给播放器 |
 | `fixtures/tools/make_materials.py` | `scripts/py-ingest python fixtures/tools/make_materials.py` 重新生成图片和索引 |
 | `fixtures/tools/build_golden.py` | `scripts/py python fixtures/tools/build_golden.py` 重新生成 scene / kernel / lesson |
+| `fixtures/qa_vectors.json`、`fixtures/tools/build_qa_vectors.py` | 问答匹配的共用测试向量（Python 与 TS 两份实现都要对上分支和分数）；改了触发短语或匹配规则后重跑这个脚本刷新分数 |
+| `fixtures/tools/check_reveals.py` | `scripts/py python fixtures/tools/check_reveals.py data/lessons/p01`：检查烘焙后的课程里有没有「先显示、后念到」的数值，收尾转图有没有把讲过的面转到背面 |
 
 `build_golden.py` **不是**内核也不是编译器：两道题的几何是手写的、用 SymPy 断言核对过（E = (4/3, 4/3, 2/3)、BE = 2√6/3、cos = −1/2、φ = 2π/3；AM = √2、A1M = √6、sin = √6/3），呈现层只读得懂这两份脚本用到的写法。WP1 / WP2 可以读它当参考，但不要 import 它。
 
@@ -154,7 +156,8 @@ toward_viewer = −y'·cosθ + z·sinθ          （越大越靠近观察者）
 - 每个字符的时长（毫秒）：空白 0；`，、,` 260；`。！？；：.!?;:` 420；`-` 60；ASCII 字母数字 240；汉字 210；其余 120。
 - `times`：每个有时长的字符一段 `[c0,c1,t0,t1]`；时长为 0 的字符并入前一段（句首的并入后一段）。`dur` 是总和。
 - `Op.t`：包含 `at` 的那一段的 `t0`（`at` 落在并入的空白上则取 `t1`）；`at` 在句末取 `dur`。
-- `Op.dur`：到本句下一个更晚的提示点（没有就到句末）的间隔，再夹到区间内：`fig.show` 400–900、`fig.pulse` 500–1000、`fig.mark` / `mat.mark` 300–800、`fig.meas` 400–900、`fig.view` 800–2000、`mat.view` 400–900、`math` 600–2400、`text` 每字 60–120（字数 = 各 run 的 `s` 长度之和）。
+- `Op.dur`：到本句下一个更晚的提示点（没有就到句末）的间隔，再夹到区间内：`fig.show` 400–900、`fig.pulse` 500–1000、`fig.mark` / `mat.mark` 300–800、`fig.meas` 400–900、`fig.view` 800–2000、`mat.view` 400–900、`math` 600–2400、`text` 每个字形 60–120。字形数按写到板上的算，不按 TeX 源码长度：文字 run 数非空白字符；公式 run 里一个符号命令（`\perp`、`\sqrt`）算 1，排版命令（`\text`、`\dfrac` 等）、花括号、`_`、`^` 不算，所以 `B\text{-}PC\text{-}D` 是 6、`\dfrac{2 \sqrt{6}}{3}` 是 4。`text` 和 `math` 另有上限：最晚在句末后 350 毫秒（运行时的句间隔）结束。
+- 有词表时，`at == 0` 的提示点落在第一个词的 `t0`，不是 0（音频开头有一小段静音）。
 
 ## 8 给各包的提醒
 

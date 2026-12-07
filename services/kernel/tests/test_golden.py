@@ -48,7 +48,7 @@ def test_p01_acceptance(golden):
     assert f["be"].spoken == "三分之二倍根号六"
     assert r.pts_exact["E"] == ("4/3", "4/3", "2/3")
     assert r.fig.pts["E"] == (1.333333, 1.333333, 0.666667)
-    assert {k: p.status for k, p in r.proofs.items()} == {"c1": "proved", "c2": "proved"}
+    assert {k: p.status for k, p in r.proofs.items()} == {f"c{i}": "proved" for i in range(1, 5)}
     assert r.checks["phi"].ok and not r.warnings
 
 

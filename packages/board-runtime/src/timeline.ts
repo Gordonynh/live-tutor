@@ -1,14 +1,14 @@
 import type { Lesson, Op, Utt } from '@lt/contracts';
 import { clamp01 } from './util';
 
-/** Silence between two utterances / two beats, in ms. */
+/** Silence between two utterances / two stanzas, in ms. */
 export const UTT_GAP = 350;
-export const BEAT_GAP = 800;
+export const STANZA_GAP = 800;
 
 export interface TrackEntry {
   utt: Utt;
-  /** beat id, or null for qa / live utterances */
-  beat: string | null;
+  /** stanza id, or null for qa / live utterances */
+  stanza: string | null;
   index: number;
   start: number;
   end: number;
@@ -25,9 +25,9 @@ export function emptyTrack(): Track {
 }
 
 /** Appends `utt` no earlier than `minStart`, leaving `gap` after the previous entry. Mutates `track`. */
-export function appendEntry(track: Track, utt: Utt, beat: string | null = null, gap = UTT_GAP, minStart = 0): TrackEntry {
+export function appendEntry(track: Track, utt: Utt, stanza: string | null = null, gap = UTT_GAP, minStart = 0): TrackEntry {
   const start = Math.max(track.entries.length ? track.dur + gap : 0, minStart);
-  const entry: TrackEntry = { utt, beat, index: track.entries.length, start, end: start + utt.dur };
+  const entry: TrackEntry = { utt, stanza, index: track.entries.length, start, end: start + utt.dur };
   track.entries.push(entry);
   track.dur = entry.end;
   return entry;
@@ -35,8 +35,8 @@ export function appendEntry(track: Track, utt: Utt, beat: string | null = null, 
 
 export function buildMainTrack(lesson: Lesson): Track {
   const track = emptyTrack();
-  for (const beat of lesson.beats) {
-    beat.utts.forEach((utt, i) => appendEntry(track, utt, beat.id, i === 0 ? BEAT_GAP : UTT_GAP));
+  for (const stanza of lesson.stanzas) {
+    stanza.utts.forEach((utt, i) => appendEntry(track, utt, stanza.id, i === 0 ? STANZA_GAP : UTT_GAP));
   }
   return track;
 }

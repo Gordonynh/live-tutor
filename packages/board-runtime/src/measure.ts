@@ -34,9 +34,9 @@ export async function loadBoardFont(text: string): Promise<void> {
 }
 
 /** Every character a lesson can write on the board (for `loadBoardFont`). */
-export function boardText(lesson: { beats: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[]; qas: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[] }): string {
+export function boardText(lesson: { stanzas: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[]; qas: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[] }): string {
   const chars = new Set<string>();
-  for (const group of [...lesson.beats, ...lesson.qas])
+  for (const group of [...lesson.stanzas, ...lesson.qas])
     for (const utt of group.utts)
       for (const op of utt.ops) for (const run of op.runs ?? []) if (run.t === 'text') for (const ch of run.s) chars.add(ch);
   return [...chars].join('') || '字';

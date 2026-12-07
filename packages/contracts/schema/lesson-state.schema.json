@@ -1,32 +1,5 @@
 {
   "$defs": {
-    "Beat": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "title": "Id",
-          "type": "string"
-        },
-        "title": {
-          "title": "Title",
-          "type": "string"
-        },
-        "utts": {
-          "items": {
-            "$ref": "#/$defs/Utt"
-          },
-          "title": "Utts",
-          "type": "array"
-        }
-      },
-      "required": [
-        "id",
-        "title",
-        "utts"
-      ],
-      "title": "Beat",
-      "type": "object"
-    },
     "Camera": {
       "additionalProperties": false,
       "properties": {
@@ -129,13 +102,6 @@
     "Lesson": {
       "additionalProperties": false,
       "properties": {
-        "beats": {
-          "items": {
-            "$ref": "#/$defs/Beat"
-          },
-          "title": "Beats",
-          "type": "array"
-        },
         "column_w": {
           "description": "logical width of the board column, 560",
           "title": "Column W",
@@ -168,6 +134,13 @@
           "title": "Qas",
           "type": "array"
         },
+        "stanzas": {
+          "items": {
+            "$ref": "#/$defs/Stanza"
+          },
+          "title": "Stanzas",
+          "type": "array"
+        },
         "title": {
           "title": "Title",
           "type": "string"
@@ -193,7 +166,7 @@
         "warnings",
         "materials",
         "figs",
-        "beats",
+        "stanzas",
         "qas"
       ],
       "title": "Lesson",
@@ -811,9 +784,9 @@
         },
         "role": {
           "enum": [
-            "title",
+            "headline",
             "derive",
-            "note",
+            "remark",
             "conclusion"
           ],
           "title": "Role",
@@ -932,6 +905,33 @@
       "title": "Run",
       "type": "object"
     },
+    "Stanza": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "utts": {
+          "items": {
+            "$ref": "#/$defs/Utt"
+          },
+          "title": "Utts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "utts"
+      ],
+      "title": "Stanza",
+      "type": "object"
+    },
     "Utt": {
       "additionalProperties": false,
       "properties": {
@@ -953,7 +953,7 @@
           "type": "integer"
         },
         "id": {
-          "description": "\"<beat>.u<n>\" in beats, \"qa.<qa id>.u<n>\" in qa branches",
+          "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches",
           "title": "Id",
           "type": "string"
         },

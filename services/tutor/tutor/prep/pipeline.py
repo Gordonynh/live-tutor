@@ -4,6 +4,12 @@
 Status machine: ocr → model → script → tts → ready | failed(reason).
 Reasons: model_not_configured, model_error, script_error, material_not_found,
 ingest_unavailable, internal_error.
+
+Voicing is all or nothing (see ``voice``): sentences the engine failed on are retried after the
+batch, and if any is still missing the lesson is written fully silent (``timing: "interp"``, a line
+in ``lesson.warnings``) instead of mixing voiced and silent sentences. It stays ``ready``: a silent
+lesson is the documented offline path (§9.3), and the voiced sentences stay in the TTS cache, so
+preparing the lesson again only asks the engine for the missing ones.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from typing import Callable, Iterator
 from contracts import Lesson, LessonState, TtsPort, TtsResult, Utt
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
+from ..tts.base import TtsError, TtsUnavailable
 from .materials import MaterialBundle, MaterialError, MaterialSource
 from .toolchain import Compiled, ScriptError, Toolchain
 
@@ -26,11 +33,13 @@ log = logging.getLogger("tutor.prep")
 
 SYSTEM = (
     "你是高中理科讲题老师。只输出一份板演脚本（.bs）：先是 fig 块（模型层），"
-    "再是 beat 与 qa（呈现层，含 qa _fallback）。不要输出脚本以外的任何文字。"
+    "再是 stanza 与 qa（呈现层，含 qa _fallback）。不要输出脚本以外的任何文字。"
 )
 MAX_REPAIRS = 2
 TTS_CONCURRENCY = 4
 TTS_TIMEOUT_S = 60
+TTS_RETRY_DELAYS_S = (1.0, 3.0)  # one extra pass over the failed sentences per entry
+TTS_OUTAGE_AFTER = 3  # failures in a row that end a pass early (the rest waits for the next pass)
 ALIAS = "D1"  # v0.1: one material per lesson
 EXT = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg"}
 
@@ -63,8 +72,8 @@ def repair_request(first: ModelRequest, script: str, diagnostics: list[str]) -> 
 
 
 def all_utts(lesson: Lesson) -> Iterator[Utt]:
-    for beat in lesson.beats:
-        yield from beat.utts
+    for stanza in lesson.stanzas:
+        yield from stanza.utts
     for qa in lesson.qas:
         yield from qa.utts
 
@@ -96,31 +105,79 @@ async def write_script(model: ModelPort, toolchain: Toolchain, req: ModelRequest
 
 
 async def voice(lesson: Lesson, tts: TtsPort) -> tuple[dict[str, TtsResult], list[str]]:
-    """Synthesize every utterance (beats, qa branches, fallback, fillers), 4 at a time. A failed
-    or empty result leaves that utterance silent (interpolated timeline); it never fails the lesson."""
+    """Synthesize every utterance (stanzas, qa branches, fallback, fillers), 4 at a time.
+
+    A sentence the engine failed on (an exception, or a result without audio) is tried again in up
+    to ``len(TTS_RETRY_DELAYS_S)`` later passes; ``TTS_OUTAGE_AFTER`` failures in a row end a pass
+    early, so an engine that is down costs a few timeouts, not one per sentence. The result is all
+    or nothing: if a sentence is still missing after the retries, *no* audio is returned and the
+    whole lesson is baked silent, with the reason in the returned warnings. It never fails the
+    lesson. Sentences with nothing to speak (``TtsError`` that is not ``TtsUnavailable``) are left
+    silent without counting as a failure."""
     utts = list(all_utts(lesson))
-    sem = asyncio.Semaphore(TTS_CONCURRENCY)
     voiced: dict[str, TtsResult] = {}
+    unspeakable: list[str] = []
     errors: list[str] = []
 
-    async def one(utt: Utt) -> None:
-        async with sem:
-            if errors:  # the engine is down: do not wait for one timeout per sentence
-                return
-            try:
-                res = await asyncio.wait_for(tts.synthesize(utt.say), TTS_TIMEOUT_S)
-            except Exception as e:  # network, rate limit, engine error
-                errors.append(f"{type(e).__name__}: {e}")
-                return
-            if res.audio:
-                voiced[utt.id] = res
+    async def attempt(batch: list[Utt]) -> list[Utt]:
+        sem = asyncio.Semaphore(TTS_CONCURRENCY)
+        failed: list[Utt] = []
+        streak = 0
 
-    await asyncio.gather(*(one(u) for u in utts))
-    silent = len(utts) - len(voiced)
-    if not silent:
-        return voiced, []
-    why = f"配音不可用（{errors[0]}）" if errors else "未配音" if tts.name == "none" else "配音不可用"
-    return voiced, [f"{why}：{silent}/{len(utts)} 句无声，按字数插值时间轴"]
+        async def one(utt: Utt) -> None:
+            nonlocal streak
+            async with sem:
+                if streak >= TTS_OUTAGE_AFTER:  # the engine looks down: leave the rest to the next pass
+                    failed.append(utt)
+                    return
+                try:
+                    res = await asyncio.wait_for(tts.synthesize(utt.say), TTS_TIMEOUT_S)
+                except TtsError as e:
+                    if not isinstance(e, TtsUnavailable):  # bad input: trying again cannot help
+                        unspeakable.append(utt.id)
+                        return
+                    res, error = None, str(e)
+                except Exception as e:  # network, rate limit, engine bug
+                    res, error = None, f"{type(e).__name__}: {e}"
+                if res is not None and res.audio:
+                    voiced[utt.id] = res
+                    streak = 0
+                    return
+                if res is None:
+                    errors.append(error)
+                failed.append(utt)
+                streak += 1
+
+        await asyncio.gather(*(one(u) for u in batch))
+        return failed
+
+    missing = await attempt(utts)
+    passes = 0
+    if tts.name != "none":  # the silent engine has nothing to retry
+        for delay in TTS_RETRY_DELAYS_S:
+            if not missing or (passes and not voiced):  # done, or down from the start and still down
+                break
+            log.warning("tts: %d/%d sentences failed (%s); retry %d in %gs",
+                        len(missing), len(utts), errors[-1] if errors else "no audio", passes + 1, delay)
+            await asyncio.sleep(delay)
+            reset = getattr(tts, "reset", None)
+            if callable(reset):  # e.g. FallbackTts: forget the cool-down so the engine is really asked
+                reset()
+            missing = await attempt(missing)
+            passes += 1
+
+    warnings = [f"{len(unspeakable)} 句没有可读的文字，保持无声：{' '.join(sorted(unspeakable))}"] if unspeakable else []
+    if not missing:
+        return voiced, warnings
+    why = f"（{errors[-1]}）" if errors else ""
+    if tts.name == "none":
+        return {}, [*warnings, f"未配音：{len(utts)}/{len(utts)} 句无声，按字数插值时间轴"]
+    if not voiced:
+        return {}, [*warnings, f"配音不可用{why}：{len(utts)}/{len(utts)} 句无声，按字数插值时间轴"]
+    return {}, [*warnings, (
+        f"配音不完整{why}：{len(missing)}/{len(utts)} 句重试 {passes} 次后仍然失败，整节课改为无声、"
+        "按字数插值时间轴（不混播有声和无声的句子）；已配好的句子留在缓存里，重新备课即可补齐"
+    )]
 
 
 def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled, voiced: dict[str, TtsResult]) -> None:

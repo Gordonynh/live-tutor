@@ -29,7 +29,7 @@ interface Tally {
 interface Setup {
   aec: boolean;
   route: Route;
-  duck: boolean;
+  dip: boolean;
   silero: boolean;
 }
 
@@ -61,7 +61,7 @@ function report(setup: Setup, t: Tally, info: { aecActual: boolean; vad: string 
     '',
     `- 浏览器：${navigator.userAgent}`,
     `- 麦克风回声消除：请求 ${setup.aec ? '开' : '关'}，实际 ${info.aecActual ? '开' : '关'}`,
-    `- 播放通路：${setup.route === 'context' ? 'AudioContext（与播放器相同）' : '<audio> 元素'}；检出人声时压低到 20%：${setup.duck ? '是' : '否'}`,
+    `- 播放通路：${setup.route === 'context' ? 'AudioContext（与播放器相同）' : '<audio> 元素'}；检出人声时压低到 20%：${setup.dip ? '是' : '否'}`,
     `- VAD：${info.vad}；确认时长 ${DEFAULTS.confirmMs} ms`,
     `- 外放 ${QUIET_S} 秒不说话：压低 ${t.onsets} 次，其中误触发（会暂停）**${t.falseTriggers}** 次`,
     `- 外放时插话 ${CUES} 次：命中 **${t.hits}** 次；提示窗口之外的触发 ${t.strays} 次`,
@@ -71,7 +71,7 @@ function report(setup: Setup, t: Tally, info: { aecActual: boolean; vad: string 
 }
 
 export function AecTest() {
-  const [setup, setSetup] = useState<Setup>({ aec: true, route: 'context', duck: true, silero: query.get('vad') !== 'rms' });
+  const [setup, setSetup] = useState<Setup>({ aec: true, route: 'context', dip: true, silero: query.get('vad') !== 'rms' });
   const [audioUrl, setAudioUrl] = useState(query.get('audio') ?? Object.values(samples)[0] ?? '');
   const [stage, setStage] = useState<Stage>('setup');
   const [tally, setTally] = useState<Tally>({ onsets: 0, falseTriggers: 0, hits: 0, strays: 0, talkOnsets: 0 });
@@ -117,7 +117,7 @@ export function AecTest() {
             if (phase === 'over') return;
             if (phase === 'quiet') t.onsets++;
             else t.talkOnsets++;
-            if (setup.duck) playback?.volume(DEFAULTS.duck);
+            if (setup.dip) playback?.volume(DEFAULTS.dip);
             confirmTimer = setTimeout(() => {
               if (phase === 'over' || !vad?.voiced()) return;
               if (phase === 'quiet') t.falseTriggers++;
@@ -171,7 +171,7 @@ export function AecTest() {
   }
 
   const busy = stage === 'starting' || stage === 'quiet' || stage === 'talk';
-  const toggle = (key: 'aec' | 'duck' | 'silero', label: string) => (
+  const toggle = (key: 'aec' | 'dip' | 'silero', label: string) => (
     <label style={{ display: 'block' }}>
       <input type="checkbox" checked={setup[key]} disabled={busy} onChange={(e) => setSetup({ ...setup, [key]: e.target.checked })} />{' '}
       {label}
@@ -187,7 +187,7 @@ export function AecTest() {
       </p>
       <fieldset disabled={busy} style={{ border: '1px solid #ccc', borderRadius: 8, padding: 12 }}>
         {toggle('aec', '麦克风开启回声消除（echoCancellation）')}
-        {toggle('duck', '检出人声时把播放音量压到 20%（与正式流程一致）')}
+        {toggle('dip', '检出人声时把播放音量压到 20%（与正式流程一致）')}
         {toggle('silero', '用 Silero VAD（取消则用 RMS 能量门限）')}
         <label style={{ display: 'block' }}>
           播放通路{' '}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Utt } from '@lt/contracts';
 import { golden } from './golden';
-import { BEAT_GAP, UTT_GAP, appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars } from './timeline';
+import { STANZA_GAP, UTT_GAP, appendEntry, buildMainTrack, emptyTrack, locate, opProgress, resumePoint, spokenChars } from './timeline';
 
 const lesson = golden('p01');
 const track = buildMainTrack(lesson);
@@ -9,10 +9,10 @@ const at = (id: string) => track.entries.find((e) => e.utt.id === id)!;
 
 describe('timeline', () => {
   it('lays utterances end to end with gaps', () => {
-    expect(track.entries.map((e) => e.utt.id)).toEqual(lesson.beats.flatMap((b) => b.utts.map((u) => u.id)));
+    expect(track.entries.map((e) => e.utt.id)).toEqual(lesson.stanzas.flatMap((b) => b.utts.map((u) => u.id)));
     expect(at('b1.u1').start).toBe(0);
     expect(at('b1.u2').start).toBe(7630 + UTT_GAP);
-    expect(at('b2.u1').start).toBe(at('b1.u2').end + BEAT_GAP);
+    expect(at('b2.u1').start).toBe(at('b1.u2').end + STANZA_GAP);
     expect(track.dur).toBe(at('b4.u3').end);
     for (const e of track.entries) expect(e.end - e.start).toBe(e.utt.dur);
   });

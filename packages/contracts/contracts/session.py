@@ -23,8 +23,8 @@ class ClientCaps(Model):
     vad: Literal["silero", "rms", "none"]
 
 
-class Hello(Model):
-    t: Literal["hello"]
+class Greet(Model):
+    t: Literal["greet"]
     lesson_id: str
     caps: ClientCaps
 
@@ -33,7 +33,7 @@ class Pos(Model):
     """Playback position; sent on change and once a second."""
 
     t: Literal["pos"]
-    beat: str | None
+    stanza: str | None
     utt: str | None
     ms: int = Field(description="audible ms inside utt")
     state: PlayState
@@ -71,7 +71,7 @@ class Resume(Model):
     t: Literal["resume"]
 
 
-UpMsg = Annotated[Union[Hello, Pos, BargeOnset, Halt, Ask, Typed, Resume], Field(discriminator="t")]
+UpMsg = Annotated[Union[Greet, Pos, BargeOnset, Halt, Ask, Typed, Resume], Field(discriminator="t")]
 
 # ------------------------------------------------------------ server -> client
 
@@ -108,7 +108,7 @@ class LiveUtt(Model):
 
 
 class ResumeAt(Model):
-    beat: str
+    stanza: str
     utt: str
 
 

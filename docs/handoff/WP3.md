@@ -36,7 +36,7 @@ pnpm -r --if-present typecheck            # 两个包都通过
 const player = new Player({ board, material, clock?, measurer? });   // clock 缺省是 AudioContext 时钟
 await player.load(lesson, baseUrl, { materialUrl? });                 // baseUrl 接 Utt.audio；materialUrl 缺省 baseUrl + page.img
 player.play(); player.pause(); player.toggle();
-player.seek(ms); player.seekUtt(id); player.seekBeat(id);
+player.seek(ms); player.seekUtt(id); player.seekStanza(id);
 player.playQa(qaId, { filler? });      // 本地播一条问答分支，播完回到被打断句的句首；id 不存在返回 false
 player.beginAnswer({ filler? });       // ruling.commit：冻结讲解，可先播一句 _filler
 player.appendUtt(utt);                 // live.utt；没有在回答时会自己进入回答态
@@ -53,7 +53,7 @@ player.on('state' | 'utt' | 'frame' | 'answered', fn);  player.position();  play
 
 ## 3 页面与语音的接口
 
-- `apps/web/src/voiceBridge.ts` 是 WP5 先建的，我没有改。页面只按它的事件表驱动 `Player`（`LessonPage.tsx` 里的 `onVoice`）：`duck → setVolume`、`pause → pause`、`drop → dropPending`、`resume → play`、`commit → beginAnswer({filler:true})`、`live → appendUtt`、`turn.end → endAnswer`。位置在句子 / 状态变化时和每秒各报一次（`setPosition`）。
+- `apps/web/src/voiceBridge.ts` 是 WP5 先建的，我没有改。页面只按它的事件表驱动 `Player`（`LessonPage.tsx` 里的 `onVoice`）：`dip → setVolume`、`pause → pause`、`drop → dropPending`、`resume → play`、`commit → beginAnswer({filler:true})`、`live → appendUtt`、`turn.end → endAnswer`。位置在句子 / 状态变化时和每秒各报一次（`setPosition`）。
 - `apps/web/src/localVoice.ts`：同一个 `VoiceBridge` 的本地实现，不连服务、不开麦克风，用 `qaMatch.ts`（与 WP6 §6 同一套打分）从 `lesson.qas` 里选分支。样例课（`golden-*`）用它；托管课用 WP5 的 `VoiceClient`，**连接在收到 `ready` 之前就断开时自动退到本地实现**。`qas` 为空时提示「没有预制问答」并续播。
 - 空格键由语音层自己监听（两种实现都是）。页面在按钮被点击后会让它失焦，否则下一次空格会再点一次按钮。
 - 没有语音识别时（本地实现，或 `caps.asr !== "speech"`），按打断会把焦点放进输入框。

@@ -7,15 +7,15 @@ import type { PlayState, ResumeAt, Utt } from '@lt/contracts';
 
 /** Where the player is: sent upstream as `pos`, and attached to barge.onset / halt. */
 export interface PlaybackPos {
-  beat: string | null;
+  stanza: string | null;
   utt: string | null;
   /** audible ms inside `utt` */
   ms: number;
   state: PlayState;
 }
 
-/** off → idle ⇄ ducked → listening → deciding → answering → idle */
-export type VoicePhase = 'off' | 'idle' | 'ducked' | 'listening' | 'deciding' | 'answering';
+/** off → idle ⇄ dipped → listening → deciding → answering → idle */
+export type VoicePhase = 'off' | 'idle' | 'dipped' | 'listening' | 'deciding' | 'answering';
 
 export type VoiceEvent =
   | { type: 'phase'; phase: VoicePhase }
@@ -23,8 +23,15 @@ export type VoiceEvent =
   | { type: 'ready'; session: string; asr: string; tts: string; model: string }
   | { type: 'closed' }
   | { type: 'error'; code: string; message: string }
+  /** what the microphone can do right now: `asr` = questions can be spoken, `vad` = a voice
+   *  interrupts by itself. Sent when it becomes known (the microphone may be granted after
+   *  `ready`) and whenever it changes. */
+  | { type: 'caps'; asr: boolean; vad: boolean }
+  /** who answers changed (FailoverVoice): the session service, or the lesson's own branches while
+   *  the service cannot be reached. A `ready` for the new side follows. */
+  | { type: 'route'; route: 'session' | 'local'; reason: 'unreachable' | 'dropped' | 'restored' }
   /** set the player volume: 0.2 on voice onset, 1 when it turned out to be a false trigger */
-  | { type: 'duck'; volume: number }
+  | { type: 'dip'; volume: number }
   /** pause the player and remember the position */
   | { type: 'pause'; by: 'vad' | 'button' }
   /** discard live utterances that have not started playing (sent with every confirmed interrupt) */
@@ -33,6 +40,9 @@ export type VoiceEvent =
   | { type: 'resume'; reason: string | null }
   /** speech recognition subtitle */
   | { type: 'caption'; text: string; final: boolean }
+  /** still paused for a question, but speech recognition heard nothing and has stopped: ask the
+   *  student to type. The lesson goes on by itself (`resume`, reason "no-question") a while later. */
+  | { type: 'listen'; mode: 'type' }
   /** the question was accepted: play one cached `_filler` utterance now */
   | { type: 'commit'; text: string; qa: string | null }
   /** one sentence of the answer: Player.appendUtt(utt) */
@@ -43,12 +53,13 @@ export type VoiceEvent =
 
 export interface VoiceBridge {
   readonly phase: VoicePhase;
-  /** open the session socket; then the microphone, VAD and speech recognition (best effort) */
+  /** open the session socket and, at the same time, the microphone and speech recognition (best
+   *  effort). Questions are accepted once `phase` has left "off". */
   start(lessonId: string): Promise<void>;
   stop(): void;
   /** subscribe; returns the unsubscribe function */
   on(listener: (e: VoiceEvent) => void): () => void;
-  /** the player reports its position: call on every change of beat / utt / state, and about once a second */
+  /** the player reports its position: call on every change of stanza / utt / state, and about once a second */
   setPosition(pos: PlaybackPos): void;
   /** space bar / button: pause now and listen; pressed again while listening = never mind, go on */
   interrupt(): void;

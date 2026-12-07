@@ -129,4 +129,4 @@ def test_big_photo_is_scaled_and_exif_rotated():
     kind, pages = load_pages(buf.getvalue())
     assert kind == "photo" and pages[0].size == (MAX_SIDE * 3 // 4, MAX_SIDE) and pages[0].mode == "RGB"
     with pytest.raises(RenderError):
-        load_pages(b"hello")
+        load_pages(b"greet")

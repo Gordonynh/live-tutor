@@ -107,6 +107,30 @@
       "title": "ClientCaps",
       "type": "object"
     },
+    "Greet": {
+      "additionalProperties": false,
+      "properties": {
+        "caps": {
+          "$ref": "#/$defs/ClientCaps"
+        },
+        "lesson_id": {
+          "title": "Lesson Id",
+          "type": "string"
+        },
+        "t": {
+          "const": "greet",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "lesson_id",
+        "caps"
+      ],
+      "title": "Greet",
+      "type": "object"
+    },
     "Halt": {
       "additionalProperties": false,
       "properties": {
@@ -148,35 +172,16 @@
       "title": "Halt",
       "type": "object"
     },
-    "Hello": {
-      "additionalProperties": false,
-      "properties": {
-        "caps": {
-          "$ref": "#/$defs/ClientCaps"
-        },
-        "lesson_id": {
-          "title": "Lesson Id",
-          "type": "string"
-        },
-        "t": {
-          "const": "hello",
-          "title": "T",
-          "type": "string"
-        }
-      },
-      "required": [
-        "t",
-        "lesson_id",
-        "caps"
-      ],
-      "title": "Hello",
-      "type": "object"
-    },
     "Pos": {
       "additionalProperties": false,
       "description": "Playback position; sent on change and once a second.",
       "properties": {
-        "beat": {
+        "ms": {
+          "description": "audible ms inside utt",
+          "title": "Ms",
+          "type": "integer"
+        },
+        "stanza": {
           "anyOf": [
             {
               "type": "string"
@@ -185,12 +190,7 @@
               "type": "null"
             }
           ],
-          "title": "Beat"
-        },
-        "ms": {
-          "description": "audible ms inside utt",
-          "title": "Ms",
-          "type": "integer"
+          "title": "Stanza"
         },
         "state": {
           "enum": [
@@ -220,7 +220,7 @@
       },
       "required": [
         "t",
-        "beat",
+        "stanza",
         "utt",
         "ms",
         "state"
@@ -269,8 +269,8 @@
     "mapping": {
       "ask": "#/$defs/Ask",
       "barge.onset": "#/$defs/BargeOnset",
+      "greet": "#/$defs/Greet",
       "halt": "#/$defs/Halt",
-      "hello": "#/$defs/Hello",
       "pos": "#/$defs/Pos",
       "resume": "#/$defs/Resume",
       "typed": "#/$defs/Typed"
@@ -279,7 +279,7 @@
   },
   "oneOf": [
     {
-      "$ref": "#/$defs/Hello"
+      "$ref": "#/$defs/Greet"
     },
     {
       "$ref": "#/$defs/Pos"

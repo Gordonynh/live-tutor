@@ -40,7 +40,7 @@ def _report(state: LessonState, folder: Path) -> None:
     utts = list(all_utts(lesson))
     qas = [qa.id for qa in lesson.qas if not qa.id.startswith("_")]
     print(f"lesson   {lesson.id}  {lesson.title}  → {folder}")
-    print(f"beats    {len(lesson.beats)}（{sum(len(b.utts) for b in lesson.beats)} 句）")
+    print(f"stanzas  {len(lesson.stanzas)}（{sum(len(b.utts) for b in lesson.stanzas)} 句）")
     print(f"qa       {len(qas)} 条：{' '.join(qas)}；保留分支：{' '.join(q.id for q in lesson.qas if q.id.startswith('_'))}")
     print(f"audio    {sum(u.audio is not None for u in utts)}/{len(utts)} 句有配音")
     for fig, result in json.loads((folder / "kernel.json").read_text(encoding="utf-8")).items():

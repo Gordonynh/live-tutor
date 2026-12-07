@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 import re
+import shutil
+import time
 from pathlib import Path
 from typing import AsyncIterator
 
 from contracts import Lesson, LessonState
 
 LESSON_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}")
+GENERATED_ID = re.compile(r"l[0-9a-f]{10}")  # ids made by the REST API; never p01 or ``--id demo``
+JOB_FILE = "job.json"  # the request of a prep job that has not finished (see api.routes)
 TERMINAL = ("ready", "failed")
+
+
+def lesson_id_for(material_id: str | None, text: str | None) -> str:
+    """The id of an uploaded lesson: a hash of what it is made from, so asking for the same
+    material and text again re-prepares the same folder instead of adding one per upload."""
+    key = f"{material_id or ''}\n{' '.join((text or '').split())}"
+    return "l" + hashlib.sha256(key.encode()).hexdigest()[:10]
 
 
 class LessonStore:
@@ -43,6 +56,10 @@ class LessonStore:
                 lesson = Lesson.model_validate_json(path.read_text(encoding="utf-8"))
                 self._states[lesson_id] = LessonState(id=lesson_id, status="ready", lesson=lesson)
                 self._loaded[lesson_id] = stamp
+                try:
+                    os.utime(folder)  # in use: ``prune`` counts from the last write or first read
+                except OSError:
+                    pass
             return self._states[lesson_id]
         if folder and (folder / "state.json").is_file():
             return LessonState.model_validate_json((folder / "state.json").read_text(encoding="utf-8"))
@@ -55,6 +72,31 @@ class LessonStore:
     def ids(self) -> list[str]:
         on_disk = {p.parent.name for p in self.dir.glob("*/lesson.json")}
         return sorted(on_disk | set(self._states))
+
+    def prune(self, ttl_s: float, keep: frozenset[str] | set[str] = frozenset(), now: float | None = None) -> list[str]:
+        """Delete uploaded lessons (generated ids only, and their ``.tmp`` leftovers) that were last
+        written, or first read by a tutor process, more than ``ttl_s`` seconds ago. ``keep`` (running jobs) and folders with an
+        unfinished job are left alone. Returns the removed ids."""
+        now = time.time() if now is None else now
+        removed: list[str] = []
+        for folder in sorted(self.dir.glob("l*")):
+            lesson_id = folder.name.removesuffix(".tmp")
+            if not folder.is_dir() or not GENERATED_ID.fullmatch(lesson_id) or lesson_id in keep:
+                continue
+            if (folder / JOB_FILE).is_file():
+                continue
+            try:
+                stamps = [folder.stat().st_mtime, *(f.stat().st_mtime for f in folder.iterdir() if f.is_file())]
+            except OSError:
+                continue
+            if now - max(stamps) <= ttl_s:
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+            if folder.name == lesson_id:
+                self._states.pop(lesson_id, None)
+                self._loaded.pop(lesson_id, None)
+                removed.append(lesson_id)
+        return removed
 
     async def events(self, lesson_id: str) -> AsyncIterator[LessonState]:
         """The current state, then every change until ready / failed."""

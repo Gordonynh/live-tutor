@@ -9,7 +9,7 @@ import { clamp, clamp01, esc, f2, hashSeed } from './util';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 export const BOARD_FONT = '"LXGW WenKai Screen", "Kaiti SC", KaiTi, STKaiti, serif';
-export const ROLE_COLOR: Record<TextRole, string> = { title: '#1f2a44', derive: '#1f2a44', note: '#5c677d', conclusion: '#c92a2a' };
+export const ROLE_COLOR: Record<TextRole, string> = { headline: '#1f2a44', derive: '#1f2a44', remark: '#5c677d', conclusion: '#c92a2a' };
 const LIVE_COLOR = '#1c6fd1';
 let uid = 0;
 
@@ -42,7 +42,7 @@ class LineBlock {
     for (const line of block.lines) {
       for (const frag of line.frags) {
         if (frag.kind === 'text') {
-          const weight = block.role === 'title' ? ' font-weight="700"' : '';
+          const weight = block.role === 'headline' ? ' font-weight="700"' : '';
           parts.push(`<text x="${f2(frag.x)}" y="${f2(line.y)}" font-size="${block.size}" fill="${color}"${weight} style="font-family:${esc(BOARD_FONT)};white-space:pre" data-frag>` +
             [...frag.s].map((c) => `<tspan fill-opacity="0">${esc(c)}</tspan>`).join('') + '</text>');
         } else {
@@ -155,7 +155,7 @@ export interface BoardViewOptions {
 
 export class BoardView {
   private readonly col: HTMLDivElement;
-  private readonly notes: HTMLDivElement;
+  private readonly liveBox: HTMLDivElement;
   private lines = new Map<string, LineBlock>();
   private figs = new Map<string, FigBlock>();
   private live: { key: string; blocks: LineBlock[] } = { key: '', blocks: [] };
@@ -165,10 +165,10 @@ export class BoardView {
     root.classList.add('lt-board');
     this.col = document.createElement('div');
     this.col.className = 'lt-col';
-    this.notes = document.createElement('div');
-    this.notes.className = 'lt-live';
-    this.notes.style.cssText = 'position:sticky;bottom:0;z-index:3;display:none';
-    root.replaceChildren(this.col, this.notes);
+    this.liveBox = document.createElement('div');
+    this.liveBox.className = 'lt-live';
+    this.liveBox.style.cssText = 'position:sticky;bottom:0;z-index:3;display:none';
+    root.replaceChildren(this.col, this.liveBox);
   }
 
   setLesson(lesson: Lesson, items: BoardItem[]): void {
@@ -213,11 +213,11 @@ export class BoardView {
     const shown = live.filter(([op, p]) => p > 0 && (op.k === 'text' || op.k === 'math'));
     const key = shown.map(([op]) => op.id).join('|');
     if (key !== this.live.key) {
-      const items: BoardItem[] = shown.map(([op]) => (op.k === 'text' ? { id: op.id, kind: 'text', role: 'note', runs: op.runs } : { id: op.id, kind: 'math', tex: (op as Extract<Op, { k: 'math' }>).tex }));
+      const items: BoardItem[] = shown.map(([op]) => (op.k === 'text' ? { id: op.id, kind: 'text', role: 'remark', runs: op.runs } : { id: op.id, kind: 'math', tex: (op as Extract<Op, { k: 'math' }>).tex }));
       const blocks = layoutColumn(items, this.opts.measurer, { padTop: 6, gap: 4 }).blocks.map((b) => new LineBlock(b, LIVE_COLOR));
       this.live = { key, blocks };
-      this.notes.replaceChildren(...blocks.map((b) => b.el));
-      this.notes.style.display = blocks.length ? 'block' : 'none';
+      this.liveBox.replaceChildren(...blocks.map((b) => b.el));
+      this.liveBox.style.display = blocks.length ? 'block' : 'none';
     }
     this.live.blocks.forEach((b, i) => b.set(shown[i]![1]));
   }

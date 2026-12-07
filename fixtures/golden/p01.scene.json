@@ -22,7 +22,9 @@
   ],
   "proves": [
     {"name": "c1", "expr": {"fn": "perp", "args": ["BD", {"fn": "plane", "args": ["P", "A", "C"], "kw": {}}], "kw": {}}, "line": 17},
-    {"name": "c2", "expr": {"fn": "perp", "args": ["DE", "PC"], "kw": {}}, "line": 18}
+    {"name": "c2", "expr": {"fn": "perp", "args": ["DE", "PC"], "kw": {}}, "line": 18},
+    {"name": "c3", "expr": {"fn": "perp", "args": ["BE", "PC"], "kw": {}}, "line": 19},
+    {"name": "c4", "expr": {"fn": "perp", "args": ["BD", "AC"], "kw": {}}, "line": 20}
   ],
-  "checks": [{"name": "phi", "expr": "2*pi/3", "line": 19}]
+  "checks": [{"name": "phi", "expr": "2*pi/3", "line": 21}]
 }

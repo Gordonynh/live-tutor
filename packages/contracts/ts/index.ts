@@ -90,7 +90,7 @@ export type Vec3 = [number, number, number];
 /** [c0, c1, t0, t1]: characters [c0,c1) of say are spoken during [t0,t1) ms */
 export type TimeSpan = [number, number, number, number];
 
-export type TextRole = "title" | "derive" | "note" | "conclusion";
+export type TextRole = "headline" | "derive" | "remark" | "conclusion";
 
 export type MarkRel = "right" | "arc" | "parallel" | "equal";
 
@@ -104,7 +104,7 @@ export type Term = string | Call;
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigView | OpMatMark | OpMatView;
 
-export type UpMsg = Hello | Pos | BargeOnset | Halt | Ask | Typed | Resume;
+export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume;
 
 export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg;
 
@@ -167,12 +167,6 @@ export interface BargeOnset {
   t: "barge.onset";
   utt: string | null;
   ms: number;
-}
-
-export interface Beat {
-  id: string;
-  title: string;
-  utts: Utt[];
 }
 
 /** ``fn(args…; kw…)``, e.g. ``foot(B, PC)``, ``plane(P,A,C)``, ``square(A,B,C,D; side=2)``. */
@@ -259,17 +253,17 @@ export interface Fig {
   camera: Camera;
 }
 
+export interface Greet {
+  t: "greet";
+  lesson_id: string;
+  caps: ClientCaps;
+}
+
 export interface Halt {
   t: "halt";
   by: "vad" | "button";
   utt: string | null;
   ms: number;
-}
-
-export interface Hello {
-  t: "hello";
-  lesson_id: string;
-  caps: ClientCaps;
 }
 
 export interface KernelResult {
@@ -299,7 +293,7 @@ export interface Lesson {
   materials: Record<string, Material>;
   /** figure name (F) -> figure */
   figs: Record<string, Fig>;
-  beats: Beat[];
+  stanzas: Stanza[];
   qas: Qa[];
 }
 
@@ -536,7 +530,7 @@ export interface ParamDecl {
 /** Playback position; sent on change and once a second. */
 export interface Pos {
   t: "pos";
-  beat: string | null;
+  stanza: string | null;
   utt: string | null;
   /** audible ms inside utt */
   ms: number;
@@ -587,7 +581,7 @@ export interface Resume {
 }
 
 export interface ResumeAt {
-  beat: string;
+  stanza: string;
   utt: string;
 }
 
@@ -632,6 +626,12 @@ export interface SolidSpec {
   line: number;
 }
 
+export interface Stanza {
+  id: string;
+  title: string;
+  utts: Utt[];
+}
+
 export interface TurnEnd {
   t: "turn.end";
   /** replay from the start of this utterance */
@@ -645,7 +645,7 @@ export interface Typed {
 }
 
 export interface Utt {
-  /** "<beat>.u<n>" in beats, "qa.<qa id>.u<n>" in qa branches */
+  /** "<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches */
   id: string;
   /** final spoken text: slots expanded, cues removed */
   say: string;

@@ -4,10 +4,10 @@ for compiler + kernel (the real ones are exercised in test_integration.py)."""
 import json
 
 import httpx
-from contracts import Lesson, LessonState, MaterialDetail
+from contracts import Lesson, LessonState, MaterialDetail, TtsResult
 
 from tutor.modelport import FakeModel
-from tutor.prep.pipeline import MAX_REPAIRS, all_utts, prepare
+from tutor.prep.pipeline import MAX_REPAIRS, TTS_CONCURRENCY, TTS_OUTAGE_AFTER, TTS_RETRY_DELAYS_S, all_utts, prepare
 from tutor.prep.toolchain import ScriptError
 
 
@@ -51,7 +51,7 @@ async def test_replay_goes_through_every_stage(deps, p01_text, p01_script):
     assert {"_fallback", "_filler"} <= {qa.id for qa in lesson.qas}
     # SilentTts: no audio anywhere, interpolated timeline, and the lesson says so
     utts = list(all_utts(lesson))
-    assert len(utts) == 24 and all(u.audio is None and u.timing == "interp" and u.dur > 0 for u in utts)
+    assert len(utts) >= 24 and all(u.audio is None and u.timing == "interp" and u.dur > 0 for u in utts)
     assert not list((folder / "audio").iterdir())
     assert any("无声" in w for w in lesson.warnings)
     # the typed text is the golden photo's problem, so the lesson annotates that material
@@ -104,7 +104,7 @@ async def test_voiced_lesson_writes_audio_and_bakes(deps, p01_text, voiced_tts):
     deps.tts = voiced_tts
     final, _ = await run(deps, text=p01_text)
     utts = list(all_utts(final.lesson))
-    assert sorted(voiced_tts.said) == sorted(u.say for u in utts)  # beats, qa branches, fallback, fillers
+    assert sorted(voiced_tts.said) == sorted(u.say for u in utts)  # stanzas, qa branches, fallback, fillers
     folder = deps.lessons_dir / "p01"
     for u in utts:
         assert u.audio == f"audio/{u.id}.mp3" and u.timing == "tts"
@@ -117,8 +117,90 @@ async def test_tts_failure_degrades_to_a_silent_lesson(deps, p01_text, broken_tt
     deps.tts = broken_tts
     final, statuses = await run(deps, text=p01_text)
     assert statuses[-2:] == ["tts", "ready"]
-    assert all(u.audio is None and u.timing == "interp" for u in all_utts(final.lesson))
-    assert any("network is unreachable" in w for w in final.lesson.warnings)
+    utts = list(all_utts(final.lesson))
+    assert all(u.audio is None and u.timing == "interp" for u in utts)
+    n = len(utts)
+    assert any("配音不可用" in w and "network is unreachable" in w and f"{n}/{n} 句无声" in w for w in final.lesson.warnings)
+    # down from the start: the batch stops after a few failures, one retry pass does the same, no more
+    assert broken_tts.calls <= 2 * (TTS_OUTAGE_AFTER + TTS_CONCURRENCY)
+
+
+async def test_one_tts_hiccup_is_retried_and_the_lesson_is_fully_voiced(deps, p01_text, flaky_tts):
+    """Review defect #8: one failure must not leave the rest of the lesson silent."""
+    deps.tts = tts = flaky_tts(lambda n, say: n in (2, 9, 10))
+    final, _ = await run(deps, text=p01_text)
+    utts = list(all_utts(final.lesson))
+    assert final.status == "ready" and final.lesson.warnings == []
+    assert all(u.audio == f"audio/{u.id}.mp3" and u.timing == "tts" for u in utts)
+    assert len(list((deps.lessons_dir / "p01" / "audio").iterdir())) == len(utts) >= 24
+    assert tts.calls == len(utts) + 3 and sorted(tts.said) == sorted(u.say for u in utts)  # only the failed ones again
+
+
+async def test_a_burst_of_tts_failures_ends_the_pass_and_the_retry_finishes_it(deps, p01_text, flaky_tts):
+    deps.tts = tts = flaky_tts(lambda n, say: 3 <= n <= 8)  # more than TTS_OUTAGE_AFTER in a row
+    final, _ = await run(deps, text=p01_text)
+    assert final.lesson.warnings == [] and all(u.audio for u in all_utts(final.lesson))
+    n = len(list(all_utts(final.lesson)))
+    assert n + 6 <= tts.calls < 2 * n - 2  # the first pass gave up early instead of failing once per sentence
+
+
+async def test_a_sentence_that_never_voices_makes_the_whole_lesson_silent(deps, p01_text, p01_lesson, flaky_tts):
+    """All or nothing: a lesson is never written with some sentences voiced and some silent."""
+    stubborn = p01_lesson.stanzas[1].utts[0].say
+    deps.tts = tts = flaky_tts(lambda n, say: say == stubborn)
+    final, statuses = await run(deps, text=p01_text)
+    utts = list(all_utts(final.lesson))
+    assert sum(u.say == stubborn for u in utts) == 1
+    assert statuses[-1] == "ready"  # still playable, as documented for a lesson without TTS (§9.3)
+    assert all(u.audio is None and u.timing == "interp" for u in utts)
+    assert not list((deps.lessons_dir / "p01" / "audio").iterdir())
+    (warning,) = final.lesson.warnings
+    assert "配音不完整" in warning and f"1/{len(utts)} 句重试 2 次后仍然失败" in warning and "整节课改为无声" in warning and "503" in warning
+    assert tts.calls == len(utts) + len(TTS_RETRY_DELAYS_S)  # the stubborn sentence: batch + 2 retries
+    lesson = Lesson.model_validate_json((deps.lessons_dir / "p01" / "lesson.json").read_text(encoding="utf-8"))
+    assert lesson == final.lesson
+
+
+async def test_a_sentence_with_nothing_to_speak_stays_silent_without_degrading_the_rest(deps, p01_text, p01_lesson):
+    from tutor.tts import SilentTts, TtsError
+
+    mute = p01_lesson.stanzas[1].utts[0].say
+
+    class Picky:
+        name = "picky-voice"
+
+        async def synthesize(self, say):
+            if say == mute:
+                raise TtsError("nothing to speak")
+            res = await SilentTts(words=True).synthesize(say)
+            return res.model_copy(update={"audio": b"ID3", "mime": "audio/mpeg"})
+
+    deps.tts = Picky()
+    final, _ = await run(deps, text=p01_text)
+    utts = list(all_utts(final.lesson))
+    (silent,) = [u for u in utts if u.audio is None]
+    assert silent.say == mute and sum(u.audio is not None for u in utts) == len(utts) - 1 >= 23
+    assert len(final.lesson.warnings) == 1 and silent.id in final.lesson.warnings[0]
+
+
+async def test_engine_without_audio_is_retried_through_reset(deps, p01_text):
+    """A wrapper that swallows errors (FallbackTts) returns silent results: those count as failures,
+    and ``reset()`` is called before each retry pass."""
+    from tutor.tts import FallbackTts, TtsUnavailable
+
+    class Engine:
+        name = "engine"
+        calls = 0
+
+        async def synthesize(self, say):
+            Engine.calls += 1
+            if Engine.calls == 2:
+                raise TtsUnavailable("503")
+            return TtsResult(audio=b"ID3", mime="audio/mpeg", dur=1000, words=[])
+
+    deps.tts = FallbackTts(Engine(), trip_after=1, cooldown_s=3600)  # the v0.1 behaviour: silent after one failure
+    final, _ = await run(deps, text=p01_text)
+    assert final.lesson.warnings == [] and all(u.audio for u in all_utts(final.lesson))
 
 
 async def test_material_from_ingest(deps, make_materials, root):

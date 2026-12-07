@@ -80,6 +80,10 @@ def zh_decimal(text: str) -> str:
 # ---------------------------------------------------------------- expressions
 
 
+def _negative(e: sp.Expr) -> bool:
+    return e.could_extract_minus_sign()  # names-ok: SymPy API member
+
+
 def _atomic(e: sp.Expr) -> bool:
     return e.is_Integer or e.is_Symbol or e is sp.pi
 
@@ -114,16 +118,16 @@ def _read(e: sp.Expr) -> str:
         if den != 1:  # one common denominator: 二分之一加根号五
             return f"{_read(den)}分之{_read(num)}"
         terms = e.as_ordered_terms()
-        if terms[0].could_extract_minus_sign():  # lead with a positive term: 根号五减一
-            pos = next((t for t in terms if not t.could_extract_minus_sign()), None)
+        if _negative(terms[0]):  # lead with a positive term: 根号五减一
+            pos = next((t for t in terms if not _negative(t)), None)
             if pos is not None:
                 terms.remove(pos)
                 terms.insert(0, pos)
         out = _read(terms[0])
         for t in terms[1:]:
-            out += "减" + _read(-t) if t.could_extract_minus_sign() else "加" + _read(t)
+            out += "减" + _read(-t) if _negative(t) else "加" + _read(t)
         return out
-    if e.is_Mul and e.could_extract_minus_sign():
+    if e.is_Mul and _negative(e):
         return "负" + _read(-e)
     num, den = sp.fraction(e)
     if den != 1:

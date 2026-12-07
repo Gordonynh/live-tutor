@@ -20,7 +20,6 @@ from .kernel import (
     Term,
 )
 from .lesson import (
-    Beat,
     Camera,
     Fig,
     Lesson,
@@ -41,6 +40,7 @@ from .lesson import (
     Page,
     Qa,
     Run,
+    Stanza,
     TextRole,
     TimeSpan,
     Utt,
@@ -54,8 +54,8 @@ from .session import (
     ClientCaps,
     DownMsg,
     ErrorMsg,
+    Greet,
     Halt,
-    Hello,
     LiveUtt,
     PlayState,
     Pos,

@@ -111,8 +111,8 @@ test('golden-p02 loads and draws the prism', async ({ page }) => {
   await seek(page, 70000); // everything drawn, before the final turn
   await expect(page.locator('.lt-fig line')).toHaveCount(11);
   await expect(dashed).toHaveCount(3); // AC, AM, A1M
-  await seek(page, 1e9); // turned by 20°: face BCC1B1 now faces away, so BC and CC1 are hidden too
-  await expect(dashed).toHaveCount(5);
+  await seek(page, 1e9); // turned by −12°: face BCC1B1 still faces the viewer, the same three edges are hidden
+  await expect(dashed).toHaveCount(3);
   await expect(page).toHaveScreenshot('p02-done.png');
   expect(errors).toEqual([]);
 });
@@ -137,7 +137,7 @@ test('a lesson of the tutor service plays its audio and answers through the sess
     const p = (window as unknown as { __lt: Hook }).__lt.player;
     return { live: p.audioLive, active: p.audioActive };
   });
-  if (audio.live && state.lesson.beats[0].utts[0].audio !== null) expect(audio.active).toBeGreaterThan(0);
+  if (audio.live && state.lesson.stanzas[0].utts[0].audio !== null) expect(audio.active).toBeGreaterThan(0);
   else console.warn('[e2e] AudioContext is not live here: audio output not checked');
   await expect(page.locator('.lt-material svg path').first()).toBeVisible(); // marks follow the voice
 

@@ -20,6 +20,8 @@ interface Session {
   kind: 'local' | 'session';
   /** the microphone and speech recognition are available, so questions can be spoken */
   spoken: boolean;
+  /** a voice interrupts the lesson by itself (`?vad=1`) */
+  vad: boolean;
   tts: string;
   model: string;
 }
@@ -31,11 +33,19 @@ declare global {
   }
 }
 
-const RESUME_NOTE: Record<string, string> = {
+const RESUME_HINT: Record<string, string> = {
   echo: '听到的是讲解的回声，接着讲。',
   empty: '没有听清，接着讲。',
   noise: '没有听到问题，接着讲。',
+  'no-question': '没有收到问题，接着讲。',
 };
+
+/** who answers changed (FailoverVoice): said in the chat, so a dead service is never silent */
+const ROUTE_HINT = {
+  unreachable: '连不上讲题服务，先用这节课自带的问答来回答；连上后自动切回。',
+  dropped: '和讲题服务的连接断了，先用这节课自带的问答来回答；连上后自动切回。',
+  restored: '已经重新连上讲题服务。',
+} as const;
 
 const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -43,7 +53,7 @@ const fmtTime = (ms: number): string => {
 };
 
 const toPlayback = (p: Position): PlaybackPos => ({
-  beat: p.beat,
+  stanza: p.stanza,
   utt: p.utt,
   ms: Math.round(p.ms),
   state: p.state === 'playing' || p.state === 'answering' ? p.state : 'paused',
@@ -70,10 +80,12 @@ export function LessonPage({ id }: { id: string }) {
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [state, setState] = useState<PlayerState>('idle');
-  const [beat, setBeat] = useState<string | null>(null);
+  const [stanza, setStanza] = useState<string | null>(null);
   const [phase, setPhase] = useState<VoicePhase>('off');
   const [session, setSession] = useState<Session | null>(null);
   const [heard, setHeard] = useState('');
+  /** paused for a question, but speech recognition has given up: ask for typing */
+  const [typeIt, setTypeIt] = useState(false);
   const [log, setLog] = useState<Msg[]>([]);
   const [draft, setDraft] = useState('');
   const [page, setPage] = useState<{ w: number; h: number } | null>(null);
@@ -104,7 +116,7 @@ export function LessonPage({ id }: { id: string }) {
             voiceRef.current?.setPosition(toPlayback(player.position()));
           }),
           player.on('utt', (p) => {
-            setBeat(p.beat);
+            setStanza(p.stanza);
             voiceRef.current?.setPosition(toPlayback(p));
           }),
           player.on('frame', (p) => {
@@ -128,63 +140,56 @@ export function LessonPage({ id }: { id: string }) {
         src.lesson.warnings.forEach((w) => say('sys', w));
 
         // ---- voice: the page only maps bridge events onto the player ----
-        let kind: Session['kind'] = (params.get('voice') ?? (src.hosted ? 'session' : 'local')) === 'session' ? 'session' : 'local';
-        let ready = false;
+        // A hosted lesson asks the session service and falls back to the lesson's own branches
+        // while that cannot be reached (FailoverVoice); fixtures only have the branches.
         let spoken = false;
-        let detach = (): void => {};
-        const attach = async (): Promise<void> => {
-          let voice: VoiceBridge;
-          if (kind === 'session') {
-            const { VoiceClient } = await import('./voice');
-            voice = new VoiceClient({ mic: params.get('mic') !== '0' });
-          } else voice = new LocalVoice(() => player.lesson);
-          if (dead) return;
-          voiceRef.current = voice;
-          if (window.__lt) window.__lt.voice = voice;
-          const off = voice.on(onVoice);
-          detach = () => {
-            off();
-            voice.stop();
-          };
-          // not awaited: a session waits for the microphone prompt, and the lesson is usable meanwhile
-          void voice.start(src.lesson.id).catch((err) => console.warn('[voice] start failed', err));
-        };
+        let vadOn = false;
         const onVoice = (e: VoiceEvent): void => {
           switch (e.type) {
             case 'phase':
               setPhase(e.phase);
-              if (e.phase !== 'listening' && e.phase !== 'ducked') setHeard('');
+              if (e.phase !== 'listening') setTypeIt(false);
+              // paused for a question with nothing to listen with: type it. (Only then: after a chip
+              // or a typed question the focus stays off the input, so the space bar still interrupts.)
+              else if (!spoken) inputRef.current?.focus();
+              if (e.phase !== 'listening' && e.phase !== 'dipped') setHeard('');
               break;
-            case 'ready':
-              ready = true;
-              spoken = (voiceRef.current as { caps?: { asr?: string } } | null)?.caps?.asr === 'speech';
-              setSession({ kind, spoken, tts: e.tts, model: e.model });
+            case 'ready': {
+              const kind = e.session === 'local' ? 'local' : 'session';
+              if (kind === 'local') spoken = vadOn = false;
+              setSession({ kind, spoken, vad: vadOn, tts: e.tts, model: e.model });
               voiceRef.current?.setPosition(toPlayback(player.position()));
               break;
-            case 'closed':
-              if (ready || kind === 'local') break;
-              // the session socket never came up: answer from the lesson's own branches instead
-              detach();
-              kind = 'local';
-              void attach();
+            }
+            case 'caps': // the microphone settles after `ready`; it may also be lost later
+              spoken = e.asr;
+              vadOn = e.vad;
+              setSession((s) => (s?.kind === 'session' ? { ...s, spoken, vad: vadOn } : s));
+              break;
+            case 'route':
+              say('sys', ROUTE_HINT[e.reason]);
               break;
             case 'error':
               if (e.code !== 'mic_unavailable' && e.code !== 'vad_unavailable') say('sys', e.message);
               break;
-            case 'duck':
+            case 'dip':
               player.setVolume(e.volume);
               break;
             case 'pause':
               player.pause();
-              if (e.by === 'button' && !spoken) inputRef.current?.focus(); // nothing to listen with: type the question
+              break;
+            case 'listen':
+              setTypeIt(true);
+              inputRef.current?.focus();
               break;
             case 'drop':
               player.dropPending();
               break;
             case 'resume':
               player.setVolume(1);
-              player.play();
-              if (e.reason && RESUME_NOTE[e.reason]) say('sys', RESUME_NOTE[e.reason]!);
+              // after the last sentence there is nothing to go on with (play() would start over)
+              if (player.state !== 'ended') player.play();
+              if (e.reason && RESUME_HINT[e.reason]) say('sys', RESUME_HINT[e.reason]!);
               break;
             case 'caption':
               setHeard(e.text);
@@ -203,9 +208,25 @@ export function LessonPage({ id }: { id: string }) {
               break;
           }
         };
-        cleanup.push(() => detach());
-        window.__lt = { player, clock, voice: null as unknown as VoiceBridge, ready: false };
-        await attach();
+        const makeLocal = (): VoiceBridge => new LocalVoice(() => player.lesson);
+        let voice: VoiceBridge;
+        if ((params.get('voice') ?? (src.hosted ? 'session' : 'local')) === 'session') {
+          const { FailoverVoice, VoiceClient } = await import('./voice');
+          // `vad=1`: a voice interrupts by itself. Opt-in until echo cancellation has been measured
+          // on loudspeakers (docs/AEC-RESULT.md); the button, the space bar and typing always work.
+          voice = new FailoverVoice(new VoiceClient({ mic: params.get('mic') !== '0', vad: params.get('vad') === '1' }), makeLocal);
+        } else voice = makeLocal();
+        if (dead) return;
+        voiceRef.current = voice;
+        const off = voice.on(onVoice);
+        cleanup.push(() => {
+          off();
+          voice.stop();
+        });
+        window.__lt = { player, clock, voice, ready: false };
+        // not awaited: the socket and the microphone prompt take their time, and the lesson is usable
+        // meanwhile (a question asked before the bridge is up is kept and asked then)
+        void voice.start(src.lesson.id).catch((err) => console.warn('[voice] start failed', err));
         if (dead) return;
         setLoad({ phase: 'ready' });
         window.__lt.ready = true;
@@ -244,8 +265,11 @@ export function LessonPage({ id }: { id: string }) {
     else playerRef.current?.toggle();
   };
   const ask = (text: string): void => {
-    if (!text.trim()) return;
-    voiceRef.current?.ask(text);
+    const voice = voiceRef.current;
+    if (!text.trim() || !voice) return;
+    // the bridge is not up yet (first moments after loading): it keeps the question and asks it then
+    if (voice.phase === 'off') setLog((l) => [...l.slice(-40), { who: 'sys', text: '正在连接，连上后马上回答这个问题。' }]);
+    voice.ask(text);
     setDraft('');
   };
   const onSubmit = (e: FormEvent): void => {
@@ -268,9 +292,9 @@ export function LessonPage({ id }: { id: string }) {
           讲题导师
         </a>
         <h1 className="title">{lesson?.title ?? (load.phase === 'failed' ? '' : '正在准备…')}</h1>
-        <nav className="beats">
-          {lesson?.beats.map((b, i) => (
-            <button key={b.id} className={b.id === beat ? 'beat on' : 'beat'} onClick={() => playerRef.current?.seekBeat(b.id)} title="跳到这一段">
+        <nav className="stanzas">
+          {lesson?.stanzas.map((b, i) => (
+            <button key={b.id} className={b.id === stanza ? 'stanza on' : 'stanza'} onClick={() => playerRef.current?.seekStanza(b.id)} title="跳到这一段">
               <span className="n">{i + 1}</span>
               {b.title}
             </button>
@@ -298,7 +322,11 @@ export function LessonPage({ id }: { id: string }) {
                   {m.text}
                 </p>
               ))}
-              {listening && <p className="msg me heard">{heard || (session?.spoken ? '在听，请说…' : '请输入你的问题…')}</p>}
+              {listening && (
+                <p className="msg me heard" data-testid="heard">
+                  {heard || (typeIt ? '没有听到声音。请输入问题，或者按空格接着讲。' : session?.spoken ? '在听，请说…' : '请输入你的问题…')}
+                </p>
+              )}
             </div>
             {suggestions.length > 0 && (
               <div className="chips">
@@ -366,16 +394,21 @@ export function LessonPage({ id }: { id: string }) {
           </p>
           <div className="bar" onClick={onSeek} role="slider" aria-label="进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} tabIndex={-1}>
             <div className="fill" ref={fillRef} />
-            {track?.entries.filter((e, i) => i > 0 && e.beat !== track.entries[i - 1]!.beat).map((e) => <i key={e.utt.id} style={{ left: `${(e.start / track.dur) * 100}%` }} />)}
+            {track?.entries.filter((e, i) => i > 0 && e.stanza !== track.entries[i - 1]!.stanza).map((e) => <i key={e.utt.id} style={{ left: `${(e.start / track.dur) * 100}%` }} />)}
           </div>
         </div>
         <span className="time" ref={timeRef}>
           0:00 / 0:00
         </span>
-        <button className={`interrupt ${listening ? 'on' : ''}`} onClick={() => voiceRef.current?.interrupt()} disabled={!ready} data-testid="interrupt">
+        <button className={`interrupt ${listening ? 'on' : ''}`} onClick={() => voiceRef.current?.interrupt()} disabled={!ready || phase === 'off'} data-testid="interrupt">
           {listening ? '继续讲' : '打断提问'}
           <kbd>空格</kbd>
         </button>
+        {session?.vad && (
+          <span style={{ flex: 'none', color: 'var(--muted)', fontSize: 12 }} data-testid="vad-hint" title="外放时讲解声可能被当成你在说话而打断讲解。戴耳机最稳；去掉地址里的 vad=1 就只用按钮和空格打断。">
+            语音打断已开，建议戴耳机
+          </span>
+        )}
         <span className="session" title={session ? `配音 ${session.tts} · 模型 ${session.model}` : ''}>
           {session ? (session.kind === 'local' ? '本地问答' : session.spoken ? '语音问答' : '文字问答') : ''}
         </span>

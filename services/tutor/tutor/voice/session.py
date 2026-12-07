@@ -1,6 +1,6 @@
 """WebSocket ``/ws/session``: the §5 message table as amended by §9.3 (contracts.session).
 
-    hello → ready
+    greet → ready
     pos / barge.onset / halt      position tracking; halt cancels the answer in progress
     ask | typed → ruling.resume   empty, noise, or an echo of the sentence being played
                → ruling.commit → live.utt … → turn.end
@@ -9,6 +9,11 @@
 Every ``ruling.commit`` is followed by exactly one ``turn.end``, unless a newer commit replaces it.
 After a ``halt`` no ``live.utt`` of the cancelled answer is sent; its ``turn.end`` goes out when the
 interruption is settled without a new answer (``ruling.resume`` or an upstream ``resume``).
+
+``turn.end.resume`` names an utterance only when the question cut one off: the last position the
+player reported was inside a lesson utterance (``ms`` short of its length). In the rest between
+two utterances, or after the last one, nothing was cut off and ``resume`` is null: the page then
+continues from where it stopped instead of replaying a sentence that had already finished.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from contracts import Lesson
 from contracts.session import (
-    Ask, BargeOnset, ErrorMsg, Halt, Hello, LiveUtt, Pos, Ready, Resume, ResumeAt, Ruling, TurnEnd,
+    Ask, BargeOnset, ErrorMsg, Greet, Halt, LiveUtt, Pos, Ready, Resume, ResumeAt, Ruling, TurnEnd,
     Typed, UpMsg,
 )
 
@@ -51,11 +56,13 @@ class Session:
         self.brain: Brain | None = None
         self.lesson_id = ""
         self._says: dict[str, str] = {}  # utt id → say, for echo detection
-        self._beat_of: dict[str, str] = {}  # lesson utt id → beat id
+        self._stanza_of: dict[str, str] = {}  # lesson utt id → stanza id
+        self._dur_of: dict[str, int] = {}  # lesson utt id → audible length, ms
         self._live_ids: set[str] = set()
         self._recent: deque[str] = deque(maxlen=2)  # last two utterances heard from the player
         self._pos: Pos | None = None
-        self._resume_at: ResumeAt | None = None  # lesson position to return to
+        self._at: ResumeAt | None = None  # lesson utterance the player reported last
+        self._cut = False  # ... and it was still being spoken: replay it after the answer
         self._halt_by: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._turn_open = False
@@ -81,18 +88,18 @@ class Session:
             log.info("session %s closed", self.id)
 
     async def _handle(self, msg: BaseModel) -> None:
-        if isinstance(msg, Hello):
-            await self._hello(msg)
+        if isinstance(msg, Greet):
+            await self._greet(msg)
         elif self.brain is None:
-            await self._error("no_hello", "send hello first")
+            await self._error("no_greet", "send greet first")
         elif isinstance(msg, Pos):
             self._pos = msg
-            self._heard(msg.utt, msg.beat if msg.state != "answering" else None)
+            self._heard(msg.utt, msg.ms, msg.stanza if msg.state != "answering" else None)
         elif isinstance(msg, BargeOnset):
-            self._heard(msg.utt)
+            self._heard(msg.utt, msg.ms)
         elif isinstance(msg, Halt):
             self._halt_by = msg.by
-            self._heard(msg.utt)
+            self._heard(msg.utt, msg.ms)
             await self._cancel_answer()
         elif isinstance(msg, Ask):
             await self._ask(msg.text, msg.via)
@@ -102,11 +109,11 @@ class Session:
             await self._cancel_answer()
             await self._end_turn()
 
-    # ------------------------------------------------------------------ hello, position
+    # ------------------------------------------------------------------ greet, position
 
-    async def _hello(self, msg: Hello) -> None:
+    async def _greet(self, msg: Greet) -> None:
         if self.brain is not None:
-            await self._error("already_started", "hello was already received")
+            await self._error("already_started", "greet was already received")
             return
         try:
             brain = self._factory(msg.lesson_id)
@@ -122,10 +129,11 @@ class Session:
         self.brain, self.lesson_id = brain, msg.lesson_id
         lesson = getattr(brain, "lesson", None)
         if isinstance(lesson, Lesson):
-            for beat in lesson.beats:
-                for utt in beat.utts:
+            for stanza in lesson.stanzas:
+                for utt in stanza.utts:
                     self._says[utt.id] = utt.say
-                    self._beat_of[utt.id] = beat.id
+                    self._stanza_of[utt.id] = stanza.id
+                    self._dur_of[utt.id] = utt.dur
             for qa in lesson.qas:  # answers and fillers the page may play on its own
                 for utt in qa.utts:
                     self._says[utt.id] = utt.say
@@ -138,17 +146,25 @@ class Session:
             model=getattr(brain, "name", "unknown"),
         ))
 
-    def _heard(self, utt: str | None, beat: str | None = None) -> None:
-        """The player is at ``utt``. Lesson utterances (not live ones) move the resume point."""
+    def _heard(self, utt: str | None, ms: int, stanza: str | None = None) -> None:
+        """The player is ``ms`` into ``utt``. Lesson utterances (not live ones) move the resume point.
+
+        The play state is deliberately not looked at: the page pauses before it sends a question,
+        so the last position before an ``ask`` always says "paused". What tells a cut-off sentence
+        from a finished one is ``ms``: the player reports the full length of the utterance while
+        it rests after it (between sentences, and when the lesson is over)."""
         if not utt:
             return
         if not self._recent or self._recent[-1] != utt:
             self._recent.append(utt)
         if utt in self._live_ids or utt.startswith("qa."):
             return
-        beat = self._beat_of.get(utt, beat)
-        if beat:
-            self._resume_at = ResumeAt(beat=beat, utt=utt)
+        stanza = self._stanza_of.get(utt, stanza)
+        if not stanza:
+            return
+        self._at = ResumeAt(stanza=stanza, utt=utt)
+        dur = self._dur_of.get(utt)
+        self._cut = dur is None or ms < dur  # unknown length: the page decides (it ignores an earlier point)
 
     # ------------------------------------------------------------------ questions
 
@@ -171,10 +187,10 @@ class Session:
             return
 
         text = text.strip()
-        at = self._resume_at
+        at = self._at
         ctx = AskContext(
             session=self.id, lesson_id=self.lesson_id, via=via,
-            beat=at.beat if at else None, utt=at.utt if at else None,
+            stanza=at.stanza if at else None, utt=at.utt if at else None,
             ms=self._pos.ms if self._pos else 0, state=self._pos.state if self._pos else "playing",
             history=list(self._history),
         )
@@ -217,7 +233,7 @@ class Session:
     async def _end_turn(self) -> None:
         if self._turn_open:
             self._turn_open = False
-            await self._send(TurnEnd(t="turn.end", resume=self._resume_at))
+            await self._send(TurnEnd(t="turn.end", resume=self._at if self._cut else None))
 
     # ------------------------------------------------------------------ sending
 
@@ -232,7 +248,7 @@ class Session:
 def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: str = "/ws/session") -> APIRouter:
     """``app.include_router(create_router(lambda lesson_id: MyBrain(lesson_id)))``.
 
-    ``brain_factory(lesson_id)`` runs once per connection, on ``hello``; it may be async and
+    ``brain_factory(lesson_id)`` runs once per connection, on ``greet``; it may be async and
     should raise ``LookupError`` for an unknown lesson. ``tts_name`` is reported in ``ready.tts``
     unless the brain has its own ``tts_name``."""
     router = APIRouter()

@@ -19,85 +19,124 @@ fig F solid3d
   prove c4 = perp(AA1, plane(A,B,C))
   check sintheta == sqrt(6)/3
 
-beat b1 审题
-> 先看题目。@1这是一个直三棱柱，@2AB 垂直于 AC，@3而且 AB、AC、AA1 都等于 2。
+stanza b1 审题
+> 先看题目。这是一个@1直三棱柱，@2AB 垂直于 AC，而且 @3AB、AC、AA1 都等于 2。
 @0 view D1 focus=q1
 @1 mark D1.q1.L1 ~"直三棱柱" rule
 @2 mark D1.q1.L1 ~"AB⊥AC" ring
 @3 mark D1.q1.L1 ~"AB=AC=AA1=2" shade
 > @1M 是 BC 的中点。
 @1 mark D1.q1.L2 ~"M为BC的中点" rule
-> 第一问证线面垂直，@1第二问求线面角的正弦值。
+> 第一问证线面垂直，第二问求@1线面角的正弦值。
 @1 mark D1.q1.L4 ~"所成角的正弦值" rule
 
-beat b2 第一问
+stanza b2 第一问
 > @1先把直三棱柱画出来，@2再取 BC 的中点 M，连接 AM。
 @1 show F.body
 @2 show F.M F.AM
-> @1因为 AB 等于 AC，M 是 BC 的中点，所以 {?F.c1}。
+> @1因为 AB 等于 AC，M 是 BC 的中点，所以 @2{?F.c1}。
 @1 mark F.eq(AB,AC)
-@1 mark F.rt(A,M,B)
-> @1又因为是直三棱柱，侧棱 BB1 垂直于底面，所以 {?F.c2}。
+@2 mark F.rt(A,M,B)
+> 又因为是直三棱柱，@1侧棱 BB1 垂直于底面，所以 {?F.c2}。
 @1 pulse F.BB1
 > AM 垂直于平面 BCC1B1 内两条相交的直线，@1所以 {?F.c3}。
 @1 jot derive := $AM\perp BC$，$AM\perp BB_1$，$BC\cap BB_1=B$ $\Rightarrow$ $AM\perp$ 平面 $BCC_1B_1$
 @1 pulse F.face(B,C,C1,B1)
 
-beat b3 第二问：找出线面角
+stanza b3 第二问：找出线面角
 > 第二问求直线 A1M 与平面 ABC 所成的角。@1先连接 A1M。
 @1 show F.A1M
-> @1因为 {?F.c4}，所以 A1 在底面上的射影就是 A，@2AM 是 A1M 在底面内的射影。
+> 因为 @1{?F.c4}，所以 A1 在底面上的射影就是 A，@2AM 是 A1M 在底面内的射影。
 @1 pulse F.AA1
 @1 mark F.rt(A1,A,M)
 @2 pulse F.AM
-> @1所以角 A1MA 就是直线 A1M 与平面 ABC 所成的角。
+> 所以@1角 A1MA 就是直线 A1M 与平面 ABC 所成的角。
 @1 mark F.ang(A1,M,A)
 @1 jot derive := $\angle A_1MA$ 是 $A_1M$ 与平面 $ABC$ 所成的角
 
-beat b4 计算
-> 在直角三角形 A1AM 里，@1AA1 等于{=F.aa1}，@2AM 等于{=F.am}，@3所以 A1M 等于{=F.a1m}。
-@1 meas F.AA1 = {=F.aa1}
-@2 meas F.AM = {=F.am}
-@3 meas F.A1M = {=F.a1m}
-> @1角 A1MA 的正弦等于对边 AA1 比斜边 A1M，也就是{=F.sintheta}。
-@1 eq := \sin\angle A_1MA=\dfrac{AA_1}{A_1M}=\dfrac{2}{\sqrt{6}}={=F.sintheta}
-> @1所以直线 A1M 与平面 ABC 所成角的正弦值是{=F.sintheta}。
+stanza b4 计算
+> 在直角三角形 A1AM 里，@1AA1 等于@2{=F.aa1}，@3AM 等于@4{=F.am}，所以 @5A1M 等于@6{=F.a1m}。
+@1 pulse F.AA1
+@2 meas F.AA1 = {=F.aa1}
+@3 pulse F.AM
+@4 meas F.AM = {=F.am}
+@5 pulse F.A1M
+@6 meas F.A1M = {=F.a1m}
+> @1角 A1MA 的正弦等于对边 AA1 比斜边 A1M，也就是@2{=F.sintheta}。
+@1 eq := \sin\angle A_1MA=\dfrac{AA_1}{A_1M}=\dfrac{2}{\sqrt{6}}
+@2 eq := ={=F.sintheta}
+> 所以直线 A1M 与平面 ABC @1所成角的正弦值是{=F.sintheta}。
 @1 jot conclusion := $A_1M$ 与平面 $ABC$ 所成角的正弦值为 ${=F.sintheta}$
-@1 view F spin=20
+@1 view F spin=-12
 
 # ---- 问答分支（§9.2）：打断后按触发短语匹配，未命中走 _fallback ----
+# 匹配规则见 services/tutor/tutor/live/brain.py：问题里点到的线、面、角和第几问要和触发短语对得上。
+# 改了触发短语或回答之后重跑 fixtures/tools/build_golden.py 和 build_qa_vectors.py。
 
-qa q1 为什么AM垂直于BC | AM为什么垂直BC | 三线合一 | 等腰三角形
-> 因为 AB 等于 AC，@1三角形 ABC 是等腰三角形。等腰三角形底边上的中线也是底边上的高，所以 {?F.c1}。
+qa q1 为什么AM垂直于BC | AM为什么垂直BC | 中线为什么垂直于底边 | 三线合一 | 等腰三角形
+> 因为 AB 等于 AC，@1三角形 ABC 是等腰三角形。等腰三角形底边上的中线也是底边上的高，所以 @2{?F.c1}。
 @1 pulse F.AB F.AC
 @1 mark F.eq(AB,AC)
+@2 mark F.rt(A,M,B)
 
-qa q2 为什么BB1垂直于AM | 什么是直三棱柱 | 侧棱为什么垂直底面 | 直棱柱
+qa q2 为什么BB1垂直于AM | 为什么AM垂直于BB1 | AM为什么垂直BB1 | AM垂直BB1怎么来的 | BB1为什么垂直底面 | 什么是直三棱柱 | 直三棱柱是什么意思 | 什么叫直三棱柱 | 侧棱为什么垂直底面 | 直棱柱
 > 直三棱柱的意思是，@1侧棱都垂直于底面。AM 在底面内，所以 {?F.c2}。
 @1 pulse F.AA1 F.BB1 F.CC1
 
-qa q3 为什么角A1MA是线面角 | 线面角怎么找 | 线面角的定义 | 射影
+qa q3 为什么角A1MA是线面角 | 为什么角A1MA是所成的角 | A1M和平面ABC所成的角是哪个角 | 线面角怎么找 | 线面角的定义 | 线面角 | 射影
 > 直线和平面所成的角，指的是直线和它在平面内的射影所成的角。
 > @1A1 在底面上的射影是 A，所以 A1M 的射影是@2AM，夹角就是角 A1MA。
 @1 pulse F.AA1
 @2 pulse F.AM
 @2 mark F.ang(A1,M,A)
 
-qa q4 A1M怎么算 | A1M等于多少 | 根号六怎么来的 | 勾股定理
-> 在直角三角形 A1AM 里用勾股定理。@1AA1 是{=F.aa1}，@2AM 是{=F.am}，所以 A1M 等于{=F.a1m}。
+qa q4 A1M怎么算 | A1M怎么求 | A1M等于多少 | A1M的长度 | A1M为什么等于根号六 | 根号六怎么来的 | 勾股定理
+> 在直角三角形 A1AM 里用勾股定理。AA1 是@1{=F.aa1}，AM 是@2{=F.am}，所以 A1M 等于@3{=F.a1m}。
 @1 meas F.AA1 = {=F.aa1}
 @2 meas F.AM = {=F.am}
+@3 meas F.A1M = {=F.a1m}
 
-qa q5 AM怎么算 | AM等于多少 | 根号二怎么来的 | 斜边上的中线
-> @1三角形 ABC 是等腰直角三角形，斜边 BC 等于{=F.bc}。
+qa q5 AM怎么算 | AM怎么求 | AM的长怎么求 | AM等于多少 | AM的长度 | AM为什么等于根号二 | 根号二怎么来的 | 斜边上的中线
+> 三角形 ABC 是等腰直角三角形，斜边 BC 等于@1{=F.bc}。
 @1 meas F.BC = {=F.bc}
-> AM 是斜边上的中线，@1等于斜边的一半，也就是{=F.am}。
+> AM 是斜边上的中线，等于斜边的一半，也就是@1{=F.am}。
 @1 meas F.AM = {=F.am}
 
-qa q6 能不能用向量法 | 向量 | 建系 | 坐标法 | 法向量
+qa q6 能不能用向量法 | 向量 | 建系 | 坐标 | 法向量 | 别的方法 | 其他方法 | 别的做法 | 其他做法 | 别的解法 | 其他解法
 > 可以。以 A 为原点，@1AB、AC、AA1 所在的直线为坐标轴建系，平面 ABC 的法向量就沿 AA1 方向。
 @1 pulse F.AB F.AC F.AA1
 > 求出向量 A1M 和这个法向量夹角的余弦，取绝对值，同样得到{=F.sintheta}。
+
+qa q7 为什么AM垂直于平面BCC1B1 | AM为什么垂直BCC1B1 | 线面垂直怎么证 | 第一问没听懂 | 第一问怎么做 | 第一问怎么证 | 第一问思路 | 第一问再讲一遍 | 第一问不会 | 第一问
+> 要证直线垂直于平面，只要证它垂直于平面内两条相交的直线。
+> @1{?F.c1}，@2{?F.c2}，而 BC 和 BB1 交于点 B，@3所以 {?F.c3}。
+@1 pulse F.AM F.BC
+@2 pulse F.AM F.BB1
+@3 pulse F.face(B,C,C1,B1)
+
+qa q8 第二问没听懂 | 第二问怎么做 | 第二问思路 | 第二问再讲一遍 | 第二问不会 | 第二问讲慢一点 | 第二问 | 线面角怎么求
+> 第二问分两步。先找出线面角：@1AA1 垂直于底面，所以 @2AM 是 A1M 在底面内的射影，@3角 A1MA 就是所求的角。
+@1 pulse F.AA1
+@2 pulse F.AM
+@3 mark F.ang(A1,M,A)
+> 再到直角三角形 A1AM 里，用对边 AA1 比斜边 A1M，算出正弦值是{=F.sintheta}。
+
+qa q9 正弦值怎么算 | 正弦值怎么求 | 正弦怎么算 | 三分之根号六怎么来的 | 为什么是三分之根号六 | 最后结果怎么来的 | 答案怎么来的
+> 在直角三角形 A1AM 里，角 A1MA 的@1对边是 AA1，@2斜边是 A1M。
+@1 pulse F.AA1
+@2 pulse F.A1M
+> 正弦等于对边比斜边，也就是{=F.aa1}比{=F.a1m}，分母有理化以后是{=F.sintheta}。
+
+qa q10 BC怎么算 | BC怎么求 | BC等于多少 | BC的长度 | BC为什么等于二倍根号二 | 二倍根号二怎么来的
+> 三角形 ABC 是直角三角形，@1两条直角边 AB 和 AC 都是 2。
+@1 pulse F.AB F.AC
+> 由勾股定理，斜边 BC 等于@1{=F.bc}。
+@1 meas F.BC = {=F.bc}
+
+qa q11 为什么AA1垂直于平面ABC | AA1为什么垂直底面 | 为什么A1的射影是A | A1的射影为什么是A | 射影为什么是A
+> 因为是直三棱柱，侧棱垂直于底面，@1所以 {?F.c4}。
+@1 pulse F.AA1
+> 从 A1 向底面作垂线，垂足就是 A，所以 A1 在底面上的射影是 A。
 
 qa _fallback
 > 这个问题需要接入大模型后我才能现场回答。我们先接着往下讲。

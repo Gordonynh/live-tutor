@@ -2,7 +2,7 @@
 
     from tutor.tts import EdgeTts, FallbackTts, SilentTts, TtsError
 
-    tts = FallbackTts(EdgeTts())            # edge-tts, silent timeline when it is unreachable
+    tts = FallbackTts(EdgeTts())            # edge-tts; a sentence it cannot voice comes back silent
     r = await tts.synthesize("先看题目。")    # TtsResult{audio, mime, dur, words[TtsWord{text,t0,t1}]}
 """
 

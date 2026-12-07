@@ -72,7 +72,7 @@ export interface LayoutOptions {
 }
 
 export const DEFAULT_LAYOUT: LayoutOptions = { w: COLUMN_W, padX: 26, padTop: 14, gap: 12, figH: 316 };
-export const ROLE_SIZE: Record<TextRole, number> = { title: 28, derive: 23, note: 19, conclusion: 24 };
+export const ROLE_SIZE: Record<TextRole, number> = { headline: 28, derive: 23, remark: 19, conclusion: 24 };
 export const MATH_SIZE = 22;
 
 const isCjk = (c: string): boolean => /[⺀-鿿豈-﫿＀-￯　-〿]/.test(c);

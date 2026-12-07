@@ -124,7 +124,7 @@ describe('AudioEngine', () => {
     expect(ctx.sources[0]!.started![1]).toBeCloseTo(0.4);
   });
 
-  it('ducks through the gain node', () => {
+  it('dips through the gain node', () => {
     engine.setVolume(0.2);
     engine.setVolume(1);
     expect(ctx.volume).toEqual([0.2, 1]);

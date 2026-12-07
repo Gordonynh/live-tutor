@@ -19,7 +19,7 @@ class AskContext:
     session: str
     lesson_id: str
     via: Literal["speech", "typed"]
-    beat: str | None = None  # lesson position that was interrupted (never a live utterance)
+    stanza: str | None = None  # lesson position that was interrupted (never a live utterance)
     utt: str | None = None
     ms: int = 0  # audible ms inside the utterance that was playing
     state: str = "playing"  # PlayState reported by the client just before the question
@@ -32,7 +32,7 @@ class Brain(Protocol):
 
     * ``name: str``                      → ``ready.model`` (default "unknown")
     * ``tts_name: str``                  → ``ready.tts``
-    * ``lesson: Lesson``                 → echo detection (needs ``utt.say``) and ``turn.end.resume.beat``
+    * ``lesson: Lesson``                 → echo detection (needs ``utt.say``) and ``turn.end.resume.stanza``
     * ``match(text, ctx) -> str | None`` → ``ruling.qa``; may be sync or async
     """
 

@@ -73,7 +73,7 @@ class Fig(Model):
 
 # ---------------------------------------------------------------- ops
 
-TextRole = Literal["title", "derive", "note", "conclusion"]
+TextRole = Literal["headline", "derive", "remark", "conclusion"]
 MarkRel = Literal["right", "arc", "parallel", "equal"]
 MatStyle = Literal["rule", "ring", "frame", "shade", "bar"]
 
@@ -167,7 +167,7 @@ Op = Annotated[
     Field(discriminator="k"),
 ]
 
-# ---------------------------------------------------------------- utterances, beats, qa
+# ---------------------------------------------------------------- utterances, stanzas, qa
 
 TimeSpan = Annotated[
     tuple[int, int, int, int],
@@ -176,7 +176,7 @@ TimeSpan = Annotated[
 
 
 class Utt(Model):
-    id: str = Field(description='"<beat>.u<n>" in beats, "qa.<qa id>.u<n>" in qa branches')
+    id: str = Field(description='"<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches')
     say: str = Field(description="final spoken text: slots expanded, cues removed")
     audio: str | None = Field(description="audio URL relative to the lesson base URL; null = silent")
     dur: int = Field(description="ms; audio length, or the interpolated length when silent")
@@ -185,7 +185,7 @@ class Utt(Model):
     ops: list[Op]
 
 
-class Beat(Model):
+class Stanza(Model):
     id: str
     title: str
     utts: list[Utt]
@@ -209,5 +209,5 @@ class Lesson(Model):
     warnings: list[str]
     materials: dict[str, Material] = Field(description="alias (D1) -> material")
     figs: dict[str, Fig] = Field(description="figure name (F) -> figure")
-    beats: list[Beat]
+    stanzas: list[Stanza]
     qas: list[Qa]

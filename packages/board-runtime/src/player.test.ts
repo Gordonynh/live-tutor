@@ -35,11 +35,13 @@ describe('Player', () => {
     expect(player.duration).toBe(74250);
     expect(visible('.lt-block')).toHaveLength(0);
     expect(material.querySelector('img')!.getAttribute('src')).toBe('/fixtures/golden/d1.png');
-    expect(player.position()).toMatchObject({ beat: 'b1', utt: 'b1.u1', ms: 0, chars: 0 });
+    expect(player.position()).toMatchObject({ stanza: 'b1', utt: 'b1.u1', ms: 0, chars: 0 });
   });
 
   it('draws the board as a function of time, forwards and backwards', () => {
-    player.seek(startOf('b1.u1') + 1260 + 400); // halfway through the first underline
+    // halfway through the first mark on the photo (the underline); its cue comes from the fixture
+    const mark = lesson.stanzas[0]!.utts[0]!.ops.find((op) => op.k === 'mat.mark')!;
+    player.seek(startOf('b1.u1') + mark.t + mark.dur / 2);
     expect(material.querySelectorAll('svg path')).toHaveLength(1);
     expect(material.querySelector('svg path')!.getAttribute('stroke-dashoffset')).not.toBe('0');
     expect(visible('.lt-block')).toHaveLength(0);
@@ -52,9 +54,10 @@ describe('Player', () => {
     expect(material.querySelectorAll('svg path')).toHaveLength(4);
 
     const mid = board.innerHTML;
-    player.seek(player.duration); // everything written
-    expect(visible('.lt-text')).toHaveLength(3);
-    expect(visible('.lt-math')).toHaveLength(1);
+    player.seek(player.duration); // everything written: one block per text / math op of the script
+    const kinds = lesson.stanzas.flatMap((s) => s.utts.flatMap((u) => u.ops.map((op) => op.k)));
+    expect(visible('.lt-text')).toHaveLength(kinds.filter((k) => k === 'text').length);
+    expect(visible('.lt-math')).toHaveLength(kinds.filter((k) => k === 'math').length);
     expect(board.querySelectorAll('.lt-role-conclusion tspan[fill-opacity="1"]').length).toBeGreaterThan(6);
     expect(player.state).toBe('ended');
 
@@ -111,7 +114,7 @@ describe('Player', () => {
     expect(player.state).toBe('answering');
     expect(player.time).toBe(startOf('b3.u2') + 5000); // the lesson is frozen
     step(700); // inside the first pulse of the answer (BE)
-    expect(player.position()).toMatchObject({ utt: 'qa.q1.u1', beat: 'b3', state: 'answering' });
+    expect(player.position()).toMatchObject({ utt: 'qa.q1.u1', stanza: 'b3', state: 'answering' });
     const during = board.querySelector('.lt-fig svg')!.innerHTML;
     expect(during).not.toBe(before);
     expect(during.length).toBeGreaterThan(before.length);
@@ -152,17 +155,62 @@ describe('Player', () => {
   });
 
   it('shows what a live answer writes and clears it afterwards', () => {
-    const jot: Utt = { id: 'live.1', say: '看这里', audio: null, dur: 1000, timing: 'interp', times: [], ops: [{ id: 'live.1.1', at: 0, t: 0, dur: 500, k: 'text', role: 'note', runs: [{ t: 'text', s: '注意 ' }, { t: 'math', s: 'BE\\perp PC' }] }] };
+    const jot: Utt = { id: 'live.1', say: '看这里', audio: null, dur: 1000, timing: 'interp', times: [], ops: [{ id: 'live.1.1', at: 0, t: 0, dur: 500, k: 'text', role: 'remark', runs: [{ t: 'text', s: '注意 ' }, { t: 'math', s: 'BE\\perp PC' }] }] };
     player.seek(startOf('b3.u2'));
     player.play();
     player.appendUtt(jot); // starts an answer by itself
-    player.endAnswer({ utt: 'b3.u1' });
+    player.endAnswer({ utt: 'b4.u1' });
     step(600);
     expect(board.querySelectorAll('.lt-live .lt-block')).toHaveLength(1);
     expect(board.querySelector<HTMLElement>('.lt-live')!.style.display).toBe('block');
     step(400 + ANSWER_TAIL_MS);
     expect(board.querySelectorAll('.lt-live .lt-block')).toHaveLength(0);
-    expect(player.time).toBe(startOf('b3.u1')); // turn.end named another utterance
+    expect(player.time).toBe(startOf('b4.u1')); // turn.end named a later utterance
+  });
+
+  it('ignores a resume point earlier than its own: a finished sentence is not replayed', () => {
+    // between two sentences: b3.u1 is over, b3.u2 has not begun
+    const gap = startOf('b3.u2') - 100;
+    expect(gap).toBeGreaterThan(startOf('b3.u1') + player.track.entries.find((e) => e.utt.id === 'b3.u1')!.utt.dur);
+    player.seek(gap);
+    player.play();
+    player.playQa('q1');
+    player.endAnswer({ utt: 'b3.u1' }); // the server only knew the last sentence it had heard
+    step(8890 + ANSWER_TAIL_MS);
+    expect(player.state).toBe('playing');
+    expect(player.time).toBe(startOf('b3.u2')); // on to the next sentence
+
+    // cut off in the middle: the same utterance from the server changes nothing
+    player.seek(startOf('b3.u2') + 3000);
+    player.play();
+    player.playQa('q1');
+    player.endAnswer({ utt: 'b3.u2' });
+    step(8890 + ANSWER_TAIL_MS);
+    expect(player.time).toBe(startOf('b3.u2'));
+  });
+
+  it('answers a question after the lesson has ended and stays at the end', () => {
+    const states: PlayerState[] = [];
+    const utts: (string | null)[] = [];
+    player.play();
+    step(player.duration);
+    expect(player.state).toBe('ended');
+    player.on('state', (s) => states.push(s));
+    player.on('utt', (p) => utts.push(p.utt));
+
+    player.pause(); // what the page does when the question comes in
+    player.beginAnswer();
+    for (const u of lesson.qas.find((q) => q.id === 'q1')!.utts) player.appendUtt(u);
+    player.endAnswer({ utt: 'b4.u3' }); // v0.1 servers named the last sentence here
+    expect(player.state).toBe('answering');
+    step(700);
+    step(8890 - 700 + ANSWER_TAIL_MS);
+    expect(player.state).toBe('ended');
+    expect(player.time).toBe(player.duration);
+    step(5000);
+    expect(player.time).toBe(player.duration); // nothing replays
+    expect(states).toEqual(['answering', 'ended']); // no frame of "playing" in between
+    expect(utts).toEqual([null, 'qa.q1.u1', 'b4.u3']);
   });
 
   it('cancels an answer and can pause inside one', () => {

@@ -34,9 +34,13 @@ export interface VoiceOptions extends Partial<Tunables> {
   url?: string;
   /** false: no microphone at all, only typed questions and the button */
   mic?: boolean;
-  /** false: the microphone is used for speech recognition only, voice never interrupts by itself */
+  /** true: a voice interrupts the lesson by itself. Off unless asked for: on loudspeakers the
+   *  lesson's own sound can trigger it, and echo cancellation has not been measured on real
+   *  hardware yet (no docs/AEC-RESULT.md). Without it the microphone only serves speech
+   *  recognition after the button or the space bar. */
   vad?: boolean;
-  /** how long start() waits for the microphone before saying hello without it */
+  /** how long the promise of start() waits for the microphone (a permission prompt may stay open
+   *  for ever). The socket does not wait for it at all. */
   micWaitMs?: number;
   deps?: Partial<VoiceDeps>;
 }
@@ -85,7 +89,7 @@ export class VoiceClient implements VoiceBridge {
   private vad: VadHandle | null = null;
   private asr: AsrHandle | null = null;
   private aec = false;
-  private pos: PlaybackPos = { beat: null, utt: null, ms: 0, state: 'paused' };
+  private pos: PlaybackPos = { stanza: null, utt: null, ms: 0, state: 'paused' };
   private sentPos = '';
   private sentPosAt = 0;
 
@@ -98,7 +102,7 @@ export class VoiceClient implements VoiceBridge {
     return this.state.phase;
   }
 
-  /** what hello reports */
+  /** what the greet message reports */
   get caps(): ClientCaps {
     return { aec: this.aec, route: 'local', asr: this.asr ? 'speech' : 'none', vad: this.vad?.kind ?? 'none' };
   }
@@ -108,15 +112,23 @@ export class VoiceClient implements VoiceBridge {
     return () => this.listeners.delete(listener);
   }
 
-  /** Never rejects: problems arrive as `error` / `closed` events and the socket reconnects. */
+  /**
+   * Never rejects: problems arrive as `error` / `closed` events and the socket reconnects.
+   *
+   * The socket and the microphone are opened at the same time. `greet` goes out as soon as the
+   * socket is open, with whatever is known about the microphone by then, so typed questions and
+   * the button work without waiting for a permission prompt; a `caps` event follows when the
+   * microphone has settled. The returned promise resolves when the first connection attempt is
+   * over and the microphone has settled (or after `micWaitMs`).
+   */
   async start(lessonId: string): Promise<void> {
     this.stop();
     this.lessonId = lessonId;
     this.stopped = false;
     this.deps.keys?.addEventListener('keydown', this.onKey);
-    const audio = this.initAudio();
-    await Promise.race([audio, new Promise((r) => setTimeout(r, this.opts.micWaitMs ?? 4000))]);
-    if (!this.stopped) await this.connect();
+    const audio = this.initAudio().catch((e) => console.warn('[voice] audio setup failed', e));
+    const waited = Promise.race([audio, new Promise((r) => setTimeout(r, this.opts.micWaitMs ?? 4000))]);
+    await Promise.all([this.connect(), waited]);
   }
 
   stop(): void {
@@ -160,8 +172,9 @@ export class VoiceClient implements VoiceBridge {
       onInterim: (text) => this.dispatch({ type: 'asr.interim', text }),
       onFinal: (text) => this.dispatch({ type: 'asr.final', text }),
       onEnd: (error) => {
-        if (error && ASR_FATAL.test(error)) this.dropAsr(error);
-        this.dispatch({ type: 'asr.end' });
+        const fatal = !!error && ASR_FATAL.test(error);
+        if (fatal) this.dropAsr(error!);
+        this.dispatch({ type: 'asr.end', fatal });
       },
     };
     let stream: MediaStream | null = null;
@@ -178,18 +191,29 @@ export class VoiceClient implements VoiceBridge {
     this.aec = track?.getSettings?.().echoCancellation === true;
     // `mic: false` means button and typing only: no recogniser either (it would open the microphone itself)
     this.asr = this.opts.mic === false ? null : this.deps.asr(cb, track);
-    // Voice may only interrupt when its words can be recognised; otherwise the button and typing remain.
-    if (!stream || !this.asr || this.opts.vad === false) return;
-    try {
-      const vad = await this.deps.vad(stream, {
-        onOnset: () => this.dispatch({ type: 'vad.onset' }),
-        onEnd: () => this.dispatch({ type: 'vad.end' }),
-      });
-      if (this.stopped || this.stream !== stream) vad.stop();
-      else this.vad = vad;
-    } catch (e) {
-      this.emit({ type: 'error', code: 'vad_unavailable', message: String(e) });
+    // the button was pressed before the microphone was there: start listening now
+    if (this.state.phase === 'listening' && this.state.by === 'button') this.asr?.start();
+    // Voice interrupts only when asked for (see VoiceOptions.vad), and only when its words can be
+    // recognised; otherwise the button and typing remain.
+    if (stream && this.asr && this.opts.vad === true) {
+      this.emitCaps(); // questions can be spoken already; the detector takes a while to load
+      try {
+        const vad = await this.deps.vad(stream, {
+          onOnset: () => this.dispatch({ type: 'vad.onset' }),
+          onEnd: () => this.dispatch({ type: 'vad.end' }),
+        });
+        if (this.stopped || this.stream !== stream) return vad.stop();
+        if (this.asr) this.vad = vad;
+        else vad.stop(); // recognition was lost while the detector was loading
+      } catch (e) {
+        this.emit({ type: 'error', code: 'vad_unavailable', message: String(e) });
+      }
     }
+    if (!this.stopped) this.emitCaps();
+  }
+
+  private emitCaps(): void {
+    this.emit({ type: 'caps', asr: this.asr !== null, vad: this.vad !== null });
   }
 
   /** Speech recognition does not work here (blocked, or its service is unreachable): voice can no
@@ -199,6 +223,7 @@ export class VoiceClient implements VoiceBridge {
     this.vad?.stop();
     this.vad = null;
     this.emit({ type: 'error', code: 'asr_unavailable', message: error });
+    this.emitCaps();
   }
 
   // ------------------------------------------------------------------ socket
@@ -210,12 +235,13 @@ export class VoiceClient implements VoiceBridge {
         ws = this.deps.socket(this.opts.url ?? defaultUrl());
       } catch (e) {
         this.emit({ type: 'error', code: 'socket_failed', message: String(e) });
+        this.emit({ type: 'closed' });
         this.reconnectLater();
         return resolve();
       }
       this.ws = ws;
       ws.onopen = () => {
-        this.send({ t: 'hello', lesson_id: this.lessonId, caps: this.caps });
+        this.send({ t: 'greet', lesson_id: this.lessonId, caps: this.caps });
         resolve();
       };
       ws.onmessage = (e) => {
@@ -277,13 +303,13 @@ export class VoiceClient implements VoiceBridge {
 
   private sendPos(force: boolean): void {
     if (this.state.phase === 'off') return;
-    const { beat, utt, state } = this.pos;
-    const key = `${beat}|${utt}|${state}`;
+    const { stanza, utt, state } = this.pos;
+    const key = `${stanza}|${utt}|${state}`;
     const now = Date.now();
     if (!force && key === this.sentPos && now - this.sentPosAt < 1000) return;
     this.sentPos = key;
     this.sentPosAt = now;
-    this.send({ t: 'pos', beat, utt, ms: Math.round(this.pos.ms), state });
+    this.send({ t: 'pos', stanza, utt, ms: Math.round(this.pos.ms), state });
   }
 
   // ------------------------------------------------------------------ state machine

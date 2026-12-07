@@ -66,7 +66,8 @@ async def test_real_diagnostics_drive_the_repair_loop(real, p01_script):
     state = await prepare("p01", real, material_id="d1")  # the photo's OCR text is the problem
     assert state.status == "ready", state.message
     repair = real.model.calls[1]
-    assert repair.role == "repair" and "第32行 [规则1] 图 F 里没有点 Z" in repair.messages[-1].content
+    line = 1 + broken.splitlines().index("@1 show F.ZZ")  # the diagnostic carries the script's line number
+    assert repair.role == "repair" and f"第{line}行 [规则1] 图 F 里没有点 Z" in repair.messages[-1].content
 
     real.model = FakeModel([broken])
     state = await prepare("p01b", real, material_id="d1")

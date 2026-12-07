@@ -20,13 +20,13 @@ def errors(src, kernel, anchors=None, **kw):
     ("@2 show F.BE F.E", "@2 show G.BE", "图「G」不存在"),  # unknown figure
     ("@2 show F.BE F.E", "@2 show F.rt(B,E,P)", "只能跟在 mark 后面"),  # a relation is not an entity
     ("@2 show F.BE F.E", "@4 show F.BE", "@4"),  # cue missing from the say line
-    ("都等于{=F.be}", "都等于{=F.bx}", "事实 F.bx 不存在"),  # unknown fact
-    ("都等于{=F.be}", "都等于{=F.c1}", "它是断言"),  # proof used as a value
-    ("都等于{=F.be}", "都等于{=F.be:deg}", "不是角"),  # a length has no degree form
+    ("都等于@2{=F.be}", "都等于@2{=F.bx}", "事实 F.bx 不存在"),  # unknown fact
+    ("都等于@2{=F.be}", "都等于@2{=F.c1}", "它是断言"),  # proof used as a value
+    ("都等于@2{=F.be}", "都等于@2{=F.be:deg}", "不是角"),  # a length has no degree form
     ("由对称性，{?F.c2}", "由对称性，{?F.phi}", "它是事实"),  # fact used as a statement
-    ('@2 mark D1.q1.L2 ~"PA=2" shade', '@2 mark D1.q1.L9 ~"PA=2" shade', "锚点 D1.q1.L9 不存在"),
+    ('@3 mark D1.q1.L2 ~"PA=2" shade', '@3 mark D1.q1.L9 ~"PA=2" shade', "锚点 D1.q1.L9 不存在"),
     ("@0 view D1 focus=q1", "@0 view D1 focus=q7", "锚点 D1.q7 不存在"),
-    ("@1 mark F.ang(B,E,D)", "@1 mark F.PC", "关系标记"),  # mark needs a relation or an anchor
+    ("@3 mark F.ang(B,E,D)", "@3 mark F.PC", "关系标记"),  # mark needs a relation or an anchor
     ("  let E = foot(B, PC)", "  let E = foot(B, PX)", "点 X 还没有定义"),  # model layer
     ("  ask cosphi = cos(phi)", "  ask cosphi = cos(psi)", "名字 psi 还没有定义"),
     ("  check phi == 2*pi/3", "  check rho == 2*pi/3", "不是一个 ask"),
@@ -41,8 +41,8 @@ def test_rule1_unknown_or_mistyped_reference(source, kernel, anchors, mutate, ol
 # ---------------------------------------------------------------- rule 2: numbers come from the problem
 
 @pytest.mark.parametrize("old, new, bad", [
-    ("而且 PA 等于 2。", "而且 PA 等于 3。", "3"),  # say
-    ("都等于{=F.be}", "都等于 1.63", "1.63"),  # a computed value typed by hand
+    ("而且 @3PA 等于 2。", "而且 @3PA 等于 3。", "3"),  # say
+    ("都等于@2{=F.be}", "都等于@2 1.63", "1.63"),  # a computed value typed by hand
     ("$\\angle BED$ 是二面角", "$\\angle BED=120^\\circ$ 是二面角", "120"),  # jot
     ("@2 meas F.BD = {=F.bd}", "@2 meas F.BD = 2.83", "2.83"),  # meas
     ("side=2) over=A height=2", "side=2) over=A height=5", "5"),  # template numbers too
@@ -58,7 +58,7 @@ def test_rule2_allows_problem_numbers_point_names_slots_and_eq(source, kernel, a
     assert lint(src, kernel("p02"), anchors("p02")) == []  # p02 has A1, BB_1, \dfrac{2}{\sqrt{6}} in eq
     # the reference text can be given explicitly; then "2" is no longer allowed
     found, _ = errors(source(), kernel(), anchors(), problem_text="四棱锥 P-ABCD，PA⊥底面")
-    assert {rule for _, rule in found} == {2} and (7, 2) in found and (22, 2) in found
+    assert {rule for _, rule in found} == {2} and (7, 2) in found and (24, 2) in found
 
 
 # ---------------------------------------------------------------- rule 3: the kernel confirms relations
@@ -79,12 +79,12 @@ def test_rule3_unknown_verdict_and_unproved_statement(source, kernel, anchors):
     stub = kernel()
     stub.holds = lambda scene, rel: None
     found, text = errors(source(), stub, anchors())
-    assert (35, 3) in found and "无法确认" in text
+    assert (37, 3) in found and "无法确认" in text
 
     def refute(data):
         data["proofs"]["c2"]["status"] = "refuted"
     found, text = errors(source(), kernel(patch=refute), anchors())
-    assert found == [(48, 3), (78, 3)] and "没有证成" in text  # every sentence that says {?F.c2}
+    assert found == [(50, 3), (85, 3), (123, 3)] and "没有证成" in text  # every sentence that says {?F.c2}
 
 
 # ---------------------------------------------------------------- rule 4: exact quote or coarse bar
@@ -94,7 +94,7 @@ def test_rule4_unmatched_quote_falls_back_to_coarse_bar(source, kernel, anchors,
     src, line = mutate(source(), '~"PA=2" shade', f'~"{quote}" shade')
     idx = anchors()
     lesson = compile(src, kernel(), idx)
-    op = lesson.beats[0].utts[0].ops[3]
+    op = lesson.stanzas[0].utts[0].ops[3]
     l2 = idx.blocks[0].lines[1]
     assert op.model_dump(exclude={"id", "at", "t", "dur"}) == {
         "k": "mat.mark", "mat": "D1", "page": 0, "style": "bar", "quads": [l2.quad], "src": "q1.L2", "coarse": True}
@@ -112,14 +112,14 @@ def test_rule4_unmatched_quote_falls_back_to_coarse_bar(source, kernel, anchors,
 ])
 def test_rule4_match_is_exact_after_normalisation(source, kernel, anchors, mutate, quote, src_ref):
     src, _ = mutate(source(), '~"PA=2" shade', f'~"{quote}" shade')
-    op = compile(src, kernel(), anchors()).beats[0].utts[0].ops[3]
+    op = compile(src, kernel(), anchors()).stanzas[0].utts[0].ops[3]
     assert (op.src, op.coarse) == ((src_ref, False) if src_ref else ("q1.L2", True))
     assert op.style == ("shade" if src_ref else "bar")
 
 
 def test_rule4_quad_spans_the_matched_character_boxes(source, kernel, anchors):
     idx = anchors()
-    op = compile(source(), kernel(), idx).beats[0].utts[0].ops[1]
+    op = compile(source(), kernel(), idx).stanzas[0].utts[0].ops[1]
     chars = idx.blocks[0].lines[0].chars[22:30]
     assert op.src == "q1.L1[22:30]" and "".join(c.c for c in chars) == "边长为2的正方形"
     (quad,) = op.quads
@@ -139,13 +139,13 @@ def test_rule4_quad_spans_the_matched_character_boxes(source, kernel, anchors):
 
 
 def test_mark_without_quote_and_block_level_anchor(source, kernel, anchors, mutate):
-    src, _ = mutate(source(), '@2 mark D1.q1.L2 ~"PA=2" shade', '@2 mark D1.q1.fig1 frame')
+    src, _ = mutate(source(), '@3 mark D1.q1.L2 ~"PA=2" shade', '@3 mark D1.q1.fig1 frame')
     src, _ = mutate(src, '@1 mark D1.q1.L4 ~"二面角B-PC-D" rule', '@1 mark D1.q1 ~"二面角B-PC-D" rule')
     idx = anchors()
     lesson = compile(src, kernel(), idx)
-    fig = lesson.beats[0].utts[0].ops[3]
+    fig = lesson.stanzas[0].utts[0].ops[3]
     assert (fig.style, fig.src, fig.coarse, fig.quads) == ("frame", "q1.fig1", False, [idx.blocks[1].quad])
-    assert lesson.beats[0].utts[1].ops[0].src == "q1.L4[4:13]"  # searched line by line inside the block
+    assert lesson.stanzas[0].utts[1].ops[0].src == "q1.L4[4:13]"  # searched line by line inside the block
 
 
 # ---------------------------------------------------------------- rule 5: no CJK inside math
@@ -187,12 +187,12 @@ def test_rule6_check_disagrees_with_kernel(source, kernel, anchors, mutate):
     # after one repair round the caller compiles with strict_checks=False: the kernel value wins
     lesson = compile(src, kernel(patch=disagree), anchors(), strict_checks=False)
     assert len(lesson.warnings) == 1 and lesson.warnings[0].startswith(f"第{line}行 [规则6]")
-    assert lesson.beats[3].utts[2].say.endswith("一百二十度。")
+    assert lesson.stanzas[3].utts[2].say.endswith("一百二十度。")
 
 
 def test_all_violations_are_reported_together(source, kernel, anchors, mutate):
     src, l1 = mutate(source(), "@2 show F.BE F.E", "@2 show F.BE F.X")
-    src, l2 = mutate(src, "而且 PA 等于 2。", "而且 PA 等于 3。")
+    src, l2 = mutate(src, "而且 @3PA 等于 2。", "而且 @3PA 等于 3。")
     src, l5 = mutate(src, "@1 eq := \\cos\\angle BED", "@1 eq := \\cos 角 BED")
     found, _ = errors(src, kernel(), anchors())
     assert found == sorted([(l1, 1), (l2, 2), (l5, 5)])

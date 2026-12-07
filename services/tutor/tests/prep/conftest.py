@@ -16,7 +16,7 @@ from tutor.prep.config import load_settings, repo_root
 from tutor.prep.materials import MaterialSource
 from tutor.prep.pipeline import PrepDeps
 from tutor.prep.toolchain import Compiled, ScriptError
-from tutor.tts import SilentTts
+from tutor.tts import SilentTts, TtsUnavailable
 
 ROOT = repo_root()
 GOLDEN = ROOT / "fixtures" / "golden"
@@ -52,8 +52,8 @@ class GoldenToolchain:
 
     def bake(self, lesson, voiced) -> Lesson:
         """Stretch the silent timeline of each voiced utterance to the length of its audio."""
-        for beat_or_qa in [*lesson.beats, *lesson.qas]:
-            for utt in beat_or_qa.utts:
+        for stanza_or_qa in [*lesson.stanzas, *lesson.qas]:
+            for utt in stanza_or_qa.utts:
                 res = voiced.get(utt.id)
                 if res is None or not utt.dur:
                     continue
@@ -82,8 +82,28 @@ class VoicedTts:
 class BrokenTts:
     name = "broken"
 
+    def __init__(self):
+        self.calls = 0
+
     async def synthesize(self, say: str) -> TtsResult:
+        self.calls += 1
         raise OSError("network is unreachable")
+
+
+class FlakyTts(VoicedTts):
+    """Voiced, except that call number n (1-based, in arrival order) fails when ``fails(n, say)``."""
+
+    name = "flaky-voice"
+
+    def __init__(self, fails):
+        super().__init__()
+        self.fails, self.calls = fails, 0
+
+    async def synthesize(self, say: str) -> TtsResult:
+        self.calls += 1
+        if self.fails(self.calls, say):
+            raise TtsUnavailable(f"503 on call {self.calls}")
+        return await super().synthesize(say)
 
 
 def ingest_down(request: httpx.Request) -> httpx.Response:
@@ -121,6 +141,18 @@ def voiced_tts() -> VoicedTts:
 @pytest.fixture
 def broken_tts() -> BrokenTts:
     return BrokenTts()
+
+
+@pytest.fixture
+def flaky_tts():
+    """``flaky_tts(fails)``: see FlakyTts."""
+    return FlakyTts
+
+
+@pytest.fixture(autouse=True)
+def no_tts_retry_delay(monkeypatch):
+    """Keep the retry passes of ``pipeline.voice``, drop the waiting between them."""
+    monkeypatch.setattr("tutor.prep.pipeline.TTS_RETRY_DELAYS_S", (0.0, 0.0))
 
 
 @pytest.fixture

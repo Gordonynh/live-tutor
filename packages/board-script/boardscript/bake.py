@@ -1,25 +1,37 @@
 """``bake``: put an unbaked ``Lesson`` on a timeline (MVP-ARCH §4.3, WP0 handoff §7).
 
 With TTS word boundaries, every word is located in ``Utt.say`` and an op starts at the ``t0`` of
-the first word that reaches past its cue offset. Without them (or when too little of the sentence
-can be aligned) the timeline is interpolated per character with punctuation weights and
-``timing`` is ``"interp"``; that is also the silent, offline path.
+the first word that reaches past its cue offset (so a cue at offset 0 fires with the first word,
+not at the start of the audio). Without them (or when too little of the sentence can be aligned)
+the timeline is interpolated per character with punctuation weights and ``timing`` is
+``"interp"``; that is also the silent, offline path.
+
+An op lasts until the next later cue of its sentence, clamped per kind (``BOUNDS``). A jotted
+line is clamped to 60–120 ms per written glyph (``glyphs``: what ends up on the board, not the
+length of the TeX source), and board lines (``text``, ``math``) never run more than ``TAIL_MS``
+past the end of their sentence.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Mapping, Sequence
 
-from contracts import Lesson, TtsResult, TtsWord, Utt
+from contracts import Lesson, Run, TtsResult, TtsWord, Utt
 
 # reveal duration bounds in ms per op kind; text is per character of the jotted line
 BOUNDS = {
     "fig.show": (400, 900), "fig.pulse": (500, 1000), "fig.mark": (300, 800), "mat.mark": (300, 800),
     "fig.meas": (400, 900), "fig.view": (800, 2000), "mat.view": (400, 900), "math": (600, 2400),
 }
-TEXT_MS = (60, 120)
+TEXT_MS = (60, 120)  # per written glyph
+TAIL_MS = 350  # how far a board line may run past the end of its sentence: the runtime's gap between sentences
+# TeX commands that draw nothing themselves; every other command (\perp, \angle, \sqrt …) is one glyph
+TEX_LAYOUT = frozenset({"text", "dfrac", "frac", "tfrac", "mathrm", "mathbf", "mathit", "left", "right", "quad",
+                        "qquad", "displaystyle", "limits"})
+_TEX_TOKEN = re.compile(r"\\([A-Za-z]+)|\\.|\S")
 MIN_COVERAGE = 0.5  # share of spoken characters the word list must account for
 
 Core = tuple[int, int, int, int]  # characters [k0, k1) of say are spoken during [t0, t1) ms
@@ -40,6 +52,22 @@ def char_ms(ch: str) -> int:
     if "一" <= ch <= "鿿":
         return 210
     return 120
+
+
+def glyphs(runs: Sequence[Run]) -> int:
+    """Written glyphs of a jotted line. A text run counts its non-space characters; a math run
+    counts what gets drawn: ``\\text{-}`` is 1, ``\\dfrac{2 \\sqrt{6}}{3}`` is 4, ``A_1`` is 2."""
+    n = 0
+    for run in runs:
+        if run.t != "math":
+            n += sum(not ch.isspace() for ch in run.s)
+            continue
+        for m in _TEX_TOKEN.finditer(run.s):
+            if m.group(1):
+                n += m.group(1) not in TEX_LAYOUT
+            elif not m.group().startswith("\\"):
+                n += m.group() not in "{}_^&~$"
+    return max(n, 1)
 
 
 def interp(say: str, total: int | None = None) -> tuple[list[Core], int]:
@@ -100,26 +128,29 @@ def bake_utt(utt: Utt, words: Sequence[TtsWord] | None = None, *, dur: int | Non
     n = len(cores)
     times = [(cores[i][0] if i else 0, cores[i + 1][0] if i + 1 < n else len(utt.say), cores[i][2], cores[i][3])
              for i in range(n)]
-    # an op starts with the first word (character) that reaches past its cue: at the very start
-    # of the utterance for a cue at offset 0, at the end when nothing is spoken after the cue
-    starts = [next((t0 for _, k1, t0, _ in cores if k1 > op.at), total) if op.at else 0 for op in utt.ops]
+    # an op starts with the first word (character) that reaches past its cue: with the first word
+    # for a cue at offset 0, at the end when nothing is spoken after the cue
+    starts = [next((t0 for _, k1, t0, _ in cores if k1 > op.at), total) for op in utt.ops]
     marks = sorted({*starts, total})
     ops = []
     for op, t in zip(utt.ops, starts):
         gap = next((m for m in marks if m > t), total) - t  # until the next later cue of this utt
         if op.k == "text":
-            chars = sum(len(run.s) for run in op.runs)
-            lo, hi = TEXT_MS[0] * chars, TEXT_MS[1] * chars
+            n = glyphs(op.runs)
+            lo, hi = TEXT_MS[0] * n, TEXT_MS[1] * n
         else:
             lo, hi = BOUNDS[op.k]
-        ops.append(op.model_copy(update={"t": t, "dur": min(max(gap, lo), hi)}))
+        dur = min(max(gap, lo), hi)
+        if op.k in ("text", "math"):
+            dur = min(dur, total + TAIL_MS - t)
+        ops.append(op.model_copy(update={"t": t, "dur": dur}))
     return utt.model_copy(update={"audio": audio if audio is not None else utt.audio, "dur": total,
                                   "timing": timing, "times": times, "ops": ops})
 
 
 def bake(lesson: Lesson, tts: Mapping[str, TtsResult | Sequence[TtsWord]] | None = None, *,
          audio: Mapping[str, str] | None = None) -> Lesson:
-    """Bake every utterance of the lesson (beats and qa branches).
+    """Bake every utterance of the lesson (stanzas and qa branches).
 
     ``tts``: utt id -> ``TtsResult`` (or just its word list). Utterances without an entry, or
     whose words cannot be aligned, get the interpolated timeline. ``audio``: utt id -> audio URL;
@@ -136,5 +167,5 @@ def bake(lesson: Lesson, tts: Mapping[str, TtsResult | Sequence[TtsWord]] | None
         return bake_utt(utt, entry, audio=url)
 
     update = {key: [sec.model_copy(update={"utts": [one(u) for u in sec.utts]}) for sec in getattr(lesson, key)]
-              for key in ("beats", "qas")}
+              for key in ("stanzas", "qas")}
     return Lesson.model_validate(lesson.model_copy(update=update).model_dump())

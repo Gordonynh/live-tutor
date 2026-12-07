@@ -7,13 +7,13 @@ from contracts import Lesson
 
 
 def ops_of(lesson: Lesson, uid: str):
-    utts = [u for sec in [*lesson.beats, *lesson.qas] for u in sec.utts]
+    utts = [u for sec in [*lesson.stanzas, *lesson.qas] for u in sec.utts]
     return next(u for u in utts if u.id == uid).ops
 
 
 def pop_quads(lesson: dict) -> list[list[float]]:
     """Take the quote quads out of a lesson dict (golden values are a reference, not normative)."""
-    ops = [op for sec in [*lesson["beats"], *lesson["qas"]] for u in sec["utts"] for op in u["ops"]]
+    ops = [op for sec in [*lesson["stanzas"], *lesson["qas"]] for u in sec["utts"] for op in u["ops"]]
     return [q for op in ops if op["k"] == "mat.mark" for q in op.pop("quads")]
 
 
@@ -45,7 +45,7 @@ def test_unbaked_structure_matches_golden(pid, source, kernel, anchors, golden):
     got = compile(source(pid), kernel(pid), anchors(pid)).model_dump(mode="json")
     want = golden(f"{pid}.lesson.json")
     for lesson in (got, want):
-        for sec in [*lesson["beats"], *lesson["qas"]]:
+        for sec in [*lesson["stanzas"], *lesson["qas"]]:
             for utt in sec["utts"]:
                 assert utt["audio"] is None and utt["timing"] == "interp"
                 utt["dur"], utt["times"] = 0, []
@@ -56,7 +56,7 @@ def test_unbaked_structure_matches_golden(pid, source, kernel, anchors, golden):
 
 def test_cue_offsets_of_arch_4_4(source, kernel, anchors):
     lesson = compile(source(), kernel(), anchors())
-    utt = lesson.beats[2].utts[0]
+    utt = lesson.stanzas[2].utts[0]
     assert utt.id == "b3.u1"
     assert utt.say == "第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂足记为 E，再连接 DE。"
     assert [(op.id, op.at, op.k) for op in utt.ops] == [
@@ -67,13 +67,15 @@ def test_cue_offsets_of_arch_4_4(source, kernel, anchors):
 
 def test_slots_expand_to_reading_in_say_and_latex_on_board(source, kernel, anchors):
     lesson = compile(source(), kernel(), anchors())
-    b4 = lesson.beats[3]
+    b4 = lesson.stanzas[3]
     assert b4.utts[0].say == "在三角形 BED 里，BE 和 DE 都等于三分之二倍根号六，BD 等于二倍根号二。"
-    assert b4.utts[0].ops[0].tex == r"\dfrac{2 \sqrt{6}}{3}"
-    assert b4.utts[1].ops[0].tex.endswith(r"=- \dfrac{1}{2}")
+    assert [op.k for op in b4.utts[0].ops] == ["fig.pulse", "fig.meas", "fig.pulse", "fig.meas"]
+    assert b4.utts[0].ops[1].tex == r"\dfrac{2 \sqrt{6}}{3}"
+    assert b4.utts[0].say[b4.utts[0].ops[1].at:].startswith("三分之二倍根号六")  # the cue sits on the value
+    assert [op.tex for op in b4.utts[1].ops] == [r"\cos\angle BED=\dfrac{BE^2+DE^2-BD^2}{2\cdot BE\cdot DE}", r"=- \dfrac{1}{2}"]
     assert b4.utts[2].say.endswith("的大小是一百二十度。")
     assert b4.utts[2].ops[0].runs[-1].model_dump() == {"t": "math", "s": r"120^\circ"}
-    assert lesson.beats[1].utts[3].say.endswith("所以 BD 垂直于平面 PAC。")  # {?F.c1}, verbatim spacing
+    assert lesson.stanzas[1].utts[3].say.endswith("所以 BD 垂直于平面 PAC。")  # {?F.c1}, verbatim spacing
 
 
 def test_jot_runs_value_slot_outside_math_and_spliced_proof(source, kernel, anchors, mutate):
@@ -132,19 +134,19 @@ def test_accepts_a_parsed_script_and_returns_details(source, kernel, anchors):
 def test_without_anchors_material_actions_are_dropped_with_warnings(source, kernel):
     lesson = compile(source(), kernel())
     assert lesson.materials == {}
-    assert [u.ops for u in lesson.beats[0].utts] == [[], []]
-    assert len(lesson.warnings) == 5 and lesson.warnings[0].startswith("第23行") and "D1" in lesson.warnings[0]
-    assert len(lesson.beats[1].utts[1].ops) == 2  # figure actions are untouched
+    assert [u.ops for u in lesson.stanzas[0].utts] == [[], []]
+    assert len(lesson.warnings) == 5 and lesson.warnings[0].startswith("第25行") and "D1" in lesson.warnings[0]
+    assert len(lesson.stanzas[1].utts[1].ops) == 2  # figure actions are untouched
 
 
 def test_unsupported_lesson_has_no_figure(kernel):
-    src = ("lesson px 只给了 PA=PB=PC\n!unsupported 模板表达不了这个立体\nbeat b1 讲解\n> 这道题我们不画图，直接讲思路。\n"
-           "@0 jot note := 先找外心\nqa _fallback\n> 我们先接着往下讲。\n")
+    src = ("lesson px 只给了 PA=PB=PC\n!unsupported 模板表达不了这个立体\nstanza b1 讲解\n> 这道题我们不画图，直接讲思路。\n"
+           "@0 jot remark := 先找外心\nqa _fallback\n> 我们先接着往下讲。\n")
     lesson = compile(src, kernel())
     assert lesson.figs == {} and "模板表达不了这个立体" in lesson.warnings[0]
-    assert lesson.beats[0].utts[0].ops[0].k == "text"
+    assert lesson.stanzas[0].utts[0].ops[0].k == "text"
     with pytest.raises(ScriptError) as e:
-        compile(src.replace("@0 jot note := 先找外心", "@0 show F.body"), kernel())
+        compile(src.replace("@0 jot remark := 先找外心", "@0 show F.body"), kernel())
     assert e.value.lines == [5] and e.value.diags[0].rule == 1
 
 
@@ -164,11 +166,11 @@ def test_kernel_failure_is_one_diagnostic_at_the_kernel_line(source, anchors):
 
 
 @pytest.mark.parametrize("old, new, line_delta, needle", [
-    ("@1 pulse F.BE", "@1 view F spin=20", 0, "qa 分支里不能用 view"),
+    ("@1 pulse F.PA F.BD", "@1 view F spin=20", 0, "qa 分支里不能用 view"),
     ("qa _fallback", "qa _other", 0, "_fallback"),
-    ("@2 pulse F.DE", "@2 pulse F.DE\n> 一\n> 二\n> 三", -3, "1–3 句"),
+    ("@1 pulse F.PA F.BD", "@1 pulse F.PA F.BD\n> 一\n> 二\n> 三", -2, "1–3 句"),
     ("@1 view F spin=20", "@1 view F zoom=2", 0, "yaw"),
-    ("@1 pulse F.PC", "@1 pulse F.PC G.AB", 0, "同一张图"),
+    ("@1 pulse F.PA F.BD", "@1 pulse F.PA G.BD", 0, "同一张图"),
 ])
 def test_structure_errors(source, kernel, anchors, mutate, old, new, line_delta, needle):
     src, line = mutate(source(), old, new)
@@ -179,7 +181,7 @@ def test_structure_errors(source, kernel, anchors, mutate, old, new, line_delta,
 
 
 def test_lint_returns_syntax_and_rule_diagnostics_without_raising(source, kernel, anchors, mutate):
-    assert [(d.line, d.rule) for d in lint("beat b1 t\n> 讲稿 {oops}\n", kernel())] == [(2, None)]
+    assert [(d.line, d.rule) for d in lint("stanza b1 t\n> 讲稿 {oops}\n", kernel())] == [(2, None)]
     src, line = mutate(source(), "@2 show F.BE F.E", "@2 show F.BE F.X")
     src, warn_line = mutate(src, '~"PA=2" shade', '~"PA=9" shade')
     assert [(d.line, d.rule, d.severity) for d in lint(src, kernel(), anchors())] == [

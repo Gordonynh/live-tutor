@@ -38,6 +38,7 @@ class Settings:
     ingest_url: str
     tts: str  # "edge" | "silent"
     tts_voice: str
+    lesson_ttl_days: float = 7.0  # uploaded lessons (generated ids) unused this long are deleted; 0 = keep
 
     @property
     def lessons_dir(self) -> Path:
@@ -57,6 +58,7 @@ def load_settings(**overrides) -> Settings:
         ingest_url=env.get("LT_INGEST_URL", "http://127.0.0.1:7862").rstrip("/"),
         tts=env.get("LT_TTS", "edge"),
         tts_voice=env.get("LT_TTS_VOICE", "zh-CN-XiaoxiaoNeural"),
+        lesson_ttl_days=float(env.get("LT_LESSON_TTL_DAYS", "7")),
     )
     values.update(overrides)
     return Settings(**values)

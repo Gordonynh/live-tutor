@@ -198,7 +198,7 @@ Metadata is from `gh api` on 2026-12-07. "Tested" means I ran it on this M1 Max 
 | MeloTTS | myshell-ai/MeloTTS | MIT | 2024-12-24 | 7.7k | Skip | Stale; no timestamps. |
 | fish-speech / IndexTTS / ChatTTS | fishaudio; index-tts; 2noise | Fish community licence / bilibili licence / AGPL-3 | 2026 | 34k / 25k / 40k | **Reject** | Fish: no hosted service without a paid licence. ChatTTS: AGPL. |
 | Silero VAD v6.3 | snakers4/silero-vad | MIT | 2026-11-26 | 10.8k | **Pick** | Bundled in Pipecat. |
-| @ricky0123/vad-web 0.0.31 | ricky0123/vad | ISC (model MIT) | 2026-09-12 | 2.1k | **Pick (client)** | In-browser Silero for local duck/pause. |
+| @ricky0123/vad-web 0.0.31 | ricky0123/vad | ISC (model MIT) | 2026-09-12 | 2.1k | **Pick (client)** | In-browser Silero for local dip/pause. |
 | **smart-turn v3.2** | pipecat-ai/smart-turn | BSD-2, code and weights | 2026-11-09 | 1.7k | **Pick** | Chinese is one of 23 languages; 8 MB ONNX bundled in Pipecat. Audio-based, so it does not wait for ASR. |
 | LiveKit turn-detector | HF livekit/turn-detector | LiveKit Model License | n/a | n/a | Only with LiveKit | Supports Chinese, but the weights may only be used with LiveKit Agents. |
 | TEN turn-detection / TEN VAD | TEN-framework/* | Apache-2.0 plus Agora conditions | 2026-11 / 12 | 628 / 2.3k | **Reject** | Same restrictions; turn model is a Qwen2.5-7B, too heavy anyway. |
@@ -215,7 +215,7 @@ Paid TTS with timestamps (none tested, no keys):
 **MVP stack: zero keys, each component run or dependency-resolved on this Mac today.**
 
 1. **Orchestration: Pipecat 1.18 with SmallWebRTCTransport**, browser side on `@pipecat-ai/client-js` and `small-webrtc-transport`. It is one Python process with no media server. It is the only framework that ships local Chinese ASR, local TTS, VAD and an openly licensed Chinese turn model. `uv pip install "pipecat-ai[webrtc,silero,kokoro,runner,websocket]" sherpa-onnx edge-tts` resolves on Python 3.12 arm64 to 111 packages with no torch.
-2. **Echo cancellation and interruption:** use getUserMedia with `echoCancellation`, `noiseSuppression` and `autoGainControl` on. Server-side Silero plus smart-turn v3.2 decide turn start and end, and Pipecat's interruption cancels LLM and TTS. Add `@ricky0123/vad-web` in the page for the local, reversible duck-then-pause steps. Keep a spacebar/button interrupt and a half-duplex fallback.
+2. **Echo cancellation and interruption:** use getUserMedia with `echoCancellation`, `noiseSuppression` and `autoGainControl` on. Server-side Silero plus smart-turn v3.2 decide turn start and end, and Pipecat's interruption cancels LLM and TTS. Add `@ricky0123/vad-web` in the page for the local, reversible dip-then-pause steps. Keep a spacebar/button interrupt and a half-duplex fallback.
 3. **ASR:** write a small custom Pipecat STT service over sherpa-onnx. SenseVoice int8 produces the final transcript per VAD segment (about 0.3–0.6 s). The X-ASR streaming zipformer supplies partials for barge-in adjudication and echo-text matching. Pipecat's built-in `FunASRSTTService` is the no-code fallback, but it pulls torch (about 2 GB).
 4. **TTS with timestamps, in two lanes:**
    - **Precomputed lessons:** edge-tts offline, producing audio plus a WordBoundary table cached with the lesson. The client plays this itself and drives the board from its own audio clock (`AudioContext` time minus output latency). That gives exact sync with no jitter buffer in the path. On a user-started-speaking event the client pauses the lesson player.
@@ -224,7 +224,7 @@ Paid TTS with timestamps (none tested, no keys):
 
 **Production upgrade path**
 - **TTS:** Volcengine Doubao or DashScope CosyVoice-v3 for mainland; Azure or Cartesia overseas. Only the adapter changes; Azure is already built into Pipecat.
-- **ASR:** Volcengine streaming, or self-hosted FunASR streaming paraformer with per-beat hotwords.
+- **ASR:** Volcengine streaming, or self-hosted FunASR streaming paraformer with per-stanza hotwords.
 - **Transport:** stay on Pipecat. Move to Pipecat's LiveKit transport or a custom WebSocket/Opus path when mobile or weak networks matter.
 - **Desktop shell:** native AEC3.
 - **Turn detection:** keep smart-turn, and add an LLM classifier for backchannels.

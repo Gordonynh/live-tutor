@@ -572,9 +572,9 @@
         },
         "role": {
           "enum": [
-            "title",
+            "headline",
             "derive",
-            "note",
+            "remark",
             "conclusion"
           ],
           "title": "Role",
@@ -650,7 +650,7 @@
       "type": "integer"
     },
     "id": {
-      "description": "\"<beat>.u<n>\" in beats, \"qa.<qa id>.u<n>\" in qa branches",
+      "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches",
       "title": "Id",
       "type": "string"
     },

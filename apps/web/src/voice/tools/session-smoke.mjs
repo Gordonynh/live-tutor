@@ -29,7 +29,7 @@ try {
   const result = await page.evaluate(
     async ({ ws, lesson }) => {
       const { VoiceClient } = await import('/src/voice/index.ts');
-      const client = new VoiceClient({ url: ws });
+      const client = new VoiceClient({ url: ws, vad: true }); // voice interruption is opt-in
       const log = [];
       const waitFor = (type, ms = 15000) =>
         new Promise((resolve, reject) => {
@@ -44,9 +44,9 @@ try {
       const ready = waitFor('ready');
       await client.start(lesson);
       const { asr, model } = await ready;
-      client.setPosition({ beat: 'b1', utt: 'b1.u1', ms: 1200, state: 'playing' });
+      client.setPosition({ stanza: 'b1', utt: 'b1.u1', ms: 1200, state: 'playing' });
 
-      // 1. the fake microphone is speaking: voice must duck and then pause playback
+      // 1. the fake microphone is speaking: voice must dip and then pause playback
       await waitFor('pause');
       // 2. what was heard is the sentence being played (or nothing, without a recognition service):
       //    the lesson resumes

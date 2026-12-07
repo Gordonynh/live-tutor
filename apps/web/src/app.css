@@ -27,12 +27,12 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .top { display: flex; align-items: center; gap: 18px; padding: 12px 22px 10px; }
 .brand { font-weight: 700; color: var(--ink); text-decoration: none; letter-spacing: 0.04em; }
 .title { margin: 0; font-size: 16px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-.beats { display: flex; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
-.beat { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 5px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap; }
-.beat .n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #e4dfd3; color: #fff; font-size: 11px; font-weight: 700; }
-.beat:hover { background: rgba(31, 42, 68, 0.06); }
-.beat.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(31, 42, 68, 0.1); }
-.beat.on .n { background: var(--accent); }
+.stanzas { display: flex; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
+.stanza { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 5px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.stanza .n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #e4dfd3; color: #fff; font-size: 11px; font-weight: 700; }
+.stanza:hover { background: rgba(31, 42, 68, 0.06); }
+.stanza.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(31, 42, 68, 0.1); }
+.stanza.on .n { background: var(--accent); }
 .pill { padding: 4px 12px; border-radius: 999px; font-size: 13px; background: #e9e5db; color: var(--muted); white-space: nowrap; }
 .pill.playing { background: #dcf5e4; color: #1b7a3d; }
 .pill.answering { background: var(--accent-soft); color: var(--accent); }

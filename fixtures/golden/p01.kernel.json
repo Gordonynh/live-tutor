@@ -90,7 +90,9 @@
   },
   "proofs": {
     "c1": {"name": "c1", "expr": "perp(BD, plane(P,A,C))", "status": "proved", "spoken": "BD 垂直于平面 PAC", "board": "$BD\\perp$ 平面 $PAC$"},
-    "c2": {"name": "c2", "expr": "perp(DE, PC)", "status": "proved", "spoken": "DE 垂直于 PC", "board": "$DE\\perp PC$"}
+    "c2": {"name": "c2", "expr": "perp(DE, PC)", "status": "proved", "spoken": "DE 垂直于 PC", "board": "$DE\\perp PC$"},
+    "c3": {"name": "c3", "expr": "perp(BE, PC)", "status": "proved", "spoken": "BE 垂直于 PC", "board": "$BE\\perp PC$"},
+    "c4": {"name": "c4", "expr": "perp(BD, AC)", "status": "proved", "spoken": "BD 垂直于 AC", "board": "$BD\\perp AC$"}
   },
   "checks": {"phi": {"name": "phi", "expected": "2*pi/3", "got": "2*pi/3", "ok": true}},
   "warnings": [],

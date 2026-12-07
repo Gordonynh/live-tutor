@@ -71,9 +71,9 @@ class Say:
 
 @dataclass
 class Section:
-    """A ``beat`` (title) or a ``qa`` branch (triggers)."""
+    """A ``stanza`` (title) or a ``qa`` branch (triggers)."""
 
-    kind: str  # "beat" | "qa"
+    kind: str  # "stanza" | "qa"
     id: str
     line: int
     title: str = ""
@@ -96,7 +96,7 @@ class Script:
     uses: list[tuple[str, int]] = field(default_factory=list)  # (alias, line)
     figs: list[FigBlock] = field(default_factory=list)
     unsupported: list[tuple[str, int]] = field(default_factory=list)  # (reason, line)
-    beats: list[Section] = field(default_factory=list)
+    stanzas: list[Section] = field(default_factory=list)
     qas: list[Section] = field(default_factory=list)
 
     @property

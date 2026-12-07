@@ -3,16 +3,17 @@ import type { Run } from '@lt/contracts';
 import { golden } from './golden';
 import { COLUMN_W, DEFAULT_LAYOUT, collectItems, estimateMeasurer, fragProgress, layoutColumn, type BoardItem } from './layout';
 
-const utts = (id: 'p01' | 'p02') => golden(id).beats.flatMap((b) => b.utts);
-const text = (runs: Run[], role: 'derive' | 'title' = 'derive'): BoardItem => ({ id: 't', kind: 'text', role, runs });
+const utts = (id: 'p01' | 'p02') => golden(id).stanzas.flatMap((b) => b.utts);
+const text = (runs: Run[], role: 'derive' | 'headline' = 'derive'): BoardItem => ({ id: 't', kind: 'text', role, runs });
 
 describe('collectItems', () => {
   it('lists board items in order of first appearance; a figure is placed by its first op', () => {
     const items = collectItems(utts('p01'));
-    expect(items.map((i) => i.kind)).toEqual(['fig', 'text', 'text', 'math', 'text']);
+    // the formula and its "= value" are two lines: the value waits for the word that says it
+    expect(items.map((i) => i.kind)).toEqual(['fig', 'text', 'text', 'math', 'math', 'text']);
     expect(items[0]).toMatchObject({ id: 'fig:F', fig: 'F' });
     expect(items[1]!.id).toBe('b2.u4.1');
-    expect(items[4]).toMatchObject({ kind: 'text', role: 'conclusion' });
+    expect(items[5]).toMatchObject({ kind: 'text', role: 'conclusion' });
   });
 });
 
@@ -83,6 +84,6 @@ describe('layoutColumn', () => {
 
   it('lays out p02 as well', () => {
     const l2 = layoutColumn(collectItems(utts('p02')), estimateMeasurer);
-    expect(l2.blocks.map((b) => b.kind)).toEqual(['fig', 'text', 'text', 'math', 'text']);
+    expect(l2.blocks.map((b) => b.kind)).toEqual(['fig', 'text', 'text', 'math', 'math', 'text']);
   });
 });

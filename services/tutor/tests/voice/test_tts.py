@@ -12,8 +12,8 @@ SAY = "第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂�
 
 
 def test_interp_times_match_the_golden_lesson(lesson):
-    for beat in lesson.beats:
-        for utt in beat.utts:
+    for stanza in lesson.stanzas:
+        for utt in stanza.utts:
             times, dur = interp_times(utt.say)
             assert dur == utt.dur, utt.id
             assert times == [tuple(t) for t in utt.times], utt.id
@@ -43,7 +43,7 @@ def test_align_words():
 def test_mp3_duration():
     frame = bytes([0xFF, 0xF3, 0x64, 0xC4]) + bytes(140)  # MPEG-2 L3, 48 kbps, 24 kHz: 144 bytes, 24 ms
     assert mp3_duration_ms(frame * 50) == 1200
-    assert mp3_duration_ms(b"ID3\x04\x00\x00\x00\x00\x00\x05hello" + frame * 5) == 120
+    assert mp3_duration_ms(b"ID3\x04\x00\x00\x00\x00\x00\x05greet" + frame * 5) == 120
     assert mp3_duration_ms(b"") == 0 and mp3_duration_ms(b"not an mp3 at all") == 0
 
 
@@ -75,10 +75,39 @@ async def test_fallback_goes_silent_and_stops_retrying():
     down = Down()
     tts = FallbackTts(down)
     assert tts.name == "down" and not tts.degraded
-    for _ in range(3):
+    for _ in range(5):
         r = await tts.synthesize(SAY)
         assert r.audio == b"" and r.words == [] and r.dur > 0
-    assert down.calls == 1 and tts.degraded and isinstance(tts.last_error, TtsUnavailable)
+    assert down.calls == 3 and tts.degraded and isinstance(tts.last_error, TtsUnavailable)  # trip_after=3
+    tts.reset()
+    assert not tts.degraded
+    await tts.synthesize(SAY)
+    assert down.calls == 4
+
+
+async def test_fallback_survives_a_single_hiccup():
+    """One failed sentence is silent; the ones after it are voiced again (review defect #8)."""
+
+    class Flaky:
+        name = "flaky"
+
+        def __init__(self, bad: set[int]):
+            self.bad, self.calls = bad, 0
+
+        async def synthesize(self, say: str) -> TtsResult:
+            self.calls += 1
+            if self.calls in self.bad:
+                raise TtsUnavailable("503")
+            if not say.strip("。"):
+                raise TtsError("nothing to speak")
+            return TtsResult(audio=b"ID3", mime="audio/mpeg", dur=1000, words=[])
+
+    tts = FallbackTts(Flaky({2, 3}))
+    assert [bool((await tts.synthesize(SAY)).audio) for _ in range(5)] == [True, False, False, True, True]
+    assert not tts.degraded
+    tts = FallbackTts(Flaky(set()), trip_after=1)
+    assert (await tts.synthesize("。")).audio == b"" and not tts.degraded  # bad input does not trip it
+    assert (await tts.synthesize(SAY)).audio == b"ID3"
 
 
 async def test_edge_words_are_monotonic_and_cover_the_sentence():

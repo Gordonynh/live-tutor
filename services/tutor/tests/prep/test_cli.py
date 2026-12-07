@@ -15,7 +15,7 @@ def test_p01_is_prepared_from_the_problem_file(root, tmp_path, capsys):
     lesson = Lesson.model_validate_json((folder / "lesson.json").read_text(encoding="utf-8"))
     assert lesson.id == "p01" and len([qa for qa in lesson.qas if not qa.id.startswith("_")]) >= 4
     assert any(qa.id == "_fallback" and qa.utts for qa in lesson.qas)
-    assert "一百二十度" in lesson.beats[-1].utts[-1].say
+    assert "一百二十度" in lesson.stanzas[-1].utts[-1].say
     assert (folder / "script.bs").read_text(encoding="utf-8") == (root / "fixtures/scripts/p01.bs").read_text(encoding="utf-8")
 
 

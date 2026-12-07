@@ -1,6 +1,10 @@
 // End-to-end demo against the real stack (`pnpm dev`: web 5273, tutor 7860, ingest 7862) with the
 // lessons built by `scripts/py tutor-prep p01` / `p02`. Skipped when the stack is not running.
-// Screenshots go to docs/demo/ (they are documentation, not baselines: nothing is compared).
+// The screenshots are documentation, not baselines (nothing is compared). They are written to
+// docs/demo/ only with LT_DEMO_SHOTS=1; a normal run puts them in the test's output folder
+// (e2e/.results/) and leaves docs/demo/ alone.
+//   LT_DEMO_SHOTS=1 pnpm test:e2e demo.spec.ts     refresh docs/demo/*.png
+//   LT_E2E_INGEST_URL=http://127.0.0.1:17862       an ingest that is not on the default port
 import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +12,8 @@ import type { FakeClock, Player } from '@lt/board-runtime';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const DEMO = `${ROOT}docs/demo/`;
+const DEMO_SHOTS = process.env.LT_DEMO_SHOTS === '1';
+const INGEST = (process.env.LT_E2E_INGEST_URL ?? 'http://127.0.0.1:7862').replace(/\/$/, '');
 const P01_TEXT = '如图，在四棱锥 P-ABCD 中，底面 ABCD 是边长为 2 的正方形，PA⊥底面 ABCD，PA=2。\n(1) 求证：BD⊥平面 PAC；\n(2) 求二面角 B-PC-D 的大小。';
 const P03_TEXT = '已知函数 f(x)=x^3-3x+1。\n(1) 求 f(x) 的单调区间；\n(2) 求 f(x) 在区间 [-2,2] 上的最大值和最小值。';
 
@@ -20,15 +26,16 @@ test.setTimeout(120_000);
 let errors: string[] = [];
 test.beforeEach(async ({ page, request }) => {
   const lessons = await request.get('/api/lessons').then((r) => (r.ok() ? (r.json() as Promise<string[]>) : []), () => [] as string[]);
-  const ingest = await request.get('http://127.0.0.1:7862/health').then((r) => r.ok(), () => false);
+  const ingest = await request.get(`${INGEST}/health`).then((r) => r.ok(), () => false);
   test.skip(!lessons.includes('p01') || !lessons.includes('p02') || !ingest, 'needs `pnpm dev` and `tutor-prep p01` / `p02`');
-  mkdirSync(DEMO, { recursive: true });
+  if (DEMO_SHOTS) mkdirSync(DEMO, { recursive: true });
   errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 });
 
-const shot = (page: Page, name: string): Promise<Buffer> => page.screenshot({ path: `${DEMO}${name}.png` });
+const shot = (page: Page, name: string): Promise<Buffer> =>
+  page.screenshot({ path: DEMO_SHOTS ? `${DEMO}${name}.png` : test.info().outputPath(`${name}.png`) });
 const ready = (page: Page): Promise<unknown> => page.waitForFunction(() => (window as unknown as { __lt?: { ready: boolean } }).__lt?.ready === true, null, { timeout: 90_000 });
 const startOf = (page: Page, utt: string): Promise<number> =>
   page.evaluate((id) => (window as unknown as { __lt: Hook }).__lt.player.track.entries.find((e) => e.utt.id === id)!.start, utt);
@@ -62,7 +69,7 @@ test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed qu
   });
   expect(audio.live).toBe(true); // --disable-audio-output keeps the AudioContext running
   expect(audio.active).toBeGreaterThan(0); // a decoded MP3 is scheduled right now
-  expect(await marks(page).count()).toBeGreaterThanOrEqual(3); // rule + ring + shade
+  await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(3); // rule + ring + shade (the shade comes with "PA 等于 2")
   await shot(page, 'p01-1-material-marks');
 
   // 2. the pyramid with its diagonals: hidden edges are dashed
@@ -101,7 +108,7 @@ test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed qu
   // 5. the end of the lesson
   await page.getByTestId('play').click();
   await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.seek(1e9));
-  await expect(page.locator('.beat.on')).toContainText('计算');
+  await expect(page.locator('.stanza.on')).toContainText('计算');
   await shot(page, 'p01-6-done');
   expect(errors).toEqual([]);
 });
@@ -158,7 +165,7 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
   await round('今天天气怎么样', '接入大模型', 'p02-4-fallback-answer');
 
   await seek(1e9);
-  await expect(page.locator('.beat.on')).toContainText('计算');
+  await expect(page.locator('.stanza.on')).toContainText('计算');
   await shot(page, 'p02-5-done');
   expect(errors).toEqual([]);
 });
@@ -182,7 +189,7 @@ test('upload d1.png on the home page: ingest, ReplayModel, compile, TTS, then a 
   expect(await page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
   await page.getByTestId('play').click();
   await page.waitForFunction(() => (window as unknown as { __lt: Hook }).__lt.player.time > 6500);
-  expect(await marks(page).count()).toBeGreaterThanOrEqual(3); // quotes resolved on the uploaded photo
+  await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(3); // quotes resolved on the uploaded photo
   await page.getByTestId('play').click();
   await shot(page, 'upload-3-ready-playing');
   expect(errors).toEqual([]);

@@ -74,7 +74,7 @@ def find_figures(img: Image.Image, lines: list[RawLine]) -> list[Rect]:
     d = ImageDraw.Draw(text)
     for ln in lines:  # erase recognised text, a little generously
         c = ln.center
-        d.polygon([tuple(p + np.sign(p - c) * 0.15 * lh) for p in ln.box], fill=1)
+        d.polygon([tuple(p + np.sign(p - c) * 0.15 * lh) for p in ln.box], fill=1)  # names-ok: NumPy API member
     ink &= ~np.asarray(text, dtype=bool)
 
     cell = max(4, round(lh / 5))

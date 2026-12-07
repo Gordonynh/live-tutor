@@ -30,7 +30,7 @@ GEOM_FNS = BASES | CONSTRUCTORS | MEASURES | PREDICATES | OBJECTS
 SCALAR_FNS = {"sqrt"}
 
 VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view"}
-ROLES = {"title", "derive", "note", "conclusion"}
+ROLES = {"headline", "derive", "remark", "conclusion"}
 STYLES = {"rule", "ring", "frame", "shade", "bar"}
 MODEL_HEADS = {"solid", "param", "let", "seg", "ask", "prove", "check"}
 
@@ -292,7 +292,7 @@ def parse(text: str) -> Script:
         try:
             if line.startswith(">"):
                 if sec is None:
-                    raise _Bad("讲稿行（>）必须写在 beat 或 qa 下面")
+                    raise _Bad("讲稿行（>）必须写在 stanza 或 qa 下面")
                 sec.says.append(Say(no, _say_parts(line[1:].strip())))
             elif line.startswith("@"):
                 m = ACTION_RE.fullmatch(line)
@@ -318,7 +318,7 @@ def parse(text: str) -> Script:
                 script.unsupported.append((rest or "未说明原因", no))
             elif head == "fig":
                 if sec is not None:
-                    raise _Bad("fig 块必须写在第一个 beat 之前")
+                    raise _Bad("fig 块必须写在第一个 stanza 之前")
                 name, kind = _tree("m_fig", rest).children
                 if kind != "solid3d":
                     raise _Bad(f"v0.1 只支持 solid3d，不支持「{kind}」")
@@ -331,7 +331,7 @@ def parse(text: str) -> Script:
                 if fig is None:
                     raise _Bad(f"「{head}」只能写在 fig 块里（呈现层不能新增实体或事实）")
                 _model_line(head, rest.split(" #")[0].split("\t#")[0].strip(), no, fig)
-            elif head in ("beat", "qa"):
+            elif head in ("stanza", "qa"):
                 fig = None
                 sid, _, tail = rest.partition(" ")
                 if not IDENT_RE.fullmatch(sid):
@@ -340,9 +340,9 @@ def parse(text: str) -> Script:
                     raise _Bad(f"{head} 的 id「{sid}」重复")
                 seen_ids.add((head, sid))
                 sec = Section(kind=head, id=sid, line=no)
-                if head == "beat":
+                if head == "stanza":
                     sec.title = tail.strip()
-                    script.beats.append(sec)
+                    script.stanzas.append(sec)
                 else:
                     sec.triggers = [t.strip() for t in re.split(r"[|｜]", tail) if t.strip()]
                     script.qas.append(sec)
