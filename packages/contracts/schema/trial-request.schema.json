@@ -1,0 +1,40 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/settings/connections/{id}/test``: one small billable call, only on a click.",
+  "properties": {
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "lesson_writer",
+        "answerer",
+        "vision",
+        "tts",
+        "stt",
+        "align"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "voice": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Voice"
+    }
+  },
+  "required": [
+    "role",
+    "model"
+  ],
+  "title": "TrialRequest",
+  "type": "object"
+}

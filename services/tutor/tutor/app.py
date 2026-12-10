@@ -11,21 +11,30 @@ from typing import Callable
 from fastapi import FastAPI
 
 from .api import build_router
-from .live import brain_factory
+from .guard import LocalOnly
+from .live.chain import brain_factory
 from .prep.config import Settings, load_settings
 from .prep.pipeline import PrepDeps
 from .prep.store import LessonStore
+from .prep.tts import load_tts
 from .prep.wiring import default_deps
+from .providers import ProviderHub
+from .providers.api import build_settings_router
 from .voice import create_router
+from .voice.api import build_voice_router
+from .voice.clips import SessionClips
 
 
 def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps] | None = None) -> FastAPI:
     settings = settings or load_settings()
-    get_deps = get_deps or cache(lambda: default_deps(settings))
+    hub = ProviderHub.from_settings(settings)  # v0.4 provider layer (docs/V04-ARCH.md §2)
+    clips = SessionClips()  # v0.4: audio of live model answers, in memory
+    get_deps = get_deps or cache(lambda: default_deps(settings, hub=hub))
     store = LessonStore(settings.lessons_dir)
 
     app = FastAPI(title="live-tutor")
-    app.state.settings, app.state.store = settings, store
+    app.add_middleware(LocalOnly)  # FIX4 #3: loopback Host only; no cross-site Origin on writes / WebSockets
+    app.state.settings, app.state.store, app.state.providers, app.state.clips = settings, store, hub, clips
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -33,7 +42,18 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
 
     app.include_router(build_router(get_deps, store))
     tts_name = "none" if settings.tts in ("silent", "none") else f"edge-tts:{settings.tts_voice}"
-    app.include_router(create_router(brain_factory(store.lesson), tts_name=tts_name))  # WS /ws/session
+    engine: list = []  # v0.3 engine for live answers when no tts role is set; built from these settings on first use
+
+    def answer_tts():
+        if not engine:
+            engine.append(load_tts(settings.tts, settings.tts_voice, settings.data_dir / "cache" / "tts"))
+        return engine[0]
+
+    brains = brain_factory(store.lesson, hub, settings.lessons_dir, clips, tts=answer_tts)
+    app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt,
+                                     on_close=clips.drop))  # WS /ws/session; its answer audio goes with it
+    app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
+    app.include_router(build_voice_router(hub, clips))  # /api/settings/voice*, /api/sessions/{sid}/audio (v0.4)
     return app
 
 

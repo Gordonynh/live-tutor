@@ -11,3 +11,6 @@ test-results/
 playwright-report/
 *.egg-info/
 .vite/
+.env
+.env.*
+!.env.example

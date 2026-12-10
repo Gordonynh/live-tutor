@@ -155,6 +155,17 @@ contracts.rest
 REST payloads of the tutor service (MVP-ARCH §5, §9.1).
 */
 
+/*
+contracts.settings
+
+Model provider settings (docs/V04-ARCH.md §2, §6): connections, detected models, the model
+chosen for each role, test results and voices. REST payloads of ``/api/settings/*``.
+
+Secrets never appear in these models on the way out: a connection reports ``key_set`` and
+``key_source``, header values come back as ``"***"``. On the way in, ``api_key`` absent or
+``"***"`` keeps the stored key, ``""`` clears it (DeepTutor's mask-and-restore rule).
+*/
+
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
 export type Quad = [number, number, number, number, number, number, number, number];
 
@@ -177,6 +188,18 @@ export type PlayState = "playing" | "paused" | "answering";
 
 export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "failed";
 
+export type ConnKind = "anthropic" | "openai";
+
+export type Capability = "chat" | "vision" | "tts" | "stt" | "stt_words" | "embedding" | "image_gen";
+
+export type Role = "lesson_writer" | "answerer" | "vision" | "tts" | "stt" | "align";
+
+export type RoleSource = "settings" | "env" | "auto" | "none";
+
+export type ProviderErrorCode = "auth" | "forbidden" | "rate_limited" | "quota" | "timeout" | "unreachable" | "invalid_url" | "not_found" | "bad_request" | "context_too_long" | "server" | "unsupported" | "refused" | "invalid_response" | "not_configured" | "truncated";
+
+export type CapEvidence = "metadata" | "name" | "user" | "none";
+
 export type Term = string | Call;
 
 export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid";
@@ -187,7 +210,7 @@ export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene;
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView;
 
-export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume;
+export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter;
 
 export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg;
 
@@ -240,10 +263,12 @@ export interface AskDecl {
   line: number;
 }
 
-/** Reserved for a server-side AsrPort; unused with browser ASR. */
+/** Transcript of an ``utter`` (v0.4). Empty text: nothing was recognised. */
 export interface AsrFinal {
   t: "asr.final";
   text: string;
+  /** the utter id */
+  id?: string | null;
 }
 
 export interface BargeOnset {
@@ -341,9 +366,64 @@ export interface ClientCaps {
   aec: boolean;
   /** audio route; v0.1 is always local */
   route: "local" | "rtc";
-  /** speech = browser Web Speech API */
-  asr: "speech" | "none";
+  /** speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3) */
+  asr: "speech" | "server" | "none";
   vad: "silero" | "rms" | "none";
+}
+
+/** Create / update a connection (``POST /api/settings/connections``, ``PUT …/{id}``). */
+export interface ConnectionIn {
+  name: string;
+  kind: ConnKind;
+  /** API base, e.g. https://api.deepseek.com/v1; for kind=anthropic without /v1 */
+  base_url: string;
+  /** absent or "***": keep the stored key; "": clear it */
+  api_key?: string | null;
+  /** read the key from this environment variable instead */
+  key_env?: string | null;
+  /** extra request headers; a value "***" keeps the stored one */
+  headers?: Record<string, string>;
+  /** anthropic-version header (kind=anthropic); default 2023-06-01 */
+  api_version?: string | null;
+  /** id of the Preset it was made from (vendor adapters key on it) */
+  preset?: string | null;
+  models?: ModelOverride[];
+  enabled?: boolean;
+}
+
+/** A connection as the settings page sees it: no secrets. */
+export interface ConnectionView {
+  id: string;
+  /** env connections are read-only on the page */
+  origin: "settings" | "env";
+  name: string;
+  kind: ConnKind;
+  base_url: string;
+  key_set: boolean;
+  key_source: "settings" | "env" | "none";
+  key_env?: string | null;
+  /** values are always "***" */
+  headers?: Record<string, string>;
+  api_version?: string | null;
+  preset?: string | null;
+  enabled?: boolean;
+  /** detected models merged with the overrides */
+  models?: ModelInfo[];
+  /** the stored user corrections, verbatim (hidden models included); send them back in ConnectionIn.models */
+  overrides?: ModelOverride[];
+  /** ISO time of the last successful detection */
+  detected_at?: string | null;
+  last_error?: ProviderErrorCode | null;
+}
+
+/** ``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models). */
+export interface DetectResult {
+  status: "ok" | ProviderErrorCode;
+  http_status?: number | null;
+  models?: ModelInfo[];
+  warning?: "partial_models" | "empty" | null;
+  /** for the student / teacher, Chinese, never an upstream body */
+  message?: string | null;
 }
 
 export interface ErrorMsg {
@@ -505,11 +585,14 @@ export interface LessonCreated {
 export interface LessonState {
   id: string;
   status: LessonStatus;
-  /** failed: e.g. "model_not_configured" */
+  /** failed: e.g. "model_not_configured", "model_error", "model_auth", "model_rate_limited", "script_error" */
   reason?: string | null;
   message?: string | null;
   /** present when status = ready */
   lesson?: Lesson | null;
+  progress?: PrepProgress | null;
+  /** who wrote the script: "replay" or "<connection>:<model>" */
+  model?: string | null;
 }
 
 export interface LetDecl {
@@ -563,6 +646,27 @@ export interface MaterialDetail {
 export interface ModeDecl {
   mode: "AD" | "AR" | "XD" | "XR" | "Y";
   line: number;
+}
+
+/** One model of a connection, detected or added by hand. */
+export interface ModelInfo {
+  id: string;
+  label?: string | null;
+  caps?: Capability[];
+  evidence?: CapEvidence;
+  source?: "listed" | "manual";
+  max_input_tokens?: number | null;
+  max_output_tokens?: number | null;
+  /** accepts output_config.effort (Anthropic metadata); None = unknown */
+  effort?: boolean | null;
+}
+
+/** A user correction to one model: add it (not listed by the endpoint), fix its capabilities, hide it. */
+export interface ModelOverride {
+  id: string;
+  /** None keeps the detected capabilities */
+  caps?: Capability[] | null;
+  hidden?: boolean;
 }
 
 export interface Mol {
@@ -994,6 +1098,30 @@ export interface Pos {
   state: PlayState;
 }
 
+/** Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text. */
+export interface PrepProgress {
+  step: "vision" | "fig" | "script" | "repair" | "compile" | "tts" | "align";
+  /** 1-based; repair rounds count up */
+  attempt?: number;
+  max_attempts?: number;
+  /** Chinese, at most 200 characters, e.g. the first compiler diagnostic */
+  detail?: string | null;
+}
+
+/** A known vendor: fills the form. Base URLs follow DeepTutor's provider registry. */
+export interface Preset {
+  id: string;
+  label: string;
+  kind: ConnKind;
+  base_url: string;
+  /** conventional environment variable of the key */
+  key_env?: string | null;
+  /** vendor TTS/STT adapter: dashscope | volcengine | minimax */
+  voice_adapter?: string | null;
+  /** a line shown under the form (Chinese) */
+  hint?: string | null;
+}
+
 /** One ``prove``: three-valued verdict plus its readings. */
 export interface Proof {
   name: string;
@@ -1009,6 +1137,14 @@ export interface ProveDecl {
   name: string;
   expr: Call;
   line: number;
+}
+
+/** ``GET /api/settings/providers``: everything the settings page shows. */
+export interface ProviderSettings {
+  version?: number;
+  connections: ConnectionView[];
+  roles: RoleState[];
+  presets: Preset[];
 }
 
 /**
@@ -1029,8 +1165,10 @@ export interface Ready {
   asr: string;
   /** e.g. "edge-tts:zh-CN-XiaoxiaoNeural" or "none" */
   tts: string;
-  /** e.g. "replay" */
+  /** e.g. "replay", or "replay+anthropic:claude-opus-5-5" when live answers can use a model */
   model: string;
+  /** server speech recognition, e.g. "openai:whisper-1"; None: none (v0.4) */
+  stt?: string | null;
 }
 
 export interface Resume {
@@ -1040,6 +1178,42 @@ export interface Resume {
 export interface ResumeAt {
   stanza: string;
   utt: string;
+}
+
+export interface RoleAssign {
+  role: Role;
+  /** None clears the settings entry (env / auto apply again) */
+  binding: RoleBinding | null;
+}
+
+/** The model chosen for one role, and its per-role options. */
+export interface RoleBinding {
+  connection: string;
+  model: string;
+  /** tts: voice id */
+  voice?: string | null;
+  /** tts: 0.5..2 */
+  speed?: number | null;
+  /** stt / align: ISO-639-1, default "zh" */
+  language?: string | null;
+  /** chat roles, when the model takes it */
+  effort?: "low" | "medium" | "high" | null;
+}
+
+/** Effective model of one role and where it came from. */
+export interface RoleState {
+  role: Role;
+  binding: RoleBinding | null;
+  source: RoleSource;
+  /** why auto chose it, or why the role has no model (Chinese) */
+  reason?: string | null;
+  /** models of enabled connections that can serve this role */
+  candidates?: RoleBinding[];
+}
+
+/** ``PUT /api/settings/roles``. */
+export interface RolesUpdate {
+  assign: RoleAssign[];
 }
 
 export interface Ruling {
@@ -1125,6 +1299,34 @@ export interface TableRow {
   cells: Run[][];
 }
 
+/** Word timings of one synthesized sentence and where they came from (docs/V04-ARCH.md §5.2). */
+export interface TimingPreview {
+  dur: number;
+  timing: "engine" | "aligned" | "interp";
+  /** share of the letters and digits covered by aligned words, 0..1 */
+  coverage: number;
+  words?: WordTime[];
+  message?: string | null;
+}
+
+/** ``POST /api/settings/connections/{id}/test``: one small billable call, only on a click. */
+export interface TrialRequest {
+  role: Role;
+  model: string;
+  voice?: string | null;
+}
+
+export interface TrialResult {
+  ok: boolean;
+  code?: ProviderErrorCode | null;
+  http_status?: number | null;
+  latency_ms?: number | null;
+  /** Chinese, safe to show; never contains a key or an upstream body */
+  message: string;
+  /** first characters of the reply / transcript */
+  sample?: string | null;
+}
+
 export interface TurnEnd {
   t: "turn.end";
   /** replay from the start of this utterance */
@@ -1149,4 +1351,56 @@ export interface Utt {
   timing: "tts" | "interp";
   times: TimeSpan[];
   ops: Op[];
+}
+
+/**
+ * One recorded question (v0.4, docs/V04-ARCH.md §5.3). The next WebSocket frame is binary: exactly
+ * ``bytes`` bytes of audio. The server transcribes it with the ``stt`` role and answers
+ * ``asr.final`` (same ``id``) or ``error`` (asr_failed / asr_unavailable / audio_too_long); the page
+ * then sends ``ask {via: "speech"}`` as with browser recognition. The audio is never stored.
+ */
+export interface Utter {
+  t: "utter";
+  /** client-chosen, echoed in asr.final */
+  id: string;
+  /** v0.4: 16-bit mono PCM in a WAV container */
+  mime: "audio/wav";
+  /** sample rate, Hz (16000) */
+  rate: number;
+  /** length of the recording */
+  ms: number;
+  /** size of the binary frame that follows; at most 1 MB */
+  bytes: number;
+}
+
+export interface VoiceInfo {
+  id: string;
+  label: string;
+  langs?: string[];
+}
+
+/** ``GET /api/settings/voices?connection=&model=``. */
+export interface VoiceList {
+  status: "ok" | ProviderErrorCode;
+  scope?: "public" | "account" | "static" | "none";
+  voices?: VoiceInfo[];
+  message?: string | null;
+}
+
+/**
+ * ``POST /api/settings/voice/preview`` (audio back) and ``…/voice/timing`` (TimingPreview back).
+ * Nothing is stored.
+ */
+export interface VoicePreviewRequest {
+  connection: string;
+  model: string;
+  voice?: string | null;
+  speed?: number | null;
+  text: string;
+}
+
+export interface WordTime {
+  text: string;
+  t0: number;
+  t1: number;
 }

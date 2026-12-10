@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 're
 import type { Lesson, LessonStatus } from '@lt/contracts';
 import { FakeClock, Player, boardText, canvasMeasurer, loadBoardFont, type PlayerState, type Position } from '@lt/board-runtime';
 import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage } from './lessonSource';
+import { PrepProgressLine, usePrepProgress } from './settings/prepProgress';
 import { LocalVoice } from './localVoice';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
@@ -294,6 +295,10 @@ export function LessonPage({ id }: { id: string }) {
   };
   const suggestions = (lesson?.qas ?? []).filter((q) => !q.id.startsWith('_') && q.triggers[0]).slice(0, 3);
   const failure = load.phase === 'failed' ? failureText(load.reason, load.message) : null;
+  // v0.4: finer prep status (repair rounds, the model writing the script) from the lesson's SSE stream
+  const prep = usePrepProgress(id, load.phase === 'preparing');
+  // a failure the model settings can fix gets a link to /settings
+  const toSettings = load.phase === 'failed' && load.reason.startsWith('model_');
 
   return (
     // a clicked button must not keep the focus, or the next space bar would press it again instead of interrupting
@@ -374,6 +379,7 @@ export function LessonPage({ id }: { id: string }) {
                   })}
                 </ol>
               )}
+              {load.phase === 'preparing' && <PrepProgressLine info={prep} />}
               {failure && (
                 <div className="failure" data-testid="failure">
                   <h2>{failure.title}</h2>
@@ -381,6 +387,14 @@ export function LessonPage({ id }: { id: string }) {
                   {failedMaterial?.url && <img src={failedMaterial.url} alt="上传的题目" />}
                   {failedMaterial && !failedMaterial.url && <pre>{failedMaterial.text}</pre>}
                   <p>
+                    {toSettings && (
+                      <>
+                        <a className="settings-link" href="/settings">
+                          {load.reason === 'model_not_configured' ? '去接入大模型' : '检查模型设置'}
+                        </a>
+                        {' · '}
+                      </>
+                    )}
                     <a href="/?lesson=golden-p01">看样例：四棱锥二面角</a> · <a href="/">返回首页</a>
                   </p>
                 </div>

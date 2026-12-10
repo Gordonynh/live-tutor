@@ -1928,6 +1928,54 @@
       "title": "PlotWindow",
       "type": "object"
     },
+    "PrepProgress": {
+      "additionalProperties": false,
+      "description": "Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text.",
+      "properties": {
+        "attempt": {
+          "default": 1,
+          "description": "1-based; repair rounds count up",
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chinese, at most 200 characters, e.g. the first compiler diagnostic",
+          "title": "Detail"
+        },
+        "max_attempts": {
+          "default": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "step": {
+          "enum": [
+            "vision",
+            "fig",
+            "script",
+            "repair",
+            "compile",
+            "tts",
+            "align"
+          ],
+          "title": "Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "title": "PrepProgress",
+      "type": "object"
+    },
     "Qa": {
       "additionalProperties": false,
       "description": "Pre-authored answer branch (§9.2). Ids starting with ``_`` are reserved and never matched\nby triggers: ``_fallback`` (required, played when nothing matches) and ``_filler`` (optional,\neach utt is one short filler the client plays right after ``ruling.commit``).",
@@ -2197,6 +2245,30 @@
       "default": null,
       "title": "Message"
     },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "who wrote the script: \"replay\" or \"<connection>:<model>\"",
+      "title": "Model"
+    },
+    "progress": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PrepProgress"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "reason": {
       "anyOf": [
         {
@@ -2207,7 +2279,7 @@
         }
       ],
       "default": null,
-      "description": "failed: e.g. \"model_not_configured\"",
+      "description": "failed: e.g. \"model_not_configured\", \"model_error\", \"model_auth\", \"model_rate_limited\", \"script_error\"",
       "title": "Reason"
     },
     "status": {

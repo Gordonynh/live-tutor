@@ -1,0 +1,151 @@
+{
+  "$defs": {
+    "ModelOverride": {
+      "additionalProperties": false,
+      "description": "A user correction to one model: add it (not listed by the endpoint), fix its capabilities, hide it.",
+      "properties": {
+        "caps": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "chat",
+                  "vision",
+                  "tts",
+                  "stt",
+                  "stt_words",
+                  "embedding",
+                  "image_gen"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None keeps the detected capabilities",
+          "title": "Caps"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "ModelOverride",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Create / update a connection (``POST /api/settings/connections``, ``PUT …/{id}``).",
+  "properties": {
+    "api_key": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "absent or \"***\": keep the stored key; \"\": clear it",
+      "title": "Api Key"
+    },
+    "api_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "anthropic-version header (kind=anthropic); default 2023-06-01",
+      "title": "Api Version"
+    },
+    "base_url": {
+      "description": "API base, e.g. https://api.deepseek.com/v1; for kind=anthropic without /v1",
+      "title": "Base Url",
+      "type": "string"
+    },
+    "enabled": {
+      "default": true,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "headers": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "extra request headers; a value \"***\" keeps the stored one",
+      "title": "Headers",
+      "type": "object"
+    },
+    "key_env": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "read the key from this environment variable instead",
+      "title": "Key Env"
+    },
+    "kind": {
+      "enum": [
+        "anthropic",
+        "openai"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "models": {
+      "items": {
+        "$ref": "#/$defs/ModelOverride"
+      },
+      "title": "Models",
+      "type": "array"
+    },
+    "name": {
+      "maxLength": 60,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "preset": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "id of the Preset it was made from (vendor adapters key on it)",
+      "title": "Preset"
+    }
+  },
+  "required": [
+    "name",
+    "kind",
+    "base_url"
+  ],
+  "title": "ConnectionIn",
+  "type": "object"
+}

@@ -54,13 +54,13 @@ def _report(state: LessonState, folder: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="tutor-prep", description="Prepare a lesson package (ReplayModel, v0.1).")
+    ap = argparse.ArgumentParser(prog="tutor-prep", description="Prepare a lesson package: replay a hand-written script when the problem has one, else write it with the lesson_writer model (v0.4; settings page or LT_* environment).")
     ap.add_argument("problem", help="problem file (.md / .txt) or fixture id (p01)")
     ap.add_argument("--id", help="lesson id (default: the fixture id / file name prefix)")
     ap.add_argument("--material", help="id of an ingested material to annotate (default: golden fixture or text)")
     ap.add_argument("--tts", choices=["edge", "silent"], help="default: LT_TTS (edge)")
     ap.add_argument("--data", type=Path, help="data directory (default: LT_DATA_DIR)")
-    ap.add_argument("--adapter", default="replay", choices=["replay"], help="only 'replay' exists in v0.1")
+    ap.add_argument("--adapter", default="replay", choices=["replay"], help="kept for compatibility; the model is chosen by the lesson_writer role")
     args = ap.parse_args(argv)
 
     settings = load_settings(**({"data_dir": args.data.resolve()} if args.data else {}))

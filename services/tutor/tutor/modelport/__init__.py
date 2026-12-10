@@ -12,18 +12,28 @@ from typing import AsyncIterator, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel
 
 
+class Image(BaseModel):
+    """v0.4: a problem photo for the ``vision`` role. Never logged, never cached by content."""
+
+    mime: Literal["image/png", "image/jpeg"]
+    data_b64: str
+
+
 class Msg(BaseModel):
     role: Literal["user", "assistant"]
     content: str
+    images: list[Image] = []  # v0.4, user messages of role="vision" only
 
 
 class ModelRequest(BaseModel):
-    role: Literal["model", "script", "repair", "live"]
+    # v0.4 adds "vision" (read a problem image). Provider role: tutor.providers.REQUEST_ROLE.
+    role: Literal["model", "script", "repair", "live", "vision"]
     system: str
-    messages: list[Msg]  # v0.1: text only
+    messages: list[Msg]
     max_tokens: int = 4096
     effort: Literal["low", "medium", "high"] | None = None
     timeout_s: float = 300
+    prompt: str | None = None  # v0.4: "<prompt file>@<version>", part of the response cache key
 
 
 @runtime_checkable
@@ -47,6 +57,7 @@ from .registry import load_model  # noqa: E402
 
 __all__ = [
     "FakeModel",
+    "Image",
     "ModelNotConfigured",
     "ModelPort",
     "ModelRequest",

@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "VoiceInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "langs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Langs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "VoiceInfo",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/settings/voices?connection=&model=``.",
+  "properties": {
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "scope": {
+      "default": "none",
+      "enum": [
+        "public",
+        "account",
+        "static",
+        "none"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "const": "ok",
+          "type": "string"
+        },
+        {
+          "enum": [
+            "auth",
+            "forbidden",
+            "rate_limited",
+            "quota",
+            "timeout",
+            "unreachable",
+            "invalid_url",
+            "not_found",
+            "bad_request",
+            "context_too_long",
+            "server",
+            "unsupported",
+            "refused",
+            "invalid_response",
+            "not_configured",
+            "truncated"
+          ],
+          "type": "string"
+        }
+      ],
+      "title": "Status"
+    },
+    "voices": {
+      "items": {
+        "$ref": "#/$defs/VoiceInfo"
+      },
+      "title": "Voices",
+      "type": "array"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "VoiceList",
+  "type": "object"
+}

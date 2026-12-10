@@ -84,8 +84,8 @@ from .lesson import (
     TimeSpan,
     Utt,
 )
-from .ports import KernelPort, TtsPort, TtsResult, TtsWord
-from .rest import LessonCreate, LessonCreated, LessonState, LessonStatus, MaterialCreated, MaterialDetail
+from .ports import KernelPort, SttPort, SttResult, TtsPort, TtsResult, TtsWord
+from .rest import LessonCreate, LessonCreated, LessonState, LessonStatus, MaterialCreated, MaterialDetail, PrepProgress
 from .session import (
     Ask,
     AsrFinal,
@@ -105,6 +105,33 @@ from .session import (
     TurnEnd,
     Typed,
     UpMsg,
+    Utter,
+)
+from .settings import (
+    CapEvidence,
+    Capability,
+    ConnectionIn,
+    ConnectionView,
+    ConnKind,
+    DetectResult,
+    ModelInfo,
+    ModelOverride,
+    Preset,
+    ProviderErrorCode,
+    ProviderSettings,
+    Role,
+    RoleAssign,
+    RoleBinding,
+    RoleSource,
+    RolesUpdate,
+    RoleState,
+    TimingPreview,
+    TrialRequest,
+    TrialResult,
+    VoiceInfo,
+    VoiceList,
+    VoicePreviewRequest,
+    WordTime,
 )
 
 __all__ = [n for n in dir() if not n.startswith("_")]

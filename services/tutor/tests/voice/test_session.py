@@ -295,3 +295,18 @@ def test_disconnect_in_the_middle_of_an_answer(lesson):
         assert recv(ws).verdict == "commit"
         assert recv(ws).t == "live.utt"
     assert brain.cancelled == 1
+
+
+def test_closing_the_socket_drops_the_sessions_answer_audio(lesson):
+    """FIX4 #12: live answer clips live only as long as the session's socket."""
+    from tutor.voice.clips import SessionClips
+
+    clips = SessionClips()
+    with connect(lambda lid: EchoBrain(lesson), on_close=clips.drop) as ws:
+        ws.send_json(GREET)
+        sid = recv(ws).session
+        clips.put(sid, "qa.live1.u1", b"ID3" + b"\0" * 100, "audio/mpeg")
+        clips.put("other", "qa.live1.u1", b"ID3" + b"\0" * 100, "audio/mpeg")
+        assert clips.get(sid, "qa.live1.u1.mp3")
+    assert clips.get(sid, "qa.live1.u1.mp3") is None
+    assert clips.get("other", "qa.live1.u1.mp3") is not None

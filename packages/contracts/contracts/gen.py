@@ -15,7 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.json_schema import models_json_schema
 
 import contracts as c
-from contracts import anchor, common, kernel, lesson, rest, session
+from contracts import anchor, common, kernel, lesson, rest, session, settings
 
 PKG = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = PKG / "schema"
@@ -34,6 +34,16 @@ ROOTS: dict[str, Any] = {
     "material-detail": c.MaterialDetail,
     "lesson-create": c.LessonCreate,
     "lesson-state": c.LessonState,
+    # v0.4 settings API (docs/V04-ARCH.md §6)
+    "provider-settings": c.ProviderSettings,
+    "connection-in": c.ConnectionIn,
+    "detect-result": c.DetectResult,
+    "roles-update": c.RolesUpdate,
+    "trial-request": c.TrialRequest,
+    "trial-result": c.TrialResult,
+    "voice-list": c.VoiceList,
+    "voice-preview-request": c.VoicePreviewRequest,
+    "timing-preview": c.TimingPreview,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -47,6 +57,12 @@ ALIASES: dict[str, Any] = {
     "MatStyle": c.MatStyle,
     "PlayState": c.PlayState,
     "LessonStatus": c.LessonStatus,
+    "ConnKind": c.ConnKind,
+    "Capability": c.Capability,
+    "Role": c.Role,
+    "RoleSource": c.RoleSource,
+    "ProviderErrorCode": c.ProviderErrorCode,
+    "CapEvidence": c.CapEvidence,
     "Term": c.Term,
     "FactKind": c.FactKind,
     "AnyFig": c.AnyFig,
@@ -57,7 +73,7 @@ ALIASES: dict[str, Any] = {
 }
 
 # Python-only models (ports) are not exported.
-SKIP = {"TtsWord", "TtsResult", "Model", "OpBase"}
+SKIP = {"TtsWord", "TtsResult", "SttResult", "Model", "OpBase"}
 
 
 def _models() -> list[type[BaseModel]]:
@@ -147,7 +163,7 @@ def build() -> dict[Path, str]:
         f"export const CONTRACT_VERSION = {c.CONTRACT_VERSION};\n"
         f"export const COLUMN_W = {c.COLUMN_W};\n",
     ]
-    for mod in (common, lesson, anchor, kernel, session, rest):
+    for mod in (common, lesson, anchor, kernel, session, rest, settings):
         body = (mod.__doc__ or "").strip().replace("*/", "* /")
         parts.append(f"/*\n{mod.__name__}\n\n{body}\n*/\n")
     for name, tp in ALIASES.items():

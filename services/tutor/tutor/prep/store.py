@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -54,7 +55,8 @@ class LessonStore:
             stamp = path.stat().st_mtime_ns
             if self._loaded.get(lesson_id) != stamp:  # first read, or re-prepared by the CLI
                 lesson = Lesson.model_validate_json(path.read_text(encoding="utf-8"))
-                self._states[lesson_id] = LessonState(id=lesson_id, status="ready", lesson=lesson)
+                self._states[lesson_id] = LessonState(id=lesson_id, status="ready", lesson=lesson,
+                                                      model=_written_by(folder))
                 self._loaded[lesson_id] = stamp
                 try:
                     os.utime(folder)  # in use: ``prune`` counts from the last write or first read
@@ -111,3 +113,12 @@ class LessonStore:
                 state = await queue.get()
         finally:
             self._subs[lesson_id].discard(queue)
+
+
+def _written_by(folder: Path) -> str | None:
+    """``meta.json``'s model label of a package a model wrote (v0.4); None for hand-written ones."""
+    try:
+        model = json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("model")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return model if isinstance(model, str) and model else None

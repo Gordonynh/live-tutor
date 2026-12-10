@@ -1,0 +1,569 @@
+{
+  "$defs": {
+    "ConnectionView": {
+      "additionalProperties": false,
+      "description": "A connection as the settings page sees it: no secrets.",
+      "properties": {
+        "api_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Version"
+        },
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "detected_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO time of the last successful detection",
+          "title": "Detected At"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "values are always \"***\"",
+          "title": "Headers",
+          "type": "object"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "key_env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Env"
+        },
+        "key_set": {
+          "title": "Key Set",
+          "type": "boolean"
+        },
+        "key_source": {
+          "enum": [
+            "settings",
+            "env",
+            "none"
+          ],
+          "title": "Key Source",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "anthropic",
+            "openai"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "enum": [
+                "auth",
+                "forbidden",
+                "rate_limited",
+                "quota",
+                "timeout",
+                "unreachable",
+                "invalid_url",
+                "not_found",
+                "bad_request",
+                "context_too_long",
+                "server",
+                "unsupported",
+                "refused",
+                "invalid_response",
+                "not_configured",
+                "truncated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Error"
+        },
+        "models": {
+          "description": "detected models merged with the overrides",
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "origin": {
+          "description": "env connections are read-only on the page",
+          "enum": [
+            "settings",
+            "env"
+          ],
+          "title": "Origin",
+          "type": "string"
+        },
+        "overrides": {
+          "description": "the stored user corrections, verbatim (hidden models included); send them back in ConnectionIn.models",
+          "items": {
+            "$ref": "#/$defs/ModelOverride"
+          },
+          "title": "Overrides",
+          "type": "array"
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preset"
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "name",
+        "kind",
+        "base_url",
+        "key_set",
+        "key_source"
+      ],
+      "title": "ConnectionView",
+      "type": "object"
+    },
+    "ModelInfo": {
+      "additionalProperties": false,
+      "description": "One model of a connection, detected or added by hand.",
+      "properties": {
+        "caps": {
+          "items": {
+            "enum": [
+              "chat",
+              "vision",
+              "tts",
+              "stt",
+              "stt_words",
+              "embedding",
+              "image_gen"
+            ],
+            "type": "string"
+          },
+          "title": "Caps",
+          "type": "array"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "accepts output_config.effort (Anthropic metadata); None = unknown",
+          "title": "Effort"
+        },
+        "evidence": {
+          "default": "none",
+          "enum": [
+            "metadata",
+            "name",
+            "user",
+            "none"
+          ],
+          "title": "Evidence",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "max_input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Input Tokens"
+        },
+        "max_output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Output Tokens"
+        },
+        "source": {
+          "default": "listed",
+          "enum": [
+            "listed",
+            "manual"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "ModelInfo",
+      "type": "object"
+    },
+    "ModelOverride": {
+      "additionalProperties": false,
+      "description": "A user correction to one model: add it (not listed by the endpoint), fix its capabilities, hide it.",
+      "properties": {
+        "caps": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "chat",
+                  "vision",
+                  "tts",
+                  "stt",
+                  "stt_words",
+                  "embedding",
+                  "image_gen"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None keeps the detected capabilities",
+          "title": "Caps"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "ModelOverride",
+      "type": "object"
+    },
+    "Preset": {
+      "additionalProperties": false,
+      "description": "A known vendor: fills the form. Base URLs follow DeepTutor's provider registry.",
+      "properties": {
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a line shown under the form (Chinese)",
+          "title": "Hint"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "key_env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "conventional environment variable of the key",
+          "title": "Key Env"
+        },
+        "kind": {
+          "enum": [
+            "anthropic",
+            "openai"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "voice_adapter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "vendor TTS/STT adapter: dashscope | volcengine | minimax",
+          "title": "Voice Adapter"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "base_url"
+      ],
+      "title": "Preset",
+      "type": "object"
+    },
+    "RoleBinding": {
+      "additionalProperties": false,
+      "description": "The model chosen for one role, and its per-role options.",
+      "properties": {
+        "connection": {
+          "title": "Connection",
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat roles, when the model takes it",
+          "title": "Effort"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "stt / align: ISO-639-1, default \"zh\"",
+          "title": "Language"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "tts: 0.5..2",
+          "title": "Speed"
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "tts: voice id",
+          "title": "Voice"
+        }
+      },
+      "required": [
+        "connection",
+        "model"
+      ],
+      "title": "RoleBinding",
+      "type": "object"
+    },
+    "RoleState": {
+      "additionalProperties": false,
+      "description": "Effective model of one role and where it came from.",
+      "properties": {
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "description": "models of enabled connections that can serve this role",
+          "items": {
+            "$ref": "#/$defs/RoleBinding"
+          },
+          "title": "Candidates",
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "why auto chose it, or why the role has no model (Chinese)",
+          "title": "Reason"
+        },
+        "role": {
+          "enum": [
+            "lesson_writer",
+            "answerer",
+            "vision",
+            "tts",
+            "stt",
+            "align"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "settings",
+            "env",
+            "auto",
+            "none"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "binding",
+        "source"
+      ],
+      "title": "RoleState",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/settings/providers``: everything the settings page shows.",
+  "properties": {
+    "connections": {
+      "items": {
+        "$ref": "#/$defs/ConnectionView"
+      },
+      "title": "Connections",
+      "type": "array"
+    },
+    "presets": {
+      "items": {
+        "$ref": "#/$defs/Preset"
+      },
+      "title": "Presets",
+      "type": "array"
+    },
+    "roles": {
+      "items": {
+        "$ref": "#/$defs/RoleState"
+      },
+      "title": "Roles",
+      "type": "array"
+    },
+    "version": {
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "connections",
+    "roles",
+    "presets"
+  ],
+  "title": "ProviderSettings",
+  "type": "object"
+}

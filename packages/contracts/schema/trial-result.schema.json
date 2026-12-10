@@ -1,0 +1,87 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "anyOf": [
+        {
+          "enum": [
+            "auth",
+            "forbidden",
+            "rate_limited",
+            "quota",
+            "timeout",
+            "unreachable",
+            "invalid_url",
+            "not_found",
+            "bad_request",
+            "context_too_long",
+            "server",
+            "unsupported",
+            "refused",
+            "invalid_response",
+            "not_configured",
+            "truncated"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Code"
+    },
+    "http_status": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Http Status"
+    },
+    "latency_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Latency Ms"
+    },
+    "message": {
+      "description": "Chinese, safe to show; never contains a key or an upstream body",
+      "title": "Message",
+      "type": "string"
+    },
+    "ok": {
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "sample": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "first characters of the reply / transcript",
+      "title": "Sample"
+    }
+  },
+  "required": [
+    "ok",
+    "message"
+  ],
+  "title": "TrialResult",
+  "type": "object"
+}

@@ -4,9 +4,21 @@ import { LessonPage } from './LessonPage';
 
 // WP5's speaker-echo test page lives with the voice code.
 const AecTest = lazy(() => import('./voice/AecTest').then((m) => ({ default: m.AecTest })));
+// v0.4 model settings (docs/V04-ARCH.md §6.2)
+const SettingsPage = lazy(() => import('./settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+// 「录一句试试」 on the settings page: one question recorded like the session recogniser does it
+const recordOnce = (signal: AbortSignal) => import('./voice/capture').then((m) => m.recordOnce(signal));
 
 export function App() {
-  if (location.pathname.replace(/\/$/, '') === '/aec-test') {
+  const path = location.pathname.replace(/\/$/, '');
+  if (path === '/settings') {
+    return (
+      <Suspense fallback={null}>
+        <SettingsPage record={recordOnce} />
+      </Suspense>
+    );
+  }
+  if (path === '/aec-test') {
     return (
       <Suspense fallback={null}>
         <AecTest />

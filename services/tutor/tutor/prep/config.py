@@ -45,6 +45,13 @@ class Settings:
         return self.data_dir / "lessons"
 
     @property
+    def providers_file(self) -> Path:
+        """v0.4 provider settings (connections, keys, role choices): mode 600, under the gitignored
+        data dir. ``LT_PROVIDERS_FILE`` overrides it (docs/V04-ARCH.md §2.3)."""
+        override = os.environ.get("LT_PROVIDERS_FILE")
+        return Path(override).resolve() if override else self.data_dir / "settings" / "providers.json"
+
+    @property
     def golden_dir(self) -> Path:
         return self.root / "fixtures" / "golden"
 

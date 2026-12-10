@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "ModelInfo": {
+      "additionalProperties": false,
+      "description": "One model of a connection, detected or added by hand.",
+      "properties": {
+        "caps": {
+          "items": {
+            "enum": [
+              "chat",
+              "vision",
+              "tts",
+              "stt",
+              "stt_words",
+              "embedding",
+              "image_gen"
+            ],
+            "type": "string"
+          },
+          "title": "Caps",
+          "type": "array"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "accepts output_config.effort (Anthropic metadata); None = unknown",
+          "title": "Effort"
+        },
+        "evidence": {
+          "default": "none",
+          "enum": [
+            "metadata",
+            "name",
+            "user",
+            "none"
+          ],
+          "title": "Evidence",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "max_input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Input Tokens"
+        },
+        "max_output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Output Tokens"
+        },
+        "source": {
+          "default": "listed",
+          "enum": [
+            "listed",
+            "manual"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "ModelInfo",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models).",
+  "properties": {
+    "http_status": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Http Status"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "for the student / teacher, Chinese, never an upstream body",
+      "title": "Message"
+    },
+    "models": {
+      "items": {
+        "$ref": "#/$defs/ModelInfo"
+      },
+      "title": "Models",
+      "type": "array"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "const": "ok",
+          "type": "string"
+        },
+        {
+          "enum": [
+            "auth",
+            "forbidden",
+            "rate_limited",
+            "quota",
+            "timeout",
+            "unreachable",
+            "invalid_url",
+            "not_found",
+            "bad_request",
+            "context_too_long",
+            "server",
+            "unsupported",
+            "refused",
+            "invalid_response",
+            "not_configured",
+            "truncated"
+          ],
+          "type": "string"
+        }
+      ],
+      "title": "Status"
+    },
+    "warning": {
+      "anyOf": [
+        {
+          "enum": [
+            "partial_models",
+            "empty"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Warning"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "DetectResult",
+  "type": "object"
+}

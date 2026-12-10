@@ -1,7 +1,9 @@
 """ASR seam (§9.3). v0.1 recognises speech in the browser (Web Speech API, zh-CN) and sends the
-final text as ``ask {via: "speech"}``, so the server has no ASR implementation. A server-side
-engine (sherpa-onnx + SenseVoice) would implement ``AsrPort`` and emit ``asr.final``; it is not
-written and no model is downloaded.
+final text as ``ask {via: "speech"}``.
+
+v0.4: server recognition is ``contracts.SttPort`` (``tutor.voice.stt.make_stt``, the ``stt`` role):
+the page sends ``utter`` + one binary WAV frame and the session answers ``asr.final``
+(``tutor.voice.session``). ``AsrPort`` below is the older, unused seam, kept for reference.
 """
 
 from __future__ import annotations

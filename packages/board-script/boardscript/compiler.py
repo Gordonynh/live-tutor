@@ -130,10 +130,66 @@ def zh_number(run: str) -> str | None:
     return f"{whole}.{frac}" if frac else str(whole)
 
 
+# FIX4 #4: financial numerals (叁、玖、捌…) and 廿 / 卅 / 卌 read as the plain ones; the words that
+# merely contain such a character are blanked first.
+_FIN_WORDS = re.compile(r"大陆|陆地|着陆|陆续|队伍|收拾|拾取|放肆|肆意")
+_FIN = {"壹": "一", "贰": "二", "貳": "二", "叁": "三", "參": "三", "叄": "三", "肆": "四", "伍": "五", "陆": "六",
+        "陸": "六", "柒": "七", "捌": "八", "玖": "九", "拾": "十", "佰": "百", "仟": "千", "廿": "二十", "卅": "三十",
+        "卌": "四十"}
+_FIN_RE = re.compile("|".join(_FIN))
+# English number words (FIX4 #4); a point is one capital letter, so a word never clashes with a name.
+EN_NUMBERS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000, "million": 10 ** 6,
+    "billion": 10 ** 9, "dozen": 12, "half": 0.5, "twice": 2, "thrice": 3, "double": 2, "triple": 3,
+}
+EN_NUMBER_RE = re.compile(r"(?<![A-Za-z])(" + "|".join(sorted(EN_NUMBERS, key=len, reverse=True)) + r")(?![A-Za-z])", re.I)
+# A Roman numeral that names a generation of a pedigree (Ⅱ-2, Ⅲ1, Ⅱ代) is a name, not a number.
+_ROMAN_NAME = re.compile(r"\s*[-－‐–—]?\s*\d|\s*代")
+
+
+def fold_numerals(text: str) -> str:
+    """``text`` with financial numerals and 廿 / 卅 / 卌 written as plain Chinese numerals."""
+    text = _FIN_WORDS.sub(lambda m: " " * len(m.group()), text)
+    return _FIN_RE.sub(lambda m: _FIN[m.group()], text)
+
+
+def _num(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def english_numbers(text: str) -> list[tuple[str, str]]:
+    """(word, value) for every English number word (``seven``, ``nine hundred`` gives two)."""
+    return [(m.group(), _num(EN_NUMBERS[m.group().lower()])) for m in EN_NUMBER_RE.finditer(text)]
+
+
+def symbol_numbers(text: str) -> list[tuple[str, str]]:
+    """(character, value) for every number symbol that NFKC does not turn into Arabic digits: Roman
+    numerals (Ⅶ), negative circled numbers (❼) and the like. ①, ⑦, ² and fullwidth digits become
+    Arabic digits under NFKC and are checked as such. A Roman numeral that names a pedigree
+    generation (Ⅱ-2) is skipped."""
+    out = []
+    for i, ch in enumerate(text):
+        if ch.isascii() or unicodedata.category(ch) not in ("No", "Nl"):
+            continue
+        if any(c.isdigit() and c.isascii() for c in _nfkc(ch)):
+            continue
+        value = unicodedata.numeric(ch, None)
+        if value is None:
+            continue
+        if "\u2160" <= ch <= "\u2188" and _ROMAN_NAME.match(text, i + 1):
+            continue
+        out.append((ch, _num(value)))
+    return out
+
+
 def spoken_numbers(text: str) -> list[tuple[str, str]]:
     """(numeral as written, its value) for every Chinese numeral in ``text`` that states a
-    quantity: not part of a word (三角形, 第二问, 二氧化锰), not a small count before a measure word."""
-    text = ZH_WORD_RE.sub(lambda m: " " * len(m.group()), text)
+    quantity: not part of a word (三角形, 第二问, 二氧化锰), not a small count before a measure word.
+    Financial numerals and 廿 / 卅 count too (FIX4 #4)."""
+    text = ZH_WORD_RE.sub(lambda m: " " * len(m.group()), fold_numerals(text))
     out = []
     for m in ZH_NUM_RE.finditer(text):
         value = zh_number(m.group())
@@ -627,7 +683,8 @@ class _Compiler:
                 self.err(line, 2, f"{what}里的数 {num} 没有出现在题目原文里")
 
     def _check_numbers(self, text: str, line: int, where: str) -> None:
-        for num in sorted({_nfkc(m.group()) for m in NUM_RE.finditer(text)} - self.numbers):
+        # NFKC first (FIX4 #4): ⑦, fullwidth ７ and superscript ² are the digits they stand for
+        for num in sorted({m.group() for m in NUM_RE.finditer(_nfkc(text))} - self.numbers):
             self.err(line, 2, f"{where}里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
     def _check_eq(self, act: Action) -> None:
@@ -657,7 +714,8 @@ class _Compiler:
         """Rule 2 for numbers written in Chinese (「最大值是五」「高锰酸钾配三」), at warning level:
         the scan is a heuristic over free text, so it reports and does not stop the build."""
         known = self._known_numbers()
-        for word, value in dict.fromkeys(spoken_numbers(text)):
+        found = [*spoken_numbers(text), *english_numbers(text), *symbol_numbers(text)]
+        for word, value in dict.fromkeys(found):
             if value not in known:
                 self.warn(line, 2, f"{where}里的数「{word}」既不在题目原文里，也不是内核算出的任何一个值；"
                                    f"算出来的值请用槽位 {{=F.x}}")

@@ -2,8 +2,21 @@
   "$defs": {
     "AsrFinal": {
       "additionalProperties": false,
-      "description": "Reserved for a server-side AsrPort; unused with browser ASR.",
+      "description": "Transcript of an ``utter`` (v0.4). Empty text: nothing was recognised.",
       "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the utter id",
+          "title": "Id"
+        },
         "t": {
           "const": "asr.final",
           "title": "T",
@@ -756,13 +769,26 @@
           "type": "string"
         },
         "model": {
-          "description": "e.g. \"replay\"",
+          "description": "e.g. \"replay\", or \"replay+anthropic:claude-opus-5-5\" when live answers can use a model",
           "title": "Model",
           "type": "string"
         },
         "session": {
           "title": "Session",
           "type": "string"
+        },
+        "stt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "server speech recognition, e.g. \"openai:whisper-1\"; None: none (v0.4)",
+          "title": "Stt"
         },
         "t": {
           "const": "ready",

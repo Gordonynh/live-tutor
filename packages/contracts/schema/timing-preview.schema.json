@@ -1,0 +1,76 @@
+{
+  "$defs": {
+    "WordTime": {
+      "additionalProperties": false,
+      "properties": {
+        "t0": {
+          "title": "T0",
+          "type": "integer"
+        },
+        "t1": {
+          "title": "T1",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "t0",
+        "t1"
+      ],
+      "title": "WordTime",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Word timings of one synthesized sentence and where they came from (docs/V04-ARCH.md §5.2).",
+  "properties": {
+    "coverage": {
+      "description": "share of the letters and digits covered by aligned words, 0..1",
+      "title": "Coverage",
+      "type": "number"
+    },
+    "dur": {
+      "title": "Dur",
+      "type": "integer"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    },
+    "timing": {
+      "enum": [
+        "engine",
+        "aligned",
+        "interp"
+      ],
+      "title": "Timing",
+      "type": "string"
+    },
+    "words": {
+      "items": {
+        "$ref": "#/$defs/WordTime"
+      },
+      "title": "Words",
+      "type": "array"
+    }
+  },
+  "required": [
+    "dur",
+    "timing",
+    "coverage"
+  ],
+  "title": "TimingPreview",
+  "type": "object"
+}

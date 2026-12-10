@@ -47,6 +47,9 @@ export function Home() {
   return (
     <div className="home">
       <header>
+        <a className="settings-link" href="/settings">
+          模型设置
+        </a>
         <h1>讲题导师</h1>
         <p>上传一道题，听老师边讲边写、边画图；听不懂随时打断。</p>
       </header>

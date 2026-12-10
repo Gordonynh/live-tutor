@@ -188,3 +188,6 @@ def deps(settings, replay) -> PrepDeps:
 @pytest.fixture
 def p01_lesson() -> Lesson:
     return Lesson.model_validate_json((GOLDEN / "p01.lesson.json").read_text(encoding="utf-8"))
+
+# v0.4 provider protocol mock (docs/V04-ARCH.md §8)
+from tutor.testing.fixtures import live_env, mock_server, provider_mock  # noqa: E402,F401

@@ -16,6 +16,8 @@ dependencies = [
   "python-multipart>=0.0.9",
   "websockets>=13",
   "numpy>=2",
+  "anthropic==2.19.0",
+  "openai==3.66.0",
 ]
 
 [project.scripts]

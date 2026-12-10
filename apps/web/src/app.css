@@ -117,3 +117,8 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .demo:hover { outline: 2px solid var(--accent); }
 .demo span { color: var(--muted); font-size: 13px; }
 .demo .tag { font-size: 12px; color: var(--accent); }
+
+/* ---------- v0.4 entries to /settings, prep progress ---------- */
+.home .settings-link { float: right; margin-top: 10px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.veil .prep-progress { margin: 12px auto 0; text-align: center; color: var(--muted); font-size: 13px; max-width: 460px; }
+.failure .settings-link { font-weight: 600; }

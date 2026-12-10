@@ -1,0 +1,131 @@
+{
+  "$defs": {
+    "RoleAssign": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None clears the settings entry (env / auto apply again)"
+        },
+        "role": {
+          "enum": [
+            "lesson_writer",
+            "answerer",
+            "vision",
+            "tts",
+            "stt",
+            "align"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "binding"
+      ],
+      "title": "RoleAssign",
+      "type": "object"
+    },
+    "RoleBinding": {
+      "additionalProperties": false,
+      "description": "The model chosen for one role, and its per-role options.",
+      "properties": {
+        "connection": {
+          "title": "Connection",
+          "type": "string"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat roles, when the model takes it",
+          "title": "Effort"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "stt / align: ISO-639-1, default \"zh\"",
+          "title": "Language"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "tts: 0.5..2",
+          "title": "Speed"
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "tts: voice id",
+          "title": "Voice"
+        }
+      },
+      "required": [
+        "connection",
+        "model"
+      ],
+      "title": "RoleBinding",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``PUT /api/settings/roles``.",
+  "properties": {
+    "assign": {
+      "items": {
+        "$ref": "#/$defs/RoleAssign"
+      },
+      "title": "Assign",
+      "type": "array"
+    }
+  },
+  "required": [
+    "assign"
+  ],
+  "title": "RolesUpdate",
+  "type": "object"
+}

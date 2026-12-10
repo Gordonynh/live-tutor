@@ -1,0 +1,51 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/settings/voice/preview`` (audio back) and ``…/voice/timing`` (TimingPreview back).\nNothing is stored.",
+  "properties": {
+    "connection": {
+      "title": "Connection",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "speed": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Speed"
+    },
+    "text": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "voice": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Voice"
+    }
+  },
+  "required": [
+    "connection",
+    "model",
+    "text"
+  ],
+  "title": "VoicePreviewRequest",
+  "type": "object"
+}

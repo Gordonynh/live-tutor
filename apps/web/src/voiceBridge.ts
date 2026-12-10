@@ -19,8 +19,9 @@ export type VoicePhase = 'off' | 'idle' | 'dipped' | 'listening' | 'deciding' | 
 
 export type VoiceEvent =
   | { type: 'phase'; phase: VoicePhase }
-  /** connection: `ready` carries the server's names for asr / tts / model */
-  | { type: 'ready'; session: string; asr: string; tts: string; model: string }
+  /** connection: `ready` carries the server's names for asr / tts / model, and (v0.4) the server
+   *  recogniser `stt` when questions are recognised on the server */
+  | { type: 'ready'; session: string; asr: string; tts: string; model: string; stt?: string | null }
   | { type: 'closed' }
   | { type: 'error'; code: string; message: string }
   /** what the microphone can do right now: `asr` = questions can be spoken, `vad` = a voice

@@ -24,13 +24,15 @@ class CachedTts:
         if meta.is_file() and blob.is_file():
             m = json.loads(meta.read_text(encoding="utf-8"))
             words = [TtsWord(text=t, t0=t0, t1=t1) for t, t0, t1 in m["words"]]
-            return TtsResult(audio=blob.read_bytes(), mime=m["mime"], dur=m["dur"], words=words)
+            extra = {"timing": m["timing"]} if m.get("timing") else {}
+            return TtsResult(audio=blob.read_bytes(), mime=m["mime"], dur=m["dur"], words=words, **extra)
         res = await self.inner.synthesize(say)
         if res.audio:
             self.dir.mkdir(parents=True, exist_ok=True)
             blob.write_bytes(res.audio)
             words = [[w.text, w.t0, w.t1] for w in res.words]
-            meta.write_text(json.dumps({"mime": res.mime, "dur": res.dur, "words": words}, ensure_ascii=False), encoding="utf-8")
+            body = {"mime": res.mime, "dur": res.dur, "words": words, "timing": getattr(res, "timing", None)}
+            meta.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
         return res
 
 

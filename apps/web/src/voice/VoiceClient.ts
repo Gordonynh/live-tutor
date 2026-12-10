@@ -4,6 +4,7 @@
 import type { ClientCaps, DownMsg, UpMsg } from '@lt/contracts';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from '../voiceBridge';
 import { DEFAULTS, INITIAL, step, type Effect, type Input, type State, type TimerName, type Tunables } from './machine';
+import { captureSupported, createServerAsr, UploadError } from './capture';
 import { createSpeech, type AsrCallbacks, type AsrHandle } from './speech';
 import { createVad, type VadCallbacks, type VadHandle } from './vad';
 
@@ -13,7 +14,8 @@ export interface SocketLike {
   onopen: (() => void) | null;
   onmessage: ((e: { data: unknown }) => void) | null;
   onclose: (() => void) | null;
-  send(data: string): void;
+  /** text frames, and (v0.4) one binary frame of audio after each `utter` */
+  send(data: string | ArrayBuffer): void;
   close(): void;
 }
 
@@ -25,6 +27,9 @@ export interface VoiceDeps {
   vad(stream: MediaStream, cb: VadCallbacks): Promise<VadHandle>;
   /** null when the browser has no speech recognition */
   asr(cb: AsrCallbacks, track: MediaStreamTrack | null): AsrHandle | null;
+  /** v0.4 server recognition: record from `stream` and `upload` each question; null when the
+   *  browser cannot record (no AudioWorklet) */
+  capture(cb: AsrCallbacks, stream: MediaStream, upload: (wav: ArrayBuffer, ms: number) => Promise<string>): AsrHandle | null;
   /** where the space bar is listened for; null disables it */
   keys: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> | null;
 }
@@ -42,12 +47,22 @@ export interface VoiceOptions extends Partial<Tunables> {
   /** how long the promise of start() waits for the microphone (a permission prompt may stay open
    *  for ever). The socket does not wait for it at all. */
   micWaitMs?: number;
+  /** which recogniser: 'auto' (default) = the server's when `ready.stt` names one, else Web Speech;
+   *  'web' = Web Speech only (also `?asr=web` in the page address) */
+  asr?: 'auto' | 'web';
+  /** how long to wait for `asr.final` after an upload */
+  sttWaitMs?: number;
   deps?: Partial<VoiceDeps>;
 }
 
 const OPEN = 1;
 /** SpeechRecognition errors that will not go away by trying again */
 const ASR_FATAL = /^(network|not-allowed|service-not-allowed|language-not-supported)$/;
+/** server recognition errors after which the page stops using it and falls back to Web Speech */
+const SERVER_GONE = /^(asr_unavailable|audio-capture)$/;
+// FIX4: this many server recognition failures in a row (asr_failed / asr_timeout) also hand over to Web Speech
+const SERVER_FLAKY = /^(asr_failed|asr_timeout)$/;
+const SERVER_MAX_FAILS = 3;
 
 /** What to tell the student when speech recognition is lost, by the error code of the Web Speech API
  *  (the raw code, `not-allowed`, used to be shown as it is: FIX3 §13). */
@@ -75,8 +90,17 @@ function defaultDeps(): VoiceDeps {
       }),
     vad: (stream, cb) => createVad(stream, cb),
     asr: (cb, track) => createSpeech(cb, { track }),
+    capture: (cb, stream, upload) => (captureSupported() ? createServerAsr(cb, { stream, upload }) : null),
     keys: typeof window === 'undefined' ? null : window,
   };
+}
+
+function asrMode(): 'auto' | 'web' {
+  try {
+    return new URLSearchParams(location.search).get('asr') === 'web' ? 'web' : 'auto';
+  } catch {
+    return 'auto';
+  }
 }
 
 function defaultUrl(): string {
@@ -104,7 +128,18 @@ export class VoiceClient implements VoiceBridge {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stream: MediaStream | null = null;
   private vad: VadHandle | null = null;
+  /** the recogniser the state machine drives: `serverAsr` or `webAsr` (or none) */
   private asr: AsrHandle | null = null;
+  private webAsr: AsrHandle | null = null;
+  private serverAsr: AsrHandle | null = null;
+  private serverFails = 0; // server recognition failures in a row
+  /** `ready.stt` of the current connection: the server can recognise speech */
+  private serverStt: string | null = null;
+  /** server recognition failed for good on this page (unavailable, or recording impossible) */
+  private serverOff = false;
+  private asrCb: AsrCallbacks | null = null;
+  private uploads = new Map<string, { resolve(text: string): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  private uttSeq = 0;
   private aec = false;
   private pos: PlaybackPos = { stanza: null, utt: null, ms: 0, state: 'paused' };
   private sentPos = '';
@@ -121,7 +156,8 @@ export class VoiceClient implements VoiceBridge {
 
   /** what the greet message reports */
   get caps(): ClientCaps {
-    return { aec: this.aec, route: 'local', asr: this.asr ? 'speech' : 'none', vad: this.vad?.kind ?? 'none' };
+    const asr = !this.asr ? 'none' : this.asr === this.serverAsr ? 'server' : 'speech';
+    return { aec: this.aec, route: 'local', asr, vad: this.vad?.kind ?? 'none' };
   }
 
   on(listener: (e: VoiceEvent) => void): () => void {
@@ -161,6 +197,13 @@ export class VoiceClient implements VoiceBridge {
     this.vad = null;
     this.asr?.abort();
     this.asr = null;
+    this.webAsr?.abort();
+    this.webAsr = null;
+    this.serverAsr?.abort();
+    this.serverAsr = null;
+    this.serverStt = null;
+    this.serverOff = false;
+    this.failUploads('closed');
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
   }
@@ -187,13 +230,27 @@ export class VoiceClient implements VoiceBridge {
   private async initAudio(): Promise<void> {
     const cb: AsrCallbacks = {
       onInterim: (text) => this.dispatch({ type: 'asr.interim', text }),
-      onFinal: (text) => this.dispatch({ type: 'asr.final', text }),
+      onFinal: (text) => {
+        this.serverFails = 0;
+        this.dispatch({ type: 'asr.final', text });
+      },
       onEnd: (error) => {
+        const onServer = this.asr === this.serverAsr;
+        if (onServer && error && SERVER_FLAKY.test(error)) this.serverFails += 1;
+        const gone = !!error && (SERVER_GONE.test(error) || (SERVER_FLAKY.test(error) && this.serverFails >= SERVER_MAX_FAILS));
+        if (gone && onServer) {
+          // server recognition is gone: Web Speech takes over (the machine listens again with it)
+          this.serverOff = true;
+          this.selectAsr();
+          if (!this.asr) this.dropAsr(error);
+          return this.dispatch({ type: 'asr.end', fatal: !this.asr });
+        }
         const fatal = !!error && ASR_FATAL.test(error);
         if (fatal) this.dropAsr(error!);
         this.dispatch({ type: 'asr.end', fatal });
       },
     };
+    this.asrCb = cb;
     let stream: MediaStream | null = null;
     if (this.opts.mic !== false) {
       try {
@@ -207,7 +264,8 @@ export class VoiceClient implements VoiceBridge {
     const track = stream?.getAudioTracks()[0] ?? null;
     this.aec = track?.getSettings?.().echoCancellation === true;
     // `mic: false` means button and typing only: no recogniser either (it would open the microphone itself)
-    this.asr = this.opts.mic === false ? null : this.deps.asr(cb, track);
+    this.webAsr = this.opts.mic === false ? null : this.deps.asr(cb, track);
+    this.selectAsr(false);
     // the button was pressed before the microphone was there: start listening now
     if (this.state.phase === 'listening' && this.state.by === 'button') this.asr?.start();
     // Voice interrupts only when asked for (see VoiceOptions.vad), and only when its words can be
@@ -233,9 +291,61 @@ export class VoiceClient implements VoiceBridge {
     this.emit({ type: 'caps', asr: this.asr !== null, vad: this.vad !== null });
   }
 
+  /**
+   * Pick the recogniser: the server's when the session offers one (`ready.stt`), the page may
+   * record (a microphone stream, AudioWorklet) and `?asr=web` is not set; otherwise Web Speech;
+   * otherwise none (typing). Called when the microphone settles and on every `ready`.
+   */
+  private selectAsr(announce = true): void {
+    const before = this.asr;
+    let next = this.webAsr;
+    const mode = this.opts.asr ?? asrMode();
+    if (this.serverStt && mode !== 'web' && !this.serverOff && this.stream && this.asrCb) {
+      this.serverAsr ??= this.deps.capture(this.asrCb, this.stream, (wav, ms) => this.upload(wav, ms));
+      if (this.serverAsr) next = this.serverAsr;
+    }
+    if (next === before) return;
+    before?.abort();
+    this.asr = next;
+    if (announce) this.emitCaps();
+  }
+
+  /** `utter` + the WAV as one binary frame; resolves with the `asr.final` text. */
+  private upload(wav: ArrayBuffer, ms: number): Promise<string> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== OPEN) return Promise.reject(new UploadError('closed'));
+    const id = `u${++this.uttSeq}`;
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.uploads.delete(id);
+        reject(new UploadError('asr_timeout'));
+      }, this.opts.sttWaitMs ?? 15000);
+      this.uploads.set(id, { resolve, reject, timer });
+      this.send({ t: 'utter', id, mime: 'audio/wav', rate: 16000, ms, bytes: wav.byteLength });
+      ws.send(wav);
+    });
+  }
+
+  /** settle the oldest pending upload (errors carry no id: one question is recognised at a time) */
+  private settleUpload(id: string | null, text: string | null, code?: string): boolean {
+    const key = id && this.uploads.has(id) ? id : this.uploads.keys().next().value;
+    if (key === undefined) return false;
+    const p = this.uploads.get(key)!;
+    this.uploads.delete(key);
+    clearTimeout(p.timer);
+    if (text !== null) p.resolve(text);
+    else p.reject(new UploadError(code ?? 'asr_failed'));
+    return true;
+  }
+
+  private failUploads(code: string): void {
+    while (this.settleUpload(null, null, code));
+  }
+
   /** Speech recognition does not work here (blocked, or its service is unreachable): voice can no
    *  longer interrupt, because a pause could never turn into a question. Button and typing remain. */
   private dropAsr(error: string): void {
+    if (this.asr === this.webAsr) this.webAsr = null;
     this.asr = null;
     this.vad?.stop();
     this.vad = null;
@@ -275,6 +385,7 @@ export class VoiceClient implements VoiceBridge {
         resolve();
         if (this.ws !== ws) return;
         this.ws = null;
+        this.failUploads('closed');
         this.dispatch({ type: 'stop' });
         this.emit({ type: 'closed' });
         this.reconnectLater();
@@ -295,7 +406,9 @@ export class VoiceClient implements VoiceBridge {
     switch (msg.t) {
       case 'ready':
         this.retry = 0;
-        this.emit({ type: 'ready', session: msg.session, asr: msg.asr, tts: msg.tts, model: msg.model });
+        this.serverStt = msg.stt ?? null;
+        this.selectAsr();
+        this.emit({ type: 'ready', session: msg.session, asr: msg.asr, tts: msg.tts, model: msg.model, ...(msg.stt ? { stt: msg.stt } : {}) });
         this.dispatch({ type: 'start' });
         this.sendPos(true);
         break;
@@ -308,7 +421,11 @@ export class VoiceClient implements VoiceBridge {
       case 'turn.end':
         this.dispatch({ type: 'turn.end', resume: msg.resume });
         break;
+      case 'asr.final':
+        this.settleUpload(msg.id ?? null, msg.text);
+        break;
       case 'error':
+        if (/^(asr_failed|asr_unavailable|audio_too_long)$/.test(msg.code)) this.settleUpload(null, null, msg.code);
         this.emit({ type: 'error', code: msg.code, message: msg.message });
         break;
     }

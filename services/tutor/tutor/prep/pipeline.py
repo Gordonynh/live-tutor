@@ -3,7 +3,13 @@
 
 Status machine: ocr → model → script → tts → ready | failed(reason).
 Reasons: model_not_configured, model_error, script_error, material_not_found,
-ingest_unavailable, internal_error.
+ingest_unavailable, internal_error; v0.4 adds model_auth, model_rate_limited, model_timeout and
+model_unreachable (docs/V04-ARCH.md §2.7).
+
+v0.4 (docs/V04-ARCH.md §4.3): a model with ``two_step`` (``ProviderModel``, or ``ReplayFirst`` when
+the problem is not a fixture) writes the lesson in two steps with up to three repair rounds each
+(``generate.write_unknown``), reporting ``LessonState.progress``; every state says who wrote the
+script (``LessonState.model``). Replay and the scripted test models keep the v0.3 single request.
 
 Voicing is all or nothing (see ``voice``): sentences the engine failed on are retried after the
 batch, and if any is still missing the lesson is written fully silent (``timing: "interp"``, a line
@@ -22,10 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
 
-from contracts import Lesson, LessonState, TtsPort, TtsResult, Utt
+from contracts import Lesson, LessonState, MaterialDetail, PrepProgress, TtsPort, TtsResult, Utt
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
+from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
+from . import generate
+from .config import repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
 from .toolchain import Compiled, ScriptError, Toolchain
 
@@ -44,6 +53,15 @@ ALIAS = "D1"  # v0.1: one material per lesson
 EXT = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg"}
 
 
+# ProviderError.code -> LessonState.reason (docs/V04-ARCH.md §2.7)
+PROVIDER_REASON = {
+    "auth": "model_auth", "forbidden": "model_auth",
+    "rate_limited": "model_rate_limited", "quota": "model_rate_limited",
+    "timeout": "model_timeout", "unreachable": "model_unreachable",
+    "truncated": "model_truncated",
+}
+
+
 class PrepFailed(Exception):
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -57,6 +75,23 @@ class PrepDeps:
     tts: TtsPort
     materials: MaterialSource
     lessons_dir: Path
+    # v0.4: also write material.json (the live answerer compiles against it) and meta.json
+    # (who wrote and voiced the lesson). ``default_deps`` turns it on; the v0.3 tests keep the old layout.
+    package_meta: bool = False
+    examples_dir: Path | None = None  # hand-written lessons shown to the model (default fixtures/scripts)
+
+
+def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
+    """The model that will write this problem (``ReplayFirst`` decides per problem)."""
+    pick = getattr(model, "pick", None)
+    return pick(problem, hint) if callable(pick) else model
+
+
+def label_of(model: ModelPort) -> str:
+    """``LessonState.model``: "replay" or "<connection>:<model>"."""
+    label = getattr(model, "label", None)
+    got = label("script") if callable(label) else None
+    return got or getattr(model, "name", "unknown")
 
 
 def script_request(problem: str, summary: str, hint: str | None = None) -> ModelRequest:
@@ -180,8 +215,10 @@ async def voice(lesson: Lesson, tts: TtsPort) -> tuple[dict[str, TtsResult], lis
     )]
 
 
-def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled, voiced: dict[str, TtsResult]) -> None:
-    """Write the package next to its final place, then swap it in."""
+def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled, voiced: dict[str, TtsResult],
+                  extra: dict[str, str] | None = None) -> None:
+    """Write the package next to its final place, then swap it in. ``extra``: more files (v0.4
+    ``material.json``, ``meta.json``) by name."""
     tmp = folder.with_name(folder.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     (tmp / "audio").mkdir(parents=True)
@@ -194,6 +231,8 @@ def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled,
     (tmp / "script.bs").write_text(script, encoding="utf-8")
     kernel = {name: r.model_dump(mode="json") for name, r in compiled.kernel.items()}
     (tmp / "kernel.json").write_text(json.dumps(kernel, ensure_ascii=False), encoding="utf-8")
+    for name, text in (extra or {}).items():
+        (tmp / name).write_text(text, encoding="utf-8")
     shutil.rmtree(folder, ignore_errors=True)
     tmp.rename(folder)
 
@@ -209,8 +248,10 @@ async def prepare(
 ) -> LessonState:
     """Build one lesson package. Never raises: failures come back as ``status="failed"``."""
 
-    def emit(status: str, **kw) -> LessonState:
-        state = LessonState(id=lesson_id, status=status, **kw)
+    who: str | None = None  # LessonState.model, once the writer is known
+
+    def emit(status: str, progress: PrepProgress | None = None, **kw) -> LessonState:
+        state = LessonState(id=lesson_id, status=status, progress=progress, model=who, **kw)
         on_state(state)
         return state
 
@@ -220,17 +261,30 @@ async def prepare(
         bundle = await deps.materials.resolve(material_id, text)
         problem = text if text and text.strip() else bundle.material.text
 
-        req = script_request(problem, bundle.summary, hint)
-        script, compiled = await write_script(deps.model, deps.toolchain, req, bundle, problem, emit)
+        writer = writer_of(deps.model, problem, hint)
+        who = label_of(writer)
+        prompts: dict[str, str] = {}
+        if getattr(writer, "two_step", False):
+            written = await _write_unknown(writer, deps, bundle, problem, material_id, emit)
+            script, compiled, prompts = written.script, written.compiled, written.prompts
+        else:
+            req = script_request(problem, bundle.summary, hint)
+            script, compiled = await write_script(writer, deps.toolchain, req, bundle, problem, emit)
         lesson = compiled.lesson
         lesson.id = lesson_id
 
-        emit("tts")
+        emit("tts", PrepProgress(step="tts") if prompts else None)
         voiced, warnings = await voice(lesson, deps.tts)
         lesson = await asyncio.to_thread(deps.toolchain.bake, lesson, voiced)
         lesson.warnings = [*lesson.warnings, *warnings]
-        await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced)
+        extra = _meta_files(deps, bundle, who, prompts) if deps.package_meta else None
+        await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced, extra)
         return emit("ready", lesson=lesson)
+    except ProviderError as e:  # docs/V04-ARCH.md §2.7: public text only, never the upstream body
+        log.info("prep %s: model failed (%s)", lesson_id, e.code)
+        state = emit("failed", reason=PROVIDER_REASON.get(e.code, "model_error"), message=e.public)
+    except ModelNotConfigured as e:
+        state = emit("failed", reason="model_not_configured", message=str(e))
     except (PrepFailed, MaterialError) as e:
         state = emit("failed", reason=e.reason, message=str(e))
     except Exception as e:  # a bug in a sibling package must not take the service down
@@ -240,3 +294,37 @@ async def prepare(
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
     return state
+
+
+async def _write_unknown(writer: ModelPort, deps: PrepDeps, bundle: MaterialBundle, problem: str,
+                         material_id: str | None, emit: Callable[..., LessonState]) -> generate.Written:
+    """v0.4 two-step writing (``generate.write_unknown``) with the optional photo reading first."""
+    reading = None
+    resolve = getattr(writer, "resolve", None)
+    if material_id and bundle.material.pages and callable(resolve) and resolve("vision") is not None:
+        emit("model", PrepProgress(step="vision"))
+        images = []
+        for page in bundle.material.pages[:2]:
+            try:
+                images.append(await deps.materials.file(material_id, page.img))
+            except MaterialError:
+                continue
+        if images:
+            reading = await generate.read_photo(writer, images, bundle.material.text)
+    examples = deps.examples_dir or repo_root() / "fixtures" / "scripts"
+    try:
+        return await generate.write_unknown(writer, deps.toolchain, bundle, problem, examples_dir=examples,
+                                            emit=lambda status, progress: emit(status, progress), reading=reading)
+    except generate.StepFailed as e:
+        what = {"fig": "模型层（fig 块）", "script": "讲稿（stanza 和 qa）"}.get(e.step, e.step)
+        raise PrepFailed("script_error", f"{what}修复 {generate.MAX_FIXES} 次后仍未通过编译：\n"
+                                         + "\n".join(e.diagnostics[:20])) from e
+    except asyncio.TimeoutError as e:
+        raise PrepFailed("model_timeout", "模型响应超时") from e
+
+
+def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts: dict[str, str]) -> dict[str, str]:
+    detail = MaterialDetail(material=bundle.material, index=bundle.index, summary=bundle.summary)
+    meta = {"model": who, "prompts": prompts, "tts": getattr(deps.tts, "name", None),
+            "align": getattr(deps.tts, "align_name", None)}
+    return {"material.json": detail.model_dump_json(), "meta.json": json.dumps(meta, ensure_ascii=False)}
