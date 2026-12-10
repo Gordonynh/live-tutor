@@ -16,7 +16,8 @@ the vector.
 It also writes two files the TypeScript mirror needs:
 
 * ``apps/web/src/qaNames.ts``: the kernel's Chinese names of elements and substances
-  (``services/kernel/kernel/chem_names.py``), which the lexicon of a chem lesson is built from;
+  (``services/kernel/kernel/chem_names.py``, and the extra molecules of ``mol_data.py``), which the
+  lexicon of a chem or mol3d lesson is built from;
 * ``fixtures/qa_parity.json``: what the Python matcher answers to every question of the held-out
   set ``fixtures/qa_heldout.json`` (branch, score, rule). Nothing is expected of these answers
   except that the mirror gives the same ones; the held-out set itself is never written.
@@ -30,6 +31,7 @@ from pathlib import Path
 
 from contracts import Lesson
 from kernel.chem_names import ELEMENT_ZH, SOLUTION_ZH, SPECIES_ZH
+from kernel.mol_data import MOL_ZH
 from tutor.live.brain import THRESHOLD, match_qa, score
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,11 +63,12 @@ def names_ts() -> str:
         rows.append(line.rstrip())
         return f"export const {name}: Record<string, string> = {{\n" + "\n".join(rows) + "\n};\n"
 
-    return ("// Written by fixtures/tools/build_qa_vectors.py from services/kernel/kernel/chem_names.py. Do not edit:\n"
-            "// change the kernel's table and run the tool. qaMatch.ts builds the lexicon of a chem lesson from it.\n\n"
+    return ("// Written by fixtures/tools/build_qa_vectors.py from services/kernel/kernel/chem_names.py and mol_data.py. Do not\n"
+            "// edit: change the kernel's tables and run the tool. qaMatch.ts builds the lexicon of a chem or mol3d lesson from it.\n\n"
             "/** element symbol -> Chinese name */\n" + table("ELEMENT_ZH", ELEMENT_ZH)
             + "\n/** formula as the kernel spells it -> Chinese name of the substance or ion */\n" + table("SPECIES_ZH", SPECIES_ZH)
-            + "\n/** formula -> name of its solution (a 浓 / 稀 tag goes in front) */\n" + table("SOLUTION_ZH", SOLUTION_ZH))
+            + "\n/** formula -> name of its solution (a 浓 / 稀 tag goes in front) */\n" + table("SOLUTION_ZH", SOLUTION_ZH)
+            + "\n/** molecules and ions of the structure chapter that SPECIES_ZH does not have */\n" + table("MOL_ZH", MOL_ZH))
 
 
 STRIPPED = 3  # triggers kept per branch in the "stripped" lessons of the parity file

@@ -5,7 +5,9 @@
 adapter = "replay"
 scripts_dir = "fixtures/scripts"
 problems_dir = "fixtures/problems"
-match_threshold = 0.8          # character similarity between the normalised problem text and a fixture
+# A problem replays a fixture only when it IS that fixture: same text up to spacing, full / half
+# width forms and sentence punctuation (FIX3 §1; letters are case-sensitive, digits, plus and minus exact).
+near_threshold = 0.8           # similarity from which a refused problem is told which fixture it resembles
 
 # Placeholders for later. The adapters are NOT implemented in v0.1.
 # [roles.model]   adapter = "claude-cli"     model = "claude-opus-5-5"

@@ -20,11 +20,25 @@ A question, a trigger phrase and a clause of an answer are each read into
     written: ``KMnO4`` = 高锰酸钾, ``HCl`` = 盐酸 = 氯化氢, ``Mn`` = 锰. A formula is matched as a
     whole token, so ``ClH`` is not ``HCl``; a substance the lesson does not have (二氧化锰,
     ``MnO2``) is a name too, one no branch knows; 稀盐酸 is not the lesson's ``HCl(浓)``.
+    The molecules of a mol3d figure are named the same way (``NH3`` = 氨气 = 氨, ``CO2`` =
+    二氧化碳; 二氧化硫 is a molecule the lesson does not have), and there a hybridisation is a
+    name: ``sp3`` = ``sp³`` = s p 三, apart from ``sp2`` and ``sp``.
+  - In a lesson with a pedigree chart (docs/V03-ARCH.md §7) a person is a name, however it is
+    written: ``Ⅱ-2`` = ``II-2`` = ``II2`` = 二代二号 (and 三号 alone, when only one person of the
+    chart has that number); a person the chart does not have (``Ⅲ-2``) is a name no branch
+    knows. A genotype is a name read with its case, before anything is upper-cased: ``Aa`` =
+    大 A 小 a, apart from ``AA`` and ``aa``; ``XAXa``, ``XaY``; a lone 大 A / 小 a is the allele.
+  - There a kinship word after a person is looked up on the chart (FIX3 §3): ``Ⅱ-2 的父母`` is the
+    names ``I1`` and ``I2``, ``Ⅱ-2 的妻子`` is ``II3``, ``Ⅰ-1 的父母`` (nobody on the chart) is a
+    name no branch knows, and so is ``Ⅱ-2 的妻子的父母``. Said alone, 父母 / 父亲 / 母亲 / 妻子 / 丈夫 is
+    that person when the chart has exactly one; otherwise, and always for 孩子 / 儿子 / 女儿, the
+    word stays in the text in one wording (爸爸妈妈 → 父母) and is kept as a **role** of the phrase.
 
 * **grams**: the character bigrams of what is left, taken inside each stretch between two names
   (so a lone 角 / 点 / 和 next to a name leaves nothing). Symbols and a few wordings are folded
   first (``⊥`` → 垂直, 垂直于 → 垂直, 为啥 → 为什么 …), digits are read out (``16`` → 十六,
-  ``120`` → 一百二十, ``-1`` → 负一, ``+7`` → 正七, ``x²`` → x的平方; digits inside a name stay)
+  ``120`` → 一百二十, ``-1`` → 负一, ``+7`` → 正七, ``x²`` → x的平方; digits inside a name stay;
+  in a pedigree lesson ``2/3`` → 三分之二)
   and fillers are dropped; "I did not follow" in any wording is a filler too: it says nothing
   about *what* was not followed.
 
@@ -38,8 +52,9 @@ The lexicon
 -----------
 ``lexicon(lesson)`` is built once per lesson, from the lesson alone, when the brain is made:
 
-* the entities of its figures: point names, function names, and for a chem figure its
-  substances (formula, the kernel's name, the name of the solution) and their elements;
+* the entities of its figures: point names, function names, for a chem figure its substances
+  (formula, the kernel's name, the name of the solution) and their elements, for a mol3d figure
+  its molecules and their elements, for a pedigree chart its people;
 * per branch a notion set: the names, topics, numerals and intents of its trigger phrases and,
   kept apart, the names, topics and numerals of what its answer says, clause by clause;
 * a weight per topic, ``ln((N + 1) / df) / ln(N + 1)`` with df the number of the N branches that
@@ -66,8 +81,11 @@ index of the two gram sets (1 when neither side has grams but both have names):
   word of the lexicon, 稀盐酸, is such a keyword). When each side has a name the other lacks (BD
   against BE, 第二问 against 第一问, f(0) against f(2), 氯气 against 高锰酸钾) the result is
   multiplied by 0.3, which keeps it under the threshold;
-* × 0.3 when both have a topic of two characters and share no topic: they only share question
-  words (为什么锰得五个电子 against 为什么锰配二);
+* × 0.3 when both have a topic of two characters and share no topic of two characters: they
+  only share question words (为什么锰得五个电子 against 为什么锰配二) or a lone character that says
+  nothing by itself (比 in 水的沸点为什么比氨气高 against 水的键角为什么比氨气小, FIX3 §2);
+* × 0.3 when the question says a role the trigger does not and the trigger is about a person
+  the question does not name (孩子是 AA 的概率 against Ⅱ-2 是 AA 的概率): two subjects;
 * × 0.3 for a branch that never says a numeral the question says (配五 against 零价).
 
 The best trigger over all branches wins (the first one on a tie); a score ≥ 0.57 selects its
@@ -82,6 +100,11 @@ against each branch's notion set:
 * every name of the question must be known to the branch (triggers or answer) and every numeral
   must be said somewhere in it, otherwise the branch is out: a question about ``KCl`` never goes
   to a branch that does not mention it, 正二价 never to a branch that only says 正七价;
+* in a pedigree lesson every role and every person of the question must be in the branch's
+  *triggers*: a question about the child or about ``Ⅱ-1`` is about that one, and a branch that
+  never asks about them does not answer it, whatever its answer mentions in passing;
+* when the question has topics of two characters, one of them must be known to the branch
+  (triggers or answer): a lone 比 is not enough (水为什么比氨气稳定);
 * score = covered weight / total weight. A name weighs 1.5, a topic its lexicon weight, a topic
   no branch has 1. Covered by the triggers counts in full (the names only when one trigger has
   them together; a lone character only next to something else the question says); covered only
@@ -113,6 +136,7 @@ from typing import AsyncIterator, Callable
 
 from contracts import Lesson, Utt
 from kernel.chem_names import ELEMENT_ZH, SOLUTION_ZH, SPECIES_ZH
+from kernel.mol_data import MOL_ZH
 
 THRESHOLD = 0.57
 FALLBACK = "_fallback"
@@ -137,6 +161,7 @@ FOLDS: tuple[tuple[str, str], ...] = (
     ("°", "度"), ("=", "等于"),
     ("SIN", "正弦"), ("COS", "余弦"), ("TAN", "正切"), ("MOL", "摩尔"),
     ("互相垂直", "垂直"), ("相互垂直", "垂直"), ("垂直于", "垂直"), ("平行于", "平行"),
+    ("一样长", "相等"), ("一样大", "相等"),
     ("为什么会", "为什么"), ("为啥", "为什么"), ("为何", "为什么"), ("凭什么", "为什么"), ("怎么会", "为什么"),
     ("怎么样", "怎么"), ("怎样", "怎么"), ("如何", "怎么"), ("咋", "怎么"), ("是怎么", "怎么"),
     # longer wordings first: each is replaced in turn
@@ -182,6 +207,35 @@ _PART_RE = re.compile(r"第\(?([一二三123])\)?(?:个)?(?:小)?(?:问题|问|�
 _FUNC_RE = re.compile(r"(?<![A-Z0-9])([A-Z])('?)\(\s*(?:([-+]?)\s*([0-9]+)|(负?)([零一二三四五六七八九十]+)|(X))\s*\)")
 _POLARITY_RE = re.compile(r"(?<![A-Z0-9)])([-+])(?=[0-9])")
 _DIGITS_RE = re.compile(r"(?<![A-Z0-9#])([0-9]+)(?:\.([0-9]+))?")
+_FRACTION_RE = re.compile(r"(?<![A-Z0-9#./])([0-9]+)/([0-9]+)(?![0-9./])")  # 2/3 → 三分之二
+# v0.3 (docs/V03-ARCH.md §7). People of a pedigree chart: Ⅱ-2 (NFKC: II-2), II2, 二代二号, 三号
+_ROMANS = ("I", "II", "III", "IV", "V")
+_PERSON_RE = re.compile(r"(?<![A-Za-z0-9])(III|II|IV|I|V)[-‐–— ]?([1-9][0-9]?)(?![0-9A-Za-z])")
+_PERSON_ZH_RE = re.compile(r"第?([一二三四五1-5])代的?第?([一二三四五六七八九1-9])号")
+_NUMBER_ZH_RE = re.compile(r"(?<![0-9一二三四五六七八九十])([一二三四五六七八九1-9])号")
+# kinship words of a pedigree lesson (FIX3 §3), longest first: each is read as the role after the colon.
+# 男孩子 is not 孩子, 祖父母 is not 父母.
+_ROLE_WORDS: tuple[tuple[str, str], ...] = (
+    ("爸爸和妈妈", "父母"), ("父亲和母亲", "父母"), ("爸爸妈妈", "父母"), ("父亲母亲", "父母"), ("父母亲", "父母"),
+    ("爸妈", "父母"), ("双亲", "父母"), ("父母", "父母"),
+    ("爸爸", "父亲"), ("父亲", "父亲"), ("妈妈", "母亲"), ("母亲", "母亲"),
+    ("妻子", "妻子"), ("老婆", "妻子"), ("丈夫", "丈夫"), ("老公", "丈夫"), ("配偶", "配偶"),
+    ("孩子", "孩子"), ("小孩", "孩子"), ("子女", "孩子"), ("儿子", "儿子"), ("女儿", "女儿"),
+)
+_ROLE_OF = dict(_ROLE_WORDS)
+_ROLE_ALT = "(?<![祖岳男女])(?:" + "|".join(w for w, _ in _ROLE_WORDS) + ")"
+_ROLE_RE = re.compile(_ROLE_ALT)
+_KIN_RE = re.compile("([\ue000-\uf8ff])\\s*的?\\s*(" + _ROLE_ALT + ")")  # Ⅱ-2 的父母: a person's slot, then a role
+_KIN_UNIQUE = ("父母", "父亲", "母亲", "妻子", "丈夫")  # said alone, these are someone when the chart has only one
+# genotypes, read before the phrase is upper-cased: X 大 A X 小 a, XAXa, XaY, 大 A 小 a, Aa; a lone 大 A is the allele
+_GENO_X_ZH_RE = re.compile(r"X\s*([大小])\s*([A-Za-z])\s*(?:X\s*([大小])\s*([A-Za-z])|Y)")
+_GENO_X_RE = re.compile(r"(?<![A-Za-z])X([A-HJ-UWZa-hj-uwz])(?:X([A-HJ-UWZa-hj-uwz])|Y)(?![A-Za-z])")
+_GENO_ZH_RE = re.compile(r"([大小])\s*([A-Za-z])(?:\s*([大小])\s*([A-Za-z]))?(?![A-Za-z])")
+_GENO_RE = re.compile(r"(?<![A-Za-z])([A-HJ-UWZa-hj-uwz])([A-HJ-UWZa-hj-uwz])(?![A-Za-z0-9])")
+# hybridisations of a mol3d lesson: sp3, sp³, s p 三, sp3d2
+_HYBRID_RE = re.compile(r"(?<![A-Za-z])[Ss]\s*[Pp](?:\s*([23²³二三])(?:\s*[Dd](?:\s*([2²二]))?)?)?(?![A-Za-z])")
+_HYBRID_N = {"2": "2", "²": "2", "二": "2", "3": "3", "³": "3", "三": "3"}
+_ZH_DIGIT = {**{c: i for i, c in enumerate("零一二三四五六七八九")}, **{str(i): i for i in range(10)}}
 _TOKEN_RE = re.compile(r"(?<![A-Z])[A-Z][A-Z0-9]*")  # a formula, possibly after its coefficient
 _SLOT0 = 0xE000  # private use: the n-th name found before the letters are read
 _NAME_RE = re.compile(r"([A-Z][0-9]*(?:[ \-_]*[A-Z][0-9]*)*)|#([123])|([-])")
@@ -242,6 +296,8 @@ class Reading:
     topics: frozenset[str] = frozenset()
     nums: frozenset[str] = frozenset()
     words: frozenset[str] = frozenset()  # the names that are words of the lexicon (a substance, an element)
+    roles: frozenset[str] = frozenset()  # kinship words said alone in a pedigree lesson: 父母, 孩子 (not names)
+    people: frozenset[str] = frozenset()  # the names that are people of the pedigree chart
 
     @property
     def worded(self) -> bool:
@@ -267,10 +323,49 @@ class Entities:
     words_re: re.Pattern[str] | None = None
     loose: frozenset[str] = frozenset()  # names that say nothing by themselves (the variable x)
     own: frozenset[str] | None = None  # points, functions, substances and elements of the figures (None: unknown)
+    people: frozenset[str] | None = None  # ids of the people of a pedigree chart (None: no chart in this lesson)
+    numbers: dict[str, str] = field(default_factory=dict)  # "3" -> "II3" when one person has that number
+    hybrids: bool = False  # a mol3d lesson: sp3 / sp2 / sp are names
+    sexes: dict[str, str] = field(default_factory=dict)  # person -> male / female / unknown (pedigree)
+    unions: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # (a, b, kids) of every couple of the chart
+
+    def kin(self, pid: str, role: str) -> list[str]:
+        """The people of the chart who are ``role`` (父母, 妻子, 孩子 …) to ``pid``; [] when the
+        chart has none."""
+        sex = self.sexes.get
+        if role in ("父母", "父亲", "母亲"):
+            found = [p for a, b, kids in self.unions if pid in kids for p in (a, b)]
+            want = {"父亲": "male", "母亲": "female"}.get(role)
+            return sorted(p for p in found if want is None or sex(p) == want)
+        mates = [b if a == pid else a for a, b, _ in self.unions if pid in (a, b)]
+        if role in ("妻子", "丈夫", "配偶"):
+            want = {"妻子": "female", "丈夫": "male"}.get(role)
+            return sorted(p for p in mates if want is None or sex(p) == want)
+        kids = [k for a, b, ks in self.unions if pid in (a, b) for k in ks]
+        want = {"儿子": "male", "女儿": "female"}.get(role)
+        return sorted(k for k in kids if want is None or sex(k) == want)
+
+    def only(self, role: str) -> list[str]:
+        """Who a role said alone is: the one couple with children (父母), the one father, mother,
+        wife or husband of the chart. [] when the chart has several or the role is a child's: 孩子 /
+        儿子 / 女儿 alone are never read as someone (生一个女儿 is nobody on the chart)."""
+        if role not in _KIN_UNIQUE:
+            return []
+        if role in ("父母", "父亲", "母亲"):
+            couples = [(a, b) for a, b, kids in self.unions if kids]
+        else:
+            couples = [(a, b) for a, b, _ in self.unions]
+        if role == "父母":
+            return sorted(couples[0]) if len(couples) == 1 else []
+        want = "male" if role in ("父亲", "丈夫") else "female"
+        found = sorted({p for pair in couples for p in pair if self.sexes.get(p) == want})
+        return found if len(found) == 1 else []
 
     def has(self, name: str) -> bool:
         """Is this name something the lesson's figures have?"""
         if self.own is None or name[0] == "#" or name in self.loose or name in self.own:
+            return True
+        if name[:2] in ("g:", "h:"):  # a genotype, an allele, a hybridisation: something the subject has
             return True
         if name[0] == "?":
             return False
@@ -283,16 +378,27 @@ _NO_ENTITIES = Entities()
 
 
 def read(phrase: str, ents: Entities = _NO_ENTITIES) -> Reading:
-    s = phrase.replace("²", "的平方").replace("³", "的立方")
-    s = unicodedata.normalize("NFKC", s).upper().replace("−", "-").replace("′", "'").replace("’", "'")
     slots: list[str] = []
     words: set[str] = set()  # the slots that are words of the lexicon
+    roles: set[str] = set()  # the kinship words said alone (pedigree lessons)
 
     def slot(name: str, word: bool = False) -> str:
         slots.append(name)
         if word:
             words.add(name)
         return chr(_SLOT0 + len(slots) - 1)
+
+    s = phrase
+    if ents.hybrids:  # before ³ is read out
+        s = _HYBRID_RE.sub(lambda m: slot("h:sp" + (_HYBRID_N[m.group(1)] if m.group(1) else "")
+                                          + ("d" + (_HYBRID_N[m.group(2)] if m.group(2) else "") if "d" in m.group(0).lower() else ""), True), s)
+    s = s.replace("²", "的平方").replace("³", "的立方")
+    s = unicodedata.normalize("NFKC", s)
+    if ents.people is not None:  # before the case is lost
+        s = _people(s, ents, slot)
+        s = _roles(s, ents, slot, slots, roles)
+        s = _genotypes(s, slot)
+    s = s.upper().replace("−", "-").replace("′", "'").replace("’", "'")
 
     def func(m: re.Match[str]) -> str:
         if m.group(7):
@@ -307,6 +413,8 @@ def read(phrase: str, ents: Entities = _NO_ENTITIES) -> Reading:
     if ents.words_re:
         s = ents.words_re.sub(lambda m: slot(ents.words[m.group(0)], True), s)
     s = _POLARITY_RE.sub(lambda m: "负" if m.group(1) == "-" else "正", s)
+    if ents.people is not None:  # the probabilities of a pedigree lesson: 2/3 is said 三分之二
+        s = _FRACTION_RE.sub(lambda m: zh_number(m.group(2)) + "分之" + zh_number(m.group(1)), s)
     s = _DIGITS_RE.sub(lambda m: zh_number(m.group(1)) + ("点" + "".join(_ZH[int(c)] for c in m.group(2)) if m.group(2) else ""), s)
     for old, new in FOLDS:
         s = s.replace(old, new)
@@ -351,7 +459,98 @@ def read(phrase: str, ents: Entities = _NO_ENTITIES) -> Reading:
     scan(s, names, grams, False)
     scan(bare, set(), topics, True)
     nums = frozenset(_NUM_RE.findall(_NAME_RE.sub(_CUT, bare)))
-    return Reading(frozenset(names), frozenset(grams), frozenset(intents), frozenset(topics), nums, frozenset(words & names))
+    return Reading(frozenset(names), frozenset(grams), frozenset(intents), frozenset(topics), nums, frozenset(words & names),
+                   frozenset(roles), frozenset(names & ents.people) if ents.people else frozenset())
+
+
+def _people(s: str, ents: Entities, slot: Callable[..., str]) -> str:
+    """The people of a pedigree chart, however they are written, as slots: ``II2`` for someone on
+    the chart, ``?III2`` for someone who is not."""
+    people = ents.people or frozenset()
+
+    def person(gen: int, num: str) -> str:
+        pid = _ROMANS[gen - 1] + num
+        return slot(pid if pid in people else "?" + pid, True)
+
+    s = _PERSON_RE.sub(lambda m: person(_ROMANS.index(m.group(1)) + 1, m.group(2)), s)
+    s = _PERSON_ZH_RE.sub(lambda m: person(_ZH_DIGIT[m.group(1)], str(_ZH_DIGIT[m.group(2)])), s)
+    # 三号 alone: the one person of the chart with that number, if there is exactly one
+    return _NUMBER_ZH_RE.sub(lambda m: slot(ents.numbers[str(_ZH_DIGIT[m.group(1)])], True)
+                             if str(_ZH_DIGIT[m.group(1)]) in ents.numbers else m.group(0), s)
+
+
+def _roles(s: str, ents: Entities, slot: Callable[..., str], slots: list[str], roles: set[str]) -> str:
+    """Kinship words of a pedigree lesson (FIX3 §3).
+
+    After a person (``Ⅱ-2 的父母``, ``Ⅱ-2 的妻子的父母``) a role is looked up on the chart and read as
+    those people, or as a name no branch knows (``?I1.父母``) when the chart has none. Said alone
+    it is the one such person when the chart has exactly one; otherwise the word stays in the
+    text in its usual wording (爸爸妈妈 → 父母) and is noted in ``roles``: 孩子是 AA 的概率 is asked
+    about the child, and a branch that never asks about the child does not answer it."""
+    people = ents.people or frozenset()
+
+    def of(m: re.Match[str]) -> str | None:
+        who = slots[ord(m.group(1)) - _SLOT0]
+        role = _ROLE_OF[m.group(2)]
+        if who[:1] == "?":  # kin of someone the chart does not have, or of kin it does not have
+            return slot(f"{who}.{role}", True)
+        if who not in people:
+            return None  # not a person's slot (a hybridisation)
+        found = ents.kin(who, role)
+        return "".join(slot(p, True) for p in found) if found else slot(f"?{who}.{role}", True)
+
+    pos = 0
+    while m := _KIN_RE.search(s, pos):  # a chain is read from the left: (Ⅱ-2 的妻子) 的父母
+        kin = of(m)
+        if kin is None:
+            pos = m.end(1)
+            continue
+        s = s[: m.start()] + kin + s[m.end() :]
+        pos = m.start()
+
+    def alone(m: re.Match[str]) -> str:
+        role = _ROLE_OF[m.group(0)]
+        found = ents.only(role)
+        if found:
+            return "".join(slot(p, True) for p in found)
+        roles.add(role)
+        return role
+
+    return _ROLE_RE.sub(alone, s)
+
+
+def _genotypes(s: str, slot: Callable[..., str]) -> str:
+    """Genotypes and alleles as slots, with their case: ``g:Aa``, ``g:XAXa``, ``g:XaY``, ``g:a``."""
+
+    def letter(size: str, ch: str) -> str:
+        return ch.upper() if size == "大" else ch.lower()
+
+    def pair(a: str, b: str) -> str:
+        return "".join(sorted((a, b)))  # the dominant (upper-case) allele first
+
+    def x_zh(m: re.Match[str]) -> str:
+        a = letter(m.group(1), m.group(2))
+        if not m.group(3):
+            return slot(f"g:X{a}Y", True)
+        b = letter(m.group(3), m.group(4))
+        return slot("g:X" + "X".join(pair(a, b)), True) if a.lower() == b.lower() else m.group(0)
+
+    def x(m: re.Match[str]) -> str:
+        if not m.group(2):
+            return slot(f"g:X{m.group(1)}Y", True)
+        return slot("g:X" + "X".join(pair(m.group(1), m.group(2))), True) if m.group(1).lower() == m.group(2).lower() else m.group(0)
+
+    def zh(m: re.Match[str]) -> str:
+        a = letter(m.group(1), m.group(2))
+        if not m.group(3):
+            return slot("g:" + a, True)
+        b = letter(m.group(3), m.group(4))
+        return slot("g:" + pair(a, b), True) if a.lower() == b.lower() else slot("g:" + a, True) + slot("g:" + b, True)
+
+    s = _GENO_X_ZH_RE.sub(x_zh, s)
+    s = _GENO_X_RE.sub(x, s)
+    s = _GENO_ZH_RE.sub(zh, s)
+    return _GENO_RE.sub(lambda m: slot("g:" + pair(m.group(1), m.group(2)), True) if m.group(1).lower() == m.group(2).lower() else m.group(0), s)
 
 
 def normalize(s: str) -> str:
@@ -368,8 +567,13 @@ def _score(q: Reading, t: Reading, foreign: bool = False) -> float:
     the figure, a substance that is not in the equation, a garbled formula)."""
     if not q.size or not t.size:
         return 0.0
-    if q.wordy and t.wordy and not q.topics & t.topics:
-        return NO_CONTENT * _similar(q, t, foreign)  # they share question words at most (为什么 … 是 …)
+    if q.roles - t.roles and t.people - q.people:
+        # asked about the child, the trigger is about Ⅱ-2: two subjects (孩子是 AA 的概率 against Ⅱ-2 是 AA 的概率)
+        return NO_CONTENT * _similar(q, t, foreign)
+    if q.wordy and t.wordy and not any(len(g) == 2 for g in q.topics & t.topics):
+        # they share question words at most (为什么 … 是 …), or a lone character that says nothing by
+        # itself: 比 in 水的沸点为什么比氨气高 against 水的键角为什么比氨气小 (FIX3 §2)
+        return NO_CONTENT * _similar(q, t, foreign)
     return _similar(q, t, foreign)
 
 
@@ -412,11 +616,40 @@ def _entities(figs: dict[str, dict]) -> Entities:
     loose: set[str] = set()
     own: set[str] = set()
     chem = False
+    hybrids = False
+    people: set[str] | None = None
+    sexes: dict[str, str] = {}
+    unions: list[tuple[str, str, tuple[str, ...]]] = []
     for fig in figs.values():
         own |= {p.upper() for p in fig.get("pts") or {}}
         if fig.get("kind") == "plot2d":
             loose |= {"X", "Y"}
             own |= {f.upper() for f in fig.get("curves") or {}}
+        if fig.get("kind") == "pedigree":
+            people = (people or set()) | {ind["id"] for ind in fig.get("inds", [])}
+            sexes.update({ind["id"]: ind.get("sex", "unknown") for ind in fig.get("inds", [])})
+            unions += [(u["a"], u["b"], tuple(u.get("kids") or ())) for u in fig.get("unions") or []]
+        if fig.get("kind") == "mol3d":
+            # the molecules of a structure lesson are named like the substances of an equation: by
+            # formula and by the kernel's name (氨气, and 氨 for 氨分子); so are their elements
+            chem = hybrids = True
+            for mol in fig.get("mols", []):
+                tex = mol.get("tex", "")
+                formula = tex[4:-1] if tex.startswith("\\ce{") and tex.endswith("}") else mol["id"]
+                name = _key(formula)
+                if "^" not in formula:  # ions: by name only
+                    formulas[name] = name
+                zh = SPECIES_ZH.get(formula) or MOL_ZH.get(formula)
+                if zh:
+                    words[zh] = name
+                    if len(zh) == 2 and zh[1] == "气" and zh[0] not in ELEMENT_ZH.values():
+                        words.setdefault(zh[0], name)
+                for atom in mol.get("atoms", []):
+                    el = atom["el"]
+                    formulas.setdefault(el.upper(), el.upper())
+                    if el in ELEMENT_ZH:
+                        words.setdefault(ELEMENT_ZH[el], el.upper())
+                own |= set(_POINT_RE.findall(_key(mol.get("shape", ""))))  # the V of V 形
         if fig.get("kind") != "chem":
             continue
         chem = True
@@ -436,14 +669,24 @@ def _entities(figs: dict[str, dict]) -> Entities:
                 formulas.setdefault(el.upper(), el.upper())
                 if el in ELEMENT_ZH:
                     words.setdefault(ELEMENT_ZH[el], el.upper())
+    numbers: dict[str, str] = {}
+    if people is not None:
+        own |= people
+        by_num: dict[str, list[str]] = {}
+        for pid in sorted(people):
+            by_num.setdefault(pid.lstrip("IVX"), []).append(pid)
+        numbers = {num: ids[0] for num, ids in by_num.items() if len(ids) == 1}
+    frozen = None if people is None else frozenset(people)
     if not chem:
-        return Entities(loose=frozenset(loose), own=frozenset(own))
+        return Entities(loose=frozenset(loose), own=frozenset(own), people=frozen, numbers=numbers,
+                        sexes=sexes, unions=tuple(unions))
     own |= set(formulas.values()) | set(words.values())
     formulas = {**_ALL_FORMULAS, **formulas}
     words = {**_ALL_NAMES, **words}
     # longest first; an element's name is not the element inside 氧化 / 氯气 / 盐酸 / 氨水
     alts = [re.escape(w) + ("(?![化气酸水])" if len(w) == 1 and w != "水" else "") for w in sorted(words, key=lambda w: (-len(w), w))]
-    return Entities(formulas, words, re.compile("|".join(alts)), frozenset(loose), frozenset(own))
+    return Entities(formulas, words, re.compile("|".join(alts)), frozenset(loose), frozenset(own), frozen, numbers, hybrids,
+                    sexes, tuple(unions))
 
 
 @dataclass
@@ -458,6 +701,7 @@ class Branch:
     part: str | None  # "#1" when a trigger is that part and nothing else
     clauses: list[Reading] = field(default_factory=list)  # the answer, clause by clause
     known: set[str] = field(default_factory=set)  # names | said_names
+    roles: set[str] = field(default_factory=set)  # the kinship words its triggers say (pedigree lessons)
 
 
 @dataclass
@@ -478,6 +722,7 @@ class Lexicon:
                 b.names |= t.names
                 b.topics |= t.topics
                 b.nums |= t.nums
+                b.roles |= t.roles
                 if len(t.names) == 1 and not t.grams and next(iter(t.names)).startswith("#"):
                     b.part = next(iter(t.names))
             for utt in qa.utts:
@@ -509,6 +754,10 @@ class Lexicon:
         if not names and not q.topics:
             return 0.0
         if not names <= b.known or not q.nums <= b.nums:
+            return 0.0
+        # a question about a role (孩子, 父母) or a person of the chart is about that one: a branch whose
+        # triggers never ask about them does not answer it, whatever its answer mentions in passing
+        if not q.roles <= b.roles or not q.people <= b.names:
             return 0.0
         if not q.topics:
             if not q.intents:
@@ -550,6 +799,8 @@ class Lexicon:
                     break
         if topic_got < TOPIC_MIN * topic_total or not strong:
             return 0.0
+        if pairs and not pairs & (b.topics | b.said_topics):
+            return 0.0  # only a lone character of the question is known here: 比 of 水为什么比氨气稳定 (FIX3 §2)
         if "def" in q.intents and not self._defines(q, b):
             return 0.0
         return (total * credit + topic_got) / (total + topic_total)

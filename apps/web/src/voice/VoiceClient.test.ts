@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DownMsg, UpMsg, Utt } from '@lt/contracts';
 import type { VoiceEvent } from '../voiceBridge';
-import { VoiceClient, type SocketLike, type VoiceDeps, type VoiceOptions } from './VoiceClient';
+import { VoiceClient, asrErrorText, type SocketLike, type VoiceDeps, type VoiceOptions } from './VoiceClient';
 import type { AsrCallbacks } from './speech';
 import type { VadCallbacks } from './vad';
 
@@ -257,6 +257,25 @@ describe('VoiceClient', () => {
     expect(h.client.phase).toBe('listening');
     h.client.ask('为什么');
     expect(h.ws.take().slice(-1)).toEqual(['ask:typed:为什么']);
+  });
+
+  it('says in Chinese why speech recognition was lost, never the raw error code (FIX3 §13)', async () => {
+    for (const code of ['not-allowed', 'service-not-allowed', 'network', 'language-not-supported', 'something-new']) {
+      const text = asrErrorText(code);
+      expect(text, code).toMatch(/打字/);
+      expect(text, code).not.toMatch(/[a-z]{3,}/); // no English code leaks into the chat column
+    }
+    expect(asrErrorText('not-allowed')).toContain('麦克风');
+    const h = harness();
+    await ready(h);
+    const seen: string[] = [];
+    h.client.on((e) => {
+      if (e.type === 'error') seen.push(`${e.code}:${e.message}`);
+    });
+    h.vad!.onOnset();
+    vi.advanceTimersByTime(300);
+    h.asr!.onEnd('not-allowed');
+    expect(seen).toEqual([`asr_unavailable:${asrErrorText('not-allowed')}`]);
   });
 
   it('gives up voice interruption when speech recognition cannot work', async () => {

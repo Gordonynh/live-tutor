@@ -1,10 +1,12 @@
-// Figure renderers by kind (v0.2, docs/V02-ARCH.md §5). The board never looks inside a figure:
+// Figure renderers by kind (v0.2, docs/V02-ARCH.md §5; v0.3 kinds: docs/V03-ARCH.md §5). The board never looks inside a figure:
 // it asks the renderer of `fig.kind` for the block height and for the SVG markup at the current
 // op progress. One file per kind under src/figs/, so the kinds can be worked on independently:
 //
 //   solid3d.ts   v0.1 solids (wraps ../fig3d.ts)
 //   plot2d.ts    function graphs: axes, sampled curves, zones, points, guides, tangents
 //   chem.ts      reaction equations: mhchem pieces, oxidation states, coefficients, bridges
+//   pedigree.ts  pedigree charts: standard symbols, marriage and descent lines, genotype tags (v0.3)
+//   mol3d.ts     ball-and-stick molecules: depth-sorted orthographic projection, lobes, angle arcs (v0.3)
 //   table.ts     kernel-made tables revealed by `fig.grid` (not a figure kind: its own board block)
 //   draw.ts      helpers shared by the three: seeded rough.js strokes, text / math runs, halos
 //

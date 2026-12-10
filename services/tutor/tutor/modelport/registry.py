@@ -19,5 +19,5 @@ def load_model(root: Path, config: Path | None = None) -> ModelPort:
     return ReplayModel(
         scripts_dir=root / cfg.get("scripts_dir", "fixtures/scripts"),
         problems_dir=root / cfg.get("problems_dir", "fixtures/problems"),
-        threshold=float(cfg.get("match_threshold", 0.8)),
+        near=float(cfg.get("near_threshold", 0.8)),
     )

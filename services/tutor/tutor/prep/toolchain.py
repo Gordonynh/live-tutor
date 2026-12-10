@@ -61,6 +61,7 @@ class BoardScriptToolchain:
                 problem_text=problem_text,
                 materials={alias: b.material for alias, b in materials.items()},
                 strict_checks=strict,
+                strict_quotes=True,  # FIX3 §1: a script that quotes Aa where the material says aa is not this problem's
             )
         except boardscript.ScriptError as e:
             raise ScriptError([str(d) for d in e.diags]) from e

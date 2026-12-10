@@ -1,9 +1,10 @@
 """Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2;
-v0.2 figure kinds: docs/V02-ARCH.md §3.
+v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3.
 
-A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``) or ``chem``
-(``ChemFig``); ``AnyFig`` is the union. Figure ops (``fig.show`` / ``fig.pulse`` / ``fig.meas`` …)
-are shared by all kinds, the entity strings they carry are per kind.
+A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``), ``chem``
+(``ChemFig``), ``pedigree`` (``PedFig``) or ``mol3d`` (``MolFig``); ``AnyFig`` is the union.
+Figure ops (``fig.show`` / ``fig.pulse`` / ``fig.meas`` …) are shared by all kinds, the entity
+strings they carry are per kind.
 
 solid3d entity strings (``ents`` of fig.show / fig.pulse / fig.meas), same spelling as in ``.bs``
 without the ``F.`` prefix:
@@ -56,6 +57,36 @@ chem entity strings (``R`` is a ``ChemFig``: one reaction equation laid out on o
 * ``"ox(Mn,KMnO4)"``  the same, in one term only
 * ``"bridge(Mn)"``    the electron-transfer bridge of that id (``ChemBridge.id``), arrow and label
 * ``"wire"``          the single-line bridge (id ``wire``)
+
+pedigree entity strings (``G`` is a ``PedFig``: a pedigree chart laid out by the kernel, one row
+per generation; the client draws the standard symbols and never infers anything):
+
+* ``"chart"``         the whole chart: every symbol with its number, the marriage and descent
+                      lines and the generation numerals, drawn generation by generation
+* ``"gen(2)"``        one generation: its numeral, its symbols and numbers, and the marriage lines
+                      between two of its members
+* ``"II2"``           one individual (``PedInd.id``): symbol and number. Square = male, circle =
+                      female, diamond = sex not known; filled = affected; ``?`` inside = not known
+* ``"pair(I1,I2)"``   the marriage line of that couple (a ``PedUnion``, in either order)
+* ``"kids(I1,I2)"``   the descent lines from that couple down to its children
+* ``"ring(II1)"``     a ring around that individual's symbol, in the accent colour, that stays
+* ``"legend"``        the legend: what the symbols on this chart stand for
+
+``fig.meas`` on a pedigree individual writes ``tex`` under its symbol (a genotype such as ``Aa``, or
+a distribution such as one third ``AA``, two thirds ``Aa``). ``fig.grid`` reveals cells of a cross
+table (``tables``), a board block of its own, as for plot2d.
+
+mol3d entity strings (``M`` is a ``MolFig``: ball-and-stick models of small molecules side by side,
+all turned by one camera; the coordinates are the ideal VSEPR geometry, bond length 1):
+
+* ``"mol(NH3)"``      one molecule (``Mol.id``): its atoms and bonds and the formula under it
+* ``"lp(NH3)"``       the lone pairs of its central atom, drawn as lobes (``Mol.lobes``)
+* ``"ang(NH3)"``      the arc of its bond angle (``Mol.angle``)
+* ``"cage(NH3)"``     the dashed outline of the polyhedron its electron pairs point to (``Mol.cage``)
+* ``"shape(NH3)"``    the name of its shape (``Mol.shape``), written under the formula in board font
+
+``fig.meas`` on ``ang(…)`` writes ``tex`` at that arc. ``fig.view`` turns every molecule of the
+figure together, with the camera convention above.
 
 Nothing is visible until an op shows it, for every kind.
 """
@@ -162,12 +193,13 @@ class PlotSpan(Model):
 
 
 class TableRow(Model):
-    key: str = Field(description='row name used by `grid … row=<key>`: "x", "d", "f" in a trend table')
+    key: str = Field(description='row name used by `grid … row=<key>`: "x", "d", "f" in a trend table; "g", "r1", "r2" in a cross table')
     cells: list[list[Run]] = Field(description="cells[0] is the row header; every row has the same length")
 
 
 class FigTable(Model):
-    """A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function)."""
+    """A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function; v0.3: the
+    cross table 棋盘格 of two parental genotypes)."""
 
     rows: list[TableRow]
 
@@ -222,7 +254,92 @@ class ChemFig(Model):
     bridges: list[ChemBridge]
 
 
-AnyFig = Annotated[Union[Fig, PlotFig, ChemFig], Field(discriminator="kind")]
+# ---- pedigree (v0.3): a pedigree chart. Layout and tables are computed by the kernel (kernel/bio.py).
+
+
+class PedInd(Model):
+    """One symbol of the chart."""
+
+    id: str = Field(description='generation numeral + number: "I1", "II3"')
+    gen: int = Field(description="generation, 1-based: the row of the chart")
+    num: int = Field(description="number within the generation, written next to the symbol")
+    sex: Literal["male", "female", "unknown"] = Field(description="square / circle / diamond")
+    pheno: Literal["normal", "affected", "unknown"] = Field(description="empty / filled / a question mark inside")
+    x: float = Field(description="horizontal position in chart units; members of one generation are at least 1 apart")
+    tex: str = Field(description='how the board writes the individual, LaTeX: "\\mathrm{II}\\text{-}2"')
+
+
+class PedUnion(Model):
+    """A couple: the marriage line between ``a`` and ``b`` and the descent lines to ``kids``."""
+
+    a: str = Field(description="the partner on the left")
+    b: str
+    kids: list[str] = Field(description="their children on the chart, left to right; empty for a couple without listed children")
+
+
+class PedFig(Model):
+    kind: Literal["pedigree"]
+    inds: list[PedInd] = Field(description="generation by generation, left to right")
+    unions: list[PedUnion]
+    gens: list[str] = Field(description='LaTeX numeral of each generation, top row first: "\\mathrm{I}", "\\mathrm{II}"')
+    tables: dict[str, FigTable] = Field(description="cross tables by name (`let <name> = cross(…)`)")
+
+
+# ---- mol3d (v0.3): ball-and-stick molecules. Everything is computed by the kernel (kernel/mol.py).
+
+
+class MolAtom(Model):
+    el: str = Field(description="element symbol; the client picks the colour")
+    pos: Vec3 = Field(description="centre of the ball; the central atom is at the origin, bond length is 1")
+    r: float = Field(description="radius of the ball in the same units")
+
+
+class MolBond(Model):
+    a: int = Field(description="index into Mol.atoms")
+    b: int
+    order: Literal[1, 2, 3] = Field(description="single / double / triple: that many parallel sticks")
+
+
+class MolLobe(Model):
+    """A lone pair, drawn as a lobe on an atom."""
+
+    at: int = Field(description="index into Mol.atoms")
+    dir: Vec3 = Field(description="unit vector from the atom to the tip of the lobe")
+
+
+class MolAngle(Model):
+    """The bond angle ``ang(<molecule>)`` draws: the arc at atom ``v`` between its bonds to ``a`` and ``b``."""
+
+    a: int
+    v: int
+    b: int
+
+
+class MolCage(Model):
+    """Outline of the polyhedron the electron pairs point to (the VSEPR model)."""
+
+    pts: list[Vec3]
+    edges: list[tuple[int, int]] = Field(description="pairs of indices into pts")
+
+
+class Mol(Model):
+    id: str = Field(description="species id, as for chem: the formula made slot-safe (NH3, NH4_p)")
+    tex: str = Field(description='formula written under the model, LaTeX: "\\ce{NH3}"')
+    atoms: list[MolAtom] = Field(description="the central atom first, then the atoms bonded to it")
+    bonds: list[MolBond]
+    lobes: list[MolLobe] = Field(description="lone pairs of the central atom")
+    angle: MolAngle
+    cage: MolCage
+    shape: str = Field(description="Chinese name of the molecule's shape (三角锥形), for `shape(<id>)`")
+
+
+class MolFig(Model):
+    kind: Literal["mol3d"]
+    camera: Camera = Field(description="the view all molecules start in; dragging turns them together")
+    mols: list[Mol] = Field(description="side by side, in script order")
+
+
+AnyFig = Annotated[Union[Fig, PlotFig, ChemFig, PedFig, MolFig], Field(discriminator="kind")]
 
 
 # ---------------------------------------------------------------- ops
@@ -277,6 +394,9 @@ class OpFigMark(OpBase):
 
 
 class OpFigMeas(OpBase):
+    """``meas``: a value written next to an entity: a segment of a solid, a point of a graph, an
+    individual of a pedigree (under its symbol) or the angle arc of a molecule."""
+
     k: Literal["fig.meas"]
     fig: str
     ents: list[str]
@@ -284,8 +404,9 @@ class OpFigMeas(OpBase):
 
 
 class OpFigGrid(OpBase):
-    """``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``). The table
-    is a board block of its own; cells already revealed by an earlier op stay."""
+    """``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``,
+    ``PedFig.tables``). The table is a board block of its own; cells already revealed by an
+    earlier op stay."""
 
     k: Literal["fig.grid"]
     fig: str
@@ -294,8 +415,8 @@ class OpFigGrid(OpBase):
 
 
 class OpFigView(OpBase):
-    """Turn the figure (solid3d only). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;
-    all in degrees, eased over ``dur``."""
+    """Turn the figure (solid3d and mol3d). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw
+    change; all in degrees, eased over ``dur``."""
 
     k: Literal["fig.view"]
     fig: str

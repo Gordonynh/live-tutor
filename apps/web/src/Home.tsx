@@ -8,6 +8,8 @@ const DEMOS = [
   { id: 'p02', title: '直三棱柱线面角', blurb: '求直线 A₁M 与平面 ABC 所成角的正弦值' },
   { id: 'p03', title: '函数的单调性与最值', blurb: 'f(x)=x³−3x+1 的单调区间和 [−2,2] 上的最值' },
   { id: 'p04', title: '氧化还原配平', blurb: '配平 KMnO₄ 与浓盐酸的反应，画双线桥' },
+  { id: 'p05', title: '遗传系谱与患病概率', blurb: '常染色体隐性遗传病：求孩子患病的概率' },
+  { id: 'p06', title: '分子的空间结构与键角', blurb: 'CH₄、NH₃、H₂O、CO₂ 的空间结构和键角' },
 ];
 
 export function Home() {

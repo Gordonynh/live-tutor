@@ -26,7 +26,7 @@ def test_fixture_id_and_custom_lesson_id(tmp_path, capsys):
 
 
 def test_unknown_problem_is_model_not_configured(root, tmp_path, capsys):
-    assert main([str(root / "fixtures/problems/p05_bio_pedigree.md"), "--tts", "silent", "--data", str(tmp_path)]) == 1
+    assert main([str(root / "fixtures/problems/p07_bio_dihybrid.md"), "--tts", "silent", "--data", str(tmp_path)]) == 1
     assert "model_not_configured" in capsys.readouterr().err
     mine = tmp_path / "mine.txt"
     mine.write_text("已知数列 {an} 满足 a1=1，an+1=2an+1，求通项公式。", encoding="utf-8")

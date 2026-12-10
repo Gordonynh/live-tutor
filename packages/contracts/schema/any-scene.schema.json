@@ -174,6 +174,97 @@
       "title": "FuncDecl",
       "type": "object"
     },
+    "IndDecl": {
+      "additionalProperties": false,
+      "description": "``ind II2 male normal of=I1,I2``: one individual of a pedigree. The id is the generation\nin Roman numerals plus the number within it (``I1``, ``II3``, ``III1``).",
+      "properties": {
+        "carrier": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "carrier=no → false (carries no disease allele), carrier=yes → true; null when not stated",
+          "title": "Carrier"
+        },
+        "geno": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "geno=<genotype>: a genotype the problem states, e.g. \"Aa\", \"XAXa\"",
+          "title": "Geno"
+        },
+        "id": {
+          "description": "generation numeral + number within the generation: \"II2\"",
+          "title": "Id",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "parents": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "of=<id>,<id> as written; null for a founder or someone who married in",
+          "title": "Parents"
+        },
+        "pheno": {
+          "description": "unknown: the individual the problem asks about",
+          "enum": [
+            "normal",
+            "affected",
+            "unknown"
+          ],
+          "title": "Pheno",
+          "type": "string"
+        },
+        "sex": {
+          "enum": [
+            "male",
+            "female",
+            "unknown"
+          ],
+          "title": "Sex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sex",
+        "pheno",
+        "parents",
+        "geno",
+        "carrier",
+        "line"
+      ],
+      "title": "IndDecl",
+      "type": "object"
+    },
     "LetDecl": {
       "additionalProperties": false,
       "properties": {
@@ -195,6 +286,132 @@
         "line"
       ],
       "title": "LetDecl",
+      "type": "object"
+    },
+    "MateDecl": {
+      "additionalProperties": false,
+      "description": "``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``).",
+      "properties": {
+        "a": {
+          "title": "A",
+          "type": "string"
+        },
+        "b": {
+          "title": "B",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "line"
+      ],
+      "title": "MateDecl",
+      "type": "object"
+    },
+    "ModeDecl": {
+      "additionalProperties": false,
+      "description": "``mode AR``: the inheritance mode the problem text states.",
+      "properties": {
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "mode": {
+          "enum": [
+            "AD",
+            "AR",
+            "XD",
+            "XR",
+            "Y"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "line"
+      ],
+      "title": "ModeDecl",
+      "type": "object"
+    },
+    "MolDecl": {
+      "additionalProperties": false,
+      "description": "``mol NH3``: one molecule or ion AXn with a single central atom and n identical atoms\naround it, written like a chem species (``CH4``, ``NH4^+``, ``SO4^2-``).",
+      "properties": {
+        "formula": {
+          "title": "Formula",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "formula",
+        "line"
+      ],
+      "title": "MolDecl",
+      "type": "object"
+    },
+    "MolScene": {
+      "additionalProperties": false,
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "kind": {
+          "const": "mol3d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mols": {
+          "description": "shown side by side in this order",
+          "items": {
+            "$ref": "#/$defs/MolDecl"
+          },
+          "title": "Mols",
+          "type": "array"
+        },
+        "name": {
+          "description": "figure name, e.g. M",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "mols",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "MolScene",
       "type": "object"
     },
     "ParamDecl": {
@@ -227,6 +444,105 @@
         "line"
       ],
       "title": "ParamDecl",
+      "type": "object"
+    },
+    "PedScene": {
+      "additionalProperties": false,
+      "description": "Statements are evaluated in source order (``line``), like plot2d.",
+      "properties": {
+        "alleles": {
+          "description": "letters of the dominant and the recessive allele; [\"A\", \"a\"] unless `gene` says otherwise",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Alleles",
+          "type": "array"
+        },
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "inds": {
+          "items": {
+            "$ref": "#/$defs/IndDecl"
+          },
+          "title": "Inds",
+          "type": "array"
+        },
+        "kind": {
+          "const": "pedigree",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lets": {
+          "description": "cross tables: let <name> = cross(<genotype>, <genotype>)",
+          "items": {
+            "$ref": "#/$defs/LetDecl"
+          },
+          "title": "Lets",
+          "type": "array"
+        },
+        "mates": {
+          "items": {
+            "$ref": "#/$defs/MateDecl"
+          },
+          "title": "Mates",
+          "type": "array"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModeDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the stated mode; null = the kernel must be able to infer a unique one"
+        },
+        "name": {
+          "description": "figure name, e.g. G",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "alleles",
+        "inds",
+        "mates",
+        "mode",
+        "lets",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "PedScene",
       "type": "object"
     },
     "PlotScene": {
@@ -579,6 +895,8 @@
   "discriminator": {
     "mapping": {
       "chem": "#/$defs/ChemScene",
+      "mol3d": "#/$defs/MolScene",
+      "pedigree": "#/$defs/PedScene",
       "plot2d": "#/$defs/PlotScene",
       "solid3d": "#/$defs/Scene"
     },
@@ -593,6 +911,12 @@
     },
     {
       "$ref": "#/$defs/ChemScene"
+    },
+    {
+      "$ref": "#/$defs/PedScene"
+    },
+    {
+      "$ref": "#/$defs/MolScene"
     }
   ]
 }

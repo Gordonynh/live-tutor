@@ -1,5 +1,6 @@
 """``parse(text) -> Script``: line-oriented reader for ``.bs`` files (MVP-ARCH §4.1, §9.2;
-figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2).
+figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2; ``pedigree`` and ``mol3d``:
+docs/V03-ARCH.md §2).
 
 Each line is classified by its head word; structured lines are parsed with the Lark grammar in
 ``grammar.lark`` and every name is then checked against a whitelist. Nothing is evaluated.
@@ -22,9 +23,10 @@ from contracts import AnyScene, Call
 from .errors import Diag, ScriptError
 from .nodes import Action, Cue, FigBlock, Part, Ref, Say, Script, Section, Slot
 
-# Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2). Each kind has its own
-# model-layer statements (``KIND_HEADS``), measures and predicates; the presentation layer is shared.
-FIG_KINDS = frozenset({"solid3d", "plot2d", "chem"})
+# Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2, docs/V03-ARCH.md §2). Each
+# kind has its own model-layer statements (``KIND_HEADS``), measures and predicates; the
+# presentation layer is shared.
+FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d"})
 
 TEMPLATES = {"pyramid", "prism", "cube", "cuboid"}
 SOLID_KEYS = {"apex", "base", "over", "height", "top"}
@@ -54,6 +56,45 @@ SPECIES_RE = re.compile(r"(%s)(?:\(([一-鿿]+|aq|s|l|g)\))?(?:\s+([\^v]))?" % _
 FORMULA_TOKEN_RE = re.compile(r"([A-Z][a-z]?)(\d*)|[(\[]|[)\]]\d*")
 STATES = {"^": "gas", "v": "ppt", None: None}
 
+# ---- pedigree (V03-ARCH §2.1). Individuals, genotypes, events and modes are leaves of flat calls.
+IND_ID = r"(?:I|II|III|IV|V)[1-9][0-9]?"  # generation numeral + number within the generation
+IND_ID_RE = re.compile(IND_ID)
+SEXES = ("male", "female", "unknown")
+PHENOS = ("normal", "affected", "unknown")
+IND_KEYS = ("of", "geno", "carrier")
+MODES = ("AD", "AR", "XD", "XR", "Y")
+EVENT_WORDS = ("affected", "normal", "carrier", "male", "female")
+GENO_SHAPE_RE = re.compile(r"[A-Za-z]{2}|X[A-Za-z]X[A-Za-z]|X[A-Za-z]Y")  # the letters are checked against `gene`
+PED_MEASURES = {"geno", "prob", "cond", "share", "val"}
+PED_PREDICATES = {"recessive", "dominant", "autosomal", "xlinked", "excluded", "mode", "genotype", "eq"}
+
+# ---- mol3d (V03-ARCH §2.2)
+MOL_RE = re.compile(_FORMULA)  # one molecule or ion, written like a chem species; no tag, no ^ / v
+MOL_MEASURES = {"sigma", "valence", "need", "lone", "pairs", "hybrid", "angle", "ideal"}
+MOL_PREDICATES = {"shape", "model", "polar", "nonpolar", "lt", "eq"}
+SHAPES = ("linear", "trigonal", "bent", "tetra", "pyramid", "bipyramid", "octa")
+MODELS = ("linear", "trigonal", "tetra", "bipyramid", "octa")  # the shapes that are also a VSEPR model
+ANGLE_SOURCES = ("measured",)  # angle(<molecule>, measured): the value of the experiment
+
+# Signatures of the v0.3 operators: (kinds of the fixed arguments, kind of the optional tail).
+# I individual, G genotype, E event, T cross table, W mode, S scalar expression over earlier asks,
+# M molecule id, H shape id, V VSEPR model id, A an earlier ask (its name, not an expression: the
+# molecule kernel compares two asks), K a keyword of ANGLE_SOURCES. A tail "E*" takes any number
+# of further events, "K?" at most one keyword. The parser checks the number of arguments
+# (a syntax error on that line); what each argument refers to is rule 1 of the compiler.
+PED_SIG: dict[str, tuple[str, str]] = {
+    "cross": ("GG", ""),
+    "geno": ("I", ""), "prob": ("IE", "E*"), "cond": ("IEE", "E*"), "share": ("TE", "E*"), "val": ("S", ""),
+    "recessive": ("", ""), "dominant": ("", ""), "autosomal": ("", ""), "xlinked": ("", ""),
+    "excluded": ("W", ""), "mode": ("W", ""), "genotype": ("IG", ""), "eq": ("SS", ""),
+}
+MOL_SIG: dict[str, tuple[str, str]] = {
+    "sigma": ("M", ""), "valence": ("M", ""), "need": ("M", ""), "lone": ("M", ""), "pairs": ("M", ""),
+    "hybrid": ("M", ""), "angle": ("M", "K?"), "ideal": ("M", ""),
+    "shape": ("MH", ""), "model": ("MV", ""), "polar": ("M", ""), "nonpolar": ("M", ""), "lt": ("AA", ""),
+    "eq": ("AA", ""),
+}
+
 VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid"}
 ROLES = {"headline", "derive", "remark", "conclusion"}
 STYLES = {"rule", "ring", "frame", "shade", "bar"}
@@ -61,9 +102,13 @@ KIND_HEADS = {  # model-layer statements per figure kind, in the order they are 
     "solid3d": ("solid", "param", "let", "seg", "ask", "prove", "check"),
     "plot2d": ("func", "span", "let", "ask", "prove", "check"),
     "chem": ("rxn", "ask", "prove", "check"),
+    "pedigree": ("gene", "ind", "mate", "mode", "let", "ask", "prove", "check"),
+    "mol3d": ("mol", "ask", "prove", "check"),
 }
 MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
-REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn"}  # the statement a fig block cannot do without
+# the statement a fig block cannot do without
+REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol"}
+_REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols"}  # where the scene keeps it (default: its own name)
 
 POINT = r"[A-Z][0-9]*"
 POINT_RE = re.compile(POINT)
@@ -180,6 +225,10 @@ def _model_line(head: str, rest: str, no: int, fig: dict) -> None:
         _plot_line(head, rest, no, fig)
     elif kind == "chem":
         _chem_line(head, rest, no, fig)
+    elif kind == "pedigree":
+        _ped_line(head, rest, no, fig)
+    elif kind == "mol3d":
+        _mol_line(head, rest, no, fig)
     else:
         _solid_line(head, rest, no, fig)
 
@@ -302,6 +351,96 @@ def _chem_line(head: str, rest: str, no: int, fig: dict) -> None:
             raise _Bad(f"「{name}」是保留名（{'、'.join(sorted(CHEM_RESERVED))}），不能当作 {head} 的名字")
         call = _flat_call(expr, CHEM_MEASURES if head == "ask" else CHEM_PREDICATES, head, SCALAR_FNS)
         fig[head + "s"].append({"name": name, "expr": call, "line": no})
+    else:  # check
+        _check(rest, no, fig)
+
+
+def _arity(call: Call, sigs: dict[str, tuple[str, str]]) -> Call:
+    """The number of arguments of a v0.3 operator (``PED_SIG`` / ``MOL_SIG``)."""
+    fixed, tail = sigs[call.fn]
+    n, least = len(call.args), len(fixed)
+    most = least + 1 if tail.endswith("?") else None if tail else least
+    if n < least or (most is not None and n > most):
+        want = f"至少 {least} 个" if most is None else f"{least} 个" if most == least else f"{least} 或 {most} 个"
+        raise _Bad(f"「{call.fn}(…)」要 {want}参数，这里写了 {n} 个")
+    return call
+
+
+def _ped_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``pedigree`` figure (V03-ARCH §2.1). ``gene`` / ``ind`` /
+    ``mate`` / ``mode`` are read word by word, not through Lark."""
+    toks = rest.split()
+    if head == "gene":
+        if "gene" in fig["once"]:
+            raise _Bad("一个 fig 只能有一行 gene")
+        if len(toks) != 2 or not re.fullmatch(r"[A-WZ]", toks[0]) or toks[1] != toks[0].lower():
+            raise _Bad("gene 要写成「gene <显性字母> <隐性字母>」：一个大写字母和它的小写（X、Y 除外），如 gene B b")
+        fig["once"].add("gene")
+        fig["alleles"] = toks
+    elif head == "ind":
+        usage = "ind 要写成「ind <编号> <性别> <表现型> [of=父,母] [geno=基因型] [carrier=yes|no]」"
+        if len(toks) < 3:
+            raise _Bad(usage)
+        iid, sex, pheno, *opts = toks
+        if not IND_ID_RE.fullmatch(iid):
+            raise _Bad(f"个体编号是代次的罗马数字（I–V）加代内序号，如 I1、II3，而不是「{iid}」")
+        if sex not in SEXES:
+            raise _Bad(f"性别写 {' / '.join(SEXES)}，而不是「{sex}」")
+        if pheno not in PHENOS:
+            raise _Bad(f"表现型写 {' / '.join(PHENOS)}，而不是「{pheno}」")
+        kv: dict[str, str] = {}
+        for opt in opts:
+            key, sep, val = opt.partition("=")
+            if not sep or key not in IND_KEYS or key in kv or not val:
+                raise _Bad(f"{usage}；看不懂「{opt}」（选项不重复，= 两边和逗号后面不留空格）")
+            kv[key] = val
+        parents = kv["of"].split(",") if "of" in kv else None
+        if parents is not None and (len(parents) != 2 or not all(IND_ID_RE.fullmatch(p) for p in parents)):
+            raise _Bad(f"of= 后面是父母两个人的编号，用逗号隔开、不留空格（of=I1,I2），而不是「{kv['of']}」")
+        if "geno" in kv and not GENO_SHAPE_RE.fullmatch(kv["geno"]):
+            raise _Bad(f"geno= 后面是一个基因型（AA、Aa、aa、XAXa、XaY …），而不是「{kv['geno']}」")
+        if kv.get("carrier") not in (None, "yes", "no"):
+            raise _Bad(f"carrier= 只能写 yes 或 no，而不是「{kv['carrier']}」")
+        fig["inds"].append({"id": iid, "sex": sex, "pheno": pheno, "parents": parents, "geno": kv.get("geno"),
+                            "carrier": {"yes": True, "no": False, None: None}[kv.get("carrier")], "line": no})
+    elif head == "mate":
+        if len(toks) != 2 or not all(IND_ID_RE.fullmatch(t) for t in toks):
+            raise _Bad("mate 要写成「mate <编号> <编号>」：一对没有列出孩子的夫妻")
+        fig["mates"].append({"a": toks[0], "b": toks[1], "line": no})
+    elif head == "mode":
+        if fig["mode"] is not None:
+            raise _Bad("一个 fig 只能有一行 mode（题目说明的遗传方式）")
+        if len(toks) != 1 or toks[0] not in MODES:
+            raise _Bad(f"mode 后面写 {' / '.join(MODES)} 之一，而不是「{rest}」")
+        fig["mode"] = {"mode": toks[0], "line": no}
+    elif head == "let":
+        name, expr = _def(head, rest)
+        call = _arity(_flat_call(expr, {"cross"}, "let", SCALAR_FNS), PED_SIG)
+        if not all(GENO_SHAPE_RE.fullmatch(a) for a in call.args):
+            raise _Bad("棋盘格要写成「let <名> = cross(<父方基因型>, <母方基因型>)」，如 cross(Aa, Aa)")
+        fig["lets"].append({"name": name, "expr": call, "line": no})
+    elif head in ("ask", "prove"):
+        name, expr = _def(head, rest)
+        call = _flat_call(expr, PED_MEASURES if head == "ask" else PED_PREDICATES, head, SCALAR_FNS)
+        fig[head + "s"].append({"name": name, "expr": _arity(call, PED_SIG), "line": no})
+    else:  # check
+        _check(rest, no, fig)
+
+
+def _mol_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``mol3d`` figure (V03-ARCH §2.2)."""
+    if head == "mol":
+        if not MOL_RE.fullmatch(rest) or formula_elements(rest) is None:
+            hint = "；一行写一个分子" if re.search(r"\s", rest) else ""
+            raise _Bad(f"mol 后面是一个分子或离子的化学式（CH4、NH4^+、SO4^2-），不带标注和「^」「v」，"
+                       f"而不是「{rest}」{hint}")
+        if any(species_id(m["formula"]) == species_id(rest) for m in fig["mols"]):
+            raise _Bad(f"分子 {rest} 在这张图里写了两次")
+        fig["mols"].append({"formula": rest, "line": no})
+    elif head in ("ask", "prove"):
+        name, expr = _def(head, rest)
+        call = _flat_call(expr, MOL_MEASURES if head == "ask" else MOL_PREDICATES, head, SCALAR_FNS)
+        fig[head + "s"].append({"name": name, "expr": _arity(call, MOL_SIG), "line": no})
     else:  # check
         _check(rest, no, fig)
 
@@ -509,10 +648,12 @@ def parse(text: str) -> Script:
                 if any(f["name"] == name for f in figs):
                     raise _Bad(f"图「{name}」重复定义")
                 fig = {"name": str(name), "kind": str(kind), "asks": [], "proves": [], "checks": [], "line": no,
-                       "seg_lines": {}, "bad": set()}
+                       "seg_lines": {}, "bad": set(), "once": set()}
                 fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
                             "plot2d": {"funcs": [], "span": None, "lets": []},
-                            "chem": {"rxn": None}}[fig["kind"]])
+                            "chem": {"rxn": None},
+                            "pedigree": {"alleles": ["A", "a"], "inds": [], "mates": [], "mode": None, "lets": []},
+                            "mol3d": {"mols": []}}[fig["kind"]])
                 figs.append(fig)
                 lost_fig = False
             elif head in MODEL_HEADS:
@@ -547,8 +688,9 @@ def parse(text: str) -> Script:
 
     for f in figs:
         line, seg_lines, bad = f.pop("line"), f.pop("seg_lines"), f.pop("bad")
+        f.pop("once")
         need = REQUIRED[f["kind"]]
-        if not (f["funcs"] if need == "func" else f[need]):
+        if not f[_REQUIRED_KEY.get(need, need)]:
             if need not in bad:
                 diags.append(Diag(line, None, f"图「{f['name']}」缺少 {need} 行"))
             continue

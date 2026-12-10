@@ -29,9 +29,10 @@ BOUNDS = {
     "fig.grid": (400, 1200),
 }
 # entities that are drawn stroke by stroke and take longer than a point or a label: a whole curve
-# (`f`, `g1`), a piece of one, an equation skeleton, an electron bridge (docs/V02-ARCH.md §2.5).
-# Told from the entity string alone, whatever the figure kind.
-SLOW_ENT = re.compile(r"(?:[a-z]\d*|arc\(.*\)|eqn|bridge\(.*\)|wire)")
+# (`f`, `g1`), a piece of one, an equation skeleton, an electron bridge (docs/V02-ARCH.md §2.5), a
+# pedigree chart or one generation of it, a molecule, the cage of its electron pairs
+# (docs/V03-ARCH.md §2.5). Told from the entity string alone, whatever the figure kind.
+SLOW_ENT = re.compile(r"(?:[a-z]\d*|arc\(.*\)|eqn|bridge\(.*\)|wire|chart|gen\(.*\)|mol\(.*\)|cage\(.*\))")
 SLOW_SHOW = (700, 1600)
 TEXT_MS = (60, 120)  # per written glyph
 TAIL_MS = 350  # how far a board line may run past the end of its sentence: the runtime's gap between sentences

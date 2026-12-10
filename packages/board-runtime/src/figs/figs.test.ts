@@ -31,7 +31,7 @@ describe('figure renderers', () => {
     expect(figRenderer('solid3d')).toBe(solid3dRenderer);
     expect(figRenderer('plot2d')).toBe(plot2dRenderer);
     expect(figRenderer('chem')).toBe(chemRenderer);
-    expect(figRenderer('pedigree')).toBeUndefined();
+    expect(figRenderer('crystal')).toBeUndefined();
     expect([solid3dRenderer.drag, plot2dRenderer.drag, chemRenderer.drag]).toEqual(['rotate', null, null]);
   });
 

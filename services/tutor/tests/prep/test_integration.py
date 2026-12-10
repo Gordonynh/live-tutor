@@ -72,3 +72,29 @@ async def test_real_diagnostics_drive_the_repair_loop(real, p01_script):
     real.model = FakeModel([broken])
     state = await prepare("p01b", real, material_id="d1")
     assert (state.status, state.reason) == ("failed", "script_error") and len(real.model.calls) == 3
+
+
+async def test_a_script_quoting_what_the_material_does_not_say_fails(real, root):
+    """FIX3 §1, the upload path: p05's script against a p05 material where ``Aa`` reads ``aa`` used
+    to compile with rule-4 warnings only. A missed quote with a letter or a digit is now an error."""
+    from contracts import AnchorIndex
+    from tutor.prep.materials import MaterialBundle, summarize
+    from tutor.prep.toolchain import ScriptError
+
+    detail = real.materials.fixture("d5")
+    data = detail.index.model_dump(mode="json")
+    for block in data["blocks"]:
+        for ln in block["lines"]:
+            for ch in ln["chars"]:
+                ch["c"] = "a" if ch["c"] == "A" else ch["c"]
+            ln["text"] = ln["text"].replace("A", "a")
+    index = AnchorIndex.model_validate(data)
+    assert any("基因型为aa" in ln.text for b in index.blocks for ln in b.lines)
+    bundle = MaterialBundle(detail.material, index, summarize(detail.material, index))
+    script = (root / "fixtures/scripts/p05.bs").read_text(encoding="utf-8")
+    with pytest.raises(ScriptError) as e:
+        real.toolchain.compile(script, {"D1": bundle})
+    assert "[规则4]" in str(e.value) and "基因型为Aa" in str(e.value) and "一字不差" in str(e.value)
+    # the unchanged material still compiles without diagnostics
+    good = MaterialBundle(detail.material, detail.index, detail.summary)
+    assert not real.toolchain.compile(script, {"D1": good}).lesson.warnings

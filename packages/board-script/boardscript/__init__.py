@@ -1,5 +1,6 @@
 """Board-script (``.bs``): parse → compile (through a ``KernelPort``) → bake. MVP-ARCH §4, §9.2;
-figure kinds ``solid3d`` / ``plot2d`` / ``chem`` (``FIG_KINDS``): docs/V02-ARCH.md §2.
+figure kinds (``FIG_KINDS``) ``solid3d`` / ``plot2d`` / ``chem``: docs/V02-ARCH.md §2; ``pedigree`` /
+``mol3d``: docs/V03-ARCH.md §2.
 
     script = parse(text)                         # AST; script.scenes are the kernel inputs
     lesson = compile(text, kernel, anchors)      # unbaked contracts.Lesson, or ScriptError

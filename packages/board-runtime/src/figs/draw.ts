@@ -1,4 +1,4 @@
-// Shared drawing helpers of the v0.2 figure renderers: seeded rough.js strokes as one continuous
+// Shared drawing helpers of the figure renderers (v0.2, v0.3): seeded rough.js strokes as one continuous
 // path (so a stroke can be revealed from its start to its end), and mixed text / math runs.
 import rough from 'roughjs';
 import type { Run } from '@lt/contracts';
@@ -34,6 +34,25 @@ export function roughLine(pts: readonly Pt[], seed: string, o: StrokeOpts = {}):
     disableMultiStroke: true,
     preserveVertices: true,
   });
+  let out = '';
+  for (const set of d.sets) {
+    if (set.type !== 'path') continue;
+    for (const op of set.ops) {
+      const n = op.data.map((v) => f2(v));
+      if (op.op === 'move') out += `${out ? 'L' : 'M'}${n[0]} ${n[1]}`;
+      else if (op.op === 'bcurveTo') out += `C${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5]}`;
+      else out += `L${n[0]} ${n[1]}`;
+    }
+  }
+  return out;
+}
+
+/**
+ * A hand-drawn ellipse of `w × h` centred on (cx, cy) as ONE sub-path that starts at the top and
+ * runs once around (the end overshoots the start a little, as a pen does). Same seed, same wobble.
+ */
+export function roughEllipse(cx: number, cy: number, w: number, h: number, seed: string, o: StrokeOpts = {}): string {
+  const d = gen.ellipse(cx, cy, w, h, { seed: hashSeed(seed), roughness: o.roughness ?? 0.6, bowing: o.bowing ?? 0.5, disableMultiStroke: true });
   let out = '';
   for (const set of d.sets) {
     if (set.type !== 'path') continue;

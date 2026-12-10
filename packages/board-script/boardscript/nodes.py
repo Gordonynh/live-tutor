@@ -1,14 +1,14 @@
 """AST of a ``.bs`` file. The model layer is stored as a ``contracts`` scene (the kernel's input:
-``Scene`` for solid3d, ``PlotScene``, ``ChemScene``); the presentation layer as the small
-dataclasses below."""
+``Scene`` for solid3d, ``PlotScene``, ``ChemScene``, ``PedScene``, ``MolScene``); the presentation
+layer as the small dataclasses below."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from contracts import ChemScene, PlotScene, Scene
+from contracts import ChemScene, MolScene, PedScene, PlotScene, Scene
 
-SceneT = Scene | PlotScene | ChemScene
+SceneT = Scene | PlotScene | ChemScene | PedScene | MolScene
 
 
 @dataclass(frozen=True)

@@ -261,7 +261,7 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
 
 test('the home page offers the two v0.2 lessons', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.demo')).toHaveCount(4);
+  await expect(page.locator('.demo')).toHaveCount(6); // four of v0.1 and v0.2, two of v0.3 (e2e/v03.spec.ts)
   await expect(page.locator('.demo', { hasText: '函数的单调性与最值' })).toHaveAttribute('href', /lesson=(golden-)?p03$/);
   await expect(page.locator('.demo', { hasText: '氧化还原配平' })).toHaveAttribute('href', /lesson=(golden-)?p04$/);
 });

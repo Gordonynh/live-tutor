@@ -74,6 +74,23 @@ async def test_unknown_problem_fails_with_model_not_configured(deps):
     assert saved == final and not (deps.lessons_dir / "x1" / "lesson.json").exists()
 
 
+async def test_a_near_duplicate_of_a_fixture_is_not_given_its_lecture(deps):
+    """FIX3 §1. One letter away from p05 (similarity 0.97): the answer is 1/3, not the fixture's 1/6."""
+    p05 = deps.model.problems["p05"]
+    for old, new in [("基因型为 Aa 的正常女性", "基因型为 aa 的患病女性"), ("常染色体隐性", "伴 X 染色体隐性")]:
+        variant = p05.replace(old, new)
+        assert variant != p05
+        final, statuses = await run(deps, "near", text=variant)
+        assert statuses == ["ocr", "model", "failed"] and final.reason == "model_not_configured"
+        assert "样例 p05 很像，但不是同一道题" in final.message
+        assert not (deps.lessons_dir / "near" / "lesson.json").exists()
+        # and the golden photo of p05 is not passed off as what was typed
+        bundle = await deps.materials.resolve(None, variant)
+        assert bundle.material.kind == "text" and bundle.material.id != "d5" and new.replace(" ", "") in bundle.material.text
+    same = await deps.materials.resolve(None, p05)
+    assert same.material.id == "d5"  # the very text still shows the photo
+
+
 async def test_repair_loop_converges(deps, p01_text, p01_script):
     deps.model = FakeModel(["lesson p01 x\n!bad", p01_script])
     deps.toolchain = picky = PickyToolchain(deps.toolchain)

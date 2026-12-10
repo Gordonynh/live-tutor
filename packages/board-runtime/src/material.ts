@@ -34,7 +34,8 @@ export function markPaths(style: MatStyle, quad: Quad, pageW: number, pageH: num
     case 'ring':
       return path(gen.ellipse((x0 + x2) / 2, (y0 + y2) / 2, w + h * 0.5, h * 1.36, { ...o, roughness: 0.7, curveFitting: 0.96, disableMultiStroke: false }));
     case 'frame': {
-      const pad = h * 0.14;
+      // a little air round a line of text; a frame round a whole figure block must not grow with its height
+      const pad = Math.min(h * 0.14, 12);
       return path(gen.polygon([[x0 - pad, y0 - pad], [x1 + pad, y1 - pad], [x2 + pad, y2 + pad], [x3 - pad, y3 + pad]], { ...o, roughness: 0.9 }));
     }
     case 'shade':

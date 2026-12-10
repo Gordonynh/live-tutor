@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 from contracts import AnchorBlock, AnchorChar, AnchorIndex, AnchorLine, Material, MaterialCreated, MaterialDetail
 
-from ..modelport.replay import text_similarity
+from ..modelport.replay import same_problem
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 KIND_ZH = {"photo": "照片", "pdf": "PDF", "text": "文字"}
@@ -84,11 +84,13 @@ class MaterialSource:
         material = Material(id=index.material, kind="photo", pages=index.pages, text=text)
         return MaterialDetail(material=material, index=index, summary=summarize(material, index))
 
-    def fixture_for_text(self, text: str, threshold: float = 0.8) -> MaterialDetail | None:
-        """A golden material showing (nearly) this very problem text, if there is one."""
+    def fixture_for_text(self, text: str) -> MaterialDetail | None:
+        """A golden material showing this very problem text, if there is one. Only the same text
+        (``same_problem``: equal up to spacing, width forms and sentence punctuation) counts: the
+        picture of a similar problem must never stand in for what the student typed (FIX3 §1)."""
         for path in sorted(self.golden_dir.glob("*.index.json")):
             detail = self.fixture(path.name.removesuffix(".index.json"))
-            if detail and text_similarity(text, detail.material.text) >= threshold:
+            if detail and same_problem(text, detail.material.text):
                 return detail
         return None
 

@@ -1,0 +1,47 @@
+{
+  "name": "G",
+  "kind": "pedigree",
+  "alleles": ["A", "a"],
+  "inds": [
+    {"id": "I1", "sex": "male", "pheno": "normal", "parents": null, "geno": null, "carrier": null, "line": 8},
+    {"id": "I2", "sex": "female", "pheno": "normal", "parents": null, "geno": null, "carrier": null, "line": 9},
+    {"id": "II1", "sex": "female", "pheno": "affected", "parents": ["I1", "I2"], "geno": null, "carrier": null, "line": 10},
+    {"id": "II2", "sex": "male", "pheno": "normal", "parents": ["I1", "I2"], "geno": null, "carrier": null, "line": 11},
+    {"id": "II3", "sex": "female", "pheno": "normal", "parents": null, "geno": "Aa", "carrier": null, "line": 12},
+    {"id": "III1", "sex": "unknown", "pheno": "unknown", "parents": ["II2", "II3"], "geno": null, "carrier": null, "line": 13}
+  ],
+  "mates": [],
+  "mode": {"mode": "AR", "line": 14},
+  "lets": [{"name": "t", "expr": {"fn": "cross", "args": ["Aa", "Aa"], "kw": {}}, "line": 15}],
+  "asks": [
+    {"name": "g1", "expr": {"fn": "geno", "args": ["I1"], "kw": {}}, "line": 16},
+    {"name": "g2", "expr": {"fn": "geno", "args": ["I2"], "kw": {}}, "line": 17},
+    {"name": "g21", "expr": {"fn": "geno", "args": ["II1"], "kw": {}}, "line": 18},
+    {"name": "g23", "expr": {"fn": "geno", "args": ["II3"], "kw": {}}, "line": 19},
+    {"name": "d22", "expr": {"fn": "geno", "args": ["II2"], "kw": {}}, "line": 20},
+    {"name": "p1", "expr": {"fn": "prob", "args": ["II2", "AA"], "kw": {}}, "line": 21},
+    {"name": "p2", "expr": {"fn": "prob", "args": ["II2", "Aa"], "kw": {}}, "line": 22},
+    {"name": "s1", "expr": {"fn": "share", "args": ["t", "AA"], "kw": {}}, "line": 23},
+    {"name": "s2", "expr": {"fn": "share", "args": ["t", "Aa"], "kw": {}}, "line": 24},
+    {"name": "s3", "expr": {"fn": "share", "args": ["t", "aa"], "kw": {}}, "line": 25},
+    {"name": "sn", "expr": {"fn": "share", "args": ["t", "normal"], "kw": {}}, "line": 26},
+    {"name": "pk", "expr": {"fn": "prob", "args": ["III1", "affected"], "kw": {}}, "line": 27},
+    {"name": "pn", "expr": {"fn": "prob", "args": ["III1", "normal"], "kw": {}}, "line": 28},
+    {"name": "pboy", "expr": {"fn": "prob", "args": ["III1", "affected", "male"], "kw": {}}, "line": 29},
+    {"name": "half", "expr": {"fn": "prob", "args": ["III1", "male"], "kw": {}}, "line": 30},
+    {"name": "pc", "expr": {"fn": "prob", "args": ["III1", "Aa"], "kw": {}}, "line": 31},
+    {"name": "pcn", "expr": {"fn": "cond", "args": ["III1", "Aa", "normal"], "kw": {}}, "line": 32},
+    {"name": "pmb", "expr": {"fn": "cond", "args": ["III1", "affected", "male"], "kw": {}}, "line": 33}
+  ],
+  "proves": [
+    {"name": "m1", "expr": {"fn": "recessive", "args": [], "kw": {}}, "line": 34},
+    {"name": "m2", "expr": {"fn": "autosomal", "args": [], "kw": {}}, "line": 35},
+    {"name": "m3", "expr": {"fn": "mode", "args": ["AR"], "kw": {}}, "line": 36},
+    {"name": "x1", "expr": {"fn": "excluded", "args": ["XR"], "kw": {}}, "line": 37},
+    {"name": "x2", "expr": {"fn": "excluded", "args": ["AD"], "kw": {}}, "line": 38},
+    {"name": "c1", "expr": {"fn": "genotype", "args": ["I1", "Aa"], "kw": {}}, "line": 39},
+    {"name": "c2", "expr": {"fn": "genotype", "args": ["I2", "Aa"], "kw": {}}, "line": 40},
+    {"name": "c3", "expr": {"fn": "genotype", "args": ["II1", "aa"], "kw": {}}, "line": 41}
+  ],
+  "checks": [{"name": "pk", "expr": "1/6", "line": 42}]
+}

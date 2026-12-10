@@ -22,7 +22,7 @@ from typing import Callable
 
 import sympy as sp
 
-from contracts import AnyScene, Call, Camera, CheckResult, ChemScene, Fact, Fig, KernelResult, PlotScene, Proof, Scene
+from contracts import AnyScene, Call, Camera, CheckResult, ChemScene, Fact, Fig, KernelResult, MolScene, PedScene, PlotScene, Proof, Scene
 
 from . import geom as g
 from . import reader_zh as rd
@@ -435,6 +435,14 @@ def _route(scene: AnyScene | dict):
         from . import chem
 
         return chem, scene if isinstance(scene, ChemScene) else ChemScene.model_validate(scene)
+    if kind == "pedigree":
+        from . import bio
+
+        return bio, scene if isinstance(scene, PedScene) else PedScene.model_validate(scene)
+    if kind == "mol3d":
+        from . import mol
+
+        return mol, scene if isinstance(scene, MolScene) else MolScene.model_validate(scene)
     return None
 
 
@@ -453,7 +461,8 @@ class Kernel:
         """Solve one fig block of any kind. Raises ``KernelError`` (with ``.line``) on bad input.
 
         ``solid3d`` is solved here; ``plot2d`` goes to ``kernel.func`` and ``chem`` to
-        ``kernel.chem`` (v0.2, docs/V02-ARCH.md §2), which share nothing with the solid pipeline
+        ``kernel.chem`` (v0.2, docs/V02-ARCH.md §2), ``pedigree`` to ``kernel.bio`` and ``mol3d``
+        to ``kernel.mol`` (v0.3, docs/V03-ARCH.md §4), which share nothing with the solid pipeline
         but the result type."""
         other = _route(scene)
         if other is not None:
@@ -465,7 +474,7 @@ class Kernel:
         """Three-valued test of a relation in the solved scene: ``perp``, ``parallel`` (``par``),
         ``coplanar``, ``collinear``, ``eq`` (``equal``), plus the mark forms ``rt(X,V,Y)`` (right
         angle at V) and ``ang(X,V,Y)`` (a proper angle). True / False / None = unknown.
-        For ``plot2d`` / ``chem`` scenes the relation vocabulary is that kind's (see the modules)."""
+        For the other kinds the relation vocabulary is that kind's (see ``_route`` and the modules)."""
         rel = rel if isinstance(rel, Call) else Call.model_validate(rel)
         other = _route(scene)
         if other is not None:

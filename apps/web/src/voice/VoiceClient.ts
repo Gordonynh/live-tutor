@@ -49,6 +49,23 @@ const OPEN = 1;
 /** SpeechRecognition errors that will not go away by trying again */
 const ASR_FATAL = /^(network|not-allowed|service-not-allowed|language-not-supported)$/;
 
+/** What to tell the student when speech recognition is lost, by the error code of the Web Speech API
+ *  (the raw code, `not-allowed`, used to be shown as it is: FIX3 §13). */
+export function asrErrorText(error: string): string {
+  const typing = '语音提问已关闭，仍然可以点「打断提问」后打字。';
+  switch (error) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return `浏览器没有允许使用麦克风或语音识别，${typing}`;
+    case 'network':
+      return `连不上语音识别服务，${typing}`;
+    case 'language-not-supported':
+      return `这个浏览器的语音识别不支持中文，${typing}`;
+    default:
+      return `语音识别不可用，${typing}`;
+  }
+}
+
 function defaultDeps(): VoiceDeps {
   return {
     socket: (url) => new WebSocket(url) as unknown as SocketLike,
@@ -222,7 +239,7 @@ export class VoiceClient implements VoiceBridge {
     this.asr = null;
     this.vad?.stop();
     this.vad = null;
-    this.emit({ type: 'error', code: 'asr_unavailable', message: error });
+    this.emit({ type: 'error', code: 'asr_unavailable', message: asrErrorText(error) });
     this.emitCaps();
   }
 

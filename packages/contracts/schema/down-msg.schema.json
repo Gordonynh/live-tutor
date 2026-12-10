@@ -74,7 +74,7 @@
     },
     "OpFigGrid": {
       "additionalProperties": false,
-      "description": "``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``). The table\nis a board block of its own; cells already revealed by an earlier op stay.",
+      "description": "``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``,\n``PedFig.tables``). The table is a board block of its own; cells already revealed by an\nearlier op stay.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -207,6 +207,7 @@
     },
     "OpFigMeas": {
       "additionalProperties": false,
+      "description": "``meas``: a value written next to an entity: a segment of a solid, a point of a graph, an\nindividual of a pedigree (under its symbol) or the angle arc of a molecule.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -369,7 +370,7 @@
     },
     "OpFigView": {
       "additionalProperties": false,
-      "description": "Turn the figure (solid3d only). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;\nall in degrees, eased over ``dur``.",
+      "description": "Turn the figure (solid3d and mol3d). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw\nchange; all in degrees, eased over ``dur``.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",

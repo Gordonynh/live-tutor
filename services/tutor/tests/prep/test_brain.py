@@ -10,7 +10,7 @@ import pytest
 from contracts import Lesson
 
 from tutor.live import THRESHOLD, QaBrain, brain_factory, match_qa, normalize, score
-from tutor.live.brain import _score, lexicon, read, zh_number
+from tutor.live.brain import NO_CONTENT, _score, _similar, lexicon, read, zh_number
 from tutor.prep.config import repo_root
 
 ROOT = repo_root()
@@ -164,6 +164,127 @@ def test_formula_phrasings(question, qa):
     assert match_qa(LESSONS["p04"], question).qa == qa
 
 
+# ---- v0.3: people and genotypes of a pedigree lesson, molecules and hybridisations of a mol3d lesson ----
+
+
+def test_pedigree_people_and_genotypes_are_names():
+    lex = lexicon(LESSONS["p05"])
+    for text in ("Ⅱ-2", "II-2", "II2", "II 2", "二代二号", "第二代2号", "二代的二号"):
+        assert lex.read(text + "的基因型").names == {"II2"}, text
+    assert lex.read("三号是谁").names == {"II3"}  # the only person numbered 3
+    assert lex.read("一号是谁").names == set() and lex.read("二号是谁").names == set()  # I-1, II-1, III-1: not guessed
+    assert lex.read("Ⅲ-2是谁").names == {"?III2"} and not lex.entities.has("?III2") and lex.entities.has("III1")
+    assert lex.read("Ⅰ-1为什么是Aa").names == {"I1", "g:Aa"}
+    # the case of a genotype is kept; the spoken form is the same name
+    assert [lex.read(t).names for t in ("AA", "Aa", "aa", "aA")] == [{"g:AA"}, {"g:Aa"}, {"g:aa"}, {"g:Aa"}]
+    assert lex.read("大 A 小 a").names == {"g:Aa"} == lex.read("大A小a").names and lex.read("小 a 小 a").names == {"g:aa"}
+    assert lex.read("两个小 a 分别来自父母").names == {"g:a"} and lex.read("大A是什么").names == {"g:A"}
+    assert lex.read("XAXa和XaY").names == {"g:XAXa", "g:XaY"} == lex.read("X 大 A X 小 a 和 X 小 a Y").names
+    assert lex.read("2/3是怎么来的").nums == {"三", "二"} == lex.read("三分之二是怎么来的").nums
+    assert lex.read("2/3是怎么来的").grams == lex.read("三分之二是怎么来的").grams
+    # none of this is read in a lesson without a chart
+    assert read("II-2是Aa").names == {"I", "A"} and lexicon(LESSONS["p01"]).read("二代二号").names == set()
+    assert lexicon(LESSONS["p02"]).read("正弦值是√6/3吗").grams == read("正弦值是√6/3吗").grams
+
+
+def test_mol3d_molecules_and_hybridisations_are_names():
+    lex = lexicon(LESSONS["p06"])
+    assert lex.read("NH3").names == {"NH3"} == lex.read("氨气").names == lex.read("氨分子").names
+    assert lex.read("二氧化碳分子").names == {"CO2"} and lex.read("水分子和甲烷").names == {"H2O", "CH4"}
+    assert lex.read("碳原子").names == {"C"} and lex.read("氧化").names == set()
+    assert lex.read("二氧化硫").names == {"?SO2"} == lex.read("SO2").names and not lex.entities.has("?SO2")
+    assert lex.read("氨水").names != {"NH3"}  # the solution is not the molecule
+    for text, name in (("sp3", "h:sp3"), ("sp³", "h:sp3"), ("SP3", "h:sp3"), ("s p 三", "h:sp3"), ("sp2", "h:sp2"), ("s p 二", "h:sp2"),
+                       ("sp", "h:sp"), ("s p ", "h:sp"), ("sp3d2", "h:sp3d2")):
+        assert lex.read(text + "杂化").names == {name}, text
+    assert lex.entities.has("V") and lex.entities.has("h:sp2")
+    assert lexicon(LESSONS["p04"]).read("sp3杂化").names == read("sp3杂化").names  # only in a mol3d lesson
+
+
+@pytest.mark.parametrize("pid, question, qa", [
+    # docs/V03-ARCH.md §7: these used to go to a wrong branch
+    ("p05", "Ⅱ-1为什么是aa", "q4"),  # was q3 (the parents): every person read as the point I, every genotype as A
+    ("p05", "I-1的基因型", "q3"), ("p05", "为什么是Aa", "q3"),  # were q4 (Ⅱ-1 is aa)
+    ("p06", "二氧化硫为什么是V形", "_fallback"),  # was q9 (water)
+    ("p06", "二氧化硫是什么形状", "_fallback"),  # was q20
+    ("p06", "二氧化碳为什么是气体", "_fallback"),  # was q14 (why it is linear)
+    # the same person / genotype / molecule written another way
+    ("p05", "II-2是Aa的概率为什么是三分之二", "q5"), ("p05", "二代二号是Aa的概率为什么是2/3", "q5"),
+    ("p05", "Ⅰ-2为什么是大A小a", "q3"), ("p05", "二代1号为什么是小a小a", "q4"), ("p05", "Ⅲ-2是谁", "_fallback"),
+    ("p06", "NH3为什么是三角锥形", "q8"), ("p06", "氨为什么是三角锥形", "q8"), ("p06", "二氧化碳为什么是s p杂化", "q15"),
+    ("p06", "为什么都是sp³杂化", "q5"), ("p06", "SO2是什么杂化", "_fallback"),
+])
+def test_v03_phrasings(pid, question, qa):
+    assert match_qa(LESSONS[pid], question).qa == qa
+
+
+def test_kinship_words_of_a_pedigree_lesson():
+    """FIX3 §3: after a person a role is looked up on the chart; said alone it is a role of the phrase."""
+    lex = lexicon(LESSONS["p05"])
+    assert lex.read("Ⅱ-2 的父母是什么基因型").names == {"I1", "I2"} == lex.read("二代二号的爸爸妈妈").names
+    assert lex.read("Ⅱ-2的父亲").names == {"I1"} and lex.read("II-2的妈妈").names == {"I2"}
+    assert lex.read("Ⅱ-2 的妻子").names == {"II3"} == lex.read("二代二号的老婆").names and lex.read("Ⅱ-3的丈夫").names == {"II2"}
+    assert lex.read("Ⅰ-1的孩子").names == {"II1", "II2"} and lex.read("Ⅰ-2 的女儿").names == {"II1"} and lex.read("Ⅰ-1的儿子").names == {"II2"}
+    # nobody on the chart: a name no branch knows, also at the end of a chain
+    for text, name in (("Ⅰ-1 的父母", "?I1.父母"), ("Ⅱ-2 的妻子的父母", "?II3.父母"), ("Ⅱ-1 的孩子", "?II1.孩子"),
+                       ("Ⅲ-2的父母", "?III2.父母"), ("Ⅱ-1的丈夫", "?II1.丈夫")):
+        got = lex.read(text + "是什么基因型")
+        assert got.names == {name} and not lex.entities.has(name) and not got.roles, text
+    # said alone: p05 has two couples, so 父母 / 妻子 stay words, in one wording, and are noted as roles
+    both = lex.read("爸爸妈妈为什么都是杂合的")
+    assert both.roles == {"父母"} and not both.names and both.grams == lex.read("父母为什么都是杂合的").grams
+    assert lex.read("孩子是AA的概率").roles == {"孩子"} == lex.read("小孩是AA的概率").roles
+    assert lex.read("妻子的基因型").roles == {"妻子"} and lex.read("生一个患病女儿的概率").roles == {"女儿"}
+    assert not lex.read("患病男孩子的概率").roles and not lex.read("祖父母").roles  # 男孩子, 祖父母 are other words
+    assert lex.read("Ⅱ-2是Aa").people == {"II2"} and not lex.read("孩子是Aa").people
+    # one couple on the chart: the role said alone is that person
+    one = Lesson.model_validate(LESSONS["p05"].model_dump())
+    one.id = "p05-one-couple"  # the lexicon is kept per lesson id
+    fig = one.figs["G"]
+    fig.unions = fig.unions[:1]
+    fig.inds = [i for i in fig.inds if i.id in ("I1", "I2", "II1", "II2")]
+    solo = lexicon(one)
+    assert solo.read("父母为什么都是Aa").names == {"I1", "I2", "g:Aa"} and not solo.read("父母为什么都是Aa").roles
+    assert solo.read("母亲的基因型").names == {"I2"} and solo.read("妻子").names == {"I2"} and solo.read("丈夫").names == {"I1"}
+    assert solo.read("孩子的基因型").roles == {"孩子"}  # a child's role alone is never read as someone
+    # none of this in a lesson without a chart
+    assert not lexicon(LESSONS["p01"]).read("父母和孩子").roles and not read("Ⅱ-2 的父母").roles
+
+
+@pytest.mark.parametrize("pid, question, qa", [
+    # FIX3 §2: a lone character (比) is not shared content
+    ("p06", "水的沸点为什么比氨气高", "_fallback"), ("p06", "水为什么比氨气稳定", "_fallback"),
+    ("p06", "氨气的沸点为什么比甲烷高", "_fallback"), ("p06", "二氧化碳的密度为什么比甲烷大", "_fallback"),
+    ("p06", "水的键角为什么比氨气小", "q12"), ("p06", "氨气的键角为什么比甲烷小", "q12"),  # the real ones still answer
+    ("p01", "BE和DE为什么不平行", "_fallback"), ("p01", "BE和DE为什么相等", "q3"), ("p01", "DE和BE为啥一样长", "q3"),
+    ("p02", "角A1MA为什么是所求的角", "q3"),
+    # FIX3 §3: roles and people
+    ("p05", "孩子是 AA 的概率是多少", "_fallback"),  # was q5, which says Ⅱ-2 is AA with 1/3
+    ("p05", "Ⅰ-1 的父母是什么基因型", "_fallback"), ("p05", "一代一号的父母是什么基因型", "_fallback"),  # were q3
+    ("p05", "Ⅱ-2 的父母是什么基因型", "q3"),  # was q5
+    ("p05", "Ⅱ-2 的妻子的父母是什么基因型", "_fallback"), ("p05", "Ⅱ-1 的孩子患病的概率", "_fallback"),
+    ("p05", "Ⅱ-1 是携带者吗", "_fallback"),  # was q3: its answer mentions Ⅱ-1, its triggers never ask about her
+    ("p05", "爸爸妈妈为什么都是Aa", "q3"), ("p05", "Ⅱ-2的妻子是什么基因型", "q16"),
+    # FIX3 §4: the lesson's own questions asked by individual id / per molecule
+    ("p05", "Ⅲ-1 患病的概率", "q9"), ("p05", "Ⅲ-1 为什么是 1/6", "q9"), ("p05", "Ⅲ-1 是男孩的概率", "q10"),
+    ("p05", "Ⅰ-1 为什么不是 AA", "q3"), ("p05", "为什么Ⅱ-2不可能是aa", "q5"), ("p05", "三代一号是携带者的概率", "q13"),
+    ("p06", "水是什么杂化", "q5"), ("p06", "氨气的杂化类型", "q5"), ("p06", "NH3 是 sp2 杂化吗", "q5"),
+    ("p06", "CO2 是 sp2 杂化吗", "q15"), ("p06", "氨气的价层电子对数是多少", "q5"),
+])
+def test_fix3_phrasings(pid, question, qa):
+    assert match_qa(LESSONS[pid], question).qa == qa
+
+
+def test_a_lone_shared_character_is_not_shared_content():
+    """FIX3 §2, stage 1: both phrases have a two-character topic and share only 比."""
+    lex = lexicon(LESSONS["p06"])
+    q, t = lex.read("水的沸点为什么比氨气高"), lex.read("水的键角为什么比氨气小")
+    assert q.names == t.names and q.topics & t.topics == {"比"}
+    assert _score(q, t) == pytest.approx(NO_CONTENT * _similar(q, t, False)) and _score(q, t) < THRESHOLD <= _similar(q, t, False)
+    same = lex.read("为什么水的键角比氨气小")
+    assert _score(same, t) >= THRESHOLD
+
+
 # ---- stage 2: notions, when no trigger phrase is close enough ----
 
 
@@ -213,9 +334,17 @@ def test_a_trigger_hit_needs_shared_content_and_the_numeral():
     assert pair("为什么锰配2", "为什么锰配二") == 1.0
 
 
+V02_LESSONS = ("p01", "p02", "p03", "p04")
+
+
 def test_heldout_set():
     """Questions written before their author read the triggers. Floors, not targets:
-    ``fixtures/tools/qa_heldout_report.py`` prints the measured rates."""
+    ``fixtures/tools/qa_heldout_report.py`` prints the measured rates.
+
+    The floors are counted on the four v0.2 lessons. The p05 / p06 sets mostly repeat trigger
+    phrases (docs/handoff/V03-DESIGN.md §6: their branches were written by the author of the
+    questions), so a floor on them would say nothing; for them only the shape of the set and
+    "no question is sent to a wrong branch" are held."""
     held = json.loads((ROOT / "fixtures" / "qa_heldout.json").read_text(encoding="utf-8"))
     hit = wrong = answerable = total = 0
     for pid, rows in held["lessons"].items():
@@ -224,6 +353,9 @@ def test_heldout_set():
         for row in rows:
             assert set(row["ok"]) <= ids
             m = match_qa(LESSONS[pid], row["q"])
+            if pid not in V02_LESSONS:
+                assert not (m.hit and m.qa not in row["ok"]), (pid, row["q"], m.qa)
+                continue
             total += 1
             answerable += bool(row["ok"])
             hit += m.qa in row["ok"]

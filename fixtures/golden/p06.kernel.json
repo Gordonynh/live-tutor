@@ -1,0 +1,176 @@
+{
+  "name": "M",
+  "fig": {
+    "kind": "mol3d",
+    "camera": {"yaw": -20.0, "pitch": 18.0},
+    "mols": [
+      {
+        "id": "CH4",
+        "tex": "\\ce{CH4}",
+        "atoms": [
+          {"el": "C", "pos": [0.0, 0.0, 0.0], "r": 0.32},
+          {"el": "H", "pos": [0.0, 0.0, 1.0], "r": 0.22},
+          {"el": "H", "pos": [0.816497, 0.471405, -0.333333], "r": 0.22},
+          {"el": "H", "pos": [-0.816497, 0.471405, -0.333333], "r": 0.22},
+          {"el": "H", "pos": [0.0, -0.942809, -0.333333], "r": 0.22}
+        ],
+        "bonds": [{"a": 0, "b": 1, "order": 1}, {"a": 0, "b": 2, "order": 1}, {"a": 0, "b": 3, "order": 1}, {"a": 0, "b": 4, "order": 1}],
+        "lobes": [],
+        "angle": {"a": 1, "v": 0, "b": 2},
+        "cage": {
+          "pts": [[0.0, 0.0, 1.0], [0.816497, 0.471405, -0.333333], [-0.816497, 0.471405, -0.333333], [0.0, -0.942809, -0.333333]],
+          "edges": [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+        },
+        "shape": "正四面体形"
+      },
+      {
+        "id": "NH3",
+        "tex": "\\ce{NH3}",
+        "atoms": [
+          {"el": "N", "pos": [0.0, 0.0, 0.0], "r": 0.32},
+          {"el": "H", "pos": [0.816497, 0.471405, -0.333333], "r": 0.22},
+          {"el": "H", "pos": [0.0, -0.942809, -0.333333], "r": 0.22},
+          {"el": "H", "pos": [-0.816497, 0.471405, -0.333333], "r": 0.22}
+        ],
+        "bonds": [{"a": 0, "b": 1, "order": 1}, {"a": 0, "b": 2, "order": 1}, {"a": 0, "b": 3, "order": 1}],
+        "lobes": [{"at": 0, "dir": [0.0, 0.0, 1.0]}],
+        "angle": {"a": 1, "v": 0, "b": 2},
+        "cage": {
+          "pts": [[0.816497, 0.471405, -0.333333], [0.0, -0.942809, -0.333333], [-0.816497, 0.471405, -0.333333], [0.0, 0.0, 1.0]],
+          "edges": [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+        },
+        "shape": "三角锥形"
+      },
+      {
+        "id": "H2O",
+        "tex": "\\ce{H2O}",
+        "atoms": [
+          {"el": "O", "pos": [0.0, 0.0, 0.0], "r": 0.32},
+          {"el": "H", "pos": [0.816497, 0.0, -0.57735], "r": 0.22},
+          {"el": "H", "pos": [-0.816497, 0.0, -0.57735], "r": 0.22}
+        ],
+        "bonds": [{"a": 0, "b": 1, "order": 1}, {"a": 0, "b": 2, "order": 1}],
+        "lobes": [{"at": 0, "dir": [0.0, -0.816497, 0.57735]}, {"at": 0, "dir": [0.0, 0.816497, 0.57735]}],
+        "angle": {"a": 1, "v": 0, "b": 2},
+        "cage": {
+          "pts": [[0.816497, 0.0, -0.57735], [-0.816497, 0.0, -0.57735], [0.0, -0.816497, 0.57735], [0.0, 0.816497, 0.57735]],
+          "edges": [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+        },
+        "shape": "V 形"
+      },
+      {
+        "id": "CO2",
+        "tex": "\\ce{CO2}",
+        "atoms": [
+          {"el": "C", "pos": [0.0, 0.0, 0.0], "r": 0.32},
+          {"el": "O", "pos": [1.0, 0.0, 0.0], "r": 0.32},
+          {"el": "O", "pos": [-1.0, 0.0, 0.0], "r": 0.32}
+        ],
+        "bonds": [{"a": 0, "b": 1, "order": 2}, {"a": 0, "b": 2, "order": 2}],
+        "lobes": [],
+        "angle": {"a": 1, "v": 0, "b": 2},
+        "cage": {"pts": [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]], "edges": [[0, 1]]},
+        "shape": "直线形"
+      }
+    ]
+  },
+  "pts_exact": {},
+  "params": {},
+  "facts": {
+    "x1": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "x1", "kind": "count", "expr": "sigma(CH4)", "deg": null},
+    "x2": {"exact": "3", "latex": "3", "spoken": "三", "float": 3.0, "name": "x2", "kind": "count", "expr": "sigma(NH3)", "deg": null},
+    "x3": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "x3", "kind": "count", "expr": "sigma(H2O)", "deg": null},
+    "x4": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "x4", "kind": "count", "expr": "sigma(CO2)", "deg": null},
+    "a1": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "a1", "kind": "count", "expr": "valence(CH4)", "deg": null},
+    "a2": {"exact": "5", "latex": "5", "spoken": "五", "float": 5.0, "name": "a2", "kind": "count", "expr": "valence(NH3)", "deg": null},
+    "a3": {"exact": "6", "latex": "6", "spoken": "六", "float": 6.0, "name": "a3", "kind": "count", "expr": "valence(H2O)", "deg": null},
+    "a4": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "a4", "kind": "count", "expr": "valence(CO2)", "deg": null},
+    "b1": {"exact": "1", "latex": "1", "spoken": "一", "float": 1.0, "name": "b1", "kind": "count", "expr": "need(CH4)", "deg": null},
+    "b4": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "b4", "kind": "count", "expr": "need(CO2)", "deg": null},
+    "e1": {"exact": "0", "latex": "0", "spoken": "零", "float": 0.0, "name": "e1", "kind": "count", "expr": "lone(CH4)", "deg": null},
+    "e2": {"exact": "1", "latex": "1", "spoken": "一", "float": 1.0, "name": "e2", "kind": "count", "expr": "lone(NH3)", "deg": null},
+    "e3": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "e3", "kind": "count", "expr": "lone(H2O)", "deg": null},
+    "e4": {"exact": "0", "latex": "0", "spoken": "零", "float": 0.0, "name": "e4", "kind": "count", "expr": "lone(CO2)", "deg": null},
+    "n1": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "n1", "kind": "count", "expr": "pairs(CH4)", "deg": null},
+    "n2": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "n2", "kind": "count", "expr": "pairs(NH3)", "deg": null},
+    "n3": {"exact": "4", "latex": "4", "spoken": "四", "float": 4.0, "name": "n3", "kind": "count", "expr": "pairs(H2O)", "deg": null},
+    "n4": {"exact": "2", "latex": "2", "spoken": "二", "float": 2.0, "name": "n4", "kind": "count", "expr": "pairs(CO2)", "deg": null},
+    "h1": {"exact": "sp3", "latex": "sp^{3}", "spoken": "s p 三", "float": null, "name": "h1", "kind": "hybrid", "expr": "hybrid(CH4)", "deg": null},
+    "h4": {"exact": "sp", "latex": "sp", "spoken": "s p", "float": null, "name": "h4", "kind": "hybrid", "expr": "hybrid(CO2)", "deg": null},
+    "t1": {
+      "exact": "180*acos(-1/3)/pi",
+      "latex": "109^\\circ28'",
+      "spoken": "一百零九度二十八分",
+      "float": 109.471220634,
+      "name": "t1",
+      "kind": "bondangle",
+      "expr": "angle(CH4)",
+      "deg": null
+    },
+    "t2": {
+      "exact": "107",
+      "latex": "107^\\circ",
+      "spoken": "一百零七度",
+      "float": 107.0,
+      "name": "t2",
+      "kind": "bondangle",
+      "expr": "angle(NH3)",
+      "deg": null,
+      "source": "人教版《化学 选择性必修2 物质结构与性质》第二章"
+    },
+    "t3": {
+      "exact": "105",
+      "latex": "105^\\circ",
+      "spoken": "一百零五度",
+      "float": 105.0,
+      "name": "t3",
+      "kind": "bondangle",
+      "expr": "angle(H2O)",
+      "deg": null,
+      "source": "人教版《化学 选择性必修2 物质结构与性质》第二章"
+    },
+    "t4": {"exact": "180", "latex": "180^\\circ", "spoken": "一百八十度", "float": 180.0, "name": "t4", "kind": "bondangle", "expr": "angle(CO2)", "deg": null},
+    "t3m": {
+      "exact": "209/2",
+      "latex": "104.5^\\circ",
+      "spoken": "一百零四点五度",
+      "float": 104.5,
+      "name": "t3m",
+      "kind": "bondangle",
+      "expr": "angle(H2O, measured)",
+      "deg": null,
+      "source": "气态水分子的实验测定值"
+    },
+    "CH4": {"exact": "CH4", "latex": "\\ce{CH4}", "spoken": "甲烷", "float": null, "name": "CH4", "kind": "species", "expr": "CH4", "deg": null},
+    "NH3": {"exact": "NH3", "latex": "\\ce{NH3}", "spoken": "氨", "float": null, "name": "NH3", "kind": "species", "expr": "NH3", "deg": null},
+    "H2O": {"exact": "H2O", "latex": "\\ce{H2O}", "spoken": "水", "float": null, "name": "H2O", "kind": "species", "expr": "H2O", "deg": null},
+    "CO2": {"exact": "CO2", "latex": "\\ce{CO2}", "spoken": "二氧化碳", "float": null, "name": "CO2", "kind": "species", "expr": "CO2", "deg": null},
+    "C": {"exact": "C", "latex": "\\ce{C}", "spoken": "碳", "float": null, "name": "C", "kind": "element", "expr": "C", "deg": null},
+    "H": {"exact": "H", "latex": "\\ce{H}", "spoken": "氢", "float": null, "name": "H", "kind": "element", "expr": "H", "deg": null},
+    "N": {"exact": "N", "latex": "\\ce{N}", "spoken": "氮", "float": null, "name": "N", "kind": "element", "expr": "N", "deg": null},
+    "O": {"exact": "O", "latex": "\\ce{O}", "spoken": "氧", "float": null, "name": "O", "kind": "element", "expr": "O", "deg": null}
+  },
+  "proofs": {
+    "s1": {"name": "s1", "expr": "shape(CH4, tetra)", "status": "proved", "spoken": "甲烷分子是正四面体形", "board": "$\\ce{CH4}$ 分子是正四面体形"},
+    "s2": {"name": "s2", "expr": "shape(NH3, pyramid)", "status": "proved", "spoken": "氨分子是三角锥形", "board": "$\\ce{NH3}$ 分子是三角锥形"},
+    "s3": {"name": "s3", "expr": "shape(H2O, bent)", "status": "proved", "spoken": "水分子是 V 形", "board": "$\\ce{H2O}$ 分子是 V 形"},
+    "s4": {"name": "s4", "expr": "shape(CO2, linear)", "status": "proved", "spoken": "二氧化碳分子是直线形", "board": "$\\ce{CO2}$ 分子是直线形"},
+    "v2": {"name": "v2", "expr": "model(NH3, tetra)", "status": "proved", "spoken": "氨分子的 VSEPR 模型是四面体形", "board": "$\\ce{NH3}$ 的 VSEPR 模型是四面体形"},
+    "v3": {"name": "v3", "expr": "model(H2O, tetra)", "status": "proved", "spoken": "水分子的 VSEPR 模型是四面体形", "board": "$\\ce{H2O}$ 的 VSEPR 模型是四面体形"},
+    "o1": {"name": "o1", "expr": "lt(t2, t1)", "status": "proved", "spoken": "一百零七度小于一百零九度二十八分", "board": "$107^\\circ<109^\\circ28'$"},
+    "o2": {"name": "o2", "expr": "lt(t3, t2)", "status": "proved", "spoken": "一百零五度小于一百零七度", "board": "$105^\\circ<107^\\circ$"},
+    "np1": {"name": "np1", "expr": "nonpolar(CO2)", "status": "proved", "spoken": "二氧化碳分子是非极性分子", "board": "$\\ce{CO2}$ 是非极性分子"},
+    "np2": {"name": "np2", "expr": "nonpolar(CH4)", "status": "proved", "spoken": "甲烷分子是非极性分子", "board": "$\\ce{CH4}$ 是非极性分子"},
+    "po1": {"name": "po1", "expr": "polar(H2O)", "status": "proved", "spoken": "水分子是极性分子", "board": "$\\ce{H2O}$ 是极性分子"},
+    "po2": {"name": "po2", "expr": "polar(NH3)", "status": "proved", "spoken": "氨分子是极性分子", "board": "$\\ce{NH3}$ 是极性分子"}
+  },
+  "checks": {
+    "n1": {"name": "n1", "expected": "4", "got": "4", "ok": true},
+    "e3": {"name": "e3", "expected": "2", "got": "2", "ok": true},
+    "t2": {"name": "t2", "expected": "107", "got": "107", "ok": true},
+    "t3": {"name": "t3", "expected": "105", "got": "105", "ok": true},
+    "t4": {"name": "t4", "expected": "180", "got": "180", "ok": true}
+  },
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

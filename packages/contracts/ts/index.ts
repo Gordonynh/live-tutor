@@ -22,11 +22,12 @@ Conventions used by every contract:
 contracts.lesson
 
 Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2;
-v0.2 figure kinds: docs/V02-ARCH.md §3.
+v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3.
 
-A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``) or ``chem``
-(``ChemFig``); ``AnyFig`` is the union. Figure ops (``fig.show`` / ``fig.pulse`` / ``fig.meas`` …)
-are shared by all kinds, the entity strings they carry are per kind.
+A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``), ``chem``
+(``ChemFig``), ``pedigree`` (``PedFig``) or ``mol3d`` (``MolFig``); ``AnyFig`` is the union.
+Figure ops (``fig.show`` / ``fig.pulse`` / ``fig.meas`` …) are shared by all kinds, the entity
+strings they carry are per kind.
 
 solid3d entity strings (``ents`` of fig.show / fig.pulse / fig.meas), same spelling as in ``.bs``
 without the ``F.`` prefix:
@@ -80,6 +81,36 @@ chem entity strings (``R`` is a ``ChemFig``: one reaction equation laid out on o
 * ``"bridge(Mn)"``    the electron-transfer bridge of that id (``ChemBridge.id``), arrow and label
 * ``"wire"``          the single-line bridge (id ``wire``)
 
+pedigree entity strings (``G`` is a ``PedFig``: a pedigree chart laid out by the kernel, one row
+per generation; the client draws the standard symbols and never infers anything):
+
+* ``"chart"``         the whole chart: every symbol with its number, the marriage and descent
+                      lines and the generation numerals, drawn generation by generation
+* ``"gen(2)"``        one generation: its numeral, its symbols and numbers, and the marriage lines
+                      between two of its members
+* ``"II2"``           one individual (``PedInd.id``): symbol and number. Square = male, circle =
+                      female, diamond = sex not known; filled = affected; ``?`` inside = not known
+* ``"pair(I1,I2)"``   the marriage line of that couple (a ``PedUnion``, in either order)
+* ``"kids(I1,I2)"``   the descent lines from that couple down to its children
+* ``"ring(II1)"``     a ring around that individual's symbol, in the accent colour, that stays
+* ``"legend"``        the legend: what the symbols on this chart stand for
+
+``fig.meas`` on a pedigree individual writes ``tex`` under its symbol (a genotype such as ``Aa``, or
+a distribution such as one third ``AA``, two thirds ``Aa``). ``fig.grid`` reveals cells of a cross
+table (``tables``), a board block of its own, as for plot2d.
+
+mol3d entity strings (``M`` is a ``MolFig``: ball-and-stick models of small molecules side by side,
+all turned by one camera; the coordinates are the ideal VSEPR geometry, bond length 1):
+
+* ``"mol(NH3)"``      one molecule (``Mol.id``): its atoms and bonds and the formula under it
+* ``"lp(NH3)"``       the lone pairs of its central atom, drawn as lobes (``Mol.lobes``)
+* ``"ang(NH3)"``      the arc of its bond angle (``Mol.angle``)
+* ``"cage(NH3)"``     the dashed outline of the polyhedron its electron pairs point to (``Mol.cage``)
+* ``"shape(NH3)"``    the name of its shape (``Mol.shape``), written under the formula in board font
+
+``fig.meas`` on ``ang(…)`` writes ``tex`` at that arc. ``fig.view`` turns every molecule of the
+figure together, with the camera convention above.
+
 Nothing is visible until an op shows it, for every kind.
 */
 
@@ -97,12 +128,14 @@ relative form: ``q1.L1[22:30]``.
 contracts.kernel
 
 Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
-out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2.
+out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
+docs/V03-ARCH.md §2.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
-kept), ``PlotScene`` (``plot2d``) and ``ChemScene`` (``chem``); ``AnyScene`` is the union. The
-result has the same shape for every kind: a figure, facts (every ``ask`` and, for chem, every
-species and element), proofs and checks.
+kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``) and
+``MolScene`` (``mol3d``); ``AnyScene`` is the union. The result has the same shape for every kind:
+a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
+for chem and mol3d, individuals for pedigree), proofs and checks.
 
 ``Call`` keeps the script's structure; leaves are raw strings: a point (``B``), a line (``PC``),
 a previously defined name (``phi``) or a scalar expression (``2*pi/3``, ``1/3``, ``a``). The
@@ -146,11 +179,11 @@ export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "faile
 
 export type Term = string | Call;
 
-export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation";
+export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid";
 
-export type AnyFig = Fig | PlotFig | ChemFig;
+export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig;
 
-export type AnyScene = Scene | PlotScene | ChemScene;
+export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene;
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView;
 
@@ -320,9 +353,14 @@ export interface ErrorMsg {
 }
 
 /**
- * One ``ask`` (chem also lists every species and element under its id / symbol). For angles
- * the main form is in radians and ``deg`` holds the degree form. ``float`` is null for the kinds
- * expr, interval, points, species, element and equation.
+ * One ``ask`` (chem and mol3d also list every species and element under its id / symbol,
+ * pedigree every individual under its id). For angles the main form is in radians and ``deg``
+ * holds the degree form; a ``bondangle`` is in degrees and has no ``deg``. ``float`` is null for
+ * the kinds expr, interval, points, species, element, equation, individual, genotype and hybrid.
+ *
+ * ``source`` tells a computed value from a looked-up one: null (left out of the JSON) means the
+ * kernel derived the value; a string names the reviewed data table entry it was read from
+ * (v0.3: measured bond angles), so a lesson can say where the number comes from.
  */
 export interface Fact {
   /** SymPy str() of the exact value, e.g. "2*sqrt(6)/3" */
@@ -339,6 +377,8 @@ export interface Fact {
   expr: string;
   /** angles only: the same value in degrees */
   deg: FactForm | null;
+  /** where a looked-up value comes from; absent for values the kernel computed */
+  source?: string | null;
 }
 
 export interface FactForm {
@@ -365,7 +405,10 @@ export interface Fig {
   camera: Camera;
 }
 
-/** A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function). */
+/**
+ * A kernel-made table (v0.2: the trend table 导数符号与单调性表 of a function; v0.3: the
+ * cross table 棋盘格 of two parental genotypes).
+ */
 export interface FigTable {
   rows: TableRow[];
 }
@@ -396,11 +439,30 @@ export interface Halt {
   ms: number;
 }
 
+/**
+ * ``ind II2 male normal of=I1,I2``: one individual of a pedigree. The id is the generation
+ * in Roman numerals plus the number within it (``I1``, ``II3``, ``III1``).
+ */
+export interface IndDecl {
+  /** generation numeral + number within the generation: "II2" */
+  id: string;
+  sex: "male" | "female" | "unknown";
+  /** unknown: the individual the problem asks about */
+  pheno: "normal" | "affected" | "unknown";
+  /** of=<id>,<id> as written; null for a founder or someone who married in */
+  parents: [string, string] | null;
+  /** geno=<genotype>: a genotype the problem states, e.g. "Aa", "XAXa" */
+  geno: string | null;
+  /** carrier=no → false (carries no disease allele), carrier=yes → true; null when not stated */
+  carrier: boolean | null;
+  line: number;
+}
+
 export interface KernelResult {
   /** figure name */
   name: string;
   fig: AnyFig;
-  /** exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for chem */
+  /** exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for the other kinds */
   pts_exact: Record<string, [string, string, string] | [string, string]>;
   /** numeric instance of each param used for fig.pts */
   params: Record<string, number>;
@@ -464,6 +526,13 @@ export interface LiveUtt {
   utt: Utt;
 }
 
+/** ``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``). */
+export interface MateDecl {
+  a: string;
+  b: string;
+  line: number;
+}
+
 /**
  * An uploaded photo / PDF (or typed text) as the client needs it.
  *
@@ -490,9 +559,99 @@ export interface MaterialDetail {
   summary: string;
 }
 
+/** ``mode AR``: the inheritance mode the problem text states. */
+export interface ModeDecl {
+  mode: "AD" | "AR" | "XD" | "XR" | "Y";
+  line: number;
+}
+
+export interface Mol {
+  /** species id, as for chem: the formula made slot-safe (NH3, NH4_p) */
+  id: string;
+  /** formula written under the model, LaTeX: "\ce{NH3}" */
+  tex: string;
+  /** the central atom first, then the atoms bonded to it */
+  atoms: MolAtom[];
+  bonds: MolBond[];
+  /** lone pairs of the central atom */
+  lobes: MolLobe[];
+  angle: MolAngle;
+  cage: MolCage;
+  /** Chinese name of the molecule's shape (三角锥形), for `shape(<id>)` */
+  shape: string;
+}
+
+/** The bond angle ``ang(<molecule>)`` draws: the arc at atom ``v`` between its bonds to ``a`` and ``b``. */
+export interface MolAngle {
+  a: number;
+  v: number;
+  b: number;
+}
+
+export interface MolAtom {
+  /** element symbol; the client picks the colour */
+  el: string;
+  /** centre of the ball; the central atom is at the origin, bond length is 1 */
+  pos: Vec3;
+  /** radius of the ball in the same units */
+  r: number;
+}
+
+export interface MolBond {
+  /** index into Mol.atoms */
+  a: number;
+  b: number;
+  /** single / double / triple: that many parallel sticks */
+  order: 1 | 2 | 3;
+}
+
+/** Outline of the polyhedron the electron pairs point to (the VSEPR model). */
+export interface MolCage {
+  pts: Vec3[];
+  /** pairs of indices into pts */
+  edges: Pair[];
+}
+
 /**
- * ``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``). The table
- * is a board block of its own; cells already revealed by an earlier op stay.
+ * ``mol NH3``: one molecule or ion AXn with a single central atom and n identical atoms
+ * around it, written like a chem species (``CH4``, ``NH4^+``, ``SO4^2-``).
+ */
+export interface MolDecl {
+  formula: string;
+  line: number;
+}
+
+export interface MolFig {
+  kind: "mol3d";
+  /** the view all molecules start in; dragging turns them together */
+  camera: Camera;
+  /** side by side, in script order */
+  mols: Mol[];
+}
+
+/** A lone pair, drawn as a lobe on an atom. */
+export interface MolLobe {
+  /** index into Mol.atoms */
+  at: number;
+  /** unit vector from the atom to the tip of the lobe */
+  dir: Vec3;
+}
+
+export interface MolScene {
+  /** figure name, e.g. M */
+  name: string;
+  kind: "mol3d";
+  /** shown side by side in this order */
+  mols: MolDecl[];
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
+}
+
+/**
+ * ``grid``: reveal cells of a kernel-made table of a figure (``PlotFig.tables``,
+ * ``PedFig.tables``). The table is a board block of its own; cells already revealed by an
+ * earlier op stay.
  */
 export interface OpFigGrid {
   /** <utt id>.<n>, n counts from 1 within the utterance */
@@ -529,6 +688,10 @@ export interface OpFigMark {
   pts: string[];
 }
 
+/**
+ * ``meas``: a value written next to an entity: a segment of a solid, a point of a graph, an
+ * individual of a pedigree (under its symbol) or the angle arc of a molecule.
+ */
 export interface OpFigMeas {
   /** <utt id>.<n>, n counts from 1 within the utterance */
   id: string;
@@ -574,8 +737,8 @@ export interface OpFigShow {
 }
 
 /**
- * Turn the figure (solid3d only). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw change;
- * all in degrees, eased over ``dur``.
+ * Turn the figure (solid3d and mol3d). ``yaw``/``pitch`` are absolute targets, ``spin`` is a relative yaw
+ * change; all in degrees, eased over ``dur``.
  */
 export interface OpFigView {
   /** <utt id>.<n>, n counts from 1 within the utterance */
@@ -675,6 +838,62 @@ export interface ParamDecl {
   /** e.g. "> 0" */
   cond: string | null;
   line: number;
+}
+
+export interface PedFig {
+  kind: "pedigree";
+  /** generation by generation, left to right */
+  inds: PedInd[];
+  unions: PedUnion[];
+  /** LaTeX numeral of each generation, top row first: "\mathrm{I}", "\mathrm{II}" */
+  gens: string[];
+  /** cross tables by name (`let <name> = cross(…)`) */
+  tables: Record<string, FigTable>;
+}
+
+/** One symbol of the chart. */
+export interface PedInd {
+  /** generation numeral + number: "I1", "II3" */
+  id: string;
+  /** generation, 1-based: the row of the chart */
+  gen: number;
+  /** number within the generation, written next to the symbol */
+  num: number;
+  /** square / circle / diamond */
+  sex: "male" | "female" | "unknown";
+  /** empty / filled / a question mark inside */
+  pheno: "normal" | "affected" | "unknown";
+  /** horizontal position in chart units; members of one generation are at least 1 apart */
+  x: number;
+  /** how the board writes the individual, LaTeX: "\mathrm{II}\text{-}2" */
+  tex: string;
+}
+
+/** Statements are evaluated in source order (``line``), like plot2d. */
+export interface PedScene {
+  /** figure name, e.g. G */
+  name: string;
+  kind: "pedigree";
+  /** letters of the dominant and the recessive allele; ["A", "a"] unless `gene` says otherwise */
+  alleles: [string, string];
+  inds: IndDecl[];
+  mates: MateDecl[];
+  /** the stated mode; null = the kernel must be able to infer a unique one */
+  mode: ModeDecl | null;
+  /** cross tables: let <name> = cross(<genotype>, <genotype>) */
+  lets: LetDecl[];
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
+}
+
+/** A couple: the marriage line between ``a`` and ``b`` and the descent lines to ``kids``. */
+export interface PedUnion {
+  /** the partner on the left */
+  a: string;
+  b: string;
+  /** their children on the chart, left to right; empty for a couple without listed children */
+  kids: string[];
 }
 
 export interface PlotCurve {
@@ -900,7 +1119,7 @@ export interface Stanza {
 }
 
 export interface TableRow {
-  /** row name used by `grid … row=<key>`: "x", "d", "f" in a trend table */
+  /** row name used by `grid … row=<key>`: "x", "d", "f" in a trend table; "g", "r1", "r2" in a cross table */
   key: string;
   /** cells[0] is the row header; every row has the same length */
   cells: Run[][];

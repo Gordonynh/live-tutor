@@ -40,7 +40,9 @@ class ModelNotConfigured(Exception):
 
 
 from .fake import FakeModel  # noqa: E402
-from .replay import ReplayModel, normalize_text, problem_body, text_similarity  # noqa: E402
+from .replay import (  # noqa: E402
+    ReplayModel, key_difference, normalize_text, problem_body, problem_key, same_problem, text_similarity,
+)
 from .registry import load_model  # noqa: E402
 
 __all__ = [
@@ -50,8 +52,11 @@ __all__ = [
     "ModelRequest",
     "Msg",
     "ReplayModel",
+    "key_difference",
     "load_model",
     "normalize_text",
     "problem_body",
+    "problem_key",
+    "same_problem",
     "text_similarity",
 ]

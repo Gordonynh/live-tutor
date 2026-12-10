@@ -86,7 +86,7 @@ def value_reveals(lesson: Lesson, facts: dict) -> list[tuple[str, str, int, int]
     kernel value its own sentence also says. ``facts``: name -> Fact as JSON."""
     forms = []
     for fact in facts.values():
-        if fact.get("kind") in ("species", "element"):  # names of things (v0.2 chem), not results
+        if fact.get("kind") in ("species", "element", "individual"):  # names of things (chem, mol3d, pedigree), not results
             continue
         forms.append((fact["latex"], fact["spoken"]))
         if fact.get("deg"):

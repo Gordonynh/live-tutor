@@ -23,6 +23,9 @@ function blockSvg(h: number): SVGSVGElement {
   return svg;
 }
 
+/** px: a block cut by the pinned figure is scrolled out whole when that takes no more than this */
+const SNAP_MAX = 140;
+
 /** A text or formula block. `set(p)` reveals it: characters fade in one by one, formulas are swept by a clip rect. */
 class LineBlock {
   readonly el: HTMLDivElement;
@@ -319,8 +322,42 @@ export class BoardView {
       root.scrollTop = 0;
       return;
     }
+    this.col.style.paddingBottom = '';
     const bottom = el.offsetTop + el.offsetHeight + 24;
     if (bottom > root.scrollTop + root.clientHeight) root.scrollTop = bottom - root.clientHeight;
     else if (el.offsetTop < root.scrollTop) root.scrollTop = Math.max(0, el.offsetTop - 24);
+    this.snap(el);
+  }
+
+  /**
+   * A figure that is on the board stays pinned to the top and the lines scroll away under it. The
+   * scroll position that shows the active line usually leaves one line half under the figure (the
+   * denominators of a fraction, the lower half of a boxed conclusion). Scroll that line out whole
+   * (FIX3 §12), as long as the active block stays in view; at the end of the lesson the column
+   * gets the room for it. Only when the board follows the lesson: the user's own scrolling is free.
+   */
+  private snap(active: HTMLElement): void {
+    const root = this.root;
+    const top = root.getBoundingClientRect().top;
+    let cut = 0; // px below the top of the board that the pinned figure covers
+    for (const fig of this.figs.values()) {
+      if (fig.el === active || fig.el.style.display === 'none') continue;
+      const r = fig.el.getBoundingClientRect();
+      if (r.height > 0 && r.top - top < 1 && r.bottom - top > cut) cut = r.bottom - top;
+    }
+    if (cut <= 0) return;
+    const at = active.getBoundingClientRect().top - top;
+    for (const child of Array.from(this.col.children) as HTMLElement[]) {
+      if (child === active || child.classList.contains('lt-fig')) continue;
+      const r = child.getBoundingClientRect();
+      const [a, b] = [r.top - top, r.bottom - top];
+      if (r.height <= 0 || a >= cut - 1 || b <= cut + 1) continue;
+      const more = b - cut + 2;
+      if (more > SNAP_MAX || at - more < cut) return; // a tall block, or the active one would go under the figure
+      const short = root.scrollTop + more - (root.scrollHeight - root.clientHeight);
+      if (short > 0) this.col.style.paddingBottom = `${Math.ceil(short + parseFloat(getComputedStyle(this.col).paddingBottom || '0'))}px`;
+      root.scrollTop += more;
+      return;
+    }
   }
 }

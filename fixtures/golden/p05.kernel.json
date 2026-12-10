@@ -1,0 +1,204 @@
+{
+  "name": "G",
+  "fig": {
+    "kind": "pedigree",
+    "inds": [
+      {"id": "I1", "gen": 1, "num": 1, "sex": "male", "pheno": "normal", "x": 0.0, "tex": "\\mathrm{I}\\text{-}1"},
+      {"id": "I2", "gen": 1, "num": 2, "sex": "female", "pheno": "normal", "x": 1.0, "tex": "\\mathrm{I}\\text{-}2"},
+      {"id": "II1", "gen": 2, "num": 1, "sex": "female", "pheno": "affected", "x": 0.0, "tex": "\\mathrm{II}\\text{-}1"},
+      {"id": "II2", "gen": 2, "num": 2, "sex": "male", "pheno": "normal", "x": 1.0, "tex": "\\mathrm{II}\\text{-}2"},
+      {"id": "II3", "gen": 2, "num": 3, "sex": "female", "pheno": "normal", "x": 2.0, "tex": "\\mathrm{II}\\text{-}3"},
+      {"id": "III1", "gen": 3, "num": 1, "sex": "unknown", "pheno": "unknown", "x": 1.5, "tex": "\\mathrm{III}\\text{-}1"}
+    ],
+    "unions": [{"a": "I1", "b": "I2", "kids": ["II1", "II2"]}, {"a": "II2", "b": "II3", "kids": ["III1"]}],
+    "gens": ["\\mathrm{I}", "\\mathrm{II}", "\\mathrm{III}"],
+    "tables": {
+      "t": {
+        "rows": [
+          {"key": "g", "cells": [[{"t": "text", "s": "配子"}], [{"t": "math", "s": "A"}], [{"t": "math", "s": "a"}]]},
+          {"key": "r1", "cells": [[{"t": "math", "s": "A"}], [{"t": "math", "s": "AA"}], [{"t": "math", "s": "Aa"}]]},
+          {"key": "r2", "cells": [[{"t": "math", "s": "a"}], [{"t": "math", "s": "Aa"}], [{"t": "math", "s": "aa"}]]}
+        ]
+      }
+    }
+  },
+  "pts_exact": {},
+  "params": {},
+  "facts": {
+    "I1": {"exact": "I1", "latex": "\\mathrm{I}\\text{-}1", "spoken": "一代一号", "float": null, "name": "I1", "kind": "individual", "expr": "I1", "deg": null},
+    "I2": {"exact": "I2", "latex": "\\mathrm{I}\\text{-}2", "spoken": "一代二号", "float": null, "name": "I2", "kind": "individual", "expr": "I2", "deg": null},
+    "II1": {
+      "exact": "II1",
+      "latex": "\\mathrm{II}\\text{-}1",
+      "spoken": "二代一号",
+      "float": null,
+      "name": "II1",
+      "kind": "individual",
+      "expr": "II1",
+      "deg": null
+    },
+    "II2": {
+      "exact": "II2",
+      "latex": "\\mathrm{II}\\text{-}2",
+      "spoken": "二代二号",
+      "float": null,
+      "name": "II2",
+      "kind": "individual",
+      "expr": "II2",
+      "deg": null
+    },
+    "II3": {
+      "exact": "II3",
+      "latex": "\\mathrm{II}\\text{-}3",
+      "spoken": "二代三号",
+      "float": null,
+      "name": "II3",
+      "kind": "individual",
+      "expr": "II3",
+      "deg": null
+    },
+    "III1": {
+      "exact": "III1",
+      "latex": "\\mathrm{III}\\text{-}1",
+      "spoken": "三代一号",
+      "float": null,
+      "name": "III1",
+      "kind": "individual",
+      "expr": "III1",
+      "deg": null
+    },
+    "g1": {"exact": "Aa", "latex": "Aa", "spoken": "大 A 小 a", "float": null, "name": "g1", "kind": "genotype", "expr": "geno(I1)", "deg": null},
+    "g2": {"exact": "Aa", "latex": "Aa", "spoken": "大 A 小 a", "float": null, "name": "g2", "kind": "genotype", "expr": "geno(I2)", "deg": null},
+    "g21": {"exact": "aa", "latex": "aa", "spoken": "小 a 小 a", "float": null, "name": "g21", "kind": "genotype", "expr": "geno(II1)", "deg": null},
+    "g23": {"exact": "Aa", "latex": "Aa", "spoken": "大 A 小 a", "float": null, "name": "g23", "kind": "genotype", "expr": "geno(II3)", "deg": null},
+    "d22": {
+      "exact": "AA:1/3,Aa:2/3",
+      "latex": "\\tfrac{1}{3}AA,\\ \\tfrac{2}{3}Aa",
+      "spoken": "三分之一的可能是大 A 大 A，三分之二的可能是大 A 小 a",
+      "float": null,
+      "name": "d22",
+      "kind": "genotype",
+      "expr": "geno(II2)",
+      "deg": null
+    },
+    "p1": {
+      "exact": "1/3",
+      "latex": "\\dfrac{1}{3}",
+      "spoken": "三分之一",
+      "float": 0.333333333,
+      "name": "p1",
+      "kind": "scalar",
+      "expr": "prob(II2, AA)",
+      "deg": null
+    },
+    "p2": {
+      "exact": "2/3",
+      "latex": "\\dfrac{2}{3}",
+      "spoken": "三分之二",
+      "float": 0.666666667,
+      "name": "p2",
+      "kind": "scalar",
+      "expr": "prob(II2, Aa)",
+      "deg": null
+    },
+    "s1": {"exact": "1/4", "latex": "\\dfrac{1}{4}", "spoken": "四分之一", "float": 0.25, "name": "s1", "kind": "scalar", "expr": "share(t, AA)", "deg": null},
+    "s2": {"exact": "1/2", "latex": "\\dfrac{1}{2}", "spoken": "二分之一", "float": 0.5, "name": "s2", "kind": "scalar", "expr": "share(t, Aa)", "deg": null},
+    "s3": {"exact": "1/4", "latex": "\\dfrac{1}{4}", "spoken": "四分之一", "float": 0.25, "name": "s3", "kind": "scalar", "expr": "share(t, aa)", "deg": null},
+    "sn": {
+      "exact": "3/4",
+      "latex": "\\dfrac{3}{4}",
+      "spoken": "四分之三",
+      "float": 0.75,
+      "name": "sn",
+      "kind": "scalar",
+      "expr": "share(t, normal)",
+      "deg": null
+    },
+    "pk": {
+      "exact": "1/6",
+      "latex": "\\dfrac{1}{6}",
+      "spoken": "六分之一",
+      "float": 0.166666667,
+      "name": "pk",
+      "kind": "scalar",
+      "expr": "prob(III1, affected)",
+      "deg": null
+    },
+    "pn": {
+      "exact": "5/6",
+      "latex": "\\dfrac{5}{6}",
+      "spoken": "六分之五",
+      "float": 0.833333333,
+      "name": "pn",
+      "kind": "scalar",
+      "expr": "prob(III1, normal)",
+      "deg": null
+    },
+    "pboy": {
+      "exact": "1/12",
+      "latex": "\\dfrac{1}{12}",
+      "spoken": "十二分之一",
+      "float": 0.083333333,
+      "name": "pboy",
+      "kind": "scalar",
+      "expr": "prob(III1, affected, male)",
+      "deg": null
+    },
+    "half": {
+      "exact": "1/2",
+      "latex": "\\dfrac{1}{2}",
+      "spoken": "二分之一",
+      "float": 0.5,
+      "name": "half",
+      "kind": "scalar",
+      "expr": "prob(III1, male)",
+      "deg": null
+    },
+    "pc": {"exact": "1/2", "latex": "\\dfrac{1}{2}", "spoken": "二分之一", "float": 0.5, "name": "pc", "kind": "scalar", "expr": "prob(III1, Aa)", "deg": null},
+    "pcn": {
+      "exact": "3/5",
+      "latex": "\\dfrac{3}{5}",
+      "spoken": "五分之三",
+      "float": 0.6,
+      "name": "pcn",
+      "kind": "scalar",
+      "expr": "cond(III1, Aa, normal)",
+      "deg": null
+    },
+    "pmb": {
+      "exact": "1/6",
+      "latex": "\\dfrac{1}{6}",
+      "spoken": "六分之一",
+      "float": 0.166666667,
+      "name": "pmb",
+      "kind": "scalar",
+      "expr": "cond(III1, affected, male)",
+      "deg": null
+    }
+  },
+  "proofs": {
+    "m1": {
+      "name": "m1",
+      "expr": "recessive()",
+      "status": "proved",
+      "spoken": "一代一号和一代二号都正常，却生出了患病的二代一号，无中生有，是隐性遗传",
+      "board": "$\\mathrm{I}\\text{-}1$、$\\mathrm{I}\\text{-}2$ 正常，$\\mathrm{II}\\text{-}1$ 患病，无中生有为隐性"
+    },
+    "m2": {
+      "name": "m2",
+      "expr": "autosomal()",
+      "status": "proved",
+      "spoken": "隐性遗传看女患者：二代一号患病，她的父亲一代一号却正常，所以致病基因不在 X 染色体上，在常染色体上",
+      "board": "女患者 $\\mathrm{II}\\text{-}1$ 的父亲 $\\mathrm{I}\\text{-}1$ 正常，不是伴 X 隐性，致病基因在常染色体上"
+    },
+    "m3": {"name": "m3", "expr": "mode(AR)", "status": "proved", "spoken": "这种病是常染色体隐性遗传病", "board": "常染色体隐性遗传"},
+    "x1": {"name": "x1", "expr": "excluded(XR)", "status": "proved", "spoken": "这种病不可能是伴 X 染色体隐性遗传", "board": "不是伴 X 染色体隐性遗传"},
+    "x2": {"name": "x2", "expr": "excluded(AD)", "status": "proved", "spoken": "这种病不可能是常染色体显性遗传", "board": "不是常染色体显性遗传"},
+    "c1": {"name": "c1", "expr": "genotype(I1, Aa)", "status": "proved", "spoken": "一代一号的基因型一定是大 A 小 a", "board": "$\\mathrm{I}\\text{-}1$ 的基因型是 $Aa$"},
+    "c2": {"name": "c2", "expr": "genotype(I2, Aa)", "status": "proved", "spoken": "一代二号的基因型一定是大 A 小 a", "board": "$\\mathrm{I}\\text{-}2$ 的基因型是 $Aa$"},
+    "c3": {"name": "c3", "expr": "genotype(II1, aa)", "status": "proved", "spoken": "二代一号的基因型一定是小 a 小 a", "board": "$\\mathrm{II}\\text{-}1$ 的基因型是 $aa$"}
+  },
+  "checks": {"pk": {"name": "pk", "expected": "1/6", "got": "1/6", "ok": true}},
+  "warnings": [],
+  "elapsed_ms": 0.0
+}

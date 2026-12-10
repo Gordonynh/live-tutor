@@ -5,9 +5,9 @@
 // there (reading a phrase, the lexicon of a lesson, stage 1: trigger phrases, stage 2: notions).
 // Both are held to fixtures/qa_vectors.json (branch and score of every vector), so change them
 // together and re-run `scripts/py python fixtures/tools/build_qa_vectors.py`. The substance names in
-// qaNames.ts are written by that tool from the kernel's table.
+// qaNames.ts are written by that tool from the kernel's tables.
 import type { Lesson, Qa } from '@lt/contracts';
-import { ELEMENT_ZH, SOLUTION_ZH, SPECIES_ZH } from './qaNames';
+import { ELEMENT_ZH, MOL_ZH, SOLUTION_ZH, SPECIES_ZH } from './qaNames';
 
 export const QA_THRESHOLD = 0.57;
 
@@ -36,6 +36,7 @@ const FOLDS: readonly (readonly [string, string])[] = [
   ['°', '度'], ['=', '等于'],
   ['SIN', '正弦'], ['COS', '余弦'], ['TAN', '正切'], ['MOL', '摩尔'],
   ['互相垂直', '垂直'], ['相互垂直', '垂直'], ['垂直于', '垂直'], ['平行于', '平行'],
+  ['一样长', '相等'], ['一样大', '相等'],
   ['为什么会', '为什么'], ['为啥', '为什么'], ['为何', '为什么'], ['凭什么', '为什么'], ['怎么会', '为什么'],
   ['怎么样', '怎么'], ['怎样', '怎么'], ['如何', '怎么'], ['咋', '怎么'], ['是怎么', '怎么'],
   // longer wordings first: each is replaced in turn
@@ -80,6 +81,35 @@ const PART_RE = /第\(?([一二三123])\)?(?:个)?(?:小)?(?:问题|问|题)|(?<
 const FUNC_RE = /(?<![A-Z0-9])([A-Z])('?)\(\s*(?:([-+]?)\s*([0-9]+)|(负?)([零一二三四五六七八九十]+)|(X))\s*\)/g;
 const POLARITY_RE = /(?<![A-Z0-9)])([-+])(?=[0-9])/g;
 const DIGITS_RE = /(?<![A-Z0-9#])([0-9]+)(?:\.([0-9]+))?/g;
+const FRACTION_RE = /(?<![A-Z0-9#./])([0-9]+)\/([0-9]+)(?![0-9./])/g; // 2/3 → 三分之二
+// v0.3 (docs/V03-ARCH.md §7). People of a pedigree chart: Ⅱ-2 (NFKC: II-2), II2, 二代二号, 三号
+const ROMANS: readonly string[] = ['I', 'II', 'III', 'IV', 'V'];
+const PERSON_RE = /(?<![A-Za-z0-9])(III|II|IV|I|V)[-‐–— ]?([1-9][0-9]?)(?![0-9A-Za-z])/g;
+const PERSON_ZH_RE = /第?([一二三四五1-5])代的?第?([一二三四五六七八九1-9])号/g;
+const NUMBER_ZH_RE = /(?<![0-9一二三四五六七八九十])([一二三四五六七八九1-9])号/g;
+// kinship words of a pedigree lesson (FIX3 §3), longest first: each is read as the role after the colon.
+// 男孩子 is not 孩子, 祖父母 is not 父母.
+const ROLE_WORDS: readonly (readonly [string, string])[] = [
+  ['爸爸和妈妈', '父母'], ['父亲和母亲', '父母'], ['爸爸妈妈', '父母'], ['父亲母亲', '父母'], ['父母亲', '父母'],
+  ['爸妈', '父母'], ['双亲', '父母'], ['父母', '父母'],
+  ['爸爸', '父亲'], ['父亲', '父亲'], ['妈妈', '母亲'], ['母亲', '母亲'],
+  ['妻子', '妻子'], ['老婆', '妻子'], ['丈夫', '丈夫'], ['老公', '丈夫'], ['配偶', '配偶'],
+  ['孩子', '孩子'], ['小孩', '孩子'], ['子女', '孩子'], ['儿子', '儿子'], ['女儿', '女儿'],
+];
+const ROLE_OF = new Map(ROLE_WORDS);
+const ROLE_ALT = '(?<![祖岳男女])(?:' + ROLE_WORDS.map(([w]) => w).join('|') + ')';
+const ROLE_RE = new RegExp(ROLE_ALT, 'g');
+const KIN_RE = new RegExp('([\\ue000-\\uf8ff])\\s*的?\\s*(' + ROLE_ALT + ')', 'g'); // Ⅱ-2 的父母: a person's slot, then a role
+const KIN_UNIQUE: readonly string[] = ['父母', '父亲', '母亲', '妻子', '丈夫']; // said alone, these are someone when the chart has only one
+// genotypes, read before the phrase is upper-cased: X 大 A X 小 a, XAXa, XaY, 大 A 小 a, Aa; a lone 大 A is the allele
+const GENO_X_ZH_RE = /X\s*([大小])\s*([A-Za-z])\s*(?:X\s*([大小])\s*([A-Za-z])|Y)/g;
+const GENO_X_RE = /(?<![A-Za-z])X([A-HJ-UWZa-hj-uwz])(?:X([A-HJ-UWZa-hj-uwz])|Y)(?![A-Za-z])/g;
+const GENO_ZH_RE = /([大小])\s*([A-Za-z])(?:\s*([大小])\s*([A-Za-z]))?(?![A-Za-z])/g;
+const GENO_RE = /(?<![A-Za-z])([A-HJ-UWZa-hj-uwz])([A-HJ-UWZa-hj-uwz])(?![A-Za-z0-9])/g;
+// hybridisations of a mol3d lesson: sp3, sp³, s p 三, sp3d2
+const HYBRID_RE = /(?<![A-Za-z])[Ss]\s*[Pp](?:\s*([23²³二三])(?:\s*[Dd](?:\s*([2²二]))?)?)?(?![A-Za-z])/g;
+const HYBRID_N: Record<string, string> = { '2': '2', '²': '2', 二: '2', '3': '3', '³': '3', 三: '3' };
+const zhDigit = (c: string): number => (ZH.includes(c) ? ZH.indexOf(c) : Number(c));
 const TOKEN_RE = /(?<![A-Z])[A-Z][A-Z0-9]*/g; // a formula, possibly after its coefficient
 const SLOT0 = 0xe000; // private use: the n-th name found before the letters are read
 const NAME_RE = /([A-Z][0-9]*(?:[ \-_]*[A-Z][0-9]*)*)|#([123])|([-])/g;
@@ -146,6 +176,10 @@ export interface Reading {
   nums: Set<string>;
   /** the names that are words of the lexicon (a substance, an element) */
   words: Set<string>;
+  /** kinship words said alone in a pedigree lesson: 父母, 孩子 (not names) */
+  roles: Set<string>;
+  /** the names that are people of the pedigree chart */
+  people: Set<string>;
 }
 
 /** What a lesson's figures let a phrase name (the entity half of the lexicon). */
@@ -155,27 +189,154 @@ interface Entities {
   wordsRe: RegExp | null;
   loose: Set<string>; // names that say nothing by themselves (the variable x)
   own: Set<string> | null; // points, functions, substances and elements of the figures (null: unknown)
+  people: Set<string> | null; // ids of the people of a pedigree chart (null: no chart in this lesson)
+  numbers: Map<string, string>; // "3" -> "II3" when one person has that number
+  hybrids: boolean; // a mol3d lesson: sp3 / sp2 / sp are names
+  sexes: Map<string, string>; // person -> male / female / unknown (pedigree)
+  unions: { a: string; b: string; kids: string[] }[]; // every couple of the chart
 }
-const NO_ENTITIES: Entities = { formulas: new Map(), words: new Map(), wordsRe: null, loose: new Set(), own: null };
+const NO_ENTITIES: Entities = {
+  formulas: new Map(), words: new Map(), wordsRe: null, loose: new Set(), own: null, people: null, numbers: new Map(), hybrids: false,
+  sexes: new Map(), unions: [],
+};
+
+/** The people of the chart who are `role` (父母, 妻子, 孩子 …) to `pid`; [] when the chart has none. */
+function kinOf(ents: Entities, pid: string, role: string): string[] {
+  const sexed = (ids: string[], want: string | undefined): string[] => ids.filter((p) => want === undefined || ents.sexes.get(p) === want).sort();
+  if (role === '父母' || role === '父亲' || role === '母亲') {
+    const found = ents.unions.filter((u) => u.kids.includes(pid)).flatMap((u) => [u.a, u.b]);
+    return sexed(found, ({ 父亲: 'male', 母亲: 'female' } as Record<string, string>)[role]);
+  }
+  const mine = ents.unions.filter((u) => u.a === pid || u.b === pid);
+  if (role === '妻子' || role === '丈夫' || role === '配偶') {
+    return sexed(mine.map((u) => (u.a === pid ? u.b : u.a)), ({ 妻子: 'female', 丈夫: 'male' } as Record<string, string>)[role]);
+  }
+  return sexed(mine.flatMap((u) => u.kids), ({ 儿子: 'male', 女儿: 'female' } as Record<string, string>)[role]);
+}
+
+/** Who a role said alone is: the one couple with children (父母), the one father, mother, wife or
+ *  husband of the chart. [] when the chart has several or the role is a child's: 孩子 / 儿子 / 女儿
+ *  alone are never read as someone (生一个女儿 is nobody on the chart). */
+function onlyOf(ents: Entities, role: string): string[] {
+  if (!KIN_UNIQUE.includes(role)) return [];
+  const parental = role === '父母' || role === '父亲' || role === '母亲';
+  const couples = ents.unions.filter((u) => !parental || u.kids.length > 0);
+  if (role === '父母') return couples.length === 1 ? [couples[0]!.a, couples[0]!.b].sort() : [];
+  const want = role === '父亲' || role === '丈夫' ? 'male' : 'female';
+  const found = [...new Set(couples.flatMap((u) => [u.a, u.b]).filter((p) => ents.sexes.get(p) === want))].sort();
+  return found.length === 1 ? found : [];
+}
 
 /** Is this name something the lesson's figures have? */
 function hasName(ents: Entities, name: string): boolean {
   if (ents.own === null || name[0] === '#' || ents.loose.has(name) || ents.own.has(name)) return true;
+  if (name.startsWith('g:') || name.startsWith('h:')) return true; // a genotype, an allele, a hybridisation: something the subject has
   if (name[0] === '?') return false;
   if (name.includes('(')) return ents.own.has(name[0]!); // f(2)
   return (name.match(POINT_RE) ?? []).every((p) => ents.own!.has(p));
 }
 
+type Slot = (name: string, word?: boolean) => string;
+
+/** The people of a pedigree chart, however they are written, as slots: `II2` for someone on the chart, `?III2` for someone who is not. */
+function peopleOf(s: string, ents: Entities, slot: Slot): string {
+  const people = ents.people ?? new Set<string>();
+  const person = (gen: number, num: string): string => {
+    const pid = ROMANS[gen - 1]! + num;
+    return slot(people.has(pid) ? pid : '?' + pid, true);
+  };
+  s = s.replace(PERSON_RE, (_m, roman: string, num: string) => person(ROMANS.indexOf(roman) + 1, num));
+  s = s.replace(PERSON_ZH_RE, (_m, gen: string, num: string) => person(zhDigit(gen), String(zhDigit(num))));
+  // 三号 alone: the one person of the chart with that number, if there is exactly one
+  return s.replace(NUMBER_ZH_RE, (m, num: string) => {
+    const pid = ents.numbers.get(String(zhDigit(num)));
+    return pid === undefined ? m : slot(pid, true);
+  });
+}
+
+/** Kinship words of a pedigree lesson (FIX3 §3). After a person (`Ⅱ-2 的父母`, `Ⅱ-2 的妻子的父母`) a role is
+ *  looked up on the chart and read as those people, or as a name no branch knows (`?I1.父母`) when the
+ *  chart has none. Said alone it is the one such person when the chart has exactly one; otherwise the
+ *  word stays in the text in its usual wording (爸爸妈妈 → 父母) and is noted in `roles`. */
+function rolesOf(s: string, ents: Entities, slot: Slot, slots: string[], roles: Set<string>): string {
+  const people = ents.people ?? new Set<string>();
+  const of = (who: string, role: string): string | null => {
+    if (who.startsWith('?')) return slot(`${who}.${role}`, true); // kin of someone the chart does not have, or of kin it does not have
+    if (!people.has(who)) return null; // not a person's slot (a hybridisation)
+    const found = kinOf(ents, who, role);
+    return found.length ? found.map((p) => slot(p, true)).join('') : slot(`?${who}.${role}`, true);
+  };
+  let pos = 0;
+  for (;;) {
+    // a chain is read from the left: (Ⅱ-2 的妻子) 的父母
+    KIN_RE.lastIndex = pos;
+    const m = KIN_RE.exec(s);
+    if (!m) break;
+    const kin = of(slots[m[1]!.charCodeAt(0) - SLOT0]!, ROLE_OF.get(m[2]!)!);
+    if (kin === null) {
+      pos = m.index + m[1]!.length;
+      continue;
+    }
+    s = s.slice(0, m.index) + kin + s.slice(m.index + m[0].length);
+    pos = m.index;
+  }
+  return s.replace(ROLE_RE, (m) => {
+    const role = ROLE_OF.get(m)!;
+    const found = onlyOf(ents, role);
+    if (found.length) return found.map((p) => slot(p, true)).join('');
+    roles.add(role);
+    return role;
+  });
+}
+
+/** Genotypes and alleles as slots, with their case: `g:Aa`, `g:XAXa`, `g:XaY`, `g:a`. */
+function genotypesOf(s: string, slot: Slot): string {
+  const letter = (size: string, ch: string): string => (size === '大' ? ch.toUpperCase() : ch.toLowerCase());
+  const pair = (a: string, b: string): string => (a <= b ? a + b : b + a); // the dominant (upper-case) allele first
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  s = s.replace(GENO_X_ZH_RE, (m, s1: string, c1: string, s2?: string, c2?: string) => {
+    const a = letter(s1, c1);
+    if (!s2) return slot(`g:X${a}Y`, true);
+    const b = letter(s2, c2!);
+    return same(a, b) ? slot('g:X' + [...pair(a, b)].join('X'), true) : m;
+  });
+  s = s.replace(GENO_X_RE, (m, a: string, b?: string) => {
+    if (!b) return slot(`g:X${a}Y`, true);
+    return same(a, b) ? slot('g:X' + [...pair(a, b)].join('X'), true) : m;
+  });
+  s = s.replace(GENO_ZH_RE, (_m, s1: string, c1: string, s2?: string, c2?: string) => {
+    const a = letter(s1, c1);
+    if (!s2) return slot('g:' + a, true);
+    const b = letter(s2, c2!);
+    return same(a, b) ? slot('g:' + pair(a, b), true) : slot('g:' + a, true) + slot('g:' + b, true);
+  });
+  return s.replace(GENO_RE, (m, a: string, b: string) => (same(a, b) ? slot('g:' + pair(a, b), true) : m));
+}
+
 function read(phrase: string, ents: Entities): Reading {
-  let s = phrase.split('²').join('的平方').split('³').join('的立方');
-  s = s.normalize('NFKC').toUpperCase().split('−').join('-').split('′').join("'").split('’').join("'");
   const slots: string[] = [];
   const words = new Set<string>(); // the slots that are words of the lexicon
-  const slot = (name: string, word = false): string => {
+  const roles = new Set<string>(); // the kinship words said alone (pedigree lessons)
+  const slot: Slot = (name, word = false) => {
     slots.push(name);
     if (word) words.add(name);
     return String.fromCharCode(SLOT0 + slots.length - 1);
   };
+  let s = phrase;
+  if (ents.hybrids) {
+    // before ³ is read out
+    s = s.replace(HYBRID_RE, (m, n?: string, d?: string) =>
+      slot('h:sp' + (n ? HYBRID_N[n]! : '') + (m.toLowerCase().includes('d') ? 'd' + (d ? HYBRID_N[d]! : '') : ''), true));
+  }
+  s = s.split('²').join('的平方').split('³').join('的立方');
+  s = s.normalize('NFKC');
+  if (ents.people !== null) {
+    // before the case is lost
+    s = peopleOf(s, ents, slot);
+    s = rolesOf(s, ents, slot, slots, roles);
+    s = genotypesOf(s, slot);
+  }
+  s = s.toUpperCase().split('−').join('-').split('′').join("'").split('’').join("'");
   s = s.replace(FUNC_RE, (_m, f: string, prime: string, polarity?: string, digits?: string, neg?: string, zh?: string, x?: string) => {
     if (x) return prime ? '导数' : slot(f + '(X)');
     const arg = digits ? (polarity ?? '').replace('+', '') + digits : (neg ? '-' : '') + zhValue(zh ?? '');
@@ -185,6 +346,8 @@ function read(phrase: string, ents: Entities): Reading {
   if (ents.formulas.size) s = s.replace(TOKEN_RE, (m) => (ents.formulas.has(m) ? slot(ents.formulas.get(m)!, true) : m));
   if (ents.wordsRe) s = s.replace(ents.wordsRe, (m) => slot(ents.words.get(m)!, true));
   s = s.replace(POLARITY_RE, (_m, polarity: string) => (polarity === '-' ? '负' : '正'));
+  // the probabilities of a pedigree lesson: 2/3 is said 三分之二
+  if (ents.people !== null) s = s.replace(FRACTION_RE, (_m, num: string, den: string) => zhNumber(den) + '分之' + zhNumber(num));
   s = s.replace(DIGITS_RE, (_m, whole: string, frac?: string) => zhNumber(whole) + (frac ? '点' + [...frac].map((c) => ZH[Number(c)]).join('') : ''));
   for (const [from, to] of FOLDS) s = s.split(from).join(to);
   const intents = new Set<string>();
@@ -228,7 +391,9 @@ function read(phrase: string, ents: Entities): Reading {
   scan(bare, new Set(), topics, true);
   const nums = new Set(bare.replace(NAME_RE, CUT).match(NUM_RE) ?? []);
   for (const w of [...words]) if (!names.has(w)) words.delete(w);
-  return { names, grams, intents, topics, nums, words };
+  const people = new Set<string>();
+  if (ents.people) for (const n of names) if (ents.people.has(n)) people.add(n);
+  return { names, grams, intents, topics, nums, words, roles, people };
 }
 
 /** A phrase read without a lexicon (points, parts, function values; no substances). */
@@ -240,6 +405,12 @@ function shared<T>(a: Set<T>, b: Set<T>): number {
   let n = 0;
   for (const x of a) if (b.has(x)) n++;
   return n;
+}
+
+/** Do they share a topic of two characters? */
+function sharedPair(a: Set<string>, b: Set<string>): boolean {
+  for (const g of a) if (g.length === 2 && b.has(g)) return true;
+  return false;
 }
 
 function within<T>(a: Set<T>, b: Set<T>): boolean {
@@ -263,8 +434,11 @@ function wordy(r: Reading): boolean {
 function readingScore(q: Reading, t: Reading, foreign = false): number {
   const [qSize, tSize] = [q.names.size + q.grams.size, t.names.size + t.grams.size];
   if (!qSize || !tSize) return 0;
-  // they share question words at most (为什么 … 是 …)
-  const content = wordy(q) && wordy(t) && !shared(q.topics, t.topics) ? NO_CONTENT : 1;
+  // asked about the child, the trigger is about Ⅱ-2: two subjects (孩子是 AA 的概率 against Ⅱ-2 是 AA 的概率);
+  // or they share question words at most (为什么 … 是 …), or a lone character that says nothing by itself:
+  // 比 in 水的沸点为什么比氨气高 against 水的键角为什么比氨气小 (FIX3 §2)
+  const subjects = !within(q.roles, t.roles) && !within(t.people, q.people);
+  const content = subjects || (wordy(q) && wordy(t) && !sharedPair(q.topics, t.topics)) ? NO_CONTENT : 1;
   const common = shared(q.grams, t.grams);
   const union = q.grams.size + t.grams.size - common;
   const j = union ? common / union : q.names.size && t.names.size ? 1 : 0;
@@ -297,6 +471,9 @@ interface FigLike {
   pts?: Record<string, unknown> | null;
   curves?: Record<string, unknown> | null;
   terms?: { id: string; tag?: string | null; parts?: { el: string }[] }[];
+  inds?: { id: string; sex?: string }[];
+  unions?: { a: string; b: string; kids?: string[] | null }[] | null;
+  mols?: { id: string; tex?: string; shape?: string; atoms?: { el: string }[] }[];
 }
 
 function entitiesOf(figs: Record<string, FigLike>): Entities {
@@ -305,11 +482,44 @@ function entitiesOf(figs: Record<string, FigLike>): Entities {
   const loose = new Set<string>();
   const own = new Set<string>();
   let chem = false;
+  let hybrids = false;
+  let people: Set<string> | null = null;
+  const sexes = new Map<string, string>();
+  const unions: Entities['unions'] = [];
+  const elementNames = new Set(Object.values(ELEMENT_ZH));
   for (const fig of Object.values(figs)) {
     for (const p of Object.keys(fig.pts ?? {})) own.add(p.toUpperCase());
     if (fig.kind === 'plot2d') {
       loose.add('X').add('Y');
       for (const f of Object.keys(fig.curves ?? {})) own.add(f.toUpperCase());
+    }
+    if (fig.kind === 'pedigree') {
+      people ??= new Set<string>();
+      for (const ind of fig.inds ?? []) people.add(ind.id);
+      for (const ind of fig.inds ?? []) sexes.set(ind.id, ind.sex ?? 'unknown');
+      for (const u of fig.unions ?? []) unions.push({ a: u.a, b: u.b, kids: [...(u.kids ?? [])] });
+    }
+    if (fig.kind === 'mol3d') {
+      // the molecules of a structure lesson are named like the substances of an equation: by
+      // formula and by the kernel's name (氨气, and 氨 for 氨分子); so are their elements
+      chem = hybrids = true;
+      for (const mol of fig.mols ?? []) {
+        const tex = mol.tex ?? '';
+        const formula = tex.startsWith('\\ce{') && tex.endsWith('}') ? tex.slice(4, -1) : mol.id;
+        const name = formulaKey(formula);
+        if (!formula.includes('^')) formulas.set(name, name); // ions: by name only
+        const zh = SPECIES_ZH[formula] ?? MOL_ZH[formula];
+        if (zh) {
+          words.set(zh, name);
+          if (zh.length === 2 && zh[1] === '气' && !elementNames.has(zh[0]!) && !words.has(zh[0]!)) words.set(zh[0]!, name);
+        }
+        for (const atom of mol.atoms ?? []) {
+          const el = atom.el;
+          if (!formulas.has(el.toUpperCase())) formulas.set(el.toUpperCase(), el.toUpperCase());
+          if (el in ELEMENT_ZH && !words.has(ELEMENT_ZH[el]!)) words.set(ELEMENT_ZH[el]!, el.toUpperCase());
+        }
+        for (const v of formulaKey(mol.shape ?? '').match(POINT_RE) ?? []) own.add(v); // the V of V 形
+      }
     }
     if (fig.kind !== 'chem') continue;
     chem = true;
@@ -330,7 +540,17 @@ function entitiesOf(figs: Record<string, FigLike>): Entities {
       }
     }
   }
-  if (!chem) return { formulas: new Map(), words: new Map(), wordsRe: null, loose, own };
+  const numbers = new Map<string, string>();
+  if (people !== null) {
+    const byNum = new Map<string, string[]>();
+    for (const pid of people) {
+      own.add(pid);
+      const num = pid.replace(/^[IVX]+/, '');
+      byNum.set(num, [...(byNum.get(num) ?? []), pid]);
+    }
+    for (const [num, ids] of byNum) if (ids.length === 1) numbers.set(num, ids[0]!);
+  }
+  if (!chem) return { formulas: new Map(), words: new Map(), wordsRe: null, loose, own, people, numbers, hybrids, sexes, unions };
   for (const name of formulas.values()) own.add(name);
   for (const name of words.values()) own.add(name);
   formulas = new Map([...ALL_FORMULAS, ...formulas]);
@@ -339,7 +559,7 @@ function entitiesOf(figs: Record<string, FigLike>): Entities {
   const alts = [...words.keys()]
     .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0))
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (w.length === 1 && w !== '水' ? '(?![化气酸水])' : ''));
-  return { formulas, words, wordsRe: new RegExp(alts.join('|'), 'g'), loose, own };
+  return { formulas, words, wordsRe: new RegExp(alts.join('|'), 'g'), loose, own, people, numbers, hybrids, sexes, unions };
 }
 
 interface Branch {
@@ -353,6 +573,7 @@ interface Branch {
   part: string | null; // "#1" when a trigger is that part and nothing else
   clauses: Reading[]; // the answer, clause by clause
   known: Set<string>; // names | saidNames
+  roles: Set<string>; // the kinship words its triggers say (pedigree lessons)
 }
 
 export interface Lexicon {
@@ -375,12 +596,13 @@ export function buildLexicon(lesson: LessonLike): Lexicon {
     if (qa.id.startsWith('_') || !qa.utts.length) continue;
     const b: Branch = {
       qa, triggers: qa.triggers.map((t) => read(t, entities)), names: new Set(), topics: new Set(),
-      saidNames: new Set(), saidTopics: new Set(), nums: new Set(), part: null, clauses: [], known: new Set(),
+      saidNames: new Set(), saidTopics: new Set(), nums: new Set(), part: null, clauses: [], known: new Set(), roles: new Set(),
     };
     for (const t of b.triggers) {
       addAll(b.names, t.names);
       addAll(b.topics, t.topics);
       addAll(b.nums, t.nums);
+      addAll(b.roles, t.roles);
       const [only] = t.names;
       if (t.names.size === 1 && !t.grams.size && only!.startsWith('#')) b.part = only!;
     }
@@ -426,6 +648,9 @@ function notionScore(lex: Lexicon, q: Reading, b: Branch): number {
   const names = minus(q.names);
   if (!names.size && !q.topics.size) return 0;
   if (!within(names, b.known) || !within(q.nums, b.nums)) return 0;
+  // a question about a role (孩子, 父母) or a person of the chart is about that one: a branch whose
+  // triggers never ask about them does not answer it, whatever its answer mentions in passing
+  if (!within(q.roles, b.roles) || !within(q.people, b.names)) return 0;
   if (!q.topics.size) {
     if (!q.intents.size) return 0; // a name alone is not a question
     const wanted = new Set<string>();
@@ -476,6 +701,8 @@ function notionScore(lex: Lexicon, q: Reading, b: Branch): number {
     }
   }
   if (topicGot < TOPIC_MIN * topicTotal || !strong) return 0;
+  // only a lone character of the question is known here: 比 of 水为什么比氨气稳定 (FIX3 §2)
+  if (pairs.size && !sharedPair(pairs, b.topics) && !sharedPair(pairs, b.saidTopics)) return 0;
   if (q.intents.has('def') && !defines(q, b)) return 0;
   return (total * credit + topicGot) / (total + topicTotal);
 }

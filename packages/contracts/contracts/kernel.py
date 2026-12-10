@@ -1,10 +1,12 @@
 """Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
-out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2.
+out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
+docs/V03-ARCH.md §2.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
-kept), ``PlotScene`` (``plot2d``) and ``ChemScene`` (``chem``); ``AnyScene`` is the union. The
-result has the same shape for every kind: a figure, facts (every ``ask`` and, for chem, every
-species and element), proofs and checks.
+kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``) and
+``MolScene`` (``mol3d``); ``AnyScene`` is the union. The result has the same shape for every kind:
+a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
+for chem and mol3d, individuals for pedigree), proofs and checks.
 
 ``Call`` keeps the script's structure; leaves are raw strings: a point (``B``), a line (``PC``),
 a previously defined name (``phi``) or a scalar expression (``2*pi/3``, ``1/3``, ``a``). The
@@ -149,7 +151,73 @@ class ChemScene(Model):
     checks: list[CheckDecl]
 
 
-AnyScene = Annotated[Union[Scene, PlotScene, ChemScene], Field(discriminator="kind")]
+# ---------------------------------------------------------------- pedigree scene (v0.3)
+
+
+class IndDecl(Model):
+    """``ind II2 male normal of=I1,I2``: one individual of a pedigree. The id is the generation
+    in Roman numerals plus the number within it (``I1``, ``II3``, ``III1``)."""
+
+    id: str = Field(description='generation numeral + number within the generation: "II2"')
+    sex: Literal["male", "female", "unknown"]
+    pheno: Literal["normal", "affected", "unknown"] = Field(description="unknown: the individual the problem asks about")
+    parents: tuple[str, str] | None = Field(description="of=<id>,<id> as written; null for a founder or someone who married in")
+    geno: str | None = Field(description='geno=<genotype>: a genotype the problem states, e.g. "Aa", "XAXa"')
+    carrier: bool | None = Field(description="carrier=no → false (carries no disease allele), carrier=yes → true; null when not stated")
+    line: int
+
+
+class MateDecl(Model):
+    """``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``)."""
+
+    a: str
+    b: str
+    line: int
+
+
+class ModeDecl(Model):
+    """``mode AR``: the inheritance mode the problem text states."""
+
+    mode: Literal["AD", "AR", "XD", "XR", "Y"]
+    line: int
+
+
+class PedScene(Model):
+    """Statements are evaluated in source order (``line``), like plot2d."""
+
+    name: str = Field(description="figure name, e.g. G")
+    kind: Literal["pedigree"]
+    alleles: tuple[str, str] = Field(description='letters of the dominant and the recessive allele; ["A", "a"] unless `gene` says otherwise')
+    inds: list[IndDecl]
+    mates: list[MateDecl]
+    mode: ModeDecl | None = Field(description="the stated mode; null = the kernel must be able to infer a unique one")
+    lets: list[LetDecl] = Field(description="cross tables: let <name> = cross(<genotype>, <genotype>)")
+    asks: list[AskDecl]
+    proves: list[ProveDecl]
+    checks: list[CheckDecl]
+
+
+# ---------------------------------------------------------------- mol3d scene (v0.3)
+
+
+class MolDecl(Model):
+    """``mol NH3``: one molecule or ion AXn with a single central atom and n identical atoms
+    around it, written like a chem species (``CH4``, ``NH4^+``, ``SO4^2-``)."""
+
+    formula: str
+    line: int
+
+
+class MolScene(Model):
+    name: str = Field(description="figure name, e.g. M")
+    kind: Literal["mol3d"]
+    mols: list[MolDecl] = Field(description="shown side by side in this order")
+    asks: list[AskDecl]
+    proves: list[ProveDecl]
+    checks: list[CheckDecl]
+
+
+AnyScene = Annotated[Union[Scene, PlotScene, ChemScene, PedScene, MolScene], Field(discriminator="kind")]
 
 
 # ---------------------------------------------------------------- results
@@ -166,18 +234,27 @@ FactKind = Literal[
     "length", "angle", "scalar", "area", "volume",  # solid3d (v0.1); scalar is shared
     "expr", "interval", "points",  # plot2d: an expression in x, interval(s), a finite set of x values
     "count", "oxstate", "species", "element", "equation",  # chem (count is shared with plot2d)
+    "individual", "genotype",  # pedigree: a person of the chart; a genotype or a genotype distribution
+    "bondangle", "hybrid",  # mol3d: a bond angle in degrees; a hybridisation (sp, sp2, sp3 …)
 ]
 
 
 class Fact(FactForm):
-    """One ``ask`` (chem also lists every species and element under its id / symbol). For angles
-    the main form is in radians and ``deg`` holds the degree form. ``float`` is null for the kinds
-    expr, interval, points, species, element and equation."""
+    """One ``ask`` (chem and mol3d also list every species and element under its id / symbol,
+    pedigree every individual under its id). For angles the main form is in radians and ``deg``
+    holds the degree form; a ``bondangle`` is in degrees and has no ``deg``. ``float`` is null for
+    the kinds expr, interval, points, species, element, equation, individual, genotype and hybrid.
+
+    ``source`` tells a computed value from a looked-up one: null (left out of the JSON) means the
+    kernel derived the value; a string names the reviewed data table entry it was read from
+    (v0.3: measured bond angles), so a lesson can say where the number comes from."""
 
     name: str
     kind: FactKind
     expr: str = Field(description="source expression, e.g. dihedral(B, PC, D)")
     deg: FactForm | None = Field(description="angles only: the same value in degrees")
+    source: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                               description="where a looked-up value comes from; absent for values the kernel computed")
 
 
 class Proof(Model):
@@ -201,7 +278,7 @@ class KernelResult(Model):
     name: str = Field(description="figure name")
     fig: AnyFig
     pts_exact: dict[str, Union[tuple[str, str, str], tuple[str, str]]] = Field(
-        description="exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for chem")
+        description="exact coordinates, SymPy str(): [x,y,z] for solid3d, [x,y] for plot2d, empty for the other kinds")
     params: dict[str, float] = Field(description="numeric instance of each param used for fig.pts")
     facts: dict[str, Fact]
     proofs: dict[str, Proof]

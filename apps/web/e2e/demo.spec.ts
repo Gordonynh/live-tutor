@@ -1,5 +1,5 @@
 // End-to-end demo against the real stack (`pnpm dev`: web 5273, tutor 7860, ingest 7862) with the
-// lessons built by `scripts/py tutor-prep p01` … `p04`. Skipped when the stack is not running.
+// lessons built by `scripts/py tutor-prep p01` … `p06`. Skipped when the stack is not running.
 // The screenshots are documentation, not baselines (nothing is compared). They are written to
 // docs/demo/ only with LT_DEMO_SHOTS=1; a normal run puts them in the test's output folder
 // (e2e/.results/) and leaves docs/demo/ alone.
@@ -15,8 +15,10 @@ const DEMO = `${ROOT}docs/demo/`;
 const DEMO_SHOTS = process.env.LT_DEMO_SHOTS === '1';
 const INGEST = (process.env.LT_E2E_INGEST_URL ?? 'http://127.0.0.1:7862').replace(/\/$/, '');
 const P01_TEXT = '如图，在四棱锥 P-ABCD 中，底面 ABCD 是边长为 2 的正方形，PA⊥底面 ABCD，PA=2。\n(1) 求证：BD⊥平面 PAC；\n(2) 求二面角 B-PC-D 的大小。';
-// a fixture problem that has no hand-written script (p03 and p04 got theirs in v0.2)
-const P05_TEXT = '某常染色体隐性遗传病，I-1 与 I-2 表现正常，生有患病女儿 II-1 和正常儿子 II-2。II-2 与一个基因型为 Aa 的正常女性结婚，求他们生一个患病孩子的概率。';
+// a fixture problem that has no hand-written script (p03 and p04 got theirs in v0.2, p05 and p06 in v0.3)
+// FIX3 §1: p05 with one letter changed (Aa → aa, the answer is then 1/3, not 1/6)
+const P05_NEAR_TEXT = '某常染色体隐性遗传病，I-1 与 I-2 表现正常，生有患病女儿 II-1 和正常儿子 II-2。II-2 与一个基因型为 aa 的患病女性结婚，求他们生一个患病孩子的概率。';
+const P07_TEXT = '豌豆的黄色（Y）对绿色（y）为显性，圆粒（R）对皱粒（r）为显性，两对基因独立遗传。基因型为 YyRr 的植株自交，求子代中绿色皱粒所占的比例。';
 
 type Hook = { player: Player; clock: FakeClock | null; ready: boolean };
 const lt = (): Hook => (window as unknown as { __lt: Hook }).__lt;
@@ -28,7 +30,7 @@ let errors: string[] = [];
 test.beforeEach(async ({ page, request }) => {
   const lessons = await request.get('/api/lessons').then((r) => (r.ok() ? (r.json() as Promise<string[]>) : []), () => [] as string[]);
   const ingest = await request.get(`${INGEST}/health`).then((r) => r.ok(), () => false);
-  test.skip(['p01', 'p02', 'p03', 'p04'].some((id) => !lessons.includes(id)) || !ingest, 'needs `pnpm dev` and `tutor-prep p01` … `p04`');
+  test.skip(['p01', 'p02', 'p03', 'p04', 'p05', 'p06'].some((id) => !lessons.includes(id)) || !ingest, 'needs `pnpm dev` and `tutor-prep p01` … `p06`');
   if (DEMO_SHOTS) mkdirSync(DEMO, { recursive: true });
   errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -319,11 +321,176 @@ test('p04: real audio clock, oxidation states, coefficients, a question draws th
   expect(errors).toEqual([]);
 });
 
+test('p05: fake clock, the chart drawn generation by generation, genotype tags, the cross table, a matched answer and the sentence replays', async ({ page }) => {
+  await page.goto('/?lesson=p05&mic=0&clock=fake');
+  await ready(page);
+  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.title')).toHaveText('遗传系谱与患病概率');
+  const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
+  const step = (ms: number): Promise<void> =>
+    page.evaluate((d) => {
+      const h = (window as unknown as { __lt: Hook }).__lt;
+      h.clock!.advance(d);
+      h.player.render();
+    }, ms);
+  const chart = page.locator('.lt-fig-pedigree');
+  const cells = page.locator('.lt-table [data-cell]');
+  const people = chart.locator(['I1', 'I2', 'II1', 'II2', 'II3', 'III1'].map((id) => `[data-ent="${id}"]`).join(', '));
+  // the lesson is voiced from start to end (edge-tts), although this test runs it on the fake clock
+  const voiced = await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.track.entries.map((e) => Boolean(e.utt.audio)));
+  expect(voiced.length).toBe(24);
+  expect(voiced.every(Boolean)).toBe(true);
+
+  await seek((await startOf(page, 'b2.u1')) - 50); // b1 done: the givens, the question and the frame round the printed chart
+  expect(await marks(page).count()).toBeGreaterThanOrEqual(6);
+  await expect(chart).toBeHidden();
+  await shot(page, 'p05-1-material-marks');
+
+  await seek((await startOf(page, 'b2.u4')) - 50); // three generations, the legend
+  await expect(people).toHaveCount(6);
+  await expect(chart.locator('[data-gen]')).toHaveCount(3);
+  await expect(chart.locator('[data-ent="legend"]')).toContainText('患病女性');
+  await expect(chart.locator('[data-meas]')).toHaveCount(0);
+  await shot(page, 'p05-2-pedigree-chart');
+
+  await seek((await startOf(page, 'b4.u1')) - 50); // the mode of inheritance is on the board, four genotypes under their symbols
+  await expect(chart.locator('[data-meas]')).toHaveCount(4);
+  await expect(page.locator('.lt-board')).toContainText('无中生有为隐性');
+  await shot(page, 'p05-3-genotypes');
+
+  await seek((await startOf(page, 'b4.u3')) - 50); // the ring round II-2 and the 2 × 2 cross table
+  await expect(chart.locator('[data-ent="ring(II2)"]')).toHaveCount(1);
+  await expect(cells).toHaveCount(9);
+  await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
+  await shot(page, 'p05-4-cross-table');
+
+  // interrupt b5.u2 with a typed question
+  const start = await startOf(page, 'b5.u2');
+  await seek(start + 1500);
+  await page.getByTestId('play').click();
+  await ask(page, '三分之二是怎么来的');
+  await expect(page.getByTestId('status')).toHaveText('回答中');
+  await expect(page.locator('.msg.tutor', { hasText: '比例是一比二比一' })).toHaveCount(1);
+  let answering = false;
+  for (let i = 0; i < 600; i++) {
+    await step(100);
+    const p = await pos(page);
+    if (p.state === 'answering' && p.utt === 'qa.q5.u2' && !answering) {
+      answering = true;
+      // "二代二号已经知道是正常的": II-2 flashes
+      const flashing = (): Promise<boolean> => chart.locator('circle[stroke="#f76707"]').count().then((n) => n > 0);
+      for (let k = 0; k < 200 && !(await flashing()); k++) await step(50);
+      expect(await flashing()).toBe(true);
+      await step(150);
+      await shot(page, 'p05-5-answering');
+    }
+    if (p.state === 'playing') break;
+  }
+  expect(answering).toBe(true);
+  const back = await pos(page);
+  expect(back.utt).toBe('b5.u2');
+  expect(back.time).toBeGreaterThanOrEqual(start);
+  expect(back.time).toBeLessThan(start + 200);
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('已暂停');
+
+  await seek(1e9);
+  await expect(page.locator('.stanza.on')).toContainText('算孩子患病的概率');
+  await expect(chart.locator('[data-meas]')).toHaveCount(6);
+  await expect(chart.locator('[data-meas="III1"]')).toBeVisible();
+  await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
+  await shot(page, 'p05-6-done');
+  expect(errors).toEqual([]);
+});
+
+test('p06: real audio clock, four molecules, lone pairs, bond angles, an early question draws the molecule it is about and the sentence replays', async ({ page }) => {
+  await page.goto('/?lesson=p06&mic=0');
+  await ready(page);
+  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.title')).toHaveText('分子的空间结构与键角');
+  const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
+  const fig = page.locator('.lt-fig-mol3d');
+  const voiced = await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.track.entries.map((e) => Boolean(e.utt.audio)));
+  expect(voiced.length).toBe(27);
+  expect(voiced.every(Boolean)).toBe(true);
+
+  // 1. plays on the audible clock; the three bond angles and the tasks are marked on the photo
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('讲解中');
+  await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, (await startOf(page, 'b1.u2')) + 500);
+  const audio = await page.evaluate(() => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player;
+    return { live: p.audioLive, active: p.audioActive };
+  });
+  expect(audio.live).toBe(true);
+  expect(audio.active).toBeGreaterThan(0);
+  await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(2);
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('已暂停');
+  await seek((await startOf(page, 'b2.u1')) - 50); // b1 done
+  expect(await marks(page).count()).toBeGreaterThanOrEqual(5);
+  await expect(fig).toBeHidden();
+  await shot(page, 'p06-1-material-marks');
+
+  // 2. an early question: ammonia is not on the board yet, the answer draws it with its outline, lone pair and name
+  const start = await startOf(page, 'b2.u4');
+  await seek(start + 1500);
+  await expect(fig.locator('[data-mol]')).toHaveCount(1); // methane only
+  await shot(page, 'p06-2-counting-electron-pairs');
+  await page.getByTestId('play').click();
+  await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, start + 1900);
+  await ask(page, '氨气为什么是三角锥形');
+  await expect(page.getByTestId('status')).toHaveText('回答中');
+  await expect(page.locator('.msg.tutor', { hasText: '四个顶点里有一个被孤电子对占着' })).toHaveCount(1);
+  await expect(fig.locator('[data-shape="NH3"]')).toHaveText('三角锥形', { timeout: 40_000 });
+  await expect(fig.locator('[data-lobe^="NH3"]')).toHaveCount(1);
+  await expect(fig.locator('[data-ent="cage(NH3)"]')).toHaveCount(1);
+  await page.waitForTimeout(600);
+  await shot(page, 'p06-3-answering-ammonia');
+
+  // 3. after the answer: ammonia is gone again, the interrupted sentence starts over
+  await page.waitForFunction(() => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player.position();
+    return p.state === 'playing' && p.utt === 'b2.u4';
+  }, null, { timeout: 40_000, polling: 50 });
+  const back = await pos(page);
+  expect(back.time).toBeGreaterThanOrEqual(start);
+  expect(back.time).toBeLessThan(start + 1500);
+  await expect(fig.locator('[data-mol]')).toHaveCount(1);
+  await page.getByTestId('play').click();
+  await expect(page.getByTestId('status')).toHaveText('已暂停');
+
+  // 4. three molecules on the tetrahedral arrangement, before they are turned
+  await seek((await startOf(page, 'b3.u6')) - 50);
+  await expect(fig.locator('[data-mol]')).toHaveCount(3);
+  await expect(fig.locator('[data-lobe]')).toHaveCount(3);
+  await expect(fig.locator('[data-shape]')).toHaveText(['正四面体形', '三角锥形', 'V 形']);
+  await shot(page, 'p06-4-shapes-and-lone-pairs');
+
+  // 5. turned, with the three bond angles
+  await seek((await startOf(page, 'b5.u1')) - 50);
+  await expect(fig.locator('[data-meas]')).toHaveCount(3);
+  await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
+  await shot(page, 'p06-5-bond-angles');
+
+  // 6. the end: carbon dioxide with its double bonds and 180°
+  await seek(1e9);
+  await expect(page.locator('.stanza.on')).toContainText('二氧化碳');
+  await expect(fig.locator('[data-mol]')).toHaveCount(4);
+  await expect(fig.locator('[data-bond^="CO2"][data-order="2"]')).toHaveCount(2);
+  await expect(fig.locator('[data-meas]')).toHaveCount(4);
+  await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
+  await shot(page, 'p06-6-done');
+  expect(errors).toEqual([]);
+});
+
 for (const [photo, title, fig, name] of [
   ['d3.png', '函数的单调性与最值', '.lt-fig-plot2d', 'upload-6-function-photo-ready'],
   ['d4.png', '氧化还原方程式配平', '.lt-fig-chem', 'upload-7-redox-photo-ready'],
+  ['d5.png', '遗传系谱与患病概率', '.lt-fig-pedigree', 'upload-8-pedigree-photo-ready'],
+  ['d6.png', '分子的空间结构与键角', '.lt-fig-mol3d', 'upload-9-molecule-photo-ready'],
 ] as const) {
-  test(`upload ${photo} on the home page: the v0.2 lesson is prepared from the photo`, async ({ page }) => {
+  test(`upload ${photo} on the home page: the lesson is prepared from the photo`, async ({ page }) => {
     await page.goto('/');
     await page.locator('input[type=file]').setInputFiles(`${ROOT}fixtures/golden/${photo}`);
     await page.getByRole('button', { name: '开始备课' }).click();
@@ -377,10 +544,27 @@ test('typing the p01 problem text finds the same lesson', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('an unknown problem (photo or text) is stored and reported as model_not_configured', async ({ page }) => {
-  expect(existsSync(fileURLToPath(new URL('./assets/unknown-p05.png', import.meta.url)))).toBe(true);
+test('a problem one letter away from a sample is refused, not given the sample\'s lecture', async ({ page }) => {
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p05.png', import.meta.url)));
+  await page.getByRole('textbox').fill(P05_NEAR_TEXT);
+  await page.getByRole('button', { name: '开始备课' }).click();
+  await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
+  await expect(page.getByTestId('failure')).toContainText('和样例 p05 很像，但不是同一道题');
+  await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
+  const id = new URL(page.url()).searchParams.get('lesson')!;
+  const state = (await (await page.request.get(`/api/lessons/${id}`)).json()) as { status: string; reason: string; message: string };
+  expect([state.status, state.reason]).toEqual(['failed', 'model_not_configured']);
+  expect(state.message).toContain('aa');
+  // what was typed is what is shown: not the photo of p05
+  await expect(page.getByText('六分之一')).toHaveCount(0);
+  await shot(page, 'upload-10-near-duplicate-refused');
+  expect(errors).toEqual([]);
+});
+
+test('an unknown problem (photo or text) is stored and reported as model_not_configured', async ({ page }) => {
+  expect(existsSync(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)))).toBe(true);
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)));
   await page.getByRole('button', { name: '开始备课' }).click();
   await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
@@ -393,7 +577,7 @@ test('an unknown problem (photo or text) is stored and reported as model_not_con
   await shot(page, 'upload-4-unknown-photo-model-not-configured');
 
   await page.goto('/');
-  await page.getByRole('textbox').fill(P05_TEXT);
+  await page.getByRole('textbox').fill(P07_TEXT);
   await page.getByRole('button', { name: '开始备课' }).click();
   await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await shot(page, 'upload-5-unknown-text-model-not-configured');

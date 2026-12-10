@@ -103,6 +103,21 @@ def test_rule4_unmatched_quote_falls_back_to_coarse_bar(source, kernel, anchors,
     assert [(d.line, d.rule, d.severity) for d in diags] == [(line, 4, "warning")]
 
 
+@pytest.mark.parametrize("quote, fatal", [("PA=3", True), ("pa=2", True), ("PA=2!", True), ("边长为3", True),
+                                          ("底面是菱形", False), ("PA=2", None)])
+def test_rule4_strict_quotes_refuse_a_missed_letter_or_digit(source, kernel, anchors, mutate, quote, fatal):
+    """FIX3 §1 (the prep pipeline compiles with ``strict_quotes``): a quote with a Latin letter or
+    a digit that is not in the material means the script is about another problem."""
+    src, line = mutate(source(), '~"PA=2" shade', f'~"{quote}" shade')
+    diags = [(d.line, d.rule, d.severity) for d in lint(src, kernel(), anchors(), strict_quotes=True)]
+    assert diags == ([] if fatal is None else [(line, 4, "error" if fatal else "warning")])
+    if fatal:
+        with pytest.raises(ScriptError, match="一字不差"):
+            compile(src, kernel(), anchors(), strict_quotes=True)
+    else:
+        assert compile(src, kernel(), anchors(), strict_quotes=True)
+
+
 @pytest.mark.parametrize("quote, src_ref", [
     ("PA=2", "q1.L2[10:14]"),
     (" P A ＝ ２ ", "q1.L2[10:14]"),  # spaces removed, full-width folded

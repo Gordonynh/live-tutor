@@ -1,15 +1,18 @@
 """``compile(script, kernel, anchors) -> Lesson`` (unbaked). MVP-ARCH §4.1–§4.3, §9.2;
-figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2.
+figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2; ``pedigree`` and ``mol3d``:
+docs/V03-ARCH.md §2.
 
-The compiler never does geometry, calculus or chemistry itself: coordinates, values, readings,
-tables, coefficients and relation checks all come from the ``KernelPort``. It enforces the six
-rules of §4.1 (per figure kind: V02-ARCH §2.4) and reports every violation with its source line
-(``ScriptError``); non-fatal findings end up in ``Lesson.warnings``.
+The compiler never does geometry, calculus, chemistry or genetics itself: coordinates, values,
+readings, tables, coefficients, genotypes, shapes and relation checks all come from the
+``KernelPort``. It enforces the six rules of §4.1 (per figure kind: V02-ARCH §2.4, V03-ARCH §2.4)
+and reports every violation with its source line (``ScriptError``); non-fatal findings end up in
+``Lesson.warnings``.
 
 Rule 2 (every number comes from the problem text or from a kernel slot) covers, as errors, the
 Arabic numbers of the narration, of ``jot`` / ``meas`` payloads and of ``eq`` lines (there 0 and 1
-and the index of a name are free), and the numbers on ``solid`` / ``func`` / ``span`` / ``rxn``
-lines. Numbers the narration or a ``jot`` writes as Chinese numerals (「最大值是五」) are checked
+and the index of a name are free), and the numbers on ``solid`` / ``func`` / ``span`` / ``rxn`` /
+``mol`` lines (not those of ``ind`` / ``mate`` / ``let``: the digits of an individual are its name).
+Numbers the narration or a ``jot`` writes as Chinese numerals (「最大值是五」) are checked
 against the problem text and the facts of the lesson's figures and reported as warnings: that scan
 reads free text (``spoken_numbers``), so it advises and does not stop the build.
 
@@ -39,7 +42,24 @@ from contracts import (
 
 from .errors import Diag, ScriptError
 from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot
-from .parser import FUNC_FNS, IDENT_RE, SCALAR_FNS, formula_elements, parse, species_id, split_points
+from .parser import (
+    ANGLE_SOURCES,
+    EVENT_WORDS,
+    FUNC_FNS,
+    IDENT_RE,
+    IND_ID_RE,
+    MODELS,
+    MODES,
+    MOL_SIG,
+    PED_SIG,
+    SCALAR_FNS,
+    SHAPES,
+    formula_elements,
+    parse,
+    species_id,
+    split_points,
+)
+from . import arith
 from .quote import find_quote, normalize, span_quad
 
 QA_VERBS = {"pulse", "mark", "show", "jot", "meas", "grid"}  # §9.2, V02-ARCH §2.3
@@ -47,6 +67,12 @@ RESERVED_QA = {"_fallback", "_filler"}
 FULL_PAGE = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
 
 CJK_RE = re.compile(r"[⺀-鿿豈-﫿＀-￯]")
+# fact kinds that are one number (FIX3 §5: the arithmetic a line states with them is evaluated)
+NUMERIC_KINDS = frozenset({"length", "angle", "scalar", "area", "volume", "count", "oxstate", "bondangle"})
+# which asks may be written under an individual / beside a bond angle (FIX3 §5): the fact must be about that one
+PED_MEAS_FNS = ("geno", "prob", "cond")
+FACT_CALL_RE = re.compile(r"\s*([A-Za-z_]\w*)\(\s*([^,()\s]+)")
+_LATIN_OR_DIGIT = re.compile(r"[A-Za-z0-9]")  # in an NFKC-folded quote (strict_quotes)
 # a number that is not the digits of a point name (A1, A_1, A_{1}) and not the tail of another number
 NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Z]_)(?<![A-Z]_\{)(?<![\d.])\d+(?:\.\d+)?")
 
@@ -65,7 +91,7 @@ ZH_NUM_RE = re.compile(rf"[{_ZH}]+(?:点[零〇一二三四五六七八九]+)?")
 # Words that contain a numeral but state no quantity; they are blanked before the scan.
 ZH_WORD_RE = re.compile(
     rf"第[{_ZH}]+"  # ordinals: 第二问, 第一步
-    rf"|[{_ZH}]+(?:角形|角函数|角板|棱柱|棱锥|棱台|边形|面角|面体|视图|象限|等分|线合一|元酸|元碱)"  # 三角形, 四棱锥, 二面角
+    rf"|[{_ZH}]+(?:角形|角函数|角板|角锥|角双锥|棱柱|棱锥|棱台|边形|面角|面体|视图|象限|等分|线合一|元酸|元碱)"  # 三角形, 四棱锥, 二面角, 三角锥形
     r"|[一二三四五六七八九十]+(?:氧|氯|硫|氟|溴|碘|氮|氢|硼|碳)化(?:[一二三四五六七八九十]+(?=[一-鿿]))?"  # 二氧化锰, 四氧化三铁
     r"|[一二三四五六七八九十]+水合|过二硫酸|四舍五入|十字|十分(?!之)|千万|万一|万能|百分(?:比|之)"  # 百分之二十: the 20 is the value
 )
@@ -137,6 +163,19 @@ CHEM_SIG = {
 }
 PLOT_ENTS = "axes、函数名、点名、span、arc(f,i)、zone(f,i)、drop(A)、tan(A)、level(A)"
 CHEM_ENTS = "eqn、物质 id、coef(物质)、coefs、eqsign、ox(元素)、ox(元素,物质)、bridge(元素)、wire"
+PED_ENTS = "chart、gen(n)、个体编号、pair(甲,乙)、kids(甲,乙)、ring(个体)、legend"
+MOL_ENTS = "mol(分子)、lp(分子)、ang(分子)、cage(分子)、shape(分子)"
+MOL_PARTS = ("mol", "lp", "ang", "cage", "shape")
+TABLE_KINDS = ("plot2d", "pedigree")  # figures whose kernel result carries tables (`grid`)
+TURN_KINDS = ("solid3d", "mol3d")  # figures drawn through the 3D camera (`view`)
+
+
+def genotypes(alleles: Sequence[str]) -> frozenset[str]:
+    """Every way to write a genotype with these allele letters (V03-ARCH §2.1): autosomal ``AA``
+    ``Aa`` ``aa`` (dominant letter first), X-linked ``XAXA`` ``XAXa`` ``XaXa`` ``XAY`` ``XaY``.
+    Which of them make sense under the mode of the chart is the kernel's business."""
+    d, r = alleles
+    return frozenset({d + d, d + r, r + r, f"X{d}X{d}", f"X{d}X{r}", f"X{r}X{r}", f"X{d}Y", f"X{r}Y"})
 
 
 def _nfkc(s: str) -> str:
@@ -164,14 +203,16 @@ class Compiled:
 
 class _Compiler:
     def __init__(self, script: Script, kernel: KernelPort, anchors, problem_text: str | None,
-                 materials: Mapping[str, Material] | None, strict_checks: bool):
+                 materials: Mapping[str, Material] | None, strict_checks: bool, strict_quotes: bool = False):
         self.script, self.kernel = script, kernel
         self.problem_text, self.strict_checks = problem_text, strict_checks
+        self.strict_quotes = strict_quotes
         self.diags: list[Diag] = []
         self.figs: dict[str, _Fig] = {}
         self.broken: set[str] = set()  # figures already reported; do not cascade "unknown figure"
         self.kernel_warnings: list[str] = []
         self.numbers: set[str] = set()
+        self._running: arith.Number | None = None  # what the last board line left for a line that begins with "="
         self._known: set[str] | None = None  # numbers of the problem text and of every kernel fact (lazy)
         if isinstance(anchors, Mapping):  # a parsed index.json
             anchors = AnchorIndex.model_validate(anchors)
@@ -273,8 +314,119 @@ class _Compiler:
     def _model_ok(self, fb: FigBlock) -> bool:
         """Rule 1 inside the fig block: every point and name is defined before it is used."""
         n0 = len(self.diags)
-        {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok}[fb.scene.kind](fb)
+        {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok,
+         "pedigree": self._ped_ok, "mol3d": self._mol_ok}[fb.scene.kind](fb)
         return len(self.diags) == n0
+
+    def _scalar_names(self, text: str, line: int, asks: set[str], others: set[str]) -> None:
+        """A scalar expression of a v0.3 figure: arithmetic over earlier asks."""
+        for ident in dict.fromkeys(IDENT_RE.findall(text)):
+            if ident not in asks and ident not in SCALAR_FNS:
+                what = "不是一个数，不能写在算式里" if ident in others else "还没有定义"
+                self.err(line, 1, f"名字 {ident} {what}")
+
+    def _ped_ok(self, fb: FigBlock) -> None:
+        """pedigree (V03-ARCH §2.1, §2.4): statements are evaluated in source order, so an
+        individual, a cross table and an ask count from their line on. Who can be whose parent,
+        which mode fits the chart and which genotypes that mode admits is left to the kernel."""
+        sc = fb.scene
+        genos = genotypes(sc.alleles)
+        inds: set[str] = set()
+        tables: set[str] = set()
+        asks: set[str] = set()
+        proves: set[str] = set()
+        letters = "、".join(sorted(genos, key=lambda g: (len(g), g)))
+
+        def person(iid: str, line: int) -> None:
+            if iid not in inds:
+                self.err(line, 1, f"个体 {iid} 还没有定义（先写它的 ind 行）")
+
+        def geno(text: str, line: int) -> None:
+            if text not in genos:
+                self.err(line, 1, f"「{text}」不是这张图的基因型；可写：{letters}（字母由 gene 行定，缺省 A a）")
+
+        def args(call: Call, line: int) -> None:
+            fixed, tail = PED_SIG[call.fn]
+            for what, arg in zip(fixed + tail[:1] * len(call.args), call.args):
+                arg = arg if isinstance(arg, str) else ""
+                if what == "I":
+                    person(arg, line)
+                elif what == "G":
+                    geno(arg, line)
+                elif what == "E" and arg not in EVENT_WORDS and arg not in genos:
+                    self.err(line, 1, f"「{arg}」不是一个事件；可写 {' / '.join(EVENT_WORDS)} 或一个基因型（{letters}）")
+                elif what == "T" and arg not in tables:
+                    self.err(line, 1, f"棋盘格 {arg} 还没有定义（先写 let {arg} = cross(…)）")
+                elif what == "W" and arg not in MODES:
+                    self.err(line, 1, f"「{arg}」不是一种遗传方式；可写 {' / '.join(MODES)}")
+                elif what == "S":
+                    self._scalar_names(arg, line, asks, inds | tables | proves)
+
+        def define(name: str, line: int, into: set[str]) -> None:
+            if name in tables or name in asks or name in proves:
+                self.err(line, 1, f"名字 {name} 重复定义")
+            into.add(name)
+
+        stmts = [("ind", d) for d in sc.inds] + [("mate", d) for d in sc.mates] + [("let", d) for d in sc.lets] \
+            + [("ask", d) for d in sc.asks] + [("prove", d) for d in sc.proves]
+        for head, d in sorted(stmts, key=lambda hd: hd[1].line):
+            if head == "ind":
+                for parent in d.parents or ():
+                    person(parent, d.line)
+                if d.geno is not None:
+                    geno(d.geno, d.line)
+                if d.id in inds:
+                    self.err(d.line, 1, f"个体 {d.id} 重复定义")
+                inds.add(d.id)
+            elif head == "mate":
+                person(d.a, d.line)
+                person(d.b, d.line)
+            else:
+                args(d.expr, d.line)
+                define(d.name, d.line, {"let": tables, "ask": asks, "prove": proves}[head])
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            self._scalar_names(chk.expr, chk.line, asks, inds | tables | proves)
+
+    def _mol_ok(self, fb: FigBlock) -> None:
+        """mol3d (V03-ARCH §2.2, §2.4): a molecule id counts from its ``mol`` line on, an ask from
+        its own line. Whether a formula is an AXn molecule the kernel can count is its business."""
+        sc = fb.scene
+        mols: set[str] = set()
+        asks: set[str] = set()
+        proves: set[str] = set()
+
+        def args(call: Call, line: int) -> None:
+            fixed, tail = MOL_SIG[call.fn]
+            for what, arg in zip(fixed + tail[:1] * len(call.args), call.args):
+                arg = arg if isinstance(arg, str) else ""
+                if what == "M" and arg not in mols:
+                    have = "、".join(species_id(m.formula) for m in sc.mols if m.line < line) or "无"
+                    self.err(line, 1, f"分子 {arg} 还没有定义（前面的 mol 行有：{have}）")
+                elif what == "H" and arg not in SHAPES:
+                    self.err(line, 1, f"「{arg}」不是形状的写法；可写 {' / '.join(SHAPES)}")
+                elif what == "V" and arg not in MODELS:
+                    hint = "（它是略去孤电子对以后的形状，要写 shape）" if arg in SHAPES else ""
+                    self.err(line, 1, f"「{arg}」不是 VSEPR 模型的写法{hint}；可写 {' / '.join(MODELS)}")
+                elif what == "K" and arg not in ANGLE_SOURCES:
+                    self.err(line, 1, f"{call.fn} 的第二个参数只能是 {' / '.join(ANGLE_SOURCES)}，而不是「{arg}」")
+                elif what == "A" and arg not in asks:
+                    self.err(line, 1, f"{call.fn} 比较的是前面两个 ask（写名字，不写算式），「{arg}」不是")
+
+        stmts = [("mol", d) for d in sc.mols] + [("ask", d) for d in sc.asks] + [("prove", d) for d in sc.proves]
+        for head, d in sorted(stmts, key=lambda hd: hd[1].line):
+            if head == "mol":
+                mols.add(species_id(d.formula))
+                continue
+            args(d.expr, d.line)
+            if d.name in asks or d.name in proves:
+                self.err(d.line, 1, f"名字 {d.name} 重复定义")
+            (asks if head == "ask" else proves).add(d.name)
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            self._scalar_names(chk.expr, chk.line, asks, mols | proves)
 
     def _plot_ok(self, fb: FigBlock) -> None:
         """plot2d: statements are evaluated in source order, so a name counts from its line on."""
@@ -430,7 +582,8 @@ class _Compiler:
     def _numbers(self) -> None:
         """Rule 2 whitelist: the numbers of the problem text (or, without one, of the templates,
         function bodies, spans and formulas). The numbers written on ``solid`` / ``func`` /
-        ``span`` / ``rxn`` lines must be in that text too."""
+        ``span`` / ``rxn`` / ``mol`` lines must be in that text too; a pedigree writes none (the
+        digits of ``II2`` are a name)."""
         solids: list[tuple[int, str, set[str]]] = []  # (line, what, numbers written there)
         for fb in self.script.figs:
             sc = fb.scene
@@ -442,6 +595,11 @@ class _Compiler:
             if sc.kind == "chem":  # subscripts and charges
                 formulas = " ".join(sp.formula for sp in [*sc.rxn.lhs, *sc.rxn.rhs])
                 solids.append((sc.rxn.line, "rxn 行", set(re.findall(r"\d+", formulas))))
+                continue
+            if sc.kind == "mol3d":  # subscripts and charges, molecule by molecule
+                solids += [(m.line, "mol 行", set(re.findall(r"\d+", m.formula))) for m in sc.mols]
+                continue
+            if sc.kind == "pedigree":
                 continue
             flat: list[str] = []
 
@@ -515,8 +673,15 @@ class _Compiler:
                 else:
                     used.update(IDENT_RE.findall(term))
 
+            sigs = {"pedigree": PED_SIG, "mol3d": MOL_SIG}.get(sc.kind)
             for decl in [*sc.asks, *sc.proves]:
-                scan(decl.expr)
+                if sigs is None:
+                    scan(decl.expr)
+                    continue
+                fixed, tail = sigs[decl.expr.fn]  # only the positions that take an ask: an event `aa` is not the ask `aa`
+                for what, arg in zip(fixed + tail[:1] * len(decl.expr.args), decl.expr.args):
+                    if what in "SA":
+                        scan(arg)
             if sc.kind == "plot2d":  # an ask a point, a derived function or the span is built on is used
                 for decl in [*sc.lets, *sc.funcs]:
                     scan(decl.expr)
@@ -534,6 +699,7 @@ class _Compiler:
 
     def _utts(self, sec: Section, prefix: str) -> list[dict]:
         out = []
+        self._running = None
         for i, say in enumerate(sec.says, 1):
             uid = f"{prefix}.u{i}"
             text, cues = self._say(say)
@@ -560,7 +726,58 @@ class _Compiler:
                 self._check_numbers(part, say.line, "讲稿")
                 self._check_spoken(part, say.line, "讲稿")
                 out += part
+        for wrong in arith.check_spoken([None if isinstance(p, Cue) else self._arith_part(p) for p in say.parts]):
+            self.err(say.line, 2, f"讲稿里的算式不成立：{wrong}")
         return out, cues
+
+    def _arith_part(self, part: str | Slot) -> str | arith.Val | arith.Opaque:
+        """A piece of a line for ``arith``: text as it is, a slot as its number when it is one."""
+        if isinstance(part, str):
+            return part
+        fig = self.figs.get(part.fig)
+        fact = fig.result.facts.get(part.name) if fig is not None and part.kind == "=" else None
+        if fact is None or fact.kind not in NUMERIC_KINDS:
+            return arith.Opaque(str(part))
+        form = fact.deg if part.fmt == "deg" and fact.deg is not None else fact
+        value = arith.number(form.exact, form.float)
+        return arith.Opaque(str(part)) if value is None else arith.Val(value, str(part))
+
+    def _check_arith(self, act: Action) -> None:
+        """FIX3 §5: the equalities and inequalities a board line states with numeric slots must hold."""
+        wrong, self._running = arith.check_board([self._arith_part(p) for p in act.text or []], self._running)
+        for msg in wrong:
+            self.err(act.line, 2, f"{act.verb} 这一行的算式不成立：{msg}；每个数都是内核给的，但凑不成这个式子")
+
+    def _check_meas(self, fig: _Fig, act: Action, ents: list[str | None]) -> None:
+        """FIX3 §5: what is written under an individual or beside a bond angle must be a fact about
+        that individual (``geno`` / ``prob`` / ``cond``) or the bond angle of that molecule, from a
+        slot: a value by hand, or the value of somebody else, is refused."""
+        ped = fig.kind == "pedigree"
+        what = "个体" if ped else "键角"
+        slots = [p for p in act.text or [] if isinstance(p, Slot)]
+        if any(s.kind != "=" for s in slots):
+            return  # {?…} in a value is already an error
+        literal = "".join(p for p in act.text or [] if isinstance(p, str))
+        if not slots or re.search(r"\d", _nfkc(literal)):
+            self.err(act.line, 1, f"meas 标在{what}上的值必须整个来自内核槽位（{{={act.refs[0].head}.…}}），不能手写")
+            return
+        for ent in ents:
+            if ent is None:
+                continue
+            target = ent if ped else ent[4:-1]  # ang(NH3) → NH3
+            for s in slots:
+                fact = fig.result.facts.get(s.name) if s.fig == act.refs[0].head else None
+                if fact is None:
+                    if s.fig != act.refs[0].head:
+                        self.err(act.line, 1, f"meas {act.refs[0].head}.{ent} 的值 {s} 来自另一张图")
+                    continue  # an unknown fact is reported by the slot itself
+                m = FACT_CALL_RE.match(fact.expr)
+                fn, arg = (m.group(1), m.group(2)) if m else ("", "")
+                ok = (fn in PED_MEAS_FNS if ped else fact.kind == "bondangle" and fn == "angle") and arg == target
+                if not ok:
+                    want = f"geno({target})、prob({target}, …) 或 cond({target}, …)" if ped else f"angle({target})"
+                    self.err(act.line, 1, f"meas {act.refs[0].head}.{ent} 的值 {s} 是 {fact.expr}，不是这个{what}的；"
+                                          f"这里只能写 {want} 的槽位")
 
     def _slot(self, slot: Slot, mode: str, line: int) -> str:
         """Expand a slot. mode: "say" (Chinese reading), "tex" (LaTeX), "board" (jot source)."""
@@ -601,9 +818,11 @@ class _Compiler:
     def _op(self, act: Action) -> dict | None:
         if act.verb == "jot":
             runs = self._runs(act)
+            self._check_arith(act)
             return {"k": "text", "role": act.role, "runs": runs} if runs else None
         if act.verb == "eq":
             self._check_eq(act)
+            self._check_arith(act)
             return {"k": "math", "tex": self._tex(act)}
         if act.verb == "grid":
             return self._grid(act)
@@ -627,6 +846,15 @@ class _Compiler:
                         if ent is not None and ent not in fig.result.fig.pts:
                             self.err(act.line, 1, f"函数图像上 meas 只能标点，{act.refs[0].head}.{ent} 不是点")
                             ents[ents.index(ent)] = None
+                elif fig.kind in ("pedigree", "mol3d"):  # V03-ARCH §2.3: under an individual, beside an angle arc
+                    people = {i.id for i in fig.result.fig.inds} if fig.kind == "pedigree" else set()
+                    for k, ent in enumerate(ents):
+                        if ent is not None and not (ent in people if fig.kind == "pedigree" else ent.startswith("ang(")):
+                            where = "系谱图上 meas 只能标在个体下面" if fig.kind == "pedigree" else \
+                                "分子模型上 meas 只能标在键角的弧旁边（ang(分子)）"
+                            self.err(act.line, None, f"{where}，{act.refs[0].head}.{ent} 不行")
+                            ents[k] = None
+                    self._check_meas(fig, act, ents)
                 self._check_numbers("".join(p for p in act.text if isinstance(p, str)), act.line, "meas ")
                 op["tex"] = self._tex(act)
             return None if None in ents else op
@@ -636,9 +864,12 @@ class _Compiler:
         fig = self._figctx(target.head, act.line)
         if fig is None:
             return None
-        if fig.kind != "solid3d":  # V02-ARCH §2.3: turning and relation marks exist on solids only
-            what = "view（转动）" if act.verb == "view" else "关系标记（mark …rt / ang / eq / par）"
-            self.err(act.line, None, f"{what}只用于立体图（solid3d），图 {target.head} 是 {fig.kind}")
+        # V02-ARCH §2.3, V03-ARCH §2.3: relation marks exist on solids only; solids and molecules can be turned
+        if act.verb == "view" and fig.kind not in TURN_KINDS:
+            self.err(act.line, None, f"view（转动）只用于立体图（solid3d）和分子模型（mol3d），图 {target.head} 是 {fig.kind}")
+            return None
+        if act.verb == "mark" and fig.kind != "solid3d":
+            self.err(act.line, None, f"关系标记（mark …rt / ang / eq / par）只用于立体图（solid3d），图 {target.head} 是 {fig.kind}")
             return None
         if act.verb == "view":
             bad = [k for k, v in act.opts.items() if k not in ("yaw", "pitch", "spin") or not isinstance(v, float)]
@@ -736,6 +967,10 @@ class _Compiler:
             return self._ent_plot(fig, ref, line)
         if fig.kind == "chem":
             return self._ent_chem(fig, ref, line)
+        if fig.kind == "pedigree":
+            return self._ent_ped(fig, ref, line)
+        if fig.kind == "mol3d":
+            return self._ent_mol(fig, ref, line)
         name = ref.path[0] if len(ref.path) == 1 else ""
         res = fig.result
         if ref.args is None:
@@ -864,9 +1099,67 @@ class _Compiler:
         self._not_ent(fig, ref, line, CHEM_ENTS)
         return None
 
+    def _ent_ped(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """pedigree entities (V03-ARCH §2.3): chart, gen(n), an individual, pair(a,b), kids(a,b),
+        ring(individual), legend; all looked up in the kernel's chart. A couple is written out in
+        the order of ``fig.unions`` whichever way the script names it."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        f, args = fig.result.fig, ref.args
+        people = {i.id for i in f.inds}
+        nobody = f"图 {ref.head} 里没有个体 {{}}；有：{'、'.join(i.id for i in f.inds)}"
+        if args is None:
+            if name in ("chart", "legend") or name in people:
+                return name
+            if IND_ID_RE.fullmatch(name):
+                self.err(line, 1, nobody.format(name))
+            else:
+                self._not_ent(fig, ref, line, PED_ENTS)
+            return None
+        if name == "gen" and len(args) == 1:
+            if not args[0].isdigit() or not 1 <= int(args[0]) <= len(f.gens):
+                self.err(line, 1, f"{ref}：图 {ref.head} 有 {len(f.gens)} 代，代次从 1 起")
+                return None
+            return f"gen({int(args[0])})"
+        if name == "ring" and len(args) == 1:
+            if args[0] not in people:
+                self.err(line, 1, nobody.format(args[0]))
+                return None
+            return f"ring({args[0]})"
+        if name in ("pair", "kids") and len(args) == 2:
+            union = next((u for u in f.unions if {u.a, u.b} == set(args)), None)
+            if union is None:
+                have = "、".join(f"{u.a} 和 {u.b}" for u in f.unions) or "无"
+                self.err(line, 1, f"{ref}：{args[0]} 和 {args[1]} 不是图上的一对夫妻；有：{have}")
+                return None
+            if name == "kids" and not union.kids:
+                self.err(line, 1, f"{ref}：{union.a} 和 {union.b} 在图上没有孩子，没有亲子线")
+                return None
+            return f"{name}({union.a},{union.b})"
+        self._not_ent(fig, ref, line, PED_ENTS)
+        return None
+
+    def _ent_mol(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """mol3d entities (V03-ARCH §2.3), all written with brackets: mol / lp / ang / cage /
+        shape (molecule id). ``lp`` needs a molecule that has lone pairs."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        mols = {m.id: m for m in fig.result.fig.mols}
+        if ref.args is None or name not in MOL_PARTS or len(ref.args) != 1:
+            hint = f"；分子要写成 mol({name})" if ref.args is None and name in mols else ""
+            self._not_ent(fig, ref, line, MOL_ENTS, hint)
+            return None
+        mol = mols.get(ref.args[0])
+        if mol is None:
+            self.err(line, 1, f"图 {ref.head} 里没有分子 {ref.args[0]}；有：{'、'.join(mols)}")
+            return None
+        if name == "lp" and not mol.lobes:
+            self.err(line, 1, f"{ref}：{mol.id} 的中心原子上没有孤电子对，没有东西可画")
+            return None
+        return f"{name}({mol.id})"
+
     def _grid(self, act: Action) -> dict | None:
         """``grid G.trend [row=<key>] [col=<n> [to=<m>]]`` → ``fig.grid`` with explicit cells: the
-        selected rows × columns plus the header cell of every selected row (V02-ARCH §2.3)."""
+        selected rows × columns plus the header cell of every selected row (V02-ARCH §2.3). The
+        tables are the kernel's: ``trend`` of a plot2d figure, the cross tables of a pedigree."""
         ref = act.refs[0]
         if ref.head in self.aliases:
             self.err(act.line, None, f"grid 揭示的是图里的表格，{ref.head} 是材料")
@@ -874,8 +1167,9 @@ class _Compiler:
         fig = self._figctx(ref.head, act.line)
         if fig is None:
             return None
-        if fig.kind != "plot2d":
-            self.err(act.line, None, f"grid 只用于函数图像（plot2d）的表格，图 {ref.head} 是 {fig.kind}，没有表")
+        if fig.kind not in TABLE_KINDS:
+            self.err(act.line, None, f"grid 只用于函数图像（plot2d）的表格和系谱图（pedigree）的棋盘格，"
+                                     f"图 {ref.head} 是 {fig.kind}，没有表")
             return None
         if bad := sorted(set(act.opts) - {"row", "col", "to"}):
             self.err(act.line, None, f"grid 只接受 row=、col=、to=，不认识「{bad[0]}=」")
@@ -977,6 +1271,12 @@ class _Compiler:
             if hit := find_quote(cand, act.quote):
                 quad = span_quad(cand, *hit, page.w if page else 1, page.h if page else 1)
                 return {**op, "quads": [quad], "src": f"{cand.id}[{hit[0]}:{hit[1]}]"}
+        if self.strict_quotes and _LATIN_OR_DIGIT.search(normalize(act.quote)):
+            # the script quotes a letter or a number the material does not have there: it was
+            # written for another problem (Aa for aa, PA=2 for PA=3), not merely typeset differently
+            self.err(act.line, 4, f"引文「{act.quote}」在 {alias}.{aid} 里没有精确匹配；带字母或数字的引文必须和材料一字不差"
+                                  "（这份讲稿写的不是这份材料上的题）")
+            return None
         self.warn(act.line, 4, f"引文「{act.quote}」在 {alias}.{aid} 里没有精确匹配，已退为整行侧边条（coarse）")
         return {**op, "style": "bar", "coarse": True}
 
@@ -999,17 +1299,18 @@ def _optstr(v: float | str) -> str:
     return v if isinstance(v, str) else f"{v:g}"
 
 
-def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks) -> _Compiler:
+def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks,
+              strict_quotes: bool = False) -> _Compiler:
     script = parse(source) if isinstance(source, str) else source
-    return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks)
+    return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
 
 
 def compile_detailed(source: str | Script, kernel: KernelPort,
                      anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
                      problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-                     strict_checks: bool = True) -> Compiled:
+                     strict_checks: bool = True, strict_quotes: bool = False) -> Compiled:
     """Like ``compile`` but also returns the kernel results and the warning diagnostics."""
-    c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks)
+    c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
     lesson = c.run()
     return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags)
 
@@ -1017,25 +1318,28 @@ def compile_detailed(source: str | Script, kernel: KernelPort,
 def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the documented name
             anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
             problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-            strict_checks: bool = True) -> Lesson:
+            strict_checks: bool = True, strict_quotes: bool = False) -> Lesson:
     """Compile a ``.bs`` source (or a parsed ``Script``) into an unbaked ``Lesson``.
 
     ``anchors``: the anchor index of the lesson's material(s), in ``use`` order; without it,
     material actions are dropped with a warning. ``problem_text``: the text rule 2 checks numbers
     against (default: the anchor lines). ``strict_checks=False`` turns a failed ``check`` into a
-    warning (the kernel value wins). Raises ``ScriptError`` listing every violation with its line.
+    warning (the kernel value wins). ``strict_quotes=True`` (the prep pipeline) makes a material
+    quote that has a Latin letter or a digit in it and does not match its anchor an error instead
+    of a coarse side bar: such a miss means the script is about another problem (FIX3 §1).
+    Raises ``ScriptError`` listing every violation with its line.
     """
     return compile_detailed(source, kernel, anchors, problem_text=problem_text, materials=materials,
-                            strict_checks=strict_checks).lesson
+                            strict_checks=strict_checks, strict_quotes=strict_quotes).lesson
 
 
 def lint(source: str | Script, kernel: KernelPort,
          anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
          problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-         strict_checks: bool = True) -> list[Diag]:
+         strict_checks: bool = True, strict_quotes: bool = False) -> list[Diag]:
     """Every error and warning of a script, without raising."""
     try:
-        c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks)
+        c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
     except ScriptError as e:  # syntax errors
         return e.diags
     try:

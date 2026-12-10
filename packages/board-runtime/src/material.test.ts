@@ -31,6 +31,18 @@ describe('material marks', () => {
     expect(markPaths('shade', quad, 1600, 900, 3)[0]!.width).toBeGreaterThan(30); // a highlighter
   });
 
+  it('frames a whole figure block closely: the padding does not grow with the height of the block', () => {
+    // the printed pedigree chart of d5.png (q1.fig1): 410 page px high
+    const block: Quad = [0.20227, 0.42625, 0.60898, 0.42625, 0.60898, 0.88264, 0.20227, 0.88264];
+    const v = markPaths('frame', block, 1600, 900, 3).flatMap((p) => nums(p.d));
+    const [xs, ys] = [v.filter((_, i) => i % 2 === 0), v.filter((_, i) => i % 2 === 1)];
+    expect(Math.min(...ys)).toBeGreaterThan(0.42625 * 900 - 20); // clear of the line of text above it
+    expect(Math.max(...ys)).toBeLessThan(0.88264 * 900 + 20);
+    expect(Math.min(...xs)).toBeGreaterThan(0.20227 * 1600 - 20);
+    expect(Math.max(...xs)).toBeLessThan(0.60898 * 1600 + 20);
+    expect(Math.min(...ys)).toBeLessThan(0.42625 * 900); // and still outside the block
+  });
+
   it('reveals with stroke-dashoffset as a function of progress', () => {
     const paths = markPaths('ring', quad, 1600, 900, 3);
     expect(markSvg(paths, 0)).toBe('');

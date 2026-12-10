@@ -1,0 +1,53 @@
+{
+  "name": "M",
+  "kind": "mol3d",
+  "mols": [{"formula": "CH4", "line": 8}, {"formula": "NH3", "line": 9}, {"formula": "H2O", "line": 10}, {"formula": "CO2", "line": 11}],
+  "asks": [
+    {"name": "x1", "expr": {"fn": "sigma", "args": ["CH4"], "kw": {}}, "line": 12},
+    {"name": "x2", "expr": {"fn": "sigma", "args": ["NH3"], "kw": {}}, "line": 13},
+    {"name": "x3", "expr": {"fn": "sigma", "args": ["H2O"], "kw": {}}, "line": 14},
+    {"name": "x4", "expr": {"fn": "sigma", "args": ["CO2"], "kw": {}}, "line": 15},
+    {"name": "a1", "expr": {"fn": "valence", "args": ["CH4"], "kw": {}}, "line": 16},
+    {"name": "a2", "expr": {"fn": "valence", "args": ["NH3"], "kw": {}}, "line": 17},
+    {"name": "a3", "expr": {"fn": "valence", "args": ["H2O"], "kw": {}}, "line": 18},
+    {"name": "a4", "expr": {"fn": "valence", "args": ["CO2"], "kw": {}}, "line": 19},
+    {"name": "b1", "expr": {"fn": "need", "args": ["CH4"], "kw": {}}, "line": 20},
+    {"name": "b4", "expr": {"fn": "need", "args": ["CO2"], "kw": {}}, "line": 21},
+    {"name": "e1", "expr": {"fn": "lone", "args": ["CH4"], "kw": {}}, "line": 22},
+    {"name": "e2", "expr": {"fn": "lone", "args": ["NH3"], "kw": {}}, "line": 23},
+    {"name": "e3", "expr": {"fn": "lone", "args": ["H2O"], "kw": {}}, "line": 24},
+    {"name": "e4", "expr": {"fn": "lone", "args": ["CO2"], "kw": {}}, "line": 25},
+    {"name": "n1", "expr": {"fn": "pairs", "args": ["CH4"], "kw": {}}, "line": 26},
+    {"name": "n2", "expr": {"fn": "pairs", "args": ["NH3"], "kw": {}}, "line": 27},
+    {"name": "n3", "expr": {"fn": "pairs", "args": ["H2O"], "kw": {}}, "line": 28},
+    {"name": "n4", "expr": {"fn": "pairs", "args": ["CO2"], "kw": {}}, "line": 29},
+    {"name": "h1", "expr": {"fn": "hybrid", "args": ["CH4"], "kw": {}}, "line": 30},
+    {"name": "h4", "expr": {"fn": "hybrid", "args": ["CO2"], "kw": {}}, "line": 31},
+    {"name": "t1", "expr": {"fn": "angle", "args": ["CH4"], "kw": {}}, "line": 32},
+    {"name": "t2", "expr": {"fn": "angle", "args": ["NH3"], "kw": {}}, "line": 33},
+    {"name": "t3", "expr": {"fn": "angle", "args": ["H2O"], "kw": {}}, "line": 34},
+    {"name": "t4", "expr": {"fn": "angle", "args": ["CO2"], "kw": {}}, "line": 35},
+    {"name": "t3m", "expr": {"fn": "angle", "args": ["H2O", "measured"], "kw": {}}, "line": 36}
+  ],
+  "proves": [
+    {"name": "s1", "expr": {"fn": "shape", "args": ["CH4", "tetra"], "kw": {}}, "line": 37},
+    {"name": "s2", "expr": {"fn": "shape", "args": ["NH3", "pyramid"], "kw": {}}, "line": 38},
+    {"name": "s3", "expr": {"fn": "shape", "args": ["H2O", "bent"], "kw": {}}, "line": 39},
+    {"name": "s4", "expr": {"fn": "shape", "args": ["CO2", "linear"], "kw": {}}, "line": 40},
+    {"name": "v2", "expr": {"fn": "model", "args": ["NH3", "tetra"], "kw": {}}, "line": 41},
+    {"name": "v3", "expr": {"fn": "model", "args": ["H2O", "tetra"], "kw": {}}, "line": 42},
+    {"name": "o1", "expr": {"fn": "lt", "args": ["t2", "t1"], "kw": {}}, "line": 43},
+    {"name": "o2", "expr": {"fn": "lt", "args": ["t3", "t2"], "kw": {}}, "line": 44},
+    {"name": "np1", "expr": {"fn": "nonpolar", "args": ["CO2"], "kw": {}}, "line": 45},
+    {"name": "np2", "expr": {"fn": "nonpolar", "args": ["CH4"], "kw": {}}, "line": 46},
+    {"name": "po1", "expr": {"fn": "polar", "args": ["H2O"], "kw": {}}, "line": 47},
+    {"name": "po2", "expr": {"fn": "polar", "args": ["NH3"], "kw": {}}, "line": 48}
+  ],
+  "checks": [
+    {"name": "n1", "expr": "4", "line": 49},
+    {"name": "e3", "expr": "2", "line": 50},
+    {"name": "t2", "expr": "107", "line": 51},
+    {"name": "t3", "expr": "105", "line": 52},
+    {"name": "t4", "expr": "180", "line": 53}
+  ]
+}

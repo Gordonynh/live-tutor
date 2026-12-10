@@ -25,7 +25,7 @@ class TtsResult(BaseModel):
 @runtime_checkable
 class KernelPort(Protocol):
     def evaluate(self, scene: AnyScene) -> KernelResult:
-        """Solve one fig block of any kind (``Scene`` / ``PlotScene`` / ``ChemScene``). Raises
+        """Solve one fig block of any kind (a member of ``AnyScene``). Raises
         ``KernelError`` (kernel package) with ``.line`` on bad input."""
         ...
 

@@ -1,5 +1,5 @@
-// Written by fixtures/tools/build_qa_vectors.py from services/kernel/kernel/chem_names.py. Do not edit:
-// change the kernel's table and run the tool. qaMatch.ts builds the lexicon of a chem lesson from it.
+// Written by fixtures/tools/build_qa_vectors.py from services/kernel/kernel/chem_names.py and mol_data.py. Do not
+// edit: change the kernel's tables and run the tool. qaMatch.ts builds the lexicon of a chem or mol3d lesson from it.
 
 /** element symbol -> Chinese name */
 export const ELEMENT_ZH: Record<string, string> = {
@@ -88,4 +88,13 @@ export const SPECIES_ZH: Record<string, string> = {
 export const SOLUTION_ZH: Record<string, string> = {
   "HCl": "盐酸", "H2SO4": "硫酸", "HNO3": "硝酸", "H3PO4": "磷酸", "HF": "氢氟酸", "HBr": "氢溴酸", "HI": "氢碘酸", "H2S": "氢硫酸",
   "CH3COOH": "醋酸", "NH3": "氨水", "NH3*H2O": "氨水", "NaOH": "氢氧化钠溶液", "KOH": "氢氧化钾溶液", "H2O2": "双氧水",
+};
+
+/** molecules and ions of the structure chapter that SPECIES_ZH does not have */
+export const MOL_ZH: Record<string, string> = {
+  "BF3": "三氟化硼", "BCl3": "三氯化硼", "BBr3": "三溴化硼", "BeCl2": "氯化铍", "AlBr3": "溴化铝", "CF4": "四氟化碳", "CBr4": "四溴化碳",
+  "SiF4": "四氟化硅", "PF3": "三氟化磷", "PBr3": "三溴化磷", "PF5": "五氟化磷", "AsH3": "砷化氢", "AsCl3": "三氯化砷", "H2Se": "硒化氢",
+  "SCl2": "二氯化硫", "SeO3": "三氧化硒", "XeO3": "三氧化氙", "XeO4": "四氧化氙", "NH2^-": "氨基负离子", "BF4^-": "四氟硼酸根离子",
+  "BH4^-": "硼氢根离子", "BO3^3-": "硼酸根离子", "SiO4^4-": "原硅酸根离子", "SiF6^2-": "六氟硅酸根离子", "AlF6^3-": "六氟合铝酸根离子",
+  "AsO4^3-": "砷酸根离子", "SeO4^2-": "硒酸根离子", "IO4^-": "高碘酸根离子", "NO2^+": "硝酰阳离子", "CH3^+": "甲基正离子", "CH3^-": "甲基负离子",
 };
