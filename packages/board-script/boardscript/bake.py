@@ -27,6 +27,8 @@ BOUNDS = {
     "fig.show": (400, 900), "fig.pulse": (500, 1000), "fig.mark": (300, 800), "mat.mark": (300, 800),
     "fig.meas": (400, 900), "fig.view": (800, 2000), "mat.view": (400, 900), "math": (600, 2400),
     "fig.grid": (400, 1200),
+    # v0.5 general vocabulary (docs/V05-ARCH.md §2.3): a script table, a line mark, a picture card
+    "tab": (600, 2400), "line.mark": (300, 800), "pic": (400, 900),
 }
 # entities that are drawn stroke by stroke and take longer than a point or a label: a whole curve
 # (`f`, `g1`), a piece of one, an equation skeleton, an electron bridge (docs/V02-ARCH.md §2.5), a

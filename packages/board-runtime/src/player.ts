@@ -116,9 +116,11 @@ export class Player {
     this.answer = null;
     this.mainT = 0;
     this.wantPlay = false;
+    const urlOf = opts.materialUrl ?? ((_a: string, _m: Material, page: Page) => resolveUrl(page.img, baseUrl));
+    // picture cards (v0.5 `pic`) crop a material page: same URLs as the material panel
+    this.boardView.setPicUrl(urlOf);
     this.boardView.setLesson(lesson, collectItems(this.main.entries.map((e) => e.utt)));
     const [alias, mat] = Object.entries(lesson.materials)[0] ?? [];
-    const urlOf = opts.materialUrl ?? ((_a: string, _m: Material, page: Page) => resolveUrl(page.img, baseUrl));
     await this.matView?.setMaterial(mat ?? null, (page) => urlOf(alias!, mat!, page));
     if (this.audio) {
       for (const e of this.main.entries) if (e.utt.audio) void this.audio.preload(resolveUrl(e.utt.audio, baseUrl));

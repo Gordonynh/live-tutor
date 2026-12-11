@@ -1,4 +1,4 @@
-// Board-script line grammar (MVP-ARCH §4.1, docs/V02-ARCH.md §2). The file is line-oriented: parser.py splits it into
+// Board-script line grammar (MVP-ARCH §4.1, docs/V02-ARCH.md §2, docs/V05-ARCH.md §2.3). The file is line-oriented: parser.py splits it into
 // lines, reads the head word, and parses the rest of each structured line with one of the start
 // rules below. Free text (say lines, titles, triggers, `:=` payloads) never reaches Lark.
 // Keywords (templates, operators, verbs, roles, styles) are whitelisted in parser.py; nothing is
@@ -12,7 +12,12 @@ m_def:   ID "=" expr                         // let / ask / prove <name> = <call
 m_seg:   ID+                                 // seg XY …
 m_check: ID "==" expr                        // check <ask> == <scalar>
 m_func:  ID "(" ID ")" "=" expr              // func f(x) = <scalar in x>          (plot2d)
-m_span:  lbr expr "," expr rbr               // span [-2, 2] | span (0, 1]         (plot2d)
+m_span:  lbr expr "," expr rbr               // span [-2, 2] | span (0, 1]         (plot2d, line1d)
+m_var:   ID ID [CMP expr]                    // var n int > 0                      (calc, v0.5)
+m_expr:  expr                                // pt A = 3/2                         (line1d, v0.5)
+// v0.5 statements read by parser.py without Lark: `from W.s` and `pt A = W.r:1` (line1d), every diagram
+// statement (coordinates, quoted labels), `tier` / `aim` / `brief`, and the action heads `#tag`, `chain=`,
+// `tab` rows, `mark #tag …` and inline emphasis.
 // `rxn` (chem) is not parsed here: formulas are read by parser.py with regular expressions.
 
 lbr: "["                         -> closed

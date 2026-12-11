@@ -1,4 +1,7 @@
-"""Lesson states: live ones in memory (with subscribers for SSE), finished ones on disk."""
+"""Lesson states: live ones in memory (with subscribers for SSE), finished ones on disk.
+
+v0.5: a ready state read from disk carries ``tier`` (``meta.json``, else the lesson's own), and for a
+general-tier package ``vet`` and ``dual`` from ``meta.json``."""
 
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import time
 from pathlib import Path
 from typing import AsyncIterator
 
-from contracts import Lesson, LessonState
+from contracts import Lesson, LessonState, VetCount
 
 LESSON_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}")
 GENERATED_ID = re.compile(r"l[0-9a-f]{10}")  # ids made by the REST API; never p01 or ``--id demo``
@@ -27,19 +30,32 @@ def lesson_id_for(material_id: str | None, text: str | None) -> str:
     return "l" + hashlib.sha256(key.encode()).hexdigest()[:10]
 
 
+MAX_TRAIL = 64  # progress states kept per prep run (each step and repair round is one)
+
+
 class LessonStore:
     def __init__(self, lessons_dir: Path):
         self.dir = Path(lessons_dir)
         self._states: dict[str, LessonState] = {}
         self._subs: dict[str, set[asyncio.Queue[LessonState]]] = {}
         self._loaded: dict[str, int] = {}  # lesson id -> mtime of the lesson.json held in memory
+        # the progress steps of the current prep run, so a page that subscribes late (a fast model, a
+        # reconnect) still sees every step it missed (v0.5: 写课纲 / 核验 are quick with a mock)
+        self._trail: dict[str, list[LessonState]] = {}
 
     def folder(self, lesson_id: str) -> Path | None:
         return self.dir / lesson_id if LESSON_ID.fullmatch(lesson_id) else None
 
     def publish(self, state: LessonState) -> None:
-        if self._states.get(state.id) == state:
+        prev = self._states.get(state.id)
+        if prev == state:
             return
+        if prev is None or prev.status in TERMINAL:  # a new prep run
+            self._trail[state.id] = []
+        trail = self._trail.setdefault(state.id, [])
+        if state.progress is not None and (not trail or trail[-1].progress != state.progress) \
+                and len(trail) < MAX_TRAIL:
+            trail.append(state)
         self._states[state.id] = state
         for q in self._subs.get(state.id, ()):
             q.put_nowait(state)
@@ -55,8 +71,14 @@ class LessonStore:
             stamp = path.stat().st_mtime_ns
             if self._loaded.get(lesson_id) != stamp:  # first read, or re-prepared by the CLI
                 lesson = Lesson.model_validate_json(path.read_text(encoding="utf-8"))
-                self._states[lesson_id] = LessonState(id=lesson_id, status="ready", lesson=lesson,
-                                                      model=_written_by(folder))
+                meta = _meta(folder)
+                model = meta.get("model")
+                self._states[lesson_id] = LessonState(
+                    id=lesson_id, status="ready", lesson=lesson,
+                    model=model if isinstance(model, str) and model else None,
+                    tier=meta.get("tier") if meta.get("tier") in ("exact", "general") else lesson.tier,
+                    vet=_vet_of(meta.get("vet")),
+                    dual=meta.get("dual") if meta.get("dual") in ("agree", "differ", "skipped") else None)
                 self._loaded[lesson_id] = stamp
                 try:
                     os.utime(folder)  # in use: ``prune`` counts from the last write or first read
@@ -101,11 +123,16 @@ class LessonStore:
         return removed
 
     async def events(self, lesson_id: str) -> AsyncIterator[LessonState]:
-        """The current state, then every change until ready / failed."""
+        """The progress states of the current run this subscriber missed, the current state, then every
+        change until ready / failed."""
         queue: asyncio.Queue[LessonState] = asyncio.Queue()
         self._subs.setdefault(lesson_id, set()).add(queue)
         try:
             state = self.get(lesson_id)
+            if state is not None:
+                for past in self._trail.get(lesson_id, ()):
+                    if past.progress != state.progress:
+                        yield past
             while state is not None:
                 yield state
                 if state.status in TERMINAL:
@@ -115,10 +142,20 @@ class LessonStore:
             self._subs[lesson_id].discard(queue)
 
 
-def _written_by(folder: Path) -> str | None:
-    """``meta.json``'s model label of a package a model wrote (v0.4); None for hand-written ones."""
+def _meta(folder: Path) -> dict:
+    """``meta.json`` of a package a model wrote (v0.4: model label; v0.5: tier, fallback_from, vet,
+    dual); empty for hand-written ones or an unreadable file."""
     try:
-        model = json.loads((folder / "meta.json").read_text(encoding="utf-8")).get("model")
-    except (OSError, ValueError, AttributeError):
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _vet_of(raw: object) -> VetCount | None:
+    if not isinstance(raw, dict):
         return None
-    return model if isinstance(model, str) and model else None
+    try:
+        return VetCount(ok=int(raw.get("ok", 0)), open=int(raw.get("open", 0)), cut=int(raw.get("cut", 0)))
+    except (TypeError, ValueError):
+        return None

@@ -99,6 +99,9 @@ class Ready(Model):
     tts: str = Field(description='e.g. "edge-tts:zh-CN-XiaoxiaoNeural" or "none"')
     model: str = Field(description='e.g. "replay", or "replay+anthropic:claude-opus-5-5" when live answers can use a model')
     stt: str | None = Field(default=None, exclude_if=lambda v: v is None, description='server speech recognition, e.g. "openai:whisper-1"; None: none (v0.4)')
+    tier: Literal["exact", "general"] | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="v0.5: teaching tier of the lesson; the page shows the vet legend for general. Absent = exact")
 
 
 class AsrFinal(Model):

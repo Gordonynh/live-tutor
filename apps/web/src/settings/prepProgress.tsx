@@ -33,11 +33,13 @@ export function usePrepProgress(id: string, active: boolean): PrepInfo {
 const STEP_TEXT: Record<PrepProgress['step'], string> = {
   vision: '读题图',
   fig: '建立图形',
+  scheme: '写课纲',
   script: '写讲稿',
   repair: '修改讲稿',
   compile: '检查讲稿',
   tts: '配音',
   align: '字幕对时',
+  vet: '核验',
 };
 
 export function prepText(p: PrepProgress | null, model: string | null): string {

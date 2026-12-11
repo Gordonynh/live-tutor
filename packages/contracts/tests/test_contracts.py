@@ -50,6 +50,10 @@ def test_every_op_kind_parses():
         "fig.view": dict(fig="F", spin=20),
         "mat.mark": dict(mat="D1", page=0, style="rule", quads=[quad], src="q1.L1[22:30]", coarse=False),
         "mat.view": dict(mat="D1", page=0, quad=quad),
+        # v0.5 (docs/V05-ARCH.md §2.3; more in test_contracts_v05.py)
+        "tab": dict(rows=[[[{"t": "text", "s": "n"}], [{"t": "math", "s": "1"}]]], style="table"),
+        "line.mark": dict(tag="k1", c0=0, c1=2, style="ring"),
+        "pic": dict(material="D1", page=0, quad=quad, src="q1.fig1"),
     }
     for k, fields in cases.items():
         parsed = op(k=k, **fields)

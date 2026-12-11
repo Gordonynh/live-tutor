@@ -88,6 +88,27 @@ all turned by one camera; the coordinates are the ideal VSEPR geometry, bond len
 ``fig.meas`` on ``ang(…)`` writes ``tex`` at that arc. ``fig.view`` turns every molecule of the
 figure together, with the camera convention above.
 
+calc (v0.5, docs/V05-ARCH.md §2.3.1; ``W`` is a ``CalcFig``): the solve-first block of a model-written
+lesson. It takes no room on the board (the renderer's height is 0) and has no entity strings; its facts
+feed the narration, ``tab`` cells, ``line1d`` figures and slots.
+
+line1d entity strings (v0.5, §2.3.2; ``N`` is a ``LineFig``: a number line laid out by the kernel):
+
+* ``"axis"``          the axis with its arrow head and every tick with its label
+* ``"set(s)"``        the segments of set ``s`` (a key of ``sets``): thick strokes 8 px above the axis,
+                      a hollow ring at an open end, a dot at a closed end, an arrow at an unbounded end
+* ``"A"``             a named point (a key of ``pts``): dot on the axis and its ``tex`` under it
+
+diagram entity strings (v0.5, §2.3.3; ``S`` is a ``DiagramFig``: a schematic drawing normalised as one
+picture by the kernel; the client maps the box, flips y and draws, it never rescales one item alone):
+
+* ``"car"``           an item (a key of ``items``: box, oval, line, arrow, poly, arc, angle or label),
+                      with its label if it has one
+* ``"A"``             a named point (a key of ``pts``): a dot and its name
+* ``"all"``           every item and every point, in declaration order
+
+The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
+
 Nothing is visible until an op shows it, for every kind.
 """
 
@@ -98,6 +119,12 @@ from typing import Annotated, Literal, Union
 from pydantic import Field
 
 from .common import Model, Quad, Pair, Vec3
+
+
+def _absent(v: object) -> bool:
+    """``exclude_if`` of fields added after v0.4: a field at its default is left out of the JSON, so a
+    v0.4 lesson keeps its exact bytes (docs/V05-ARCH.md §2.2)."""
+    return v is None
 
 # ---------------------------------------------------------------- materials
 
@@ -140,9 +167,17 @@ class Fig(Model):
     camera: Camera
 
 
+MarkStyle = Literal["stress", "shade", "rule", "ring"]
+"""Inline emphasis of a run and style of a ``line.mark`` (v0.5): ``stress`` = accent colour, ``shade`` = a
+highlighter band under the characters, ``rule`` = a hand-drawn underline, ``ring`` = a hand-drawn ellipse
+around them. Script: ``**…**`` stress, ``==…==`` shade, ``__…__`` rule, ``[[…]]`` ring."""
+
+
 class Run(Model):
     t: Literal["text", "math"]
     s: str = Field(description="plain text, or LaTeX without the surrounding $ (no CJK inside math)")
+    mark: MarkStyle | None = Field(default=None, exclude_if=_absent,
+                                   description="v0.5 inline emphasis of the whole run; absent = none")
 
 
 # ---- plot2d (v0.2): a function graph. Everything is computed by the kernel (kernel/func.py).
@@ -339,14 +374,115 @@ class MolFig(Model):
     mols: list[Mol] = Field(description="side by side, in script order")
 
 
-AnyFig = Annotated[Union[Fig, PlotFig, ChemFig, PedFig, MolFig], Field(discriminator="kind")]
+# ---- calc (v0.5): the solve-first block. Facts come from the kernel (kernel/calc.py); nothing is drawn.
+
+
+class CalcFig(Model):
+    """The figure of a ``fig W calc`` block (docs/V05-ARCH.md §2.3.1). The block's values are facts of the
+    kernel result, not part of the figure; on the board it takes no room."""
+
+    kind: Literal["calc"]
+    dual: Literal["agree", "differ", "skipped"] | None = Field(
+        default=None, exclude_if=_absent,
+        description="general tier, when the scheme names an answer: whether a second, independent reading "
+                    "of the problem (prompt dual@v1) gave the same answer. agree: the answer fact is checked; "
+                    "differ / skipped: it is marked open (why=model). Absent: not compared (exact tier, no answer)")
+
+
+# ---- line1d (v0.5): a number line. Window, ticks and segments are computed by the kernel (kernel/line1d.py).
+
+
+class LineSeg(Model):
+    """One interval of a set on the number line; a single value is a segment with lo == hi, both closed."""
+
+    lo: float | None = Field(description="left end; null = minus infinity (drawn as an arrow to the window edge)")
+    hi: float | None = Field(description="right end; null = plus infinity")
+    lo_open: bool = Field(description="the left end is not in the set (hollow ring); true when lo is null")
+    hi_open: bool = Field(description="the right end is not in the set; true when hi is null")
+    lo_tex: str | None = Field(description="LaTeX of the exact left end, e.g. \"-1\", \"\\frac{1}{2}\"; null when lo is null")
+    hi_tex: str | None = Field(description="LaTeX of the exact right end; null when hi is null")
+
+
+class LinePoint(Model):
+    x: float
+    tex: str = Field(description="LaTeX written under the dot: the exact value")
+
+
+class LineFig(Model):
+    """``fig N line1d`` (docs/V05-ARCH.md §2.3.2). Every finite end and every point is a tick and lies
+    inside ``window``; ticks use a 1 / 2 / 5 × 10^k step and the window reaches one step beyond."""
+
+    kind: Literal["line1d"]
+    window: tuple[float, float] = Field(description="[x0, x1], x0 < x1: the part of the axis shown")
+    ticks: list[PlotTick] = Field(description="left to right; the client may skip every other label when they overlap")
+    sets: dict[str, list[LineSeg]] = Field(description="set name -> segments, left to right, disjoint")
+    pts: dict[str, LinePoint] = Field(description="named points")
+
+
+# ---- diagram (v0.5): a schematic drawing, normalised as one picture by the kernel (kernel/diagram.py).
+
+DiagramKind = Literal["box", "oval", "line", "arrow", "poly", "arc", "angle", "label"]
+LabelSide = Literal["c", "n", "ne", "e", "se", "s", "sw", "w", "nw"]
+
+
+class DiagramItem(Model):
+    """One item of a diagram. Coordinates are board px inside the figure box, origin bottom-left, y up
+    (the client flips y). What ``pts`` holds depends on ``kind``:
+
+    * box, oval: [lower-left corner, upper-right corner] (an oval is the ellipse inscribed in that box)
+    * line, arrow: [start, end] (the arrow head is at the end)
+    * poly: the vertices of a closed polygon, at least three
+    * arc: a sampled open polyline along the circle, from the start angle to the end angle
+    * angle: [P, V, Q]: the mark of the angle at V between rays VP and VQ (an arc, or a small square when
+      ``right``)
+    * label: [anchor]
+    """
+
+    kind: DiagramKind
+    pts: list[Pair]
+    right: bool = Field(description="angle only: drawn as a right-angle square; false for the other kinds")
+    label: list[Run] | None = Field(description="the item's text (a label item's own text); null = none")
+    at: Pair | None = Field(description="anchor of the label: the point its side is measured from; null without label")
+    side: LabelSide | None = Field(
+        description="where the label box sits relative to ``at`` (compass direction, c = centred on it), chosen "
+                    "by the kernel among 8 directions to avoid lines and other labels; null without label")
+
+
+class DiagramFig(Model):
+    """``fig S diagram`` (docs/V05-ARCH.md §2.3.3). One coordinate system for the whole drawing: the
+    bounding box of every finite point is scaled by one factor into at most 496 × 240 and moved to the
+    origin; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic."""
+
+    kind: Literal["diagram"]
+    w: float = Field(description="width of the drawing in board px, at most 496")
+    h: float = Field(description="height of the drawing in board px, at most 240")
+    scale: float = Field(description="board px per script unit (1 when the drawing has no extent)")
+    pts: dict[str, Pair] = Field(description="named points (`pt`), in figure-box coordinates, y up")
+    items: dict[str, DiagramItem] = Field(description="item name -> item, in declaration order; an unnamed "
+                                                       "label is called label1, label2 … in its order")
+
+
+AnyFig = Annotated[Union[Fig, PlotFig, ChemFig, PedFig, MolFig, CalcFig, LineFig, DiagramFig],
+                   Field(discriminator="kind")]
 
 
 # ---------------------------------------------------------------- ops
 
-TextRole = Literal["headline", "derive", "remark", "conclusion"]
+TextRole = Literal["headline", "derive", "remark", "conclusion", "term", "quote"]
+"""Role of a ``jot`` line. v0.5 adds ``term`` (a term card: ``runs`` is the term, ``gloss`` its
+explanation; a card may sit on the same row as the card before it) and ``quote`` (the student's question
+quoted at the top of a live answer; v0.6, never logged)."""
 MarkRel = Literal["right", "arc", "parallel", "equal"]
 MatStyle = Literal["rule", "ring", "frame", "shade", "bar"]
+BoardVet = Literal["ok", "open"]
+"""Vet mark of a block on the board (general tier only; docs/V05-ARCH.md §2.4.5): ``ok`` = a small green
+tick at the end of the block (已核验), ``open`` = a grey 未核验 tag. A ``bad`` verdict never reaches a lesson."""
+VetWhy = Literal["parse", "unbound", "timeout", "text", "needs_check", "premise", "unit", "plot", "model"]
+"""Why something is ``open`` (the hover text and the screen reader say it in Chinese, §2.4.5): parse = the
+formula could not be read; unbound = a quantity with no value; timeout; text = reasoning in words that cannot
+be checked; needs_check = a step may have added a root; premise = the step before could not be checked, this
+one only follows from it; unit = carries a unit (not checked before v0.8); plot = the graph's function does
+not match the calc block; model = two independent readings of the problem gave different answers."""
 
 
 class OpBase(Model):
@@ -354,6 +490,13 @@ class OpBase(Model):
     at: int = Field(description="character offset of the cue in Utt.say")
     t: int = Field(description="start, ms from the start of the utterance")
     dur: int = Field(description="reveal duration in ms")
+    vet: BoardVet | None = Field(
+        default=None, exclude_if=_absent,
+        description="v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the "
+                    "figure block for the first op that places a figure; absent = no mark (exact tier, "
+                    "or a block with nothing to check)")
+    vet_why: VetWhy | None = Field(default=None, exclude_if=_absent,
+                                   description="v0.5: why the block is open; only with vet = open")
 
 
 class OpText(OpBase):
@@ -362,6 +505,11 @@ class OpText(OpBase):
     k: Literal["text"]
     role: TextRole
     runs: list[Run]
+    tag: str | None = Field(default=None, exclude_if=_absent,
+                            description="v0.5 `#tag` of the line (without #), unique in the lesson; "
+                                        "line.mark points at it")
+    gloss: list[Run] | None = Field(default=None, exclude_if=_absent,
+                                    description="v0.5, role term only: the explanation under the term")
 
 
 class OpMath(OpBase):
@@ -369,6 +517,50 @@ class OpMath(OpBase):
 
     k: Literal["math"]
     tex: str
+    tag: str | None = Field(default=None, exclude_if=_absent, description="v0.5 `#tag` of the formula (without #)")
+
+
+TabStyle = Literal["table", "pair"]
+
+
+class OpTab(OpBase):
+    """``tab`` (v0.5): a table the script writes (a kernel-made table is ``fig.grid``). Row 0 is the head
+    row. ``table``: a ruled grid, head row shaded; ``pair``: two columns side by side for comparing (甲 | 乙),
+    always exactly two cells per row. The frame is drawn first, then the head, then the cells in reading
+    order. Column widths are the client's (minimum = the longest unbreakable cell + 16, the rest by amount of
+    text, total 520)."""
+
+    k: Literal["tab"]
+    rows: list[list[list[Run]]] = Field(description="rows[r][c] is the runs of one cell; every row has the same length")
+    style: TabStyle
+    tag: str | None = Field(default=None, exclude_if=_absent, description="`#tag` of the table (without #)")
+
+
+class OpLineMark(OpBase):
+    """``mark #tag ~"quote" style := gloss`` (v0.5): emphasis on part of a block already written by ``jot``
+    or ``eq``. ``[c0, c1)`` are code-point offsets into the block's source text: for a text block the
+    concatenation of its runs' ``s`` (a math run contributes its LaTeX), for a formula its ``tex``. Without a
+    quote the range is the whole block. Drawn after the block, in the time of one reveal unit."""
+
+    k: Literal["line.mark"]
+    tag: str = Field(description="the `#tag` of the block it marks")
+    c0: int
+    c1: int
+    style: MarkStyle
+    gloss: list[Run] | None = Field(default=None, exclude_if=_absent,
+                                    description="a short comment written beside the mark; absent = none")
+
+
+class OpPic(OpBase):
+    """``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a
+    question). The client crops ``quad`` out of the page image and fits it into the column."""
+
+    k: Literal["pic"]
+    material: str = Field(description="material alias (D1). Not called `mat`: a pic is a board block, not an op of "
+                                      "the material panel (the panel takes the ops that have `mat`)")
+    page: int
+    quad: Quad = Field(description="the region of the page to show")
+    src: str = Field(description='the anchor block it comes from, relative form: "q1.fig1"')
 
 
 class OpFigShow(OpBase):
@@ -443,7 +635,8 @@ class OpMatView(OpBase):
 
 
 Op = Annotated[
-    Union[OpText, OpMath, OpFigShow, OpFigPulse, OpFigMark, OpFigMeas, OpFigGrid, OpFigView, OpMatMark, OpMatView],
+    Union[OpText, OpMath, OpFigShow, OpFigPulse, OpFigMark, OpFigMeas, OpFigGrid, OpFigView, OpMatMark, OpMatView,
+          OpTab, OpLineMark, OpPic],
     Field(discriminator="k"),
 ]
 
@@ -463,12 +656,18 @@ class Utt(Model):
     timing: Literal["tts", "interp"]
     times: list[TimeSpan]
     ops: list[Op]
+    vet: Literal["open"] | None = Field(
+        default=None, exclude_if=_absent,
+        description="v0.5 general tier: open when the sentence says a number or a property that is only "
+                    "backed by open claims (rules G2 / G8); the caption shows a faint dot. Absent = nothing to flag")
 
 
 class Stanza(Model):
     id: str
     title: str
     utts: list[Utt]
+    brief: str | None = Field(default=None, exclude_if=_absent,
+                              description="v0.5 one-sentence summary for the scheme rail (script line `brief …`)")
 
 
 class Qa(Model):
@@ -491,3 +690,41 @@ class Lesson(Model):
     figs: dict[str, AnyFig] = Field(description="figure name (F) -> figure")
     stanzas: list[Stanza]
     qas: list[Qa]
+    tier: Literal["exact", "general"] = Field(
+        default="exact", exclude_if=lambda v: v == "exact",
+        description="v0.5 teaching tier (script header `tier general`): exact = every computed number is a "
+                    "kernel slot, no vet marks; general = literal formulas allowed, every checkable claim vetted "
+                    "and marked ok / open. Absent = exact")
+    aim: str | None = Field(default=None, exclude_if=_absent,
+                            description="v0.5 the core question of the lesson, one sentence (script header `aim …`)")
+
+
+# ---------------------------------------------------------------- prep scheme (v0.5, not part of lesson.json)
+
+SchemeKind = Literal["read", "idea", "solve", "verify", "recap"]
+
+
+class SchemePoll(Model):
+    expect: str = Field(description='slot of the expected answer, "W.a10"')
+    kind: Literal["open", "choice"]
+
+
+class SchemePart(Model):
+    """One part of the scheme: becomes stanza ``id`` with this title and brief."""
+
+    id: str = Field(description='stanza id, "b1"')
+    title: str = Field(description="at most 16 characters")
+    brief: str = Field(description="one-sentence summary")
+    kind: SchemeKind = Field(description="read 审题 / idea 思路 / solve 求解 / verify 检验 / recap 小结")
+    facts: list[str] = Field(description='slots this part uses, "W.a10"')
+    poll: SchemePoll | None = Field(default=None, description="the question asked after this part (v0.6); null = none")
+
+
+class LessonScheme(Model):
+    """The scheme of a model-written lesson (prompt scheme@v1, strict JSON; docs/V05-ARCH.md §3.2). The
+    checks that need the fact table (3–6 parts, every fact exists, every ask used, the five kinds of a solve
+    problem, a poll's answer not used before it) are done by the prep pipeline, not by this model."""
+
+    aim: str = Field(description="the core question, one sentence")
+    parts: list[SchemePart]
+    answer: str | None = Field(default=None, description='slot of what the problem asks for, "W.s10"; rule G5 and dual@v1 use it')

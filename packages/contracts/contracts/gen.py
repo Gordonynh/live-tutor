@@ -44,6 +44,8 @@ ROOTS: dict[str, Any] = {
     "voice-list": c.VoiceList,
     "voice-preview-request": c.VoicePreviewRequest,
     "timing-preview": c.TimingPreview,
+    # v0.5 prep scheme (docs/V05-ARCH.md §3.2): strict JSON written by the model
+    "lesson-scheme": c.LessonScheme,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -55,6 +57,15 @@ ALIASES: dict[str, Any] = {
     "TextRole": c.TextRole,
     "MarkRel": c.MarkRel,
     "MatStyle": c.MatStyle,
+    "MarkStyle": c.MarkStyle,
+    "BoardVet": c.BoardVet,
+    "VetWhy": c.VetWhy,
+    "VetState": c.VetState,
+    "TabStyle": c.TabStyle,
+    "DiagramKind": c.DiagramKind,
+    "LabelSide": c.LabelSide,
+    "SchemeKind": c.SchemeKind,
+    "ClaimKind": c.ClaimKind,
     "PlayState": c.PlayState,
     "LessonStatus": c.LessonStatus,
     "ConnKind": c.ConnKind,

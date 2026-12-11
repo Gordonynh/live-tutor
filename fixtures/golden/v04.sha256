@@ -1,0 +1,31 @@
+# v0.4 baseline of the exact-tier lessons (docs/V05-ARCH.md §2.2, revision 15).
+# Written by: scripts/py python fixtures/tools/golden_check.py generate
+# Checked by: scripts/py python fixtures/tools/golden_check.py check [--mask-timing]
+# bytes/            raw bytes of fixtures/golden/pNN.lesson.json (= the builders' output)
+# masked/           compact JSON of the same lesson with every Op.t / Op.dur set to 0
+# compiled/         compact JSON of bake(compile(.bs, Kernel(), anchors)).model_dump(mode='json')
+# compiled-masked/  the same with every Op.t / Op.dur set to 0
+6ddda5713bd3d6541f8243521d5a25e4b155e7b3e18d1029a02c361990d9de73  bytes/p01.lesson.json
+a6c8fb63941192aeec7752f95e3f5c3829bdfa8bdeb659e2e60ad65790756598  bytes/p02.lesson.json
+c281b368a61e5e57967bbfb54dc12c0ce3e4a3e83a84626d97b0b15176d00d90  bytes/p03.lesson.json
+e84325fe4043a1e54cbc8025893f73747b4eb0d5505a8eb72aa107512629543f  bytes/p04.lesson.json
+a922692b3174852af03108b0eb6e68f24a6cfa8e155ee8338a7ba3bf299b5810  bytes/p05.lesson.json
+69b55e1edb3b53bde9ed562b3f38ac7f5f61d7a2651aae882ed3b198d4e352fc  bytes/p06.lesson.json
+9f8a8908670737d877582581fcb8d054f6e190f88b9f69f1affd6d211787ea74  masked/p01.lesson.json
+28c95f510a9aef5e290e9e21653d17e136ff3bc5354f0dedd6adac8d6255a98e  masked/p02.lesson.json
+584c9f88a65e44ea3137cdcc03b3ab64f6d51b51ffa5891fbfdb35950ad67398  masked/p03.lesson.json
+3447c741465a1359d41bd98381ec0f1417add2b75be2da84ba0922deb70d08f3  masked/p04.lesson.json
+45c9944d0b7bb0772f5ca17ba749f061d175105cb1a1ccd5b576b6a2e9da6945  masked/p05.lesson.json
+ecc8ee31de67781b04d439d93e7ea088ce48e4743c55648c0c9cb0169b22dd1f  masked/p06.lesson.json
+57b29b762bba0cf907a52c1d68072c7d5bcb6316e55f10b5ff50e14f89296397  compiled/p01.lesson.json
+8886dbc38174889560ec2b73fc794109ef72d473e463a393fdb9c746a3682d3a  compiled/p02.lesson.json
+9db3d6475001cd2b6ed27c0b4b37b3209cb729cc7a305145593b9dd298630505  compiled/p03.lesson.json
+87dea57e923f159b23274dcc1dab172de766e4c0d1942730a85ba21850f30f5c  compiled/p04.lesson.json
+e44036ed694516f3942bbcf21022714b39f90a8779d0c3ea18de26eb29576a24  compiled/p05.lesson.json
+729bdd5d75ddc8158a244c1f18448fe875e2ecc59016e3ed0b6a8a4c85d72722  compiled/p06.lesson.json
+ebb4ccf05bc0b7ee0e910217dd191893f49b9108ef45abe2dcdff846f03fcf35  compiled-masked/p01.lesson.json
+26fcb7cb36465de25e5998178ff93520a379229b0a4dadc32dc843364bcf5125  compiled-masked/p02.lesson.json
+7f22978b52153cd9df52021d3cf326af5f88888d51a1a1adfef94295890f13a4  compiled-masked/p03.lesson.json
+cf4bffea65328cfc31f6290f7dc168afbae0df427ba3494e84a3e630d3e6ac90  compiled-masked/p04.lesson.json
+6030ff16151ed03c2322747f251ccb57e429e344829d03d494466ce5261bb992  compiled-masked/p05.lesson.json
+d24b47b1a3a1c7cd1dd8b9298fe7113d010d61c5aa946de50e9b6895a01b6ab2  compiled-masked/p06.lesson.json

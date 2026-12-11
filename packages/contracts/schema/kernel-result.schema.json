@@ -1,5 +1,39 @@
 {
   "$defs": {
+    "CalcFig": {
+      "additionalProperties": false,
+      "description": "The figure of a ``fig W calc`` block (docs/V05-ARCH.md §2.3.1). The block's values are facts of the\nkernel result, not part of the figure; on the board it takes no room.",
+      "properties": {
+        "dual": {
+          "anyOf": [
+            {
+              "enum": [
+                "agree",
+                "differ",
+                "skipped"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "general tier, when the scheme names an answer: whether a second, independent reading of the problem (prompt dual@v1) gave the same answer. agree: the answer fact is checked; differ / skipped: it is marked open (why=model). Absent: not compared (exact tier, no answer)",
+          "title": "Dual"
+        },
+        "kind": {
+          "const": "calc",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "CalcFig",
+      "type": "object"
+    },
     "Camera": {
       "additionalProperties": false,
       "properties": {
@@ -273,10 +307,200 @@
       "title": "ChemTerm",
       "type": "object"
     },
+    "DiagramFig": {
+      "additionalProperties": false,
+      "description": "``fig S diagram`` (docs/V05-ARCH.md §2.3.3). One coordinate system for the whole drawing: the\nbounding box of every finite point is scaled by one factor into at most 496 × 240 and moved to the\norigin; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.",
+      "properties": {
+        "h": {
+          "description": "height of the drawing in board px, at most 240",
+          "title": "H",
+          "type": "number"
+        },
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DiagramItem"
+          },
+          "description": "item name -> item, in declaration order; an unnamed label is called label1, label2 … in its order",
+          "title": "Items",
+          "type": "object"
+        },
+        "kind": {
+          "const": "diagram",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "description": "named points (`pt`), in figure-box coordinates, y up",
+          "title": "Pts",
+          "type": "object"
+        },
+        "scale": {
+          "description": "board px per script unit (1 when the drawing has no extent)",
+          "title": "Scale",
+          "type": "number"
+        },
+        "w": {
+          "description": "width of the drawing in board px, at most 496",
+          "title": "W",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "w",
+        "h",
+        "scale",
+        "pts",
+        "items"
+      ],
+      "title": "DiagramFig",
+      "type": "object"
+    },
+    "DiagramItem": {
+      "additionalProperties": false,
+      "description": "One item of a diagram. Coordinates are board px inside the figure box, origin bottom-left, y up\n(the client flips y). What ``pts`` holds depends on ``kind``:\n\n* box, oval: [lower-left corner, upper-right corner] (an oval is the ellipse inscribed in that box)\n* line, arrow: [start, end] (the arrow head is at the end)\n* poly: the vertices of a closed polygon, at least three\n* arc: a sampled open polyline along the circle, from the start angle to the end angle\n* angle: [P, V, Q]: the mark of the angle at V between rays VP and VQ (an arc, or a small square when\n  ``right``)\n* label: [anchor]",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "anchor of the label: the point its side is measured from; null without label",
+          "title": "At"
+        },
+        "kind": {
+          "enum": [
+            "box",
+            "oval",
+            "line",
+            "arrow",
+            "poly",
+            "arc",
+            "angle",
+            "label"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the item's text (a label item's own text); null = none",
+          "title": "Label"
+        },
+        "pts": {
+          "items": {
+            "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "right": {
+          "description": "angle only: drawn as a right-angle square; false for the other kinds",
+          "title": "Right",
+          "type": "boolean"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "enum": [
+                "c",
+                "n",
+                "ne",
+                "e",
+                "se",
+                "s",
+                "sw",
+                "w",
+                "nw"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "where the label box sits relative to ``at`` (compass direction, c = centred on it), chosen by the kernel among 8 directions to avoid lines and other labels; null without label",
+          "title": "Side"
+        }
+      },
+      "required": [
+        "kind",
+        "pts",
+        "right",
+        "label",
+        "at",
+        "side"
+      ],
+      "title": "DiagramItem",
+      "type": "object"
+    },
     "Fact": {
       "additionalProperties": false,
       "description": "One ``ask`` (chem and mol3d also list every species and element under its id / symbol,\npedigree every individual under its id). For angles the main form is in radians and ``deg``\nholds the degree form; a ``bondangle`` is in degrees and has no ``deg``. ``float`` is null for\nthe kinds expr, interval, points, species, element, equation, individual, genotype and hybrid.\n\n``source`` tells a computed value from a looked-up one: null (left out of the JSON) means the\nkernel derived the value; a string names the reviewed data table entry it was read from\n(v0.3: measured bond angles), so a lesson can say where the number comes from.",
       "properties": {
+        "bind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: the LaTeX name the board writes this quantity under (BE for F.be), so the vet layer can bind it in a literal formula; absent = none",
+          "title": "Bind"
+        },
         "deg": {
           "anyOf": [
             {
@@ -328,7 +552,9 @@
             "individual",
             "genotype",
             "bondangle",
-            "hybrid"
+            "hybrid",
+            "set",
+            "truth"
           ],
           "title": "Kind",
           "type": "string"
@@ -359,6 +585,47 @@
           "description": "Chinese reading for TTS",
           "title": "Spoken",
           "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: open when the value cannot be trusted as a reading of the problem (the answer of a calc block whose dual reading differed); absent = checked by construction",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the fact is open (model)",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -509,6 +776,162 @@
         "rows"
       ],
       "title": "FigTable",
+      "type": "object"
+    },
+    "LineFig": {
+      "additionalProperties": false,
+      "description": "``fig N line1d`` (docs/V05-ARCH.md §2.3.2). Every finite end and every point is a tick and lies\ninside ``window``; ticks use a 1 / 2 / 5 × 10^k step and the window reaches one step beyond.",
+      "properties": {
+        "kind": {
+          "const": "line1d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LinePoint"
+          },
+          "description": "named points",
+          "title": "Pts",
+          "type": "object"
+        },
+        "sets": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/LineSeg"
+            },
+            "type": "array"
+          },
+          "description": "set name -> segments, left to right, disjoint",
+          "title": "Sets",
+          "type": "object"
+        },
+        "ticks": {
+          "description": "left to right; the client may skip every other label when they overlap",
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Ticks",
+          "type": "array"
+        },
+        "window": {
+          "description": "[x0, x1], x0 < x1: the part of the axis shown",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Window",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "window",
+        "ticks",
+        "sets",
+        "pts"
+      ],
+      "title": "LineFig",
+      "type": "object"
+    },
+    "LinePoint": {
+      "additionalProperties": false,
+      "properties": {
+        "tex": {
+          "description": "LaTeX written under the dot: the exact value",
+          "title": "Tex",
+          "type": "string"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "tex"
+      ],
+      "title": "LinePoint",
+      "type": "object"
+    },
+    "LineSeg": {
+      "additionalProperties": false,
+      "description": "One interval of a set on the number line; a single value is a segment with lo == hi, both closed.",
+      "properties": {
+        "hi": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "right end; null = plus infinity",
+          "title": "Hi"
+        },
+        "hi_open": {
+          "description": "the right end is not in the set; true when hi is null",
+          "title": "Hi Open",
+          "type": "boolean"
+        },
+        "hi_tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LaTeX of the exact right end; null when hi is null",
+          "title": "Hi Tex"
+        },
+        "lo": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "left end; null = minus infinity (drawn as an arrow to the window edge)",
+          "title": "Lo"
+        },
+        "lo_open": {
+          "description": "the left end is not in the set (hollow ring); true when lo is null",
+          "title": "Lo Open",
+          "type": "boolean"
+        },
+        "lo_tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LaTeX of the exact left end, e.g. \"-1\", \"\\frac{1}{2}\"; null when lo is null",
+          "title": "Lo Tex"
+        }
+      },
+      "required": [
+        "lo",
+        "hi",
+        "lo_open",
+        "hi_open",
+        "lo_tex",
+        "hi_tex"
+      ],
+      "title": "LineSeg",
       "type": "object"
     },
     "Mol": {
@@ -1296,6 +1719,25 @@
     "Run": {
       "additionalProperties": false,
       "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "enum": [
+                "stress",
+                "shade",
+                "rule",
+                "ring"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 inline emphasis of the whole run; absent = none",
+          "title": "Mark"
+        },
         "s": {
           "description": "plain text, or LaTeX without the surrounding $ (no CJK inside math)",
           "title": "S",
@@ -1368,7 +1810,10 @@
     "fig": {
       "discriminator": {
         "mapping": {
+          "calc": "#/$defs/CalcFig",
           "chem": "#/$defs/ChemFig",
+          "diagram": "#/$defs/DiagramFig",
+          "line1d": "#/$defs/LineFig",
           "mol3d": "#/$defs/MolFig",
           "pedigree": "#/$defs/PedFig",
           "plot2d": "#/$defs/PlotFig",
@@ -1391,6 +1836,15 @@
         },
         {
           "$ref": "#/$defs/MolFig"
+        },
+        {
+          "$ref": "#/$defs/CalcFig"
+        },
+        {
+          "$ref": "#/$defs/LineFig"
+        },
+        {
+          "$ref": "#/$defs/DiagramFig"
         }
       ],
       "title": "Fig"

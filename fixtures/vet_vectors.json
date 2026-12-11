@@ -1,0 +1,3324 @@
+{
+ "version": 1,
+ "about": "vet layer vectors (docs/V05-ARCH.md §2.4, WP5-C). expect: ok | bad | open:<why>. should_parse: the formula is a form the reader must take (coverage gate: >= 95%). kind chain: steps are claims linked by prev, expect is per step. A chain step that starts with = is a continued eq: the test puts the last side of the step before in front, as the compiler does.",
+ "bases": {
+  "none": {
+   "problem": "",
+   "numbers": [],
+   "scenes": [],
+   "facts": {},
+   "binds": {}
+  },
+  "seq": {
+   "problem": "等差数列 $\\{a_n\\}$ 中，$a_1=2$，公差 $d=3$，求 $a_{10}$ 与前 10 项和 $S_{10}$。",
+   "numbers": [
+    "1",
+    "2",
+    "3",
+    "10"
+   ],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "n",
+       "domain": "int",
+       "cond": "> 0",
+       "line": 2
+      }
+     ],
+     "funcs": [
+      {
+       "name": "a",
+       "var": "n",
+       "expr": "2+3*(n-1)",
+       "line": 3
+      }
+     ],
+     "lets": [
+      {
+       "name": "a1",
+       "expr": "2",
+       "line": 4
+      },
+      {
+       "name": "d",
+       "expr": "3",
+       "line": 5
+      }
+     ],
+     "asks": [
+      {
+       "name": "a10",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "a",
+         "10"
+        ],
+        "kw": {}
+       },
+       "line": 6
+      },
+      {
+       "name": "s10",
+       "expr": {
+        "fn": "sum",
+        "args": [
+         "a(k)",
+         "k",
+         "1",
+         "10"
+        ],
+        "kw": {}
+       },
+       "line": 7
+      },
+      {
+       "name": "sn",
+       "expr": {
+        "fn": "sum",
+        "args": [
+         "a(k)",
+         "k",
+         "1",
+         "n"
+        ],
+        "kw": {}
+       },
+       "line": 8
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.a10": {
+     "name": "a10",
+     "kind": "scalar",
+     "expr": "a10",
+     "exact": "29",
+     "latex": "29",
+     "spoken": "",
+     "float": null,
+     "deg": null,
+     "bind": "a_{10}"
+    },
+    "W.s10": {
+     "name": "s10",
+     "kind": "scalar",
+     "expr": "s10",
+     "exact": "155",
+     "latex": "155",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    },
+    "W.sn": {
+     "name": "sn",
+     "kind": "expr",
+     "expr": "sn",
+     "exact": "n*(3*n + 1)/2",
+     "latex": "n*(3*n + 1)/2",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "geo": {
+   "problem": "等比数列 $\\{b_n\\}$ 中，$b_1=3$，公比 $q=2$，求 $b_5$ 与 $T_5$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "n",
+       "domain": "int",
+       "cond": "> 0",
+       "line": 2
+      }
+     ],
+     "funcs": [
+      {
+       "name": "b",
+       "var": "n",
+       "expr": "3*2^(n-1)",
+       "line": 3
+      }
+     ],
+     "lets": [
+      {
+       "name": "b1",
+       "expr": "3",
+       "line": 4
+      },
+      {
+       "name": "q",
+       "expr": "2",
+       "line": 5
+      }
+     ],
+     "asks": [
+      {
+       "name": "b5",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "b",
+         "5"
+        ],
+        "kw": {}
+       },
+       "line": 6
+      },
+      {
+       "name": "t5",
+       "expr": {
+        "fn": "sum",
+        "args": [
+         "b(k)",
+         "k",
+         "1",
+         "5"
+        ],
+        "kw": {}
+       },
+       "line": 7
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.b5": {
+     "name": "b5",
+     "kind": "scalar",
+     "expr": "b5",
+     "exact": "48",
+     "latex": "48",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    },
+    "W.t5": {
+     "name": "t5",
+     "kind": "scalar",
+     "expr": "t5",
+     "exact": "93",
+     "latex": "93",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "quad": {
+   "problem": "解方程 $x^2-4x+3=0$，并解不等式 $x^2-3x-4<0$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "x",
+       "domain": "real",
+       "cond": null,
+       "line": 2
+      }
+     ],
+     "funcs": [],
+     "lets": [],
+     "asks": [
+      {
+       "name": "r",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "eq(x**2-4*x+3,0)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 3
+      },
+      {
+       "name": "s",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "lt(x**2-3*x-4,0)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 4
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.r": {
+     "name": "r",
+     "kind": "set",
+     "expr": "r",
+     "exact": "{1, 3}",
+     "latex": "{1, 3}",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    },
+    "W.s": {
+     "name": "s",
+     "kind": "interval",
+     "expr": "s",
+     "exact": "Interval.open(-1, 4)",
+     "latex": "Interval.open(-1, 4)",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "dualq": {
+   "problem": "解方程 $x^2-4x+3=0$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "x",
+       "domain": "real",
+       "cond": null,
+       "line": 2
+      }
+     ],
+     "funcs": [],
+     "lets": [],
+     "asks": [
+      {
+       "name": "r",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "eq(x**2-4*x+3,0)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 3
+      },
+      {
+       "name": "s",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "lt(x**2-3*x-4,0)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 4
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.r": {
+     "name": "r",
+     "kind": "set",
+     "expr": "r",
+     "exact": "{1, 3}",
+     "latex": "{1, 3}",
+     "spoken": "",
+     "float": null,
+     "deg": null,
+     "vet": "open",
+     "vet_why": "model"
+    },
+    "W.s": {
+     "name": "s",
+     "kind": "interval",
+     "expr": "s",
+     "exact": "Interval.open(-1, 4)",
+     "latex": "Interval.open(-1, 4)",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "ineq2": {
+   "problem": "解不等式 $x^2-5x+6>0$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "x",
+       "domain": "real",
+       "cond": null,
+       "line": 2
+      }
+     ],
+     "funcs": [],
+     "lets": [],
+     "asks": [
+      {
+       "name": "s2",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "gt(x**2-5*x+6,0)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 3
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.s2": {
+     "name": "s2",
+     "kind": "interval",
+     "expr": "s2",
+     "exact": "Union(Interval.open(-oo, 2), Interval.open(3, oo))",
+     "latex": "Union(Interval.open(-oo, 2), Interval.open(3, oo))",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "chainp": {
+   "problem": "解方程 $x^2-4x+3=0$。",
+   "numbers": [],
+   "scenes": [],
+   "facts": {},
+   "binds": {}
+  },
+  "sqrtb": {
+   "problem": "解方程 $\\sqrt{x+2}=x$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "x",
+       "domain": "real",
+       "cond": null,
+       "line": 2
+      }
+     ],
+     "funcs": [],
+     "lets": [],
+     "asks": [
+      {
+       "name": "r",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "eq(sqrt(x+2),x)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 3
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.r": {
+     "name": "r",
+     "kind": "set",
+     "expr": "r",
+     "exact": "{2}",
+     "latex": "{2}",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "tmpl": {
+   "problem": "四棱锥 P-ABCD 中……求 BE 与 PC。",
+   "numbers": [],
+   "scenes": [],
+   "facts": {
+    "F.be": {
+     "name": "be",
+     "kind": "length",
+     "expr": "be",
+     "exact": "2*sqrt(6)/3",
+     "latex": "2*sqrt(6)/3",
+     "spoken": "",
+     "float": null,
+     "deg": null,
+     "bind": "BE"
+    },
+    "F.pc": {
+     "name": "pc",
+     "kind": "length",
+     "expr": "pc",
+     "exact": "2*sqrt(2)",
+     "latex": "2*sqrt(2)",
+     "spoken": "",
+     "float": null,
+     "deg": null,
+     "bind": "PC"
+    }
+   },
+   "binds": {}
+  },
+  "phys": {
+   "problem": "质量 $m=2$ 的小车……",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [],
+     "funcs": [],
+     "lets": [
+      {
+       "name": "m",
+       "expr": "2",
+       "line": 2
+      }
+     ],
+     "asks": [
+      {
+       "name": "f",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "m*5"
+        ],
+        "kw": {}
+       },
+       "line": 3
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.f": {
+     "name": "f",
+     "kind": "scalar",
+     "expr": "f",
+     "exact": "10",
+     "latex": "10",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "plotb": {
+   "problem": "讨论 $f(x)=x^3-3x+1$。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "x",
+       "domain": "real",
+       "cond": null,
+       "line": 2
+      }
+     ],
+     "funcs": [
+      {
+       "name": "f",
+       "var": "x",
+       "expr": "x**3-3*x+1",
+       "line": 3
+      }
+     ],
+     "lets": [],
+     "asks": [
+      {
+       "name": "z",
+       "expr": {
+        "fn": "roots",
+        "args": [
+         "f(x)",
+         "x"
+        ],
+        "kw": {}
+       },
+       "line": 4
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {},
+   "binds": {}
+  },
+  "prob": {
+   "problem": "抛 5 枚硬币，恰有 2 枚正面的概率。",
+   "numbers": [],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [],
+     "funcs": [],
+     "lets": [],
+     "asks": [
+      {
+       "name": "p",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "choose(5,2)/2^5"
+        ],
+        "kw": {}
+       },
+       "line": 2
+      }
+     ],
+     "proves": [],
+     "checks": []
+    }
+   ],
+   "facts": {
+    "W.p": {
+     "name": "p",
+     "kind": "scalar",
+     "expr": "p",
+     "exact": "5/16",
+     "latex": "5/16",
+     "spoken": "",
+     "float": null,
+     "deg": null
+    }
+   },
+   "binds": {}
+  }
+ },
+ "vectors": [
+  {
+   "id": "arith-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "3\\times4=12"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "3\\times4=13"
+   ],
+   "expect": "bad",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{2}{3}+\\frac{1}{6}=\\frac{5}{6}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{1}{2}+\\frac{1}{3}=\\frac{2}{5}"
+   ],
+   "expect": "bad",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-05",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "0.25=\\frac{1}{4}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "0.1+0.2=0.3"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-07",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2^{10}=1024"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-08",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{8}=2\\sqrt{2}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-09",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{2}+\\sqrt{8}=3\\sqrt{2}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-10",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "(-2)^3=-8"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-11",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "|-5|=5"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-12",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\left|3-7\\right|=4"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-13",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "5!=120"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-14",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\dfrac{3}{4}\\div\\dfrac{1}{2}=\\dfrac{3}{2}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-15",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2\\cdot 3+4=10"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-16",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{1}{3}<\\frac{1}{2}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-17",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{3}>2"
+   ],
+   "expect": "bad",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-18",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2\\le 2"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-19",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "3\\ne 3"
+   ],
+   "expect": "bad",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-20",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1.5\\times 4=6"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-21",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac12+\\frac14=\\frac34"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-22",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "25\\%=\\frac{1}{4}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-23",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt[3]{27}=3"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-24",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\lfloor 2.7\\rfloor=2"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-25",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "10^{-2}=0.01"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-26",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "（2+3）×4＝20"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-27",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "−3+5=2"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-28",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2^{3}\\cdot 2^{2}=2^{5}"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-29",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{6}{8}=\\frac{3}{4}=0.75"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "arith-30",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1<2<3"
+   ],
+   "expect": "ok",
+   "topic": "算术",
+   "should_parse": true
+  },
+  {
+   "id": "approx-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{2}\\approx 1.41"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{2}\\approx 1.42"
+   ],
+   "expect": "bad",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\pi\\approx 3.14"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{1}{3}\\approx 0.333"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-05",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{3}\\approx 1.7"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x\\approx 1.5"
+   ],
+   "expect": "open:unbound",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-07",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}\\approx 29.0"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-08",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE=\\frac{2\\sqrt{6}}{3}\\approx 1.63"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-09",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE\\approx 1.6"
+   ],
+   "expect": "ok",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "approx-10",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE\\approx 1.7"
+   ],
+   "expect": "bad",
+   "topic": "近似",
+   "should_parse": true
+  },
+  {
+   "id": "prob-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "C_5^2=10"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\mathrm{C}_{6}^{3}=20"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "A_5^2=20"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\binom{5}{2}=10"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-05",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\binom{4}{2}=8"
+   ],
+   "expect": "bad",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{C_5^2}{2^5}=\\frac{5}{16}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-07",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "P=\\frac{3}{10}"
+   ],
+   "expect": "open:unbound",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-08",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{1}{6}\\times\\frac{1}{6}=\\frac{1}{36}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-09",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1-\\left(\\frac{1}{2}\\right)^3=\\frac{7}{8}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-10",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{2}{5}+\\frac{3}{5}=1"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-11",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "C_{10}^{3}=120"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-12",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "A_4^4=24"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-13",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "C_{5}^{2}\\cdot\\left(\\frac12\\right)^5=\\frac{10}{32}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-14",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{3}{5}\\times\\frac{2}{4}=\\frac{3}{10}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-15",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{4!}{2!\\,2!}=6"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-16",
+   "basis": "prob",
+   "kind": "rel",
+   "parts": [
+    "\\frac{C_5^2}{2^5}=\\frac{5}{16}"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-17",
+   "basis": "prob",
+   "kind": "rel",
+   "parts": [
+    "\\frac{10}{32}=\\frac{5}{16}\\approx 0.31"
+   ],
+   "expect": "ok",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "prob-18",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "P(A)=\\frac{1}{3}"
+   ],
+   "expect": "open:unbound",
+   "topic": "概率与计数",
+   "should_parse": true
+  },
+  {
+   "id": "trig-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin^2 x+\\cos^2 x=1"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin 2x=2\\sin x\\cos x"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos 2x=1-2\\sin^2 x"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos 2x=2\\sin^2 x-1"
+   ],
+   "expect": "open:unbound",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-05",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin 30^\\circ=\\frac{1}{2}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos 60°=\\frac12"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-07",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\tan\\frac{\\pi}{4}=1"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-08",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin\\frac{\\pi}{6}=\\frac{\\sqrt{3}}{2}"
+   ],
+   "expect": "bad",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-09",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin(\\alpha+\\beta)=\\sin\\alpha\\cos\\beta+\\cos\\alpha\\sin\\beta"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-10",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\tan x=\\frac{\\sin x}{\\cos x}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-11",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos^2\\theta-\\sin^2\\theta=\\cos 2\\theta"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-12",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin^2 15^\\circ=\\frac{2-\\sqrt{3}}{4}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-13",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin 120^{\\circ}=\\frac{\\sqrt{3}}{2}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-14",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2\\sin x\\cos x=\\sin 2x"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-15",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos(\\pi-x)=-\\cos x"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-16",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin\\left(x+\\frac{\\pi}{2}\\right)=\\cos x"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-17",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1+\\tan^2 x=\\frac{1}{\\cos^2 x}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-18",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin 45^\\circ\\cos 45^\\circ=\\frac{1}{2}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-19",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\cos\\frac{2\\pi}{3}=-\\frac{1}{2}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-20",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin\\frac{\\pi}{3}+\\cos\\frac{\\pi}{6}=\\sqrt{3}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-21",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\arcsin\\frac{1}{2}=\\frac{\\pi}{6}"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "trig-22",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sin x+\\sqrt{3}\\cos x=2\\sin\\left(x+\\frac{\\pi}{3}\\right)"
+   ],
+   "expect": "ok",
+   "topic": "三角",
+   "should_parse": true
+  },
+  {
+   "id": "alg-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=(x-1)(x-3)"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "(a+b)^2=a^2+2ab+b^2"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "(a-b)^2=a^2-b^2"
+   ],
+   "expect": "open:unbound",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "a^2-b^2=(a-b)(a+b)"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-05",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{x^2-1}{x-1}=x+1"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{x^2}=|x|"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-07",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "(x+1)^3=x^3+3x^2+3x+1"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-08",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{1}{n}-\\frac{1}{n+1}=\\frac{1}{n(n+1)}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-09",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "e^{\\ln 2}=2"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-10",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\log_2 8=3"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-11",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\lg 100=2"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-12",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\ln e=1"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-13",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\log_{3}9+\\log_3 3=3"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-14",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{2^{n+1}}{2^n}=2"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-15",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x^{-1}=\\frac{1}{x}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-16",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{a}{b}+\\frac{c}{d}=\\frac{ad+bc}{bd}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-17",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sum_{k=1}^{10} k=55"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-18",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sum_{k=1}^{n} k=\\frac{n(n+1)}{2}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-19",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\sum_{k=1}^{5} k^2=55"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-20",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\lim_{x\\to 0}\\frac{\\sin x}{x}=1"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-21",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\int_0^1 x^2\\,dx=\\frac{1}{3}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-22",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\int_{0}^{1}x^{2}\\,\\mathrm{d}x=\\frac{1}{2}"
+   ],
+   "expect": "bad",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-23",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "f(x)=x^2"
+   ],
+   "expect": "open:unbound",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-24",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\log_2 8=4"
+   ],
+   "expect": "bad",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-25",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2^{\\log_2 5}=5"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-26",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x(x-1)=x^2-x"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-27",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2x+3x=5x"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-28",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{x}{2}+\\frac{x}{3}=\\frac{5x}{6}"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-29",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "(2x-1)^2=4x^2-4x+1"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-30",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\prod_{k=1}^{4} k=24"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-31",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\Delta=16-12=4"
+   ],
+   "expect": "open:unbound",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-32",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x^2+1>0"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "alg-33",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\lim_{n\\to\\infty}\\frac{1}{n}=0"
+   ],
+   "expect": "ok",
+   "topic": "代数与指对",
+   "should_parse": true
+  },
+  {
+   "id": "seq-01",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}=29"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-02",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}=28"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-03",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_1=2"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-04",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{1}=3"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-05",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "d=3"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-06",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_n=3n-1"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-07",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_n=2+3(n-1)"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-08",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_n=3n+1"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-09",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "S_{10}=155"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-10",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "S_{10}=10a_1+\\frac{10\\times 9}{2}d=155"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-11",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "S_{10}=150"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-12",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}=a_1+9d"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-13",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_5+a_6=a_1+a_{10}"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-14",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "\\frac{a_1+a_{10}}{2}\\times 10=155"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-15",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "S_n=\\frac{n(3n+1)}{2}"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-16",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "S_n=\\frac{n(3n-1)}{2}"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-17",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{n+1}-a_n=3"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-18",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{n+1}-a_n=d"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-19",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "\\sum_{k=1}^{10}a_k=155"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-20",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_3=8"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-21",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{3}=9"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-22",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a(10)=29"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-23",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}=2+9\\times 3=29"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-24",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_{10}=2+9\\times 3=30"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-25",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a1=2"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "seq-26",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_1=2",
+    "d=3"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true,
+   "join": "all"
+  },
+  {
+   "id": "geo-01",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "b_5=48"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-02",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "b_5=3\\times 2^4=48"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-03",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "b_n=3\\cdot 2^{n-1}"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-04",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "T_5=\\frac{3(1-2^5)}{1-2}=93"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-05",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "T_5=96"
+   ],
+   "expect": "bad",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-06",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "q=2"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-07",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "b_{n+1}=2b_n"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-08",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "\\frac{b_{n+1}}{b_n}=q"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "geo-09",
+   "basis": "geo",
+   "kind": "rel",
+   "parts": [
+    "b_1q^4=48"
+   ],
+   "expect": "ok",
+   "topic": "数列",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-01",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-02",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=1 \\text{ 或 } x=3"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-03",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x_1=1"
+   ],
+   "expect": "open:unbound",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-04",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=4"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-05",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=1"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-06",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=(x-1)(x-3)^2"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-07",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=(x-1)(x-3)"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-08",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "(x-1)(x-3)=0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-09",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-3x-4<0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-10",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "-1<x<4"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-11",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x\\in(-1,4)"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-12",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x\\in[-1,4]"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-13",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x<-1 \\text{ 或 } x>4"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-14",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-3x-4=(x+1)(x-4)"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-15",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=0 \\Rightarrow (x-1)(x-3)=0 \\Rightarrow x=1 \\text{ 或 } x=3"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-16",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=0\\Rightarrow x=1"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-17",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x-3=0"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-18",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=1\\text{或}x=3"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-19",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=3 \\text{ or } x=1"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-20",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x\\in\\{1,3\\}"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-21",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x^2+3=4x"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-22",
+   "basis": "dualq",
+   "kind": "rel",
+   "parts": [
+    "x=1 \\text{ 或 } x=3"
+   ],
+   "expect": "open:model",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-23",
+   "basis": "dualq",
+   "kind": "rel",
+   "parts": [
+    "x=4"
+   ],
+   "expect": "open:model",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-24",
+   "basis": "ineq2",
+   "kind": "rel",
+   "parts": [
+    "x<2 \\text{ 或 } x>3"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-25",
+   "basis": "ineq2",
+   "kind": "rel",
+   "parts": [
+    "x^2-5x+6>0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-26",
+   "basis": "ineq2",
+   "kind": "rel",
+   "parts": [
+    "(x-2)(x-3)>0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-27",
+   "basis": "ineq2",
+   "kind": "rel",
+   "parts": [
+    "2<x<3"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-28",
+   "basis": "ineq2",
+   "kind": "rel",
+   "parts": [
+    "x\\in(-\\infty,2)\\cup(3,+\\infty)"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-29",
+   "basis": "sqrtb",
+   "kind": "rel",
+   "parts": [
+    "x=2"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-30",
+   "basis": "chainp",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x+3=0"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-31",
+   "basis": "chainp",
+   "kind": "rel",
+   "parts": [
+    "x^2-4x-3=0"
+   ],
+   "expect": "open:unbound",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-32",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "2x+1=7"
+   ],
+   "expect": "open:unbound",
+   "topic": "方程与不等式",
+   "should_parse": true
+  },
+  {
+   "id": "eqn-33",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=1",
+    "x=3"
+   ],
+   "expect": "ok",
+   "topic": "方程与不等式",
+   "should_parse": true,
+   "join": "any"
+  },
+  {
+   "id": "eqn-34",
+   "basis": "quad",
+   "kind": "rel",
+   "parts": [
+    "x=1",
+    "x=4"
+   ],
+   "expect": "bad",
+   "topic": "方程与不等式",
+   "should_parse": true,
+   "join": "any"
+  },
+  {
+   "id": "tmpl-01",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE=\\frac{2\\sqrt{6}}{3}"
+   ],
+   "expect": "ok",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "tmpl-02",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE^2=\\frac{8}{3}"
+   ],
+   "expect": "ok",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "tmpl-03",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE=2"
+   ],
+   "expect": "bad",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "tmpl-04",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "PC=2\\sqrt{2}"
+   ],
+   "expect": "ok",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "tmpl-05",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "BE\\cdot PC=\\frac{8\\sqrt{3}}{3}"
+   ],
+   "expect": "ok",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "tmpl-06",
+   "basis": "tmpl",
+   "kind": "rel",
+   "parts": [
+    "AB=2"
+   ],
+   "expect": "open:unbound",
+   "topic": "几何",
+   "should_parse": true
+  },
+  {
+   "id": "unit-01",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "20\\,\\text{m/s}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-02",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "v=20\\,\\text{m/s}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-03",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "5m=10"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-04",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "F=ma=2\\times 5=10\\,\\mathrm{N}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-05",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "t=3\\,\\text{s}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-06",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "v=\\frac{20\\,\\text{m}}{4\\,\\text{s}}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-07",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "s=20\\text{ 米}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-08",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "n=2\\,\\mathrm{mol}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-09",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "m=0.5\\,\\text{kg}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-10",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "v=1\\,\\text{km/h}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-11",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "10\\mathrm{m}=10"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-12",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "a=2\\,\\text{m/s}^2"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-13",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "m=2"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-14",
+   "basis": "phys",
+   "kind": "rel",
+   "parts": [
+    "m\\times 5=10"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "parse-01",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "x=1或x=3"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-02",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\overrightarrow{AB}\\cdot\\overrightarrow{AC}=0"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-03",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "AB\\perp CD"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-04",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\triangle ABC\\cong\\triangle DEF"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-05",
+   "basis": "seq",
+   "kind": "rel",
+   "parts": [
+    "a_10=29"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-06",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\log x=2"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-07",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\begin{cases}x+y=1\\\\x-y=3\\end{cases}"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-08",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "A=\\{x\\mid x>1\\}"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-09",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\int x\\,dx=\\frac{x^2}{2}+C"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "parse-10",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\angle A=60^\\circ"
+   ],
+   "expect": "open:parse",
+   "topic": "读不了",
+   "should_parse": false
+  },
+  {
+   "id": "set-01",
+   "basis": "quad",
+   "kind": "set",
+   "parts": [
+    "(-1,4)"
+   ],
+   "ref": "W.s",
+   "expect": "ok",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "set-02",
+   "basis": "quad",
+   "kind": "set",
+   "parts": [
+    "[-1,4]"
+   ],
+   "ref": "W.s",
+   "expect": "bad",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "set-03",
+   "basis": "ineq2",
+   "kind": "set",
+   "parts": [
+    "(-\\infty,2)\\cup(3,+\\infty)"
+   ],
+   "ref": "W.s2",
+   "expect": "ok",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "set-04",
+   "basis": "quad",
+   "kind": "set",
+   "parts": [
+    "[-2,5]"
+   ],
+   "ref": null,
+   "expect": "open:unbound",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "set-05",
+   "basis": "quad",
+   "kind": "set",
+   "parts": [
+    "\\{1,3\\}"
+   ],
+   "ref": "W.r",
+   "expect": "ok",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "set-06",
+   "basis": "dualq",
+   "kind": "set",
+   "parts": [
+    "\\{1,3\\}"
+   ],
+   "ref": "W.r",
+   "expect": "open:model",
+   "topic": "数轴",
+   "should_parse": true
+  },
+  {
+   "id": "func-01",
+   "basis": "plotb",
+   "kind": "func",
+   "parts": [
+    "x**3-3*x+1"
+   ],
+   "ref": "W.f",
+   "expect": "ok",
+   "topic": "函数图",
+   "should_parse": true
+  },
+  {
+   "id": "func-02",
+   "basis": "plotb",
+   "kind": "func",
+   "parts": [
+    "x**3-3*x+2"
+   ],
+   "ref": "W.f",
+   "expect": "open:plot",
+   "topic": "函数图",
+   "should_parse": true
+  },
+  {
+   "id": "func-03",
+   "basis": "plotb",
+   "kind": "func",
+   "parts": [
+    "x**3-3*x+1"
+   ],
+   "ref": null,
+   "expect": "open:plot",
+   "topic": "函数图",
+   "should_parse": true
+  },
+  {
+   "id": "func-04",
+   "basis": "plotb",
+   "kind": "func",
+   "parts": [
+    "x*(x**2-3)+1"
+   ],
+   "ref": "W.f",
+   "expect": "ok",
+   "topic": "函数图",
+   "should_parse": true
+  },
+  {
+   "id": "chain-01",
+   "basis": "chainp",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x-3=0",
+    "x^2-4x=3",
+    "(x-2)^2=7",
+    "x=2\\pm\\sqrt{7}"
+   ],
+   "expect": [
+    "open:premise",
+    "open:premise",
+    "open:premise",
+    "open:premise"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-02",
+   "basis": "chainp",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x+3=0",
+    "(x-1)(x-3)=0",
+    "x=1 \\text{ 或 } x=3"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-03",
+   "basis": "chainp",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x+3=0",
+    "x^2-4x+4=1",
+    "(x-2)^2=1",
+    "x-2=\\pm 1",
+    "x=1 \\text{ 或 } x=3"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-04",
+   "basis": "chainp",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x+3=0",
+    "(x-1)(x-3)=0",
+    "x=3"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "bad"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-05",
+   "basis": "sqrtb",
+   "kind": "chain",
+   "steps": [
+    "\\sqrt{x+2}=x",
+    "x+2=x^2",
+    "x^2-x-2=0",
+    "x=2 \\text{ 或 } x=-1",
+    "x=2"
+   ],
+   "expect": [
+    "ok",
+    "open:needs_check",
+    "open:needs_check",
+    "open:needs_check",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-06",
+   "basis": "quad",
+   "kind": "chain",
+   "steps": [
+    "x^2-3x-4<0",
+    "(x+1)(x-4)<0",
+    "-1<x<4"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-07",
+   "basis": "quad",
+   "kind": "chain",
+   "steps": [
+    "x^2-3x-4<0",
+    "(x+1)(x-4)<0",
+    "x<-1 \\text{ 或 } x>4"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "bad"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-08",
+   "basis": "none",
+   "kind": "chain",
+   "steps": [
+    "-2x>4",
+    "x>-2"
+   ],
+   "expect": [
+    "open:premise",
+    "bad"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-09",
+   "basis": "none",
+   "kind": "chain",
+   "steps": [
+    "-2x>4",
+    "x<-2"
+   ],
+   "expect": [
+    "open:premise",
+    "open:premise"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-10",
+   "basis": "none",
+   "kind": "chain",
+   "steps": [
+    "x+y=5",
+    "y=5-x"
+   ],
+   "expect": [
+    "open:premise",
+    "open:premise"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-11",
+   "basis": "quad",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x+3=0",
+    "x^2-4x+3=(x-1)(x-3)",
+    "(x-1)(x-3)=0",
+    "x=1 \\text{ 或 } x=3"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-12",
+   "basis": "seq",
+   "kind": "chain",
+   "steps": [
+    "a_{10}=a_1+9d",
+    "=2+9\\times 3",
+    "=29"
+   ],
+   "expect": [
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  },
+  {
+   "id": "chain-13",
+   "basis": "chainp",
+   "kind": "chain",
+   "steps": [
+    "x^2-4x+3=0",
+    "(x-1)(x+3)=0",
+    "x=1 \\text{ 或 } x=-3"
+   ],
+   "expect": [
+    "ok",
+    "bad",
+    "open:premise"
+   ],
+   "topic": "推导链",
+   "should_parse": true
+  }
+ ]
+}

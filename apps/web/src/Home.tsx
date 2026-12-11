@@ -12,6 +12,17 @@ const DEMOS = [
   { id: 'p06', title: '分子的空间结构与键角', blurb: 'CH₄、NH₃、H₂O、CO₂ 的空间结构和键角' },
 ];
 
+// v0.5 general-tier samples (hand-written, docs/V05-ARCH.md WP5-H). Like the six above, a card opens
+// the prepared lesson when the tutor has it, else the silent golden fixture
+// (fixtures/golden/p08|p09.lesson.json, compiled by fixtures/tools/build_golden_v05.py).
+const GENERAL_DEMOS = [
+  { id: 'p08', title: '等差数列', blurb: '求通项和前 n 项和 · 通用讲法，带核验标记' },
+  { id: 'p09', title: '一元二次不等式', blurb: '解不等式并在数轴上表示 · 通用讲法，带核验标记' },
+];
+
+/** What happens to a problem none of the templates fits (v0.5): said under the form. */
+export const GENERAL_HINT = '模板之外的题也能讲：用通用讲法，能自动核对的步骤标 ✓，其余标「未核验」，请自己检查。';
+
 export function Home() {
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -65,10 +76,13 @@ export function Home() {
           </button>
         </div>
         {error && <p className="error">{error}</p>}
+        <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }} data-testid="general-hint">
+          {GENERAL_HINT}
+        </p>
       </form>
       <h2>样例课</h2>
       <div className="demos">
-        {DEMOS.map((d) => (
+        {[...DEMOS, ...GENERAL_DEMOS].map((d) => (
           <a key={d.id} className="card demo" href={`/?lesson=${hosted.includes(d.id) ? d.id : `golden-${d.id}`}`}>
             <strong>{d.title}</strong>
             <span>{d.blurb}</span>

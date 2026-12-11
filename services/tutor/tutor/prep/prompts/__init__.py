@@ -10,6 +10,13 @@ or an unknown placeholder, so a prompt and its caller cannot drift apart silentl
 
 The cheat sheet (templates, constructors, measures, verbs, slot syntax) is generated from the
 parser's whitelists in ``boardscript.parser``, not copied by hand (§4.4).
+
+v0.5 (docs/V05-ARCH.md §2.6, §3.2): ``fig@v2`` (template / calc / ``!unsupported``), ``scheme@v1`` (the
+scheme as strict JSON), ``dual@v1`` (the second, independent reading of what the problem asks),
+``script@v2`` (two modes, ``exact`` and ``general``, see ``SCRIPT_MODE``) and ``repair@v2``. The cheat sheet
+gains the calc / line1d / diagram statements and the v0.5 presentation verbs; ``cheatsheet("calc")`` is the
+calc part alone (for ``dual@v1``). Every prompt carries one fixed phrase that the scripted mock models key
+on (``MARKERS``); keep them when writing a new version.
 """
 
 from __future__ import annotations
@@ -25,6 +32,16 @@ _SLOT = re.compile(r"\{\{(\w+)\}\}")
 
 # The hand-written lesson shown as the example for each figure kind.
 KIND_EXAMPLE = {"solid3d": "p01", "plot2d": "p03", "chem": "p04", "pedigree": "p05", "mol3d": "p06"}
+# v0.5: the hand-written general-tier lessons (WP5-H); a built-in sketch stands in while a file is missing.
+GENERAL_EXAMPLE = {"calc": "p08", "line1d": "p09"}
+# The fixed phrase of each prompt (v0.5). Scripted mock models tell the steps apart by these.
+MARKERS = {
+    "fig": "这一步只做一件事",
+    "scheme": "这一步只写课纲",
+    "dual": "第二次独立读题",
+    "script": "这一步写**呈现层**",
+    "repair": "没有通过编译",
+}
 # Guessing the kind of figure from the problem text, before the model has written a fig line.
 _KIND_WORDS = (
     ("pedigree", ("遗传", "系谱", "基因", "患病", "显性", "隐性", "杂交", "自交", "配子")),
@@ -32,6 +49,8 @@ _KIND_WORDS = (
     ("chem", ("配平", "氧化", "还原", "化学方程式", "反应", "电子转移", "离子")),
     ("plot2d", ("函数", "f(x)", "导数", "单调", "极值", "最大值", "最小值", "零点", "图像")),
     ("solid3d", ("棱锥", "棱柱", "正方体", "长方体", "二面角", "平面", "垂直", "四面体", "体积")),
+    # v0.5: no template fits; the example is a calc lesson (only picks the example, never the tier)
+    ("calc", ("数列", "等差", "等比", "通项", "前n项", "不等式", "解集", "概率", "排列", "组合", "恒等")),
 )
 
 
@@ -95,12 +114,21 @@ def guess_kind(problem: str) -> str:
 
 
 def example(examples_dir: Path, kind: str, figs_only: bool = False) -> str:
-    """The hand-written lesson for ``kind`` (comments dropped), or only its header and fig blocks."""
-    fid = KIND_EXAMPLE.get(kind, "p01")
-    path = Path(examples_dir) / f"{fid}.bs"
+    """The hand-written lesson for ``kind`` (comments dropped), or only its header and fig blocks.
+    ``calc`` / ``line1d`` (v0.5) show the general-tier lesson, or a built-in sketch until it exists."""
+    if kind in GENERAL_EXAMPLE:
+        path = Path(examples_dir) / f"{GENERAL_EXAMPLE[kind]}.bs"
+        if not path.is_file():
+            return _cut_figs(GENERAL_SKETCH, figs_only)
+    else:
+        path = Path(examples_dir) / f"{KIND_EXAMPLE.get(kind, 'p01')}.bs"
     if not path.is_file():
         return "（没有例子）"
-    lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("#")]
+    return _cut_figs(path.read_text(encoding="utf-8"), figs_only)
+
+
+def _cut_figs(text: str, figs_only: bool) -> str:
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
     if figs_only:
         cut = next((i for i, ln in enumerate(lines) if ln.startswith(("stanza ", "qa "))), len(lines))
         lines = lines[:cut]
@@ -109,14 +137,30 @@ def example(examples_dir: Path, kind: str, figs_only: bool = False) -> str:
 
 @cache
 def cheatsheet(layer: str = "all") -> str:
-    """``layer``: "model" (fig blocks), "present" (stanza / qa) or "all"."""
+    """``layer``: "model" (fig blocks), "present" (stanza / qa), "all", or "calc" (v0.5: the calc
+    statements alone, for ``dual@v1``)."""
     from boardscript import parser as p
     from boardscript.compiler import QA_VERBS
 
     j = lambda xs: " ".join(sorted(xs))  # noqa: E731
+    calc = [
+        "  calc（演算，求解先行）：var <名> <定义域> [条件]，定义域：" + " ".join(p.VAR_DOMAINS)
+        + "（例：var n int > 0）；func a(n) = 2 + 3*(n - 1)；let a1 = 2；ask <名> = <算子>(…)；"
+        "prove <名> = holds(<关系>)；check <ask名> == <式子>",
+        "    ask 右边最外层的算子：" + j(p.CALC_TOP) + "（value(a, 10) 是函数 a 在 10 处的值；"
+        "右边不是这些算子时就是这个式子的精确值，例：ask p = choose(5, 2) / 2^5）",
+        "    式子里可用的函数：" + j(p.CALC_FNS) + "；常数 pi e；乘号写 *，乘方写 ^",
+        "    关系一律写成调用：" + j(p.CALC_RELS) + "（例：solve(eq(x^2 - 4*x + 3, 0), x)、solve(lt(x^2 - 3*x - 4, 0), x)、"
+        "holds(gt(s10, 100))），只能写在 solve / roots / holds 的参数里",
+        "    例：sum(a(k), k, 1, 10) 前十项和；solve(…, x) 得有限解集或区间并；名字不能用保留字："
+        + j(p.CALC_RESERVED - p.CALC_FNS - p.CALC_TOP - p.CALC_RELS - p.CALC_PREDICATES),
+    ]
+    if layer == "calc":
+        return "\n".join(calc)
     model = [
         "【模型层】fig <名> <种类>，种类：" + j(p.FIG_KINDS) + "；每种图可用的语句（按顺序）：",
         *[f"  {kind}：{' / '.join(heads)}（必需：{p.REQUIRED[kind]}）" for kind, heads in p.KIND_HEADS.items()],
+        "  模板图（精确档）：" + j(p.TEMPLATE_KINDS) + "；calc / line1d / diagram 两档都能用",
         "  solid3d 模板：" + j(p.TEMPLATES) + "；底面：" + j(p.BASES) + "；模板参数键：" + j(p.SOLID_KEYS),
         "  solid3d 构造子（let）：" + j(p.CONSTRUCTORS) + "；度量（ask）：" + j(p.MEASURES)
         + "；关系（prove）：" + j(p.PREDICATES) + "；对象：" + j(p.OBJECTS),
@@ -125,14 +169,32 @@ def cheatsheet(layer: str = "all") -> str:
         "  pedigree 度量：" + j(p.PED_MEASURES) + "；关系：" + j(p.PED_PREDICATES) + "；遗传方式：" + " ".join(p.MODES)
         + "；性别：" + " ".join(p.SEXES) + "；表型：" + " ".join(p.PHENOS) + "；个体编号如 I1 II2 III1",
         "  mol3d 度量：" + j(p.MOL_MEASURES) + "；关系：" + j(p.MOL_PREDICATES) + "；构型：" + " ".join(p.SHAPES),
-        "  点名：一个大写字母加可选数字（A、A1）；两个点名连写是线段（PC、A1M）；没有坐标字面量。",
+        *calc,
+        "  line1d（数轴）：from W.s（取 calc 的区间 / 解集事实）；span [-2, 5]（无穷端写 inf / -inf，用圆括号）；"
+        "pt A = W.r:1（有限解集按从小到大的第 1 个）、pt B = W.a10、pt C = -3/2",
+        "  diagram（示意图，只示意不精确）：pt A (0, 1.5)；条目 " + " ".join(p.DIAGRAM_ITEMS)
+        + "，例：box car (0,0) (4,2) \"小车\"、arrow f (4,1) (7,1) \"$F$\"、line ground (-1,0) (9,0)、"
+        "arc a A 1 0 90、angle th B A C right、label \"光滑水平面\" at (4,-0.6)；整图一个坐标系，y 向上；"
+        "diagram 里不能 prove",
+        "  点名：一个大写字母加可选数字（A、A1）；两个点名连写是线段（PC、A1M）；"
+        "坐标字面量只许写在 diagram 块里，模板图里没有坐标字面量。",
     ]
     present = [
+        "【脚本头】lesson <id> <标题>；use D1；tier general（只在通用档写，精确档不写）；aim <核心问题>",
         "【呈现层】stanza <id> <标题> 或 qa <id> <触发短语1> | <触发短语2> …，下面是讲稿和动作：",
+        "  brief <一句话>（写在 stanza 下面，概括这一段）",
         "  > 讲稿，@n 写在要触发动作的那个字前面（@0 指句首），可含槽位",
         "  @n <动词> <对象…> [键=值…] [:= 文本或 LaTeX]",
         "  动词：" + j(p.VERBS) + "；qa 分支里只许：" + j(QA_VERBS),
-        "  jot 的角色：" + j(p.ROLES) + "；材料标注样式：" + j(p.STYLES),
+        "  jot 的角色：" + j(p.ROLES) + "（quote 只给临场回答用）；材料标注样式：" + j(p.STYLES),
+        "  块标签：@1 jot derive #k1 := …、@1 eq #c1 := …（#标签唯一，先定义后引用）；eq 可写 chain=L2 分开推导链；"
+        "以 = 开头的 eq 接着上一条写",
+        "  行内强调（只在 jot 正文里，$…$ 里面不认）：**关键** 着重、==条件== 底色、__结论__ 下划线、[[3]] 圈出",
+        "  术语签：@1 jot term := 公差 | 相邻两项的差",
+        "  表格：@1 tab #t := n | 1 | 2 | 3 / a_n | {=W.a1} | {=W.a2} | {=W.a3}（行用两边带空格的 / 分开，格用 | 分开）；"
+        "两栏对照：@1 tab pair := 甲 | 乙 / …",
+        "  标注已写的块：@2 mark #k1 ~\"公差\" " + "|".join(p.MARK_STYLES) + "，可加 := 一小句批注；"
+        "题图裁切：@1 pic D1.q1.fig1",
         "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
         "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body；"
         "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
@@ -147,3 +209,83 @@ RULES = """1. 引用的图、点、线、面、事实、断言、材料锚点必
 4. 材料引文 ~"…" 必须和锚点那一行的原文一字不差（去空格、统一全半角后）。
 5. $…$ 和 eq 的公式里不能有中文。
 6. 每个 ask 至少被引用一次；check 写的是你自己算的答案，内核会核对。"""
+
+# v0.5 general tier (docs/V05-ARCH.md §2.5): rule 2 is replaced by 2G; the other rules stay.
+RULES_GENERAL = """1. 引用的图、事实、断言、材料锚点、#标签必须存在且类型相符；#标签先定义后引用。
+2G. 可以在 eq、jot、tab 里直接写式子和数，但每条式子都会被符号计算核验：核对不成立的（带 [核验] 的诊断）必须改对，不许留；核对不了的会标「未核验」。能写成 calc 槽位的量尽量用槽位 {=W.x}，槽位天然是「已核验」。
+   讲稿里说出的每个数，必须是题目原文里的数、槽位，或者本句提示点写出的块、上一句写出的块里已经核验过的式子里的数；不要说板上和题目里都没有的数。
+   结论那一行要和 calc 的答案对上（用槽位最稳）；坐标字面量只许写在 diagram 块里。
+   未核验的式子不能占多数：式子写成标准 LaTeX，已知量写进 calc。
+3. 关系结论（垂直、平行、相等……）要么用 {?F.c} 槽位，要么写成能核验的式子；只用文字推理的行会标「未核验」，讲稿里不要把它当成定论。
+4. 材料引文 ~"…" 必须和锚点那一行的原文一字不差（去空格、统一全半角后）。
+5. $…$ 和 eq 的公式里不能有中文（单位、文字放在公式外面）。
+6. 每个 ask 至少被引用一次。"""
+
+# script@v2's two modes (``{{mode}}``): what changes between the exact and the general tier.
+SCRIPT_MODE = {
+    "exact": """## 这节课的档位：精确档
+- 不要写 tier 行。每一个算出来的数都写槽位：{=F.be}、{=F.phi:deg}；每一条关系结论都写 {?F.c1}。不要自己写数，不管是阿拉伯数字还是汉字数词。只用下面「内核事实」里列出的槽位和「实体」里列出的对象。
+- 讲稿里提到图上的东西时，用 @n 配一个 show / pulse / mark / meas 动作；先 show 再 pulse。
+- 表格、术语签、行内强调、#标签都可以用，但表格里的数也必须是槽位。""",
+    "general": """## 这节课的档位：通用档
+- 脚本头已经有 tier general，不要改。这道题不在模板里：板上可以直接写式子和数（eq、jot 里的 $…$、tab 的格子），每条式子都会被符号计算核验，核验通过的打「已核验」小勾，核对不了的标「未核验」。
+- 能用槽位就用槽位：calc 算出的量写 {=W.a10}（天然已核验）；自己写的推导一步一个 eq，下一步以 = 开头接着写或者另起一条，让核验层能一步一步对。
+- 表格的表头写成 n | 1 | 2 | 3 / a_n | … 这样能对上 calc 里 func a(n) 的形式，内核会逐格核对。
+- 讲稿说出来的数必须在题目原文、槽位，或者这一句、上一句写上板的式子里出现过。
+- 只靠文字推理的结论（「所以数列递增」）会标「未核验」；讲稿里对这种结论要留余地（「我们验证一下」），不要说成定论。""",
+}
+
+# Built-in general-tier sketch shown until fixtures/scripts/p08.bs exists (an arithmetic sequence: calc + tab).
+GENERAL_SKETCH = r"""lesson gen 等差数列求和
+use D1
+tier general
+aim 已知首项和公差，求第十项和前十项的和
+
+fig W calc
+  var n int > 0
+  func a(n) = 2 + 3*(n - 1)
+  ask a10 = value(a, 10)
+  ask s10 = sum(a(k), k, 1, 10)
+  check s10 == 155
+
+stanza b1 审题
+brief 读出首项和公差，明确要求的两个量
+> 题目给了@1首项是二、公差是三。
+@1 jot derive #k1 := 已知 $a_1=2$，**公差** $d=3$
+> 要求的是@1第十项和前十项的和。
+@1 jot headline := 求 $a_{10}$ 和 $S_{10}$
+
+stanza b2 通项公式
+brief 由首项和公差写出通项
+> 等差数列的通项是@1首项加上 n 减一个公差。
+@1 eq #c1 := a_n=a_1+(n-1)d
+> 代进去，@1就是三 n 减一。
+@1 eq := =3n-1
+> 所以第十项是@1{=W.a10}。
+@1 eq := a_{10}=3\times10-1={=W.a10}
+
+stanza b3 列表检验
+brief 列出前几项，看通项对不对
+> 我们把前三项列出来@1对一下。
+@1 tab #t := n | 1 | 2 | 3 / a_n | 2 | 5 | 8
+
+stanza b4 求和
+brief 用求和公式算前十项的和
+> 前十项的和等于@1首项加末项，乘项数再除以二，@2结果是{=W.s10}。
+@1 eq := S_{10}=\frac{10(a_1+a_{10})}{2}
+@2 eq := S_{10}={=W.s10}
+
+stanza b5 小结
+brief 回顾通项与求和公式
+> 所以前十项的和是@1{=W.s10}。
+@1 jot conclusion := $S_{10}={=W.s10}$
+
+qa q1 公差是什么 | 什么叫公差
+> @1公差就是相邻两项的差。
+@1 jot term := 公差 | 相邻两项的差
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。"""

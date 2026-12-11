@@ -1,0 +1,108 @@
+# g01 等差数列：第十项与前十项和（mock 场景 series 的底稿；题目文字与 apps/web/e2e/v05-general.spec.ts 的缺省题目相同）
+=== meta
+id: g01
+topic: 数列
+answer: W.s10
+value: 155
+heard: 第十项为什么是二十九
+=== problem
+已知等差数列 {a_n} 中，a_1=2，公差 d=3。
+求 a_10 及前 10 项和 S_10。
+=== fig
+lesson g01 等差数列求和
+use D1
+
+fig W calc
+  var n int > 0
+  func a(n) = 2 + 3*(n - 1)
+  func S(n) = n*(a(1) + a(n))/2
+  let a1 = 2
+  let d = 3
+  ask a10 = value(a, 10)
+  ask s10 = sum(a(k), k, 1, 10)
+  check a10 == 29
+=== scheme
+{"aim": "知道首项和公差，怎样求第十项和前十项和？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "已知首项和公差，求第十项和前十项和", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "先写通项公式，再用求和公式", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "求第十项", "brief": "代入通项公式求第十项", "kind": "solve", "facts": ["W.a10"]},
+  {"id": "b4", "title": "求前十项和", "brief": "用求和公式算前十项和", "kind": "solve", "facts": ["W.s10"]},
+  {"id": "b5", "title": "检验", "brief": "逐项相加核对前十项和", "kind": "verify", "facts": ["W.a10", "W.s10"]},
+  {"id": "b6", "title": "小结", "brief": "回顾第十项和前十项和", "kind": "recap", "facts": ["W.a10", "W.s10"]}],
+ "answer": "W.s10"}
+=== dual
+fig V calc
+  var n int > 0
+  func b(n) = 2 + 3*(n - 1)
+  ask goal = sum(b(k), k, 1, 10)
+=== script
+lesson g01 等差数列求和
+tier general
+aim 知道首项和公差，怎样求第十项和前十项和？
+use D1
+
+fig W calc
+  var n int > 0
+  func a(n) = 2 + 3*(n - 1)
+  func S(n) = n*(a(1) + a(n))/2
+  let a1 = 2
+  let d = 3
+  ask a10 = value(a, 10)
+  ask s10 = sum(a(k), k, 1, 10)
+  check a10 == 29
+
+stanza b1 读题
+brief 已知首项和公差，求第十项和前十项和
+> 先看题目：@1首项是二，@2公差是三，@3要求第十项和前十项的和。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"a_1=2" ring
+@2 mark D1.q1.L1 ~"公差d=3" ring
+@3 mark D1.q1.L2 ~"求a_10及前10项和S_10" rule
+@1 jot derive := 已知 $a_1=2$，**公差** $d=3$
+
+stanza b2 思路
+brief 先写通项公式，再用求和公式
+> 等差数列，@1先写通项公式。
+@1 eq #c1 := a_n=a_1+(n-1)d
+> @1公差是正的，所以这个数列一项比一项大。
+@1 jot remark := 公差大于零，数列是递增的
+> 有了通项，第十项代进去就行；@1前十项和用求和公式。
+@1 jot headline := 通项公式 → 代入求项 → 求和公式
+
+stanza b3 求第十项
+brief 代入通项公式求第十项
+> 代入首项和公差，@1通项是三 n 减一。
+@1 eq := a_n=2+3(n-1)=3n-1
+> 令 n 等于十，@1第十项等于{=W.a10}。
+@1 eq #c2 := a_{10}=3\times10-1=29
+
+stanza b4 求前十项和
+brief 用求和公式算前十项和
+> 求和公式是@1首项加末项，乘以项数，再除以二。
+@1 eq := S_n=\frac{n(a_1+a_n)}{2}
+> 代进去，@1前十项和等于{=W.s10}。
+@1 eq #c3 := S_{10}=\frac{10\times(2+29)}{2}=155
+
+stanza b5 检验
+brief 逐项相加核对前十项和
+> 检验一下：@1把这十项一个一个加起来。
+@1 eq #c4 := 2+5+8+11+14+17+20+23+26+29=155
+> 结果也是{=W.s10}，和公式算的一样。
+
+stanza b6 小结
+brief 回顾第十项和前十项和
+> 所以，@1第十项是{=W.a10}，前十项和是{=W.s10}。
+@1 jot conclusion := $a_{10}=29$，$S_{10}=155$
+
+qa q1 公差是什么 | 什么是公差 | 公差什么意思
+> 公差就是后一项减前一项的差，等差数列里每一对相邻项的差都等于它。
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。
+=== live
+> 把 n 等于十代进通项，@1第十项就是{=W.a10}。
+@1 jot derive := 第十项 $a_{10}=${=W.a10}

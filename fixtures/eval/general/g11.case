@@ -1,0 +1,82 @@
+# g11 二倍角：已知正弦求 sin2α
+=== meta
+id: g11
+topic: 三角恒等
+answer: W.v
+value: 24/25
+=== problem
+已知sinα=3/5，且α为锐角，求sin2α的值。
+=== fig
+lesson g11 二倍角公式
+use D1
+
+fig W calc
+  let s = 3/5
+  ask c = sqrt(1 - s^2)
+  ask v = 2*s*sqrt(1 - s^2)
+  check v == 24/25
+=== scheme
+{"aim": "知道正弦，怎样求二倍角的正弦？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "已知锐角的正弦，求二倍角的正弦", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "二倍角公式要用到余弦，先求余弦", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "求余弦", "brief": "锐角的余弦是正的", "kind": "solve", "facts": ["W.c"]},
+  {"id": "b4", "title": "代入公式", "brief": "用二倍角公式求值", "kind": "solve", "facts": ["W.v"]},
+  {"id": "b5", "title": "检验", "brief": "核对正弦余弦的平方和", "kind": "verify", "facts": ["W.c", "W.v"]},
+  {"id": "b6", "title": "小结", "brief": "求二倍角正弦先求余弦", "kind": "recap", "facts": ["W.v"]}],
+ "answer": "W.v"}
+=== dual
+fig V calc
+  let r = 3/5
+  ask goal = 2*r*sqrt(1 - r^2)
+=== script
+lesson g11 二倍角公式
+tier general
+aim 知道正弦，怎样求二倍角的正弦？
+use D1
+
+fig W calc
+  let s = 3/5
+  ask c = sqrt(1 - s^2)
+  ask v = 2*s*sqrt(1 - s^2)
+  check v == 24/25
+
+stanza b1 读题
+brief 已知锐角的正弦，求二倍角的正弦
+> 先看题目：@1正弦是五分之三，@2角是锐角，@3要求二倍角的正弦。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"sinα=3/5" ring
+@2 mark D1.q1.L1 ~"α为锐角" ring
+@3 mark D1.q1.L1 ~"求sin2α的值" rule
+
+stanza b2 思路
+brief 二倍角公式要用到余弦，先求余弦
+> 二倍角的正弦等于@1二倍的正弦乘余弦，所以先要求余弦。
+@1 eq := \sin2\alpha=2\sin\alpha\cos\alpha
+
+stanza b3 求余弦
+brief 锐角的余弦是正的
+> 锐角的余弦是正的，@1开平方取正号，余弦等于{=W.c}。
+@1 jot derive := 余弦取正：$\sqrt{1-\left(\frac{3}{5}\right)^2}=\frac{4}{5}$
+
+stanza b4 代入公式
+brief 用二倍角公式求值
+> 代入二倍角公式，@1结果是{=W.v}。
+@1 eq := 2\times\frac{3}{5}\times\frac{4}{5}=\frac{24}{25}
+
+stanza b5 检验
+brief 核对正弦余弦的平方和
+> 检验一下余弦：@1正弦和余弦的平方和应该等于一。
+@1 eq := \left(\frac{3}{5}\right)^2+\left(\frac{4}{5}\right)^2=1
+> 余弦没算错，结果{=W.v}也就可靠了。
+
+stanza b6 小结
+brief 求二倍角正弦先求余弦
+> 所以二倍角的正弦是{=W.v}。@1注意先由角的范围定余弦的符号。
+@1 jot conclusion := 值为 $2\times\frac{3}{5}\times\frac{4}{5}=\frac{24}{25}$
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

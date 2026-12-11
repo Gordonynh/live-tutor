@@ -1,0 +1,95 @@
+# g02 等比数列：第六项与前六项和
+=== meta
+id: g02
+topic: 数列
+answer: W.s6
+value: 189
+=== problem
+已知等比数列{a_n}中，a_1=3，公比q=2，求a_6和前6项和S_6。
+=== fig
+lesson g02 等比数列求和
+use D1
+
+fig W calc
+  var n int > 0
+  func a(n) = 3*2^(n - 1)
+  func S(n) = 3*(1 - 2^n)/(1 - 2)
+  let a1 = 3
+  let q = 2
+  ask a6 = value(a, 6)
+  ask s6 = sum(a(k), k, 1, 6)
+  check a6 == 96
+=== scheme
+{"aim": "知道首项和公比，怎样求第六项和前六项和？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "已知首项和公比，求第六项和前六项和", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "写出通项公式和求和公式", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "求第六项", "brief": "代入通项公式", "kind": "solve", "facts": ["W.a6"]},
+  {"id": "b4", "title": "求前六项和", "brief": "代入等比数列求和公式", "kind": "solve", "facts": ["W.s6"]},
+  {"id": "b5", "title": "检验", "brief": "把六项逐个相加核对", "kind": "verify", "facts": ["W.a6", "W.s6"]},
+  {"id": "b6", "title": "小结", "brief": "回顾第六项和前六项和", "kind": "recap", "facts": ["W.a6", "W.s6"]}],
+ "answer": "W.s6"}
+=== dual
+fig V calc
+  var n int > 0
+  func b(n) = 3*2^(n - 1)
+  ask goal = sum(b(k), k, 1, 6)
+=== script
+lesson g02 等比数列求和
+tier general
+aim 知道首项和公比，怎样求第六项和前六项和？
+use D1
+
+fig W calc
+  var n int > 0
+  func a(n) = 3*2^(n - 1)
+  func S(n) = 3*(1 - 2^n)/(1 - 2)
+  let a1 = 3
+  let q = 2
+  ask a6 = value(a, 6)
+  ask s6 = sum(a(k), k, 1, 6)
+  check a6 == 96
+
+stanza b1 读题
+brief 已知首项和公比，求第六项和前六项和
+> 先看题目：@1首项是三，@2公比是二，@3要求第六项和前六项的和。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"a_1=3" ring
+@2 mark D1.q1.L1 ~"公比q=2" ring
+@3 mark D1.q1.L1 ~"求a_6和前6项和S_6" rule
+@1 jot derive := 已知 $a_1=3$，**公比** $q=2$
+
+stanza b2 思路
+brief 写出通项公式和求和公式
+> 等比数列每一项都是前一项乘公比，@1通项公式是这样。
+@1 eq := a_n=a_1q^{n-1}
+> 公比不等于一时，@1前 n 项和用这个公式。
+@1 eq := S_n=\frac{a_1(1-q^n)}{1-q}
+
+stanza b3 求第六项
+brief 代入通项公式
+> 代入首项和公比，@1通项是三乘二的 n 减一次方。
+@1 eq := a_n=3\times2^{n-1}
+> 令 n 等于六，@1第六项等于{=W.a6}。
+@1 eq := a_6=3\times2^{5}=96
+
+stanza b4 求前六项和
+brief 代入等比数列求和公式
+> 把首项、公比和项数代进求和公式，@1前六项和等于{=W.s6}。
+@1 eq := S_6=\frac{3\times(1-2^6)}{1-2}=189
+
+stanza b5 检验
+brief 把六项逐个相加核对
+> 检验一下：@1把六项一个一个加起来，也是{=W.s6}。
+@1 eq := 3+6+12+24+48+96=189
+
+stanza b6 小结
+brief 回顾第六项和前六项和
+> 所以第六项是{=W.a6}，@1前六项和是{=W.s6}。
+@1 jot conclusion := $a_6=96$，$S_6=189$
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

@@ -1,0 +1,235 @@
+"""The scheme of a model-written lesson (v0.5, docs/V05-ARCH.md §3.2; TEACH §4.3).
+
+``scheme@v1`` answers strict JSON (``contracts.LessonScheme``). The contract only checks the shape; the
+checks that need the kernel's fact table are here, with Chinese diagnostics the repair round can use:
+
+- 3–6 parts with ids b1, b2, … in order; a solve problem (every problem of this tutor) has all five kinds
+  read / idea / solve / verify / recap; titles ≤ 16 characters, one-sentence aim and briefs;
+- every slot in ``facts`` exists; every ask is used by some part (rule 6, early); a verify part cites a
+  checked ask or a proof (when the kernel has one);
+- ``answer`` names an ask (required when the model layer has a ``check``, and in the general tier whenever a
+  calc block has asks: FIX5 #4); a poll's ``expect`` is a fact
+  that no earlier part uses (P3, early);
+- aim, titles and briefs carry no number that is not in the problem text (they go into the script as
+  ``aim`` / ``brief`` lines, where the compiler's number rules apply too, and prep writes them back on
+  every repair round, so a bad number there could never be repaired in the script step).
+
+The script step then follows the scheme: ``apply_scheme`` writes the aim, every stanza title and brief
+from the scheme into the model's script (no repair round is spent on a reworded title), and
+``script_diagnostics`` reports stanzas that are missing, extra or out of order.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+
+from pydantic import ValidationError
+
+from contracts import KernelResult, LessonScheme
+
+SOLVE_KINDS = ("read", "idea", "solve", "verify", "recap")
+MIN_PARTS, MAX_PARTS = 3, 6
+MAX_TITLE = 16
+MAX_SENTENCE = 60
+# Facts that list the things of a figure rather than answer an ``ask`` (chem species / elements, pedigree people).
+NOT_ASKED = frozenset({"species", "element", "individual"})
+_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+_STANZA = re.compile(r"^stanza\s+(\S+)(?:\s+(.*))?$")
+_HEADER_KEYS = ("aim", "brief")
+_FENCE = re.compile(r"^\s*```")
+
+
+class SchemeError(Exception):
+    def __init__(self, diagnostics: list[str]):
+        super().__init__("\n".join(diagnostics))
+        self.diagnostics = diagnostics
+
+
+# ---------------------------------------------------------------- the fact table
+
+
+def fact_keys(results: Mapping[str, KernelResult]) -> set[str]:
+    return {f"{name}.{f}" for name, r in results.items() for f in r.facts}
+
+
+def ask_keys(results: Mapping[str, KernelResult]) -> set[str]:
+    return {f"{name}.{f.name}" for name, r in results.items() for f in r.facts.values() if f.kind not in NOT_ASKED}
+
+
+def proof_keys(results: Mapping[str, KernelResult]) -> set[str]:
+    return {f"{name}.{p}" for name, r in results.items() for p in r.proofs}
+
+
+def checked_keys(results: Mapping[str, KernelResult]) -> set[str]:
+    return {f"{name}.{c.name}" for name, r in results.items() for c in r.checks.values()}
+
+
+def answer_of(scheme: LessonScheme | None, results: Mapping[str, KernelResult]) -> str | None:
+    """The slot of what the problem asks for: the scheme's ``answer``; without a scheme, the ask of the
+    last ``check`` (the model's own final answer); else None (nothing is compared)."""
+    if scheme is not None:
+        return scheme.answer
+    checked = [f"{name}.{c.name}" for name, r in results.items() for c in r.checks.values()]
+    return checked[-1] if checked and checked[-1] in fact_keys(results) else None
+
+
+# ---------------------------------------------------------------- reading and checking
+
+
+def scheme_text(out: str) -> str:
+    """The JSON object of a model's answer (fences and anything around the braces dropped), pretty-printed
+    when it parses, so the repair prompt can point at lines."""
+    body = "\n".join(ln for ln in out.replace("\r\n", "\n").splitlines() if not _FENCE.match(ln)).strip()
+    a, b = body.find("{"), body.rfind("}")
+    if a >= 0 and b > a:
+        body = body[a:b + 1]
+    try:
+        return json.dumps(json.loads(body), ensure_ascii=False, indent=1)
+    except ValueError:
+        return body
+
+
+def parse_scheme(text: str) -> LessonScheme:
+    try:
+        return LessonScheme.model_validate_json(text)
+    except ValidationError as e:
+        diags = []
+        for err in e.errors()[:12]:
+            where = ".".join(str(x) for x in err.get("loc", ())) or "整体"
+            diags.append(f"[课纲] {where}：{_ERROR_ZH.get(err.get('type', ''), err.get('msg', '格式不对'))}")
+        raise SchemeError(diags or ["[课纲] 不是一个合法的 JSON 对象"]) from e
+
+
+_ERROR_ZH = {
+    "json_invalid": "不是合法的 JSON（只输出一个 JSON 对象）",
+    "missing": "缺少这个键",
+    "extra_forbidden": "多了这个键（只许 aim、parts、answer，段里只许 id title brief kind facts poll）",
+    "literal_error": "取值不在允许的范围里",
+    "string_type": "应该是字符串",
+    "list_type": "应该是数组",
+}
+
+
+def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], problem: str,
+                 tier: str = "exact") -> list[str]:
+    """Diagnostics of a parsed scheme against the fact table (empty: good)."""
+    d: list[str] = []
+    parts = scheme.parts
+    if not MIN_PARTS <= len(parts) <= MAX_PARTS:
+        d.append(f"[课纲] parts 要有 {MIN_PARTS} 到 {MAX_PARTS} 段，现在是 {len(parts)} 段")
+    want = [f"b{i}" for i in range(1, len(parts) + 1)]
+    if [p.id for p in parts] != want:
+        d.append(f"[课纲] 段的 id 要依次是 {' '.join(want)}，现在是 {' '.join(p.id for p in parts)}")
+    missing = [k for k in SOLVE_KINDS if k not in {p.kind for p in parts}]
+    if missing:
+        d.append(f"[课纲] 讲题课的五类段都要有：缺 {' '.join(missing)}（read idea solve verify recap）")
+    allowed = set(_NUMBER.findall(problem))
+
+    def sentence(where: str, text: str, limit: int) -> None:
+        if not text.strip() or "\n" in text:
+            d.append(f"[课纲] {where} 要写一句话，不能为空、不能换行")
+        elif len(text) > limit:
+            d.append(f"[课纲] {where} 不能超过 {limit} 个字，现在是 {len(text)} 个字")
+        extra = sorted({n for n in _NUMBER.findall(text) if n not in allowed})
+        if extra:
+            d.append(f"[课纲] {where} 里有题目原文没有的数 {' '.join(extra)}：课纲里不写算出来的数")
+
+    sentence("aim", scheme.aim, MAX_SENTENCE)
+    facts, proofs, asks = fact_keys(results), proof_keys(results), ask_keys(results)
+    used: set[str] = set()
+    for i, p in enumerate(parts):
+        sentence(f"parts[{i}].title", p.title, MAX_TITLE)
+        sentence(f"parts[{i}].brief", p.brief, MAX_SENTENCE)
+        for slot in p.facts:
+            if slot not in facts and slot not in proofs:
+                d.append(f"[课纲] parts[{i}].facts：{slot} 不在内核事实里（写成「图名.名字」，只用内核事实里列出的）")
+        if p.poll is not None:
+            if p.poll.expect not in facts:
+                d.append(f"[课纲] parts[{i}].poll.expect：{p.poll.expect} 不是内核算出的量")
+            elif p.poll.expect in used:
+                d.append(f"[课纲] parts[{i}].poll.expect：{p.poll.expect} 在前面的段里已经用过，提问前不能先说出答案")
+        used.update(p.facts)
+    unused = sorted(asks - used)
+    if unused:
+        d.append(f"[课纲] 这些 ask 没有被任何一段用到：{' '.join(unused)}")
+    checked = (checked_keys(results) & facts) | proofs
+    if checked and not any(set(p.facts) & checked for p in parts if p.kind == "verify"):
+        d.append(f"[课纲] verify 段要引用一个 check 过的量或一条 prove 断言：{' '.join(sorted(checked))}")
+    if scheme.answer is not None:
+        if scheme.answer not in asks:
+            d.append(f"[课纲] answer：{scheme.answer} 不是内核算出的量（写所求那个 ask 的槽位，如 W.s10）")
+    elif checked_keys(results):
+        d.append("[课纲] answer 不能是 null：模型层里有 check，写出题目所求那个量的槽位")
+    elif tier == "general" and any(getattr(r.fig, "kind", None) == "calc" and r.facts for r in results.values()):
+        # FIX5 #4: the answer is what the second reading checks; with a calc there is always one to name
+        d.append("[课纲] answer 不能是 null：通用档的模型层里有 calc 的 ask，写出题目所求那个量的槽位（如 W.s10）")
+    return d
+
+
+def read_scheme(text: str, results: Mapping[str, KernelResult], problem: str, tier: str = "exact") -> LessonScheme:
+    """Parse and check; raises SchemeError with the diagnostics."""
+    scheme = parse_scheme(text)
+    diags = check_scheme(scheme, results, problem, tier)
+    if diags:
+        raise SchemeError(diags)
+    return scheme
+
+
+# ---------------------------------------------------------------- the script follows the scheme
+
+
+def _unindented(line: str) -> bool:
+    return bool(line) and not line[0].isspace()
+
+
+def apply_scheme(src: str, scheme: LessonScheme) -> str:
+    """The script with the scheme's ``aim`` as its header line and, for every stanza whose id is in the
+    scheme, the scheme's title and brief. The model's own aim and brief lines are dropped."""
+    parts = {p.id: p for p in scheme.parts}
+    out: list[str] = []
+    for line in src.splitlines():
+        head = line.split(" ", 1)[0] if _unindented(line) else ""
+        if head in _HEADER_KEYS:
+            continue
+        m = _STANZA.match(line) if _unindented(line) else None
+        if m and m.group(1) in parts:
+            p = parts[m.group(1)]
+            out += [f"stanza {p.id} {p.title}", f"brief {p.brief}"]
+            continue
+        out.append(line)
+    at = next((i for i, ln in enumerate(out) if _unindented(ln) and ln.split(" ", 1)[0] in ("fig", "stanza", "qa")),
+              len(out))
+    out.insert(at, f"aim {scheme.aim}")
+    if at and out[at - 1].strip():
+        out.insert(at, "")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def script_diagnostics(src: str, scheme: LessonScheme) -> list[str]:
+    """Stanzas that do not follow the scheme: the stanza ids must be the scheme's, in its order."""
+    want = [p.id for p in scheme.parts]
+    got = [(no, m.group(1)) for no, line in enumerate(src.splitlines(), 1)
+           if _unindented(line) and (m := _STANZA.match(line))]
+    if [i for _, i in got] == want:
+        return []
+    d: list[str] = []
+    for k, (no, sid) in enumerate(got):
+        if k >= len(want) or sid != want[k]:
+            expect = want[k] if k < len(want) else "（课纲里没有这一段）"
+            d.append(f"第{no}行 [课纲] 这里应该是 stanza {expect}，写成了 stanza {sid}；"
+                     f"stanza 要依次是 {' '.join(want)}，和课纲一致")
+            break
+    if len(got) < len(want):
+        last = got[-1][0] if got else 1
+        d.append(f"第{last}行 [课纲] 少了课纲里的段：{' '.join(want[len(got):])}")
+    return d or [f"第1行 [课纲] stanza 要依次是 {' '.join(want)}，和课纲一致"]
+
+
+def kinds_of(scheme: LessonScheme | None) -> dict[str, str]:
+    return {p.id: p.kind for p in scheme.parts} if scheme else {}
+
+
+__all__ = ["SOLVE_KINDS", "SchemeError", "answer_of", "apply_scheme", "ask_keys", "check_scheme", "checked_keys",
+           "fact_keys", "kinds_of", "parse_scheme", "proof_keys", "read_scheme", "scheme_text", "script_diagnostics"]

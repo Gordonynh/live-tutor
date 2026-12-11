@@ -23,6 +23,76 @@
       "title": "AskDecl",
       "type": "object"
     },
+    "CalcScene": {
+      "additionalProperties": false,
+      "description": "``fig W calc`` (docs/V05-ARCH.md §2.3.1). Statements are evaluated in source order (``line``).\n\n``asks``: ``Call.fn`` is one of the top-level operators (value solve roots factored expand simplify sum\nprod limit deriv integral interval); a right side that is not such a call is stored as\n``Call(fn=\"value\", args=[<expression>])`` (``ask p = choose(5,2)/2^5``). The arguments are strings in the\ncalc expression syntax: scalar expressions over the block's names, calls of the block's ``func``s, the\nfunctions of ``CALC_FNS`` and, inside ``solve`` / ``roots`` / ``holds``, the relations eq lt le gt ge\nany all (``solve(eq(x**2-4*x+3,0),x)``). ``proves``: ``Call(fn=\"holds\", args=[<relation>])``.\n``checks``: ``expr`` is a scalar expression. The kernel parses all of them with its own whitelist grammar.",
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "funcs": {
+          "items": {
+            "$ref": "#/$defs/FuncDecl"
+          },
+          "title": "Funcs",
+          "type": "array"
+        },
+        "kind": {
+          "const": "calc",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lets": {
+          "items": {
+            "$ref": "#/$defs/ConstDecl"
+          },
+          "title": "Lets",
+          "type": "array"
+        },
+        "name": {
+          "description": "figure name, e.g. W",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        },
+        "vars": {
+          "items": {
+            "$ref": "#/$defs/VarDecl"
+          },
+          "title": "Vars",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "vars",
+        "funcs",
+        "lets",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "CalcScene",
+      "type": "object"
+    },
     "Call": {
       "additionalProperties": false,
       "description": "``fn(args…; kw…)``, e.g. ``foot(B, PC)``, ``plane(P,A,C)``, ``square(A,B,C,D; side=2)``.",
@@ -135,9 +205,421 @@
       "title": "ChemScene",
       "type": "object"
     },
+    "ConstDecl": {
+      "additionalProperties": false,
+      "description": "``let a1 = 2``: a named constant of a calc block (a scalar expression over literal numbers and\nearlier names; a literal number must appear in the problem text, rule 2).",
+      "properties": {
+        "expr": {
+          "description": "scalar expression, written back: 2, 1/3, sqrt(2), a1+d",
+          "title": "Expr",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "line"
+      ],
+      "title": "ConstDecl",
+      "type": "object"
+    },
+    "DiagramItemDecl": {
+      "additionalProperties": false,
+      "description": "One drawing statement of a diagram, in script units (any scale, y up). ``pts`` entries are a\nliteral ``[x, y]`` or the name of a ``pt`` declared before:\n\n* ``box car (0,0) (4,2) \"小车\"`` / ``oval w1 (0.5,-0.4) (1.3,0.4)``: two opposite corners\n* ``line ground (-1,0) (9,0)`` / ``arrow f (4,1) (7,1) \"$F$\"``: start, end\n* ``poly roof A B C …``: three or more vertices\n* ``arc a O 2 0 90``: centre, then ``r`` and ``deg`` (start, end in degrees, counter-clockwise)\n* ``angle th B A C [right]``: three point names, the angle at the middle one\n* ``label \"光滑水平面\" at (4,-0.6)`` / ``label tip \"…\" at A``: anchor; unnamed labels are called\n  label1, label2 … in their order\n\nEvery kind but label may end with a quoted label text.",
+      "properties": {
+        "deg": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "arc: start and end angle in degrees; null for the other kinds",
+          "title": "Deg"
+        },
+        "kind": {
+          "enum": [
+            "box",
+            "oval",
+            "line",
+            "arrow",
+            "poly",
+            "arc",
+            "angle",
+            "label"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "text as written (may hold $…$); null = none",
+          "title": "Label"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "pts": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              }
+            ]
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "arc: radius; null for the other kinds",
+          "title": "R"
+        },
+        "right": {
+          "description": "angle: drawn as a right angle",
+          "title": "Right",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "pts",
+        "r",
+        "deg",
+        "right",
+        "label",
+        "line"
+      ],
+      "title": "DiagramItemDecl",
+      "type": "object"
+    },
+    "DiagramPtDecl": {
+      "additionalProperties": false,
+      "description": "``pt A (0, 1.5)``: a named point of a diagram.",
+      "properties": {
+        "at": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "one capital letter plus optional digits",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "at",
+        "line"
+      ],
+      "title": "DiagramPtDecl",
+      "type": "object"
+    },
+    "DiagramScene": {
+      "additionalProperties": false,
+      "description": "``fig S diagram`` (docs/V05-ARCH.md §2.3.3). Coordinates are layout numbers, never spoken; the\nkernel normalises the whole drawing at once (``DiagramFig``). A diagram has no facts and no proofs.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DiagramItemDecl"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "kind": {
+          "const": "diagram",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "figure name, e.g. S",
+          "title": "Name",
+          "type": "string"
+        },
+        "pts": {
+          "items": {
+            "$ref": "#/$defs/DiagramPtDecl"
+          },
+          "title": "Pts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "pts",
+        "items"
+      ],
+      "title": "DiagramScene",
+      "type": "object"
+    },
+    "Fact": {
+      "additionalProperties": false,
+      "description": "One ``ask`` (chem and mol3d also list every species and element under its id / symbol,\npedigree every individual under its id). For angles the main form is in radians and ``deg``\nholds the degree form; a ``bondangle`` is in degrees and has no ``deg``. ``float`` is null for\nthe kinds expr, interval, points, species, element, equation, individual, genotype and hybrid.\n\n``source`` tells a computed value from a looked-up one: null (left out of the JSON) means the\nkernel derived the value; a string names the reviewed data table entry it was read from\n(v0.3: measured bond angles), so a lesson can say where the number comes from.",
+      "properties": {
+        "bind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: the LaTeX name the board writes this quantity under (BE for F.be), so the vet layer can bind it in a literal formula; absent = none",
+          "title": "Bind"
+        },
+        "deg": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FactForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "angles only: the same value in degrees"
+        },
+        "exact": {
+          "description": "SymPy str() of the exact value, e.g. \"2*sqrt(6)/3\"",
+          "title": "Exact",
+          "type": "string"
+        },
+        "expr": {
+          "description": "source expression, e.g. dihedral(B, PC, D)",
+          "title": "Expr",
+          "type": "string"
+        },
+        "float": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "numeric value; null for facts that are not one number",
+          "title": "Float"
+        },
+        "kind": {
+          "enum": [
+            "length",
+            "angle",
+            "scalar",
+            "area",
+            "volume",
+            "expr",
+            "interval",
+            "points",
+            "count",
+            "oxstate",
+            "species",
+            "element",
+            "equation",
+            "individual",
+            "genotype",
+            "bondangle",
+            "hybrid",
+            "set",
+            "truth"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "latex": {
+          "description": "board form, no CJK",
+          "title": "Latex",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "where a looked-up value comes from; absent for values the kernel computed",
+          "title": "Source"
+        },
+        "spoken": {
+          "description": "Chinese reading for TTS",
+          "title": "Spoken",
+          "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: open when the value cannot be trusted as a reading of the problem (the answer of a calc block whose dual reading differed); absent = checked by construction",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the fact is open (model)",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "exact",
+        "latex",
+        "spoken",
+        "float",
+        "name",
+        "kind",
+        "expr",
+        "deg"
+      ],
+      "title": "Fact",
+      "type": "object"
+    },
+    "FactForm": {
+      "additionalProperties": false,
+      "properties": {
+        "exact": {
+          "description": "SymPy str() of the exact value, e.g. \"2*sqrt(6)/3\"",
+          "title": "Exact",
+          "type": "string"
+        },
+        "float": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "numeric value; null for facts that are not one number",
+          "title": "Float"
+        },
+        "latex": {
+          "description": "board form, no CJK",
+          "title": "Latex",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading for TTS",
+          "title": "Spoken",
+          "type": "string"
+        }
+      },
+      "required": [
+        "exact",
+        "latex",
+        "spoken",
+        "float"
+      ],
+      "title": "FactForm",
+      "type": "object"
+    },
     "FuncDecl": {
       "additionalProperties": false,
-      "description": "``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as\n``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``).",
+      "description": "``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as\n``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``). In a calc block (v0.5):\n``func a(n) = 2 + 3*(n - 1)``, always a scalar expression.",
       "properties": {
         "expr": {
           "anyOf": [
@@ -155,12 +637,12 @@
           "type": "integer"
         },
         "name": {
-          "description": "one lower-case letter plus optional digits",
+          "description": "plot2d: one lower-case letter plus optional digits; calc: one letter of either case plus optional digits",
           "title": "Name",
           "type": "string"
         },
         "var": {
-          "description": "the variable, \"x\" in v0.2",
+          "description": "the variable: \"x\" in plot2d; in calc the name written in the brackets (n)",
           "title": "Var",
           "type": "string"
         }
@@ -286,6 +768,194 @@
         "line"
       ],
       "title": "LetDecl",
+      "type": "object"
+    },
+    "LinePtDecl": {
+      "additionalProperties": false,
+      "description": "``pt A = W.r:1`` (the 1st value of the finite-set fact ``r``), ``pt A = W.a10`` (a scalar fact) or\n``pt A = 3`` (a literal).",
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the literal as a scalar expression; null when src is set",
+          "title": "Expr"
+        },
+        "index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1-based position in a finite set fact (values ascending); null otherwise",
+          "title": "Index"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "one capital letter plus optional digits",
+          "title": "Name",
+          "type": "string"
+        },
+        "src": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the fact, \"W.r\"; null for a literal",
+          "title": "Src"
+        }
+      },
+      "required": [
+        "name",
+        "src",
+        "index",
+        "expr",
+        "line"
+      ],
+      "title": "LinePtDecl",
+      "type": "object"
+    },
+    "LineScene": {
+      "additionalProperties": false,
+      "description": "``fig N line1d`` (docs/V05-ARCH.md §2.3.2). The parser leaves ``given`` empty; before calling\n``KernelPort.evaluate`` the compiler puts in every fact the scene names (``from`` / ``pt``), keyed\n``\"W.s\"``, taken from the results of the earlier figures. The kernel reads only ``given``.",
+      "properties": {
+        "given": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Fact"
+          },
+          "description": "facts of other figures this scene names, \"W.s\" -> fact; filled by the compiler",
+          "title": "Given",
+          "type": "object"
+        },
+        "kind": {
+          "const": "line1d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "figure name, e.g. N",
+          "title": "Name",
+          "type": "string"
+        },
+        "pts": {
+          "items": {
+            "$ref": "#/$defs/LinePtDecl"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "sets": {
+          "items": {
+            "$ref": "#/$defs/LineSetDecl"
+          },
+          "title": "Sets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "sets",
+        "pts"
+      ],
+      "title": "LineScene",
+      "type": "object"
+    },
+    "LineSetDecl": {
+      "additionalProperties": false,
+      "description": "A set on the number line: ``from W.s`` (the interval / finite-set fact ``s`` of calc block ``W``;\nthe set is called ``s``) or ``span [-2, 5]`` (literal ends; the set is called ``span``).",
+      "properties": {
+        "closed": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "span: [ or ] → true; null for from",
+          "title": "Closed"
+        },
+        "hi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "span: right end, scalar expression or \"inf\"; null for from",
+          "title": "Hi"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "lo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "span: left end, scalar expression or \"-inf\"; null for from",
+          "title": "Lo"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "src": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "from: the fact, \"W.s\"; null for span",
+          "title": "Src"
+        }
+      },
+      "required": [
+        "name",
+        "src",
+        "lo",
+        "hi",
+        "closed",
+        "line"
+      ],
+      "title": "LineSetDecl",
       "type": "object"
     },
     "MateDecl": {
@@ -890,11 +1560,59 @@
       ],
       "title": "SpeciesDecl",
       "type": "object"
+    },
+    "VarDecl": {
+      "additionalProperties": false,
+      "description": "``var n int > 0``: an unknown and its domain. real = any real number, int = integers, pos = x > 0,\nnonneg = x >= 0; ``cond`` narrows it further.",
+      "properties": {
+        "cond": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "e.g. \"> 0\"; null = none",
+          "title": "Cond"
+        },
+        "domain": {
+          "enum": [
+            "real",
+            "int",
+            "pos",
+            "nonneg"
+          ],
+          "title": "Domain",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "one lower-case letter plus optional digits (not e)",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "domain",
+        "cond",
+        "line"
+      ],
+      "title": "VarDecl",
+      "type": "object"
     }
   },
   "discriminator": {
     "mapping": {
+      "calc": "#/$defs/CalcScene",
       "chem": "#/$defs/ChemScene",
+      "diagram": "#/$defs/DiagramScene",
+      "line1d": "#/$defs/LineScene",
       "mol3d": "#/$defs/MolScene",
       "pedigree": "#/$defs/PedScene",
       "plot2d": "#/$defs/PlotScene",
@@ -917,6 +1635,15 @@
     },
     {
       "$ref": "#/$defs/MolScene"
+    },
+    {
+      "$ref": "#/$defs/CalcScene"
+    },
+    {
+      "$ref": "#/$defs/LineScene"
+    },
+    {
+      "$ref": "#/$defs/DiagramScene"
     }
   ]
 }

@@ -1,5 +1,39 @@
 {
   "$defs": {
+    "CalcFig": {
+      "additionalProperties": false,
+      "description": "The figure of a ``fig W calc`` block (docs/V05-ARCH.md §2.3.1). The block's values are facts of the\nkernel result, not part of the figure; on the board it takes no room.",
+      "properties": {
+        "dual": {
+          "anyOf": [
+            {
+              "enum": [
+                "agree",
+                "differ",
+                "skipped"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "general tier, when the scheme names an answer: whether a second, independent reading of the problem (prompt dual@v1) gave the same answer. agree: the answer fact is checked; differ / skipped: it is marked open (why=model). Absent: not compared (exact tier, no answer)",
+          "title": "Dual"
+        },
+        "kind": {
+          "const": "calc",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "CalcFig",
+      "type": "object"
+    },
     "Camera": {
       "additionalProperties": false,
       "properties": {
@@ -244,6 +278,183 @@
       "title": "ChemTerm",
       "type": "object"
     },
+    "DiagramFig": {
+      "additionalProperties": false,
+      "description": "``fig S diagram`` (docs/V05-ARCH.md §2.3.3). One coordinate system for the whole drawing: the\nbounding box of every finite point is scaled by one factor into at most 496 × 240 and moved to the\norigin; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.",
+      "properties": {
+        "h": {
+          "description": "height of the drawing in board px, at most 240",
+          "title": "H",
+          "type": "number"
+        },
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DiagramItem"
+          },
+          "description": "item name -> item, in declaration order; an unnamed label is called label1, label2 … in its order",
+          "title": "Items",
+          "type": "object"
+        },
+        "kind": {
+          "const": "diagram",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "description": "named points (`pt`), in figure-box coordinates, y up",
+          "title": "Pts",
+          "type": "object"
+        },
+        "scale": {
+          "description": "board px per script unit (1 when the drawing has no extent)",
+          "title": "Scale",
+          "type": "number"
+        },
+        "w": {
+          "description": "width of the drawing in board px, at most 496",
+          "title": "W",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "w",
+        "h",
+        "scale",
+        "pts",
+        "items"
+      ],
+      "title": "DiagramFig",
+      "type": "object"
+    },
+    "DiagramItem": {
+      "additionalProperties": false,
+      "description": "One item of a diagram. Coordinates are board px inside the figure box, origin bottom-left, y up\n(the client flips y). What ``pts`` holds depends on ``kind``:\n\n* box, oval: [lower-left corner, upper-right corner] (an oval is the ellipse inscribed in that box)\n* line, arrow: [start, end] (the arrow head is at the end)\n* poly: the vertices of a closed polygon, at least three\n* arc: a sampled open polyline along the circle, from the start angle to the end angle\n* angle: [P, V, Q]: the mark of the angle at V between rays VP and VQ (an arc, or a small square when\n  ``right``)\n* label: [anchor]",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "anchor of the label: the point its side is measured from; null without label",
+          "title": "At"
+        },
+        "kind": {
+          "enum": [
+            "box",
+            "oval",
+            "line",
+            "arrow",
+            "poly",
+            "arc",
+            "angle",
+            "label"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the item's text (a label item's own text); null = none",
+          "title": "Label"
+        },
+        "pts": {
+          "items": {
+            "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "right": {
+          "description": "angle only: drawn as a right-angle square; false for the other kinds",
+          "title": "Right",
+          "type": "boolean"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "enum": [
+                "c",
+                "n",
+                "ne",
+                "e",
+                "se",
+                "s",
+                "sw",
+                "w",
+                "nw"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "where the label box sits relative to ``at`` (compass direction, c = centred on it), chosen by the kernel among 8 directions to avoid lines and other labels; null without label",
+          "title": "Side"
+        }
+      },
+      "required": [
+        "kind",
+        "pts",
+        "right",
+        "label",
+        "at",
+        "side"
+      ],
+      "title": "DiagramItem",
+      "type": "object"
+    },
     "Fig": {
       "additionalProperties": false,
       "description": "A solid figure (v0.1). The name is kept; the union of all figure kinds is ``AnyFig``.",
@@ -344,6 +555,19 @@
     "Lesson": {
       "additionalProperties": false,
       "properties": {
+        "aim": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 the core question of the lesson, one sentence (script header `aim …`)",
+          "title": "Aim"
+        },
         "column_w": {
           "description": "logical width of the board column, 560",
           "title": "Column W",
@@ -353,7 +577,10 @@
           "additionalProperties": {
             "discriminator": {
               "mapping": {
+                "calc": "#/$defs/CalcFig",
                 "chem": "#/$defs/ChemFig",
+                "diagram": "#/$defs/DiagramFig",
+                "line1d": "#/$defs/LineFig",
                 "mol3d": "#/$defs/MolFig",
                 "pedigree": "#/$defs/PedFig",
                 "plot2d": "#/$defs/PlotFig",
@@ -376,6 +603,15 @@
               },
               {
                 "$ref": "#/$defs/MolFig"
+              },
+              {
+                "$ref": "#/$defs/CalcFig"
+              },
+              {
+                "$ref": "#/$defs/LineFig"
+              },
+              {
+                "$ref": "#/$defs/DiagramFig"
               }
             ]
           },
@@ -409,6 +645,16 @@
           "title": "Stanzas",
           "type": "array"
         },
+        "tier": {
+          "default": "exact",
+          "description": "v0.5 teaching tier (script header `tier general`): exact = every computed number is a kernel slot, no vet marks; general = literal formulas allowed, every checkable claim vetted and marked ok / open. Absent = exact",
+          "enum": [
+            "exact",
+            "general"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
         "title": {
           "title": "Title",
           "type": "string"
@@ -438,6 +684,162 @@
         "qas"
       ],
       "title": "Lesson",
+      "type": "object"
+    },
+    "LineFig": {
+      "additionalProperties": false,
+      "description": "``fig N line1d`` (docs/V05-ARCH.md §2.3.2). Every finite end and every point is a tick and lies\ninside ``window``; ticks use a 1 / 2 / 5 × 10^k step and the window reaches one step beyond.",
+      "properties": {
+        "kind": {
+          "const": "line1d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LinePoint"
+          },
+          "description": "named points",
+          "title": "Pts",
+          "type": "object"
+        },
+        "sets": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/LineSeg"
+            },
+            "type": "array"
+          },
+          "description": "set name -> segments, left to right, disjoint",
+          "title": "Sets",
+          "type": "object"
+        },
+        "ticks": {
+          "description": "left to right; the client may skip every other label when they overlap",
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Ticks",
+          "type": "array"
+        },
+        "window": {
+          "description": "[x0, x1], x0 < x1: the part of the axis shown",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Window",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "window",
+        "ticks",
+        "sets",
+        "pts"
+      ],
+      "title": "LineFig",
+      "type": "object"
+    },
+    "LinePoint": {
+      "additionalProperties": false,
+      "properties": {
+        "tex": {
+          "description": "LaTeX written under the dot: the exact value",
+          "title": "Tex",
+          "type": "string"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "tex"
+      ],
+      "title": "LinePoint",
+      "type": "object"
+    },
+    "LineSeg": {
+      "additionalProperties": false,
+      "description": "One interval of a set on the number line; a single value is a segment with lo == hi, both closed.",
+      "properties": {
+        "hi": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "right end; null = plus infinity",
+          "title": "Hi"
+        },
+        "hi_open": {
+          "description": "the right end is not in the set; true when hi is null",
+          "title": "Hi Open",
+          "type": "boolean"
+        },
+        "hi_tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LaTeX of the exact right end; null when hi is null",
+          "title": "Hi Tex"
+        },
+        "lo": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "left end; null = minus infinity (drawn as an arrow to the window edge)",
+          "title": "Lo"
+        },
+        "lo_open": {
+          "description": "the left end is not in the set (hollow ring); true when lo is null",
+          "title": "Lo Open",
+          "type": "boolean"
+        },
+        "lo_tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LaTeX of the exact left end, e.g. \"-1\", \"\\frac{1}{2}\"; null when lo is null",
+          "title": "Lo Tex"
+        }
+      },
+      "required": [
+        "lo",
+        "hi",
+        "lo_open",
+        "hi_open",
+        "lo_tex",
+        "hi_tex"
+      ],
+      "title": "LineSeg",
       "type": "object"
     },
     "Material": {
@@ -806,6 +1208,47 @@
         "table": {
           "title": "Table",
           "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -870,6 +1313,47 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -929,6 +1413,47 @@
           "description": "LaTeX of the value shown next to each entity",
           "title": "Tex",
           "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -982,6 +1507,47 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1034,6 +1600,47 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1105,6 +1712,47 @@
           "title": "T",
           "type": "integer"
         },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        },
         "yaw": {
           "anyOf": [
             {
@@ -1127,6 +1775,130 @@
         "fig"
       ],
       "title": "OpFigView",
+      "type": "object"
+    },
+    "OpLineMark": {
+      "additionalProperties": false,
+      "description": "``mark #tag ~\"quote\" style := gloss`` (v0.5): emphasis on part of a block already written by ``jot``\nor ``eq``. ``[c0, c1)`` are code-point offsets into the block's source text: for a text block the\nconcatenation of its runs' ``s`` (a math run contributes its LaTeX), for a formula its ``tex``. Without a\nquote the range is the whole block. Drawn after the block, in the time of one reveal unit.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "c0": {
+          "title": "C0",
+          "type": "integer"
+        },
+        "c1": {
+          "title": "C1",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "gloss": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a short comment written beside the mark; absent = none",
+          "title": "Gloss"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "line.mark",
+          "title": "K",
+          "type": "string"
+        },
+        "style": {
+          "enum": [
+            "stress",
+            "shade",
+            "rule",
+            "ring"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "description": "the `#tag` of the block it marks",
+          "title": "Tag",
+          "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tag",
+        "c0",
+        "c1",
+        "style"
+      ],
+      "title": "OpLineMark",
       "type": "object"
     },
     "OpMatMark": {
@@ -1222,6 +1994,47 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1308,6 +2121,47 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1352,9 +2206,63 @@
           "title": "T",
           "type": "integer"
         },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 `#tag` of the formula (without #)",
+          "title": "Tag"
+        },
         "tex": {
           "title": "Tex",
           "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1368,9 +2276,9 @@
       "title": "OpMath",
       "type": "object"
     },
-    "OpText": {
+    "OpPic": {
       "additionalProperties": false,
-      "description": "``jot``: one handwritten line; ``$…$`` parts become math runs.",
+      "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -1388,6 +2296,272 @@
           "type": "string"
         },
         "k": {
+          "const": "pic",
+          "title": "K",
+          "type": "string"
+        },
+        "material": {
+          "description": "material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`)",
+          "title": "Material",
+          "type": "string"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "quad": {
+          "description": "the region of the page to show",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Quad",
+          "type": "array"
+        },
+        "src": {
+          "description": "the anchor block it comes from, relative form: \"q1.fig1\"",
+          "title": "Src",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "material",
+        "page",
+        "quad",
+        "src"
+      ],
+      "title": "OpPic",
+      "type": "object"
+    },
+    "OpTab": {
+      "additionalProperties": false,
+      "description": "``tab`` (v0.5): a table the script writes (a kernel-made table is ``fig.grid``). Row 0 is the head\nrow. ``table``: a ruled grid, head row shaded; ``pair``: two columns side by side for comparing (甲 | 乙),\nalways exactly two cells per row. The frame is drawn first, then the head, then the cells in reading\norder. Column widths are the client's (minimum = the longest unbreakable cell + 16, the rest by amount of\ntext, total 520).",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "tab",
+          "title": "K",
+          "type": "string"
+        },
+        "rows": {
+          "description": "rows[r][c] is the runs of one cell; every row has the same length",
+          "items": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "style": {
+          "enum": [
+            "table",
+            "pair"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`#tag` of the table (without #)",
+          "title": "Tag"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "rows",
+        "style"
+      ],
+      "title": "OpTab",
+      "type": "object"
+    },
+    "OpText": {
+      "additionalProperties": false,
+      "description": "``jot``: one handwritten line; ``$…$`` parts become math runs.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "gloss": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5, role term only: the explanation under the term",
+          "title": "Gloss"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
           "const": "text",
           "title": "K",
           "type": "string"
@@ -1397,7 +2571,9 @@
             "headline",
             "derive",
             "remark",
-            "conclusion"
+            "conclusion",
+            "term",
+            "quote"
           ],
           "title": "Role",
           "type": "string"
@@ -1413,6 +2589,60 @@
           "description": "start, ms from the start of the utterance",
           "title": "T",
           "type": "integer"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 `#tag` of the line (without #), unique in the lesson; line.mark points at it",
+          "title": "Tag"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
         }
       },
       "required": [
@@ -1957,6 +3187,7 @@
           "type": "integer"
         },
         "step": {
+          "description": "v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step)",
           "enum": [
             "vision",
             "fig",
@@ -1964,7 +3195,9 @@
             "repair",
             "compile",
             "tts",
-            "align"
+            "align",
+            "scheme",
+            "vet"
           ],
           "title": "Step",
           "type": "string"
@@ -2010,6 +3243,25 @@
     "Run": {
       "additionalProperties": false,
       "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "enum": [
+                "stress",
+                "shade",
+                "rule",
+                "ring"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 inline emphasis of the whole run; absent = none",
+          "title": "Mark"
+        },
         "s": {
           "description": "plain text, or LaTeX without the surrounding $ (no CJK inside math)",
           "title": "S",
@@ -2034,6 +3286,19 @@
     "Stanza": {
       "additionalProperties": false,
       "properties": {
+        "brief": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 one-sentence summary for the scheme rail (script line `brief …`)",
+          "title": "Brief"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -2120,9 +3385,12 @@
                 "fig.pulse": "#/$defs/OpFigPulse",
                 "fig.show": "#/$defs/OpFigShow",
                 "fig.view": "#/$defs/OpFigView",
+                "line.mark": "#/$defs/OpLineMark",
                 "mat.mark": "#/$defs/OpMatMark",
                 "mat.view": "#/$defs/OpMatView",
                 "math": "#/$defs/OpMath",
+                "pic": "#/$defs/OpPic",
+                "tab": "#/$defs/OpTab",
                 "text": "#/$defs/OpText"
               },
               "propertyName": "k"
@@ -2157,6 +3425,15 @@
               },
               {
                 "$ref": "#/$defs/OpMatView"
+              },
+              {
+                "$ref": "#/$defs/OpTab"
+              },
+              {
+                "$ref": "#/$defs/OpLineMark"
+              },
+              {
+                "$ref": "#/$defs/OpPic"
               }
             ]
           },
@@ -2199,6 +3476,20 @@
           ],
           "title": "Timing",
           "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "const": "open",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: open when the sentence says a number or a property that is only backed by open claims (rules G2 / G8); the caption shows a faint dot. Absent = nothing to flag",
+          "title": "Vet"
         }
       },
       "required": [
@@ -2212,11 +3503,57 @@
       ],
       "title": "Utt",
       "type": "object"
+    },
+    "VetCount": {
+      "additionalProperties": false,
+      "description": "v0.5: vet marks of a general-tier lesson (also in its meta.json).",
+      "properties": {
+        "cut": {
+          "default": 0,
+          "description": "stanzas cut because a bad claim could not be repaired (vet_cut)",
+          "title": "Cut",
+          "type": "integer"
+        },
+        "ok": {
+          "description": "blocks marked 已核验",
+          "title": "Ok",
+          "type": "integer"
+        },
+        "open": {
+          "description": "blocks marked 未核验",
+          "title": "Open",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ok",
+        "open"
+      ],
+      "title": "VetCount",
+      "type": "object"
     }
   },
   "additionalProperties": false,
   "description": "``GET /api/lessons/{id}`` and each SSE event of ``…/events``.\nAudio: ``/api/lessons/{id}/<Utt.audio>``.",
   "properties": {
+    "dual": {
+      "anyOf": [
+        {
+          "enum": [
+            "agree",
+            "differ",
+            "skipped"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.5 general tier: result of the second reading of the problem (CalcFig.dual); absent = not compared",
+      "title": "Dual"
+    },
     "id": {
       "title": "Id",
       "type": "string"
@@ -2293,6 +3630,35 @@
       ],
       "title": "Status",
       "type": "string"
+    },
+    "tier": {
+      "anyOf": [
+        {
+          "enum": [
+            "exact",
+            "general"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.5: the teaching tier of the lesson; absent before the tier is known",
+      "title": "Tier"
+    },
+    "vet": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VetCount"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.5 general tier: how many blocks were marked; absent for the exact tier"
     }
   },
   "required": [

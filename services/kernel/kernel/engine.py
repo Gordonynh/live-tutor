@@ -22,7 +22,8 @@ from typing import Callable
 
 import sympy as sp
 
-from contracts import AnyScene, Call, Camera, CheckResult, ChemScene, Fact, Fig, KernelResult, MolScene, PedScene, PlotScene, Proof, Scene
+from contracts import (AnyScene, CalcScene, Call, Camera, CheckResult, ChemScene, Claim, DiagramScene, Fact, Fig, KernelResult,
+                       LineScene, MolScene, PedScene, PlotScene, Proof, Scene, VetBasis, VetVerdict)
 
 from . import geom as g
 from . import reader_zh as rd
@@ -443,6 +444,18 @@ def _route(scene: AnyScene | dict):
         from . import mol
 
         return mol, scene if isinstance(scene, MolScene) else MolScene.model_validate(scene)
+    if kind == "calc":
+        from . import calc
+
+        return calc, scene if isinstance(scene, CalcScene) else CalcScene.model_validate(scene)
+    if kind == "line1d":
+        from . import line1d
+
+        return line1d, scene if isinstance(scene, LineScene) else LineScene.model_validate(scene)
+    if kind == "diagram":
+        from . import diagram
+
+        return diagram, scene if isinstance(scene, DiagramScene) else DiagramScene.model_validate(scene)
     return None
 
 
@@ -462,8 +475,9 @@ class Kernel:
 
         ``solid3d`` is solved here; ``plot2d`` goes to ``kernel.func`` and ``chem`` to
         ``kernel.chem`` (v0.2, docs/V02-ARCH.md §2), ``pedigree`` to ``kernel.bio`` and ``mol3d``
-        to ``kernel.mol`` (v0.3, docs/V03-ARCH.md §4), which share nothing with the solid pipeline
-        but the result type."""
+        to ``kernel.mol`` (v0.3, docs/V03-ARCH.md §4), ``calc`` to ``kernel.calc``, ``line1d`` to
+        ``kernel.line1d`` and ``diagram`` to ``kernel.diagram`` (v0.5, docs/V05-ARCH.md §2.3), which
+        share nothing with the solid pipeline but the result type."""
         other = _route(scene)
         if other is not None:
             module, scene = other
@@ -486,6 +500,48 @@ class Kernel:
     def solved(self, scene: Scene | dict) -> Solved:
         """Exact internal state (points as SymPy matrices), for debugging and tests."""
         return self._solve(scene)[0]
+
+    # -- v0.5 (docs/V05-ARCH.md §2.3, §2.4)
+
+    def vet(self, basis: VetBasis | dict, claims: list[Claim] | list[dict], budget_ms: int) -> list[VetVerdict]:
+        """``contracts.VetPort``: judge the claims of a lesson against its basis (§2.4). A thin shell over
+        ``kernel.vet.run`` (WP5-C) that keeps the port's promises whatever happens inside: exactly one
+        verdict per claim, in order; a claim the vet layer did not answer (or a vet layer that is missing
+        or fails) is ``open`` / ``timeout``, never ``bad``."""
+        basis = basis if isinstance(basis, VetBasis) else VetBasis.model_validate(basis)
+        claims = [c if isinstance(c, Claim) else Claim.model_validate(c) for c in claims]
+        got: list = []
+        try:
+            from .vet import run  # WP5-C; imported on first use like the other kinds
+        except ImportError:
+            run = None
+        if run is not None:
+            try:
+                got = list(run(basis, claims, budget_ms))
+            except Exception:  # noqa: BLE001 - a broken vet layer must not let anything through as checked
+                got = []
+        by_id = {}
+        for v in got:
+            v = v if isinstance(v, VetVerdict) else VetVerdict.model_validate(v)
+            by_id.setdefault(v.claim, v)
+        return [by_id.get(c.id) or VetVerdict(claim=c.id, state="open", why="timeout") for c in claims]
+
+    def same_answer(self, scene_a: CalcScene | dict, name_a: str, scene_b: CalcScene | dict, name_b: str = "goal") -> bool | None:
+        """``dual@v1``: is ask ``name_a`` of one calc block the same answer as ask ``name_b`` of another?
+        True / False / None (undecided; treat as differ). See ``kernel.calc.same_answer``."""
+        from . import calc
+
+        return calc.same_answer(scene_a, name_a, scene_b, name_b, self.op_timeout_s)
+
+    def cover_keys(self, scene: PlotScene | dict, key_timeout_s: float = 0.3):
+        """General tier plot2d (§2.4.2, revision 5): the real zeros and stationary points of each ``func``,
+        and the figure with its window widened (up to 4× the width) so they are all inside. Returns
+        ``func_plot.Cover``; ``covered`` False means some key point stays outside (the figure is open,
+        why plot). The exact tier never calls this, so its figures do not change."""
+        from . import func_plot
+
+        scene = scene if isinstance(scene, PlotScene) else PlotScene.model_validate(scene)
+        return func_plot.cover_keys(scene, self.evaluate(scene), key_timeout_s)
 
     # -- internals
 

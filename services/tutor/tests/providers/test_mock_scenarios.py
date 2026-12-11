@@ -1,0 +1,51 @@
+"""The protocol mock serves every registered scenario, alone or several at once (v0.5 integration):
+``--scenario cube,series`` lets one long-running mock run both browser flow tests (v0.4 cube, v0.5
+series), and ``/_mock/info`` says which scenarios and problems it serves."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from tutor.testing import KEY
+from tutor.testing.scenarios import PROBLEM, SCENARIOS, SCHEME, combined
+from tutor.testing.scenarios_v05 import scenario
+
+A_HEADERS = {"x-api-key": KEY, "anthropic-version": "2023-06-01"}
+
+
+def _body(system: str, problem: str) -> dict:
+    return {"model": "claude-opus-5-5", "max_tokens": 32000, "system": system,
+            "messages": [{"role": "user", "content": f"<problem>\n{problem}\n</problem>\n请写。"}]}
+
+
+def test_every_v05_scenario_is_registered_with_its_problem():
+    assert {"cube", "series", "ineq", "prob", "unsupported", "fig_fail", "vet_bad_then_fix", "vet_cut",
+            "dual_differ", "chain_premise", "mixed_text"} <= set(SCENARIOS)
+    assert SCENARIOS["cube"]["problem"] == PROBLEM
+    assert SCENARIOS["series"]["problem"] == scenario("series").problem
+
+
+def test_combined_routes_each_request_by_the_problem_it_quotes():
+    series = scenario("series").problem
+    reply = combined(["cube", "series"])
+    assert json.loads(reply(_body("这一步只写课纲。", PROBLEM))) == json.loads(SCHEME)  # cube's scheme
+    assert json.loads(reply(_body("这一步只写课纲。", series)))["answer"] == "W.s10"  # series' scheme
+    # a request quoting no problem (a live question) goes to the scenario that answered last
+    live = {"model": "m", "max_tokens": 10, "system": "学生在讲到一半时提问。", "messages": [{"role": "user", "content": "为什么"}]}
+    assert reply(live) == SCENARIOS["series"]["reply"](live)
+
+
+def test_info_lists_the_scenarios_and_their_problems(provider_mock):
+    names = ["cube", "series"]
+    cfg = provider_mock.cfg
+    cfg.reply, cfg.scenario, cfg.scenarios = combined(names), names[0], names
+    cfg.problems = {n: SCENARIOS[n]["problem"] for n in names}
+    info = httpx.get(f"{provider_mock.url}/_mock/info").json()
+    assert info["scenario"] == "cube" and info["scenarios"] == names
+    assert info["problem"] == PROBLEM and info["problems"]["series"] == scenario("series").problem
+    r = httpx.post(f"{provider_mock.anthropic_base}/v1/messages", headers=A_HEADERS,
+                   json=_body("这一步只写课纲。", scenario("series").problem)).json()
+    text = next(b["text"] for b in r["content"] if b["type"] == "text")  # after the thinking block
+    assert json.loads(text)["answer"] == "W.s10"

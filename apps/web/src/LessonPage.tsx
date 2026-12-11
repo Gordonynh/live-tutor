@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import type { Lesson, LessonStatus } from '@lt/contracts';
+import type { Lesson, LessonState, LessonStatus, PrepProgress } from '@lt/contracts';
 import { FakeClock, Player, boardText, canvasMeasurer, loadBoardFont, type PlayerState, type Position } from '@lt/board-runtime';
 import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage } from './lessonSource';
-import { PrepProgressLine, usePrepProgress } from './settings/prepProgress';
+import { SchemeRail, hasScheme } from './lesson/SchemeRail';
+import { VetLegend } from './lesson/VetLegend';
 import { LocalVoice } from './localVoice';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
@@ -48,6 +49,11 @@ const ROUTE_HINT = {
   restored: '已经重新连上讲题服务。',
 } as const;
 
+// the faint dot after a caption whose sentence is open (Utt.vet): the text keeps its ellipsis, the dot stays visible
+const CAPTION_FLEX = { display: 'flex', alignItems: 'center' } as const;
+const CAPTION_TEXT = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
+const OPEN_DOT = { flex: 'none', width: 7, height: 7, marginLeft: 7, borderRadius: '50%', background: '#c4c9d3' } as const;
+
 const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -66,6 +72,108 @@ function statusLabel(state: PlayerState, phase: VoicePhase): string {
   return { idle: '准备中', playing: '讲解中', paused: '已暂停', answering: '回答中', ended: '讲完了' }[state];
 }
 
+// ---- prep progress (v0.4 finer status; v0.5 adds the scheme and vet steps and the general-tier sentence) ----
+
+const STEP_TEXT: Record<PrepProgress['step'], string> = {
+  vision: '读题图',
+  fig: '建立图形',
+  scheme: '写课纲',
+  script: '写讲稿',
+  repair: '修改讲稿',
+  compile: '检查讲稿',
+  vet: '核验',
+  tts: '配音',
+  align: '字幕对时',
+};
+
+/** Said while a general-tier lesson is prepared (docs/V05-ARCH.md §8). */
+export const GENERAL_TIER_TEXT = '这道题不在模板里，用通用讲法：能核验的步骤会标 ✓，其余标『未核验』';
+
+interface PrepInfo {
+  progress: PrepProgress | null;
+  model: string | null;
+  tier: LessonState['tier'];
+  /** every step seen so far, in order (a quick prep step may show for a moment only) */
+  seen: PrepProgress['step'][];
+}
+
+/** The lesson's SSE stream (`/api/lessons/{id}/events`, one LessonState per change) while it prepares. */
+function usePrep(id: string, active: boolean): PrepInfo {
+  const [info, setInfo] = useState<PrepInfo>({ progress: null, model: null, tier: null, seen: [] });
+  useEffect(() => {
+    if (!active || id.startsWith('golden-') || typeof EventSource === 'undefined') return;
+    const es = new EventSource(`/api/lessons/${encodeURIComponent(id)}/events`);
+    es.onmessage = (e: MessageEvent<string>) => {
+      try {
+        const s = JSON.parse(e.data) as LessonState;
+        const step = s.progress?.step;
+        setInfo((old) => ({
+          progress: s.progress ?? null,
+          model: s.model ?? null,
+          tier: s.tier ?? old.tier,
+          seen: step && STEP_TEXT[step] && old.seen[old.seen.length - 1] !== step ? [...old.seen, step] : old.seen,
+        }));
+        if (s.status === 'ready' || s.status === 'failed') es.close();
+      } catch {
+        /* not a LessonState */
+      }
+    };
+    // the page's own polling reports failures; the stream is only a nicety
+    es.onerror = () => es.close();
+    return () => es.close();
+  }, [id, active]);
+  return info;
+}
+
+function prepLine(p: PrepProgress | null, model: string | null): string {
+  const parts: string[] = [];
+  if (p) {
+    const n = p.max_attempts ?? 1;
+    parts.push(`${STEP_TEXT[p.step] ?? '备课'}${n > 1 ? `（第 ${p.attempt ?? 1}/${n} 次）` : ''}`);
+    if (p.detail) parts.push(p.detail);
+  }
+  if (model && model !== 'replay') parts.push(`模型：${model}`);
+  return parts.join(' · ');
+}
+
+function PrepLine({ info }: { info: PrepInfo }) {
+  const text = prepLine(info.progress, info.model);
+  const seen = [...new Set(info.seen.map((s) => STEP_TEXT[s]))].join(' ');
+  return (
+    <>
+      {text && (
+        <p className="prep-progress" data-testid="prep-progress" data-seen={seen}>
+          {text}
+        </p>
+      )}
+      {info.tier === 'general' && (
+        <p className="prep-progress" data-testid="prep-general">
+          {GENERAL_TIER_TEXT}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * Lesson warnings said in the chat. Codes from the prep pipeline become a sentence: `fig_fallback`
+ * (the template figure failed its repair rounds, so the lesson moved to the general tier), with the
+ * reason category when one follows (`fig_fallback:<category>`); `vet_cut` (a step that failed vetting
+ * was cut). Other warnings are already Chinese and are said as they are.
+ */
+export function warningText(w: string): string {
+  const m = /^(fig_fallback|vet_cut)(?:\s*[:：]\s*(\S.*))?$/.exec(w.trim());
+  if (!m) return w;
+  if (m[1] === 'vet_cut') return '有一步没能核对清楚，后面的计算先不讲。';
+  const why = m[2] ? (FALLBACK_WHY[m[2]] ?? '') : '';
+  return `图形模板没能讲好这道题${why ? `（${why}）` : ''}，这节课改用通用讲法：能核验的步骤标 ✓，其余标「未核验」。`;
+}
+
+const FALLBACK_WHY: Record<string, string> = {
+  fig_failed: '模板图修改几轮仍没有通过检查',
+  unsupported: '模板表达不了这道题',
+};
+
 export function LessonPage({ id }: { id: string }) {
   const boardRef = useRef<HTMLDivElement>(null);
   const matRef = useRef<HTMLDivElement>(null);
@@ -83,6 +191,10 @@ export function LessonPage({ id }: { id: string }) {
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [state, setState] = useState<PlayerState>('idle');
   const [stanza, setStanza] = useState<string | null>(null);
+  /** the main-track stanza last played: the scheme rail keeps it while an answer plays */
+  const [railStanza, setRailStanza] = useState<string | null>(null);
+  /** the sentence being spoken has `Utt.vet = open` (general tier): a faint dot after the caption */
+  const [capOpen, setCapOpen] = useState(false);
   const [phase, setPhase] = useState<VoicePhase>('off');
   const [session, setSession] = useState<Session | null>(null);
   const [heard, setHeard] = useState('');
@@ -112,6 +224,8 @@ export function LessonPage({ id }: { id: string }) {
 
         let lastChars = -1;
         let lastUtt: string | null = null;
+        // sentences whose numbers or claims could not all be vetted (Utt.vet, general tier); live answers are added as they come
+        const openUtts = new Set<string>();
         cleanup.push(
           player.on('state', (s) => {
             setState(s);
@@ -119,6 +233,8 @@ export function LessonPage({ id }: { id: string }) {
           }),
           player.on('utt', (p) => {
             setStanza(p.stanza);
+            if (p.stanza) setRailStanza(p.stanza);
+            setCapOpen(!!p.utt && openUtts.has(p.utt));
             voiceRef.current?.setPosition(toPlayback(p));
           }),
           player.on('frame', (p) => {
@@ -135,11 +251,15 @@ export function LessonPage({ id }: { id: string }) {
         const tick = setInterval(() => voiceRef.current?.setPosition(toPlayback(player.position())), 1000);
         cleanup.push(() => clearInterval(tick));
 
+        for (const u of [...src.lesson.stanzas, ...src.lesson.qas].flatMap((x) => x.utts)) if (u.vet === 'open') openUtts.add(u.id);
         await player.load(src.lesson, src.baseUrl, { materialUrl: src.materialUrl });
         if (dead) return;
         setLesson(src.lesson);
         setPage(player.pageSize);
-        src.lesson.warnings.forEach((w) => say('sys', w));
+        const pos = player.position();
+        if (pos.stanza) setRailStanza(pos.stanza);
+        setCapOpen(!!pos.utt && openUtts.has(pos.utt));
+        src.lesson.warnings.forEach((w) => say('sys', warningText(w)));
 
         // ---- voice: the page only maps bridge events onto the player ----
         // A hosted lesson asks the session service and falls back to the lesson's own branches
@@ -202,6 +322,7 @@ export function LessonPage({ id }: { id: string }) {
               player.beginAnswer({ filler: true });
               break;
             case 'live':
+              if (e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
               player.appendUtt(e.utt);
               break;
@@ -296,9 +417,11 @@ export function LessonPage({ id }: { id: string }) {
   const suggestions = (lesson?.qas ?? []).filter((q) => !q.id.startsWith('_') && q.triggers[0]).slice(0, 3);
   const failure = load.phase === 'failed' ? failureText(load.reason, load.message) : null;
   // v0.4: finer prep status (repair rounds, the model writing the script) from the lesson's SSE stream
-  const prep = usePrepProgress(id, load.phase === 'preparing');
+  const prep = usePrep(id, load.phase === 'preparing');
   // a failure the model settings can fix gets a link to /settings
   const toSettings = load.phase === 'failed' && load.reason.startsWith('model_');
+  // v0.5: model-written lessons carry a scheme (aim, briefs); replayed hand-written ones do not
+  const withRail = hasScheme(lesson);
 
   return (
     // a clicked button must not keep the focus, or the next space bar would press it again instead of interrupting
@@ -316,6 +439,7 @@ export function LessonPage({ id }: { id: string }) {
             </button>
           ))}
         </nav>
+        {lesson && <VetLegend lesson={lesson} />}
         <span className={`pill ${listening ? 'listening' : state}`} data-testid="status">
           {statusLabel(state, phase)}
         </span>
@@ -323,8 +447,10 @@ export function LessonPage({ id }: { id: string }) {
 
       <main className="stage">
         <section className="left">
+          {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
           <div className="card material-card" style={{ display: (ready && !page) || load.phase === 'failed' ? 'none' : undefined }}>
-            <div className="material" ref={matRef} style={{ aspectRatio: page ? `${page.w} / ${page.h}` : '16 / 9' }} />
+            {/* with the scheme rail above it the problem gets less height, so the chat keeps its room */}
+            <div className="material" ref={matRef} style={{ aspectRatio: page ? `${page.w} / ${page.h}` : '16 / 9', maxHeight: withRail ? '27vh' : undefined }} />
           </div>
           <div className="card chat">
             <div className="log" ref={logRef}>
@@ -379,7 +505,7 @@ export function LessonPage({ id }: { id: string }) {
                   })}
                 </ol>
               )}
-              {load.phase === 'preparing' && <PrepProgressLine info={prep} />}
+              {load.phase === 'preparing' && <PrepLine info={prep} />}
               {failure && (
                 <div className="failure" data-testid="failure">
                   <h2>{failure.title}</h2>
@@ -413,9 +539,12 @@ export function LessonPage({ id }: { id: string }) {
           )}
         </button>
         <div className="transport">
-          <p className={`caption ${state === 'answering' ? 'answer' : ''}`} data-testid="caption">
-            <span className="said" ref={saidRef} />
-            <span className="rest" ref={restRef} />
+          <p className={`caption ${state === 'answering' ? 'answer' : ''}`} data-testid="caption" style={capOpen ? CAPTION_FLEX : undefined}>
+            <span style={capOpen ? CAPTION_TEXT : undefined}>
+              <span className="said" ref={saidRef} />
+              <span className="rest" ref={restRef} />
+            </span>
+            {capOpen && <span style={OPEN_DOT} data-testid="caption-open" role="img" aria-label="这句里有未核验的内容" title="这句里有没能自动核对的内容，请自己检查" />}
           </p>
           <div className="bar" onClick={onSeek} role="slider" aria-label="进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} tabIndex={-1}>
             <div className="fill" ref={fillRef} />

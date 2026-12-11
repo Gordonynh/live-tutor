@@ -1,10 +1,11 @@
 """Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
-docs/V03-ARCH.md §2.
+docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
-kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``) and
-``MolScene`` (``mol3d``); ``AnyScene`` is the union. The result has the same shape for every kind:
+kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
+``MolScene`` (``mol3d``), and from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
+``DiagramScene`` (``diagram``); ``AnyScene`` is the union. The result has the same shape for every kind:
 a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
 for chem and mol3d, individuals for pedigree), proofs and checks.
 
@@ -20,7 +21,7 @@ from typing import Annotated, Literal, Union
 from pydantic import Field
 
 from .common import Model
-from .lesson import AnyFig
+from .lesson import AnyFig, BoardVet, VetWhy
 
 
 _Float = float  # FactForm has a field called `float`, which hides the builtin inside that class
@@ -93,10 +94,11 @@ class Scene(Model):
 
 class FuncDecl(Model):
     """``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as
-    ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``)."""
+    ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``). In a calc block (v0.5):
+    ``func a(n) = 2 + 3*(n - 1)``, always a scalar expression."""
 
-    name: str = Field(description="one lower-case letter plus optional digits")
-    var: str = Field(description='the variable, "x" in v0.2')
+    name: str = Field(description="plot2d: one lower-case letter plus optional digits; calc: one letter of either case plus optional digits")
+    var: str = Field(description='the variable: "x" in plot2d; in calc the name written in the brackets (n)')
     expr: Union[str, Call]
     line: int
 
@@ -217,7 +219,135 @@ class MolScene(Model):
     checks: list[CheckDecl]
 
 
-AnyScene = Annotated[Union[Scene, PlotScene, ChemScene, PedScene, MolScene], Field(discriminator="kind")]
+# ---------------------------------------------------------------- calc scene (v0.5)
+
+
+class VarDecl(Model):
+    """``var n int > 0``: an unknown and its domain. real = any real number, int = integers, pos = x > 0,
+    nonneg = x >= 0; ``cond`` narrows it further."""
+
+    name: str = Field(description="one lower-case letter plus optional digits (not e)")
+    domain: Literal["real", "int", "pos", "nonneg"]
+    cond: str | None = Field(description='e.g. "> 0"; null = none')
+    line: int
+
+
+class ConstDecl(Model):
+    """``let a1 = 2``: a named constant of a calc block (a scalar expression over literal numbers and
+    earlier names; a literal number must appear in the problem text, rule 2)."""
+
+    name: str
+    expr: str = Field(description="scalar expression, written back: 2, 1/3, sqrt(2), a1+d")
+    line: int
+
+
+class CalcScene(Model):
+    """``fig W calc`` (docs/V05-ARCH.md §2.3.1). Statements are evaluated in source order (``line``).
+
+    ``asks``: ``Call.fn`` is one of the top-level operators (value solve roots factored expand simplify sum
+    prod limit deriv integral interval); a right side that is not such a call is stored as
+    ``Call(fn="value", args=[<expression>])`` (``ask p = choose(5,2)/2^5``). The arguments are strings in the
+    calc expression syntax: scalar expressions over the block's names, calls of the block's ``func``s, the
+    functions of ``CALC_FNS`` and, inside ``solve`` / ``roots`` / ``holds``, the relations eq lt le gt ge
+    any all (``solve(eq(x**2-4*x+3,0),x)``). ``proves``: ``Call(fn="holds", args=[<relation>])``.
+    ``checks``: ``expr`` is a scalar expression. The kernel parses all of them with its own whitelist grammar."""
+
+    name: str = Field(description="figure name, e.g. W")
+    kind: Literal["calc"]
+    vars: list[VarDecl]
+    funcs: list[FuncDecl]
+    lets: list[ConstDecl]
+    asks: list[AskDecl]
+    proves: list[ProveDecl]
+    checks: list[CheckDecl]
+
+
+# ---------------------------------------------------------------- line1d scene (v0.5)
+
+
+class LineSetDecl(Model):
+    """A set on the number line: ``from W.s`` (the interval / finite-set fact ``s`` of calc block ``W``;
+    the set is called ``s``) or ``span [-2, 5]`` (literal ends; the set is called ``span``)."""
+
+    name: str
+    src: str | None = Field(description='from: the fact, "W.s"; null for span')
+    lo: str | None = Field(description='span: left end, scalar expression or "-inf"; null for from')
+    hi: str | None = Field(description='span: right end, scalar expression or "inf"; null for from')
+    closed: tuple[bool, bool] | None = Field(description="span: [ or ] → true; null for from")
+    line: int
+
+
+class LinePtDecl(Model):
+    """``pt A = W.r:1`` (the 1st value of the finite-set fact ``r``), ``pt A = W.a10`` (a scalar fact) or
+    ``pt A = 3`` (a literal)."""
+
+    name: str = Field(description="one capital letter plus optional digits")
+    src: str | None = Field(description='the fact, "W.r"; null for a literal')
+    index: int | None = Field(description="1-based position in a finite set fact (values ascending); null otherwise")
+    expr: str | None = Field(description="the literal as a scalar expression; null when src is set")
+    line: int
+
+
+class LineScene(Model):
+    """``fig N line1d`` (docs/V05-ARCH.md §2.3.2). The parser leaves ``given`` empty; before calling
+    ``KernelPort.evaluate`` the compiler puts in every fact the scene names (``from`` / ``pt``), keyed
+    ``"W.s"``, taken from the results of the earlier figures. The kernel reads only ``given``."""
+
+    name: str = Field(description="figure name, e.g. N")
+    kind: Literal["line1d"]
+    sets: list[LineSetDecl]
+    pts: list[LinePtDecl]
+    given: dict[str, "Fact"] = Field(default_factory=dict,
+                                     description='facts of other figures this scene names, "W.s" -> fact; filled by the compiler')
+
+
+# ---------------------------------------------------------------- diagram scene (v0.5)
+
+
+class DiagramPtDecl(Model):
+    """``pt A (0, 1.5)``: a named point of a diagram."""
+
+    name: str = Field(description="one capital letter plus optional digits")
+    at: tuple[float, float]
+    line: int
+
+
+class DiagramItemDecl(Model):
+    """One drawing statement of a diagram, in script units (any scale, y up). ``pts`` entries are a
+    literal ``[x, y]`` or the name of a ``pt`` declared before:
+
+    * ``box car (0,0) (4,2) "小车"`` / ``oval w1 (0.5,-0.4) (1.3,0.4)``: two opposite corners
+    * ``line ground (-1,0) (9,0)`` / ``arrow f (4,1) (7,1) "$F$"``: start, end
+    * ``poly roof A B C …``: three or more vertices
+    * ``arc a O 2 0 90``: centre, then ``r`` and ``deg`` (start, end in degrees, counter-clockwise)
+    * ``angle th B A C [right]``: three point names, the angle at the middle one
+    * ``label "光滑水平面" at (4,-0.6)`` / ``label tip "…" at A``: anchor; unnamed labels are called
+      label1, label2 … in their order
+
+    Every kind but label may end with a quoted label text."""
+
+    name: str
+    kind: Literal["box", "oval", "line", "arrow", "poly", "arc", "angle", "label"]
+    pts: list[Union[str, tuple[float, float]]]
+    r: float | None = Field(description="arc: radius; null for the other kinds")
+    deg: tuple[float, float] | None = Field(description="arc: start and end angle in degrees; null for the other kinds")
+    right: bool = Field(description="angle: drawn as a right angle")
+    label: str | None = Field(description="text as written (may hold $…$); null = none")
+    line: int
+
+
+class DiagramScene(Model):
+    """``fig S diagram`` (docs/V05-ARCH.md §2.3.3). Coordinates are layout numbers, never spoken; the
+    kernel normalises the whole drawing at once (``DiagramFig``). A diagram has no facts and no proofs."""
+
+    name: str = Field(description="figure name, e.g. S")
+    kind: Literal["diagram"]
+    pts: list[DiagramPtDecl]
+    items: list[DiagramItemDecl]
+
+
+AnyScene = Annotated[Union[Scene, PlotScene, ChemScene, PedScene, MolScene, CalcScene, LineScene, DiagramScene],
+                     Field(discriminator="kind")]
 
 
 # ---------------------------------------------------------------- results
@@ -236,6 +366,7 @@ FactKind = Literal[
     "count", "oxstate", "species", "element", "equation",  # chem (count is shared with plot2d)
     "individual", "genotype",  # pedigree: a person of the chart; a genotype or a genotype distribution
     "bondangle", "hybrid",  # mol3d: a bond angle in degrees; a hybridisation (sp, sp2, sp3 …)
+    "set", "truth",  # calc (v0.5, with scalar / expr / interval): a finite solution set; true or false
 ]
 
 
@@ -255,6 +386,15 @@ class Fact(FactForm):
     deg: FactForm | None = Field(description="angles only: the same value in degrees")
     source: str | None = Field(default=None, exclude_if=lambda v: v is None,
                                description="where a looked-up value comes from; absent for values the kernel computed")
+    bind: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                             description="v0.5: the LaTeX name the board writes this quantity under (BE for F.be), "
+                                         "so the vet layer can bind it in a literal formula; absent = none")
+    vet: BoardVet | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="v0.5 general tier: open when the value cannot be trusted as a reading of the problem "
+                    "(the answer of a calc block whose dual reading differed); absent = checked by construction")
+    vet_why: VetWhy | None = Field(
+        default=None, exclude_if=lambda v: v is None, description="v0.5: why the fact is open (model)")
 
 
 class Proof(Model):
@@ -285,3 +425,76 @@ class KernelResult(Model):
     checks: dict[str, CheckResult]
     warnings: list[str]
     elapsed_ms: float
+
+
+LineScene.model_rebuild()
+
+
+# ---------------------------------------------------------------- vet layer (v0.5, docs/V05-ARCH.md §2.4)
+
+VetState = Literal["ok", "open", "bad"]
+"""Verdict of the vet layer: ok = checked (已核验); open = could not be checked (未核验); bad = shown to be
+wrong. ``bad`` exists only during prep and repair; it never reaches a lesson (``BoardVet`` is ok / open)."""
+
+
+class VetBasis(Model):
+    """What a lesson's claims are checked against (§2.4.1). Built by the compiler once per lesson (and once
+    per live answer). The kernel derives its symbol bindings from ``scenes`` and ``facts`` itself
+    (``kernel/vet/binds.py``: calc ``let a1`` binds a_1 / a_{1} / a1, ``func a(n)`` binds a_n / a_{n} / a(n)
+    and turns a_{10} into a(10), ``f'(x)`` is deriv(f), a fact with ``bind`` binds that name); ``binds``
+    only adds what the compiler knows and the kernel cannot see. The fingerprint of the basis is part of the
+    vet cache key."""
+
+    problem: str = Field(description="the problem text as the lesson knows it (material text, anchor lines joined by newlines)")
+    numbers: list[str] = Field(description='the numbers of the problem text, as the compiler folds them for rule 2: "2", "0.25", "10"')
+    scenes: list[AnyScene] = Field(description="every fig block of the lesson, in script order (domains from calc `var`, relations of `ask` / `prove` / `check`)")
+    facts: dict[str, Fact] = Field(description='every fact of every figure, keyed "<fig>.<fact>": "W.a10", "F.be"')
+    binds: dict[str, str] = Field(default_factory=dict,
+                                  description='extra bindings: LaTeX name as written ("a_n", "BE", "S_{10}") -> fact key "W.a10" '
+                                              'or a calc name; empty in the usual case')
+
+
+ClaimKind = Literal["rel", "set", "func"]
+
+
+class Claim(Model):
+    """One checkable statement the compiler collected (§2.4.2). Kinds:
+
+    * ``rel``: a relation or a chain of relations in LaTeX (``a_{10}=2+9\\times 3=29``, ``1<x<3``,
+      ``x^2-4x+3=(x-1)(x-3)``). ``parts`` holds one piece, or several that the board joined with 或 / 且
+      (``join`` = any / all: ``x=1`` 或 ``x=3``). The kernel cuts each piece at its top-level relation symbols
+      itself and parses every side on its own. A continued ``eq`` (``=3n-1``) arrives with the last side of the
+      line before already put in front.
+    * ``set``: an interval or a finite set in LaTeX (``[-2,5]``, ``(-\\infty,1)\\cup(3,+\\infty)``,
+      ``\\{1,3\\}``), compared for equality with the fact ``ref`` (a literal ``span`` of a line1d); no
+      ``ref`` → open, why unbound.
+    * ``func``: a plot2d function body in the kernel's expression syntax (``FuncDecl.expr``,
+      ``x**3-3*x+1``), compared with the calc function ``ref`` ("W.f"): identical → ok, otherwise open, why plot.
+
+    ``prev`` links the steps of one derivation (an ``eq`` chain, §2.4.4): the kernel judges whether this
+    claim is equivalent to the claim ``prev`` names, and anchors the chain on the basis (premise)."""
+
+    id: str = Field(description="chosen by the compiler, unique within one vet call; the verdict echoes it")
+    line: int = Field(description="1-based source line, for the diagnostic")
+    kind: ClaimKind
+    parts: list[str] = Field(description="rel: one or more LaTeX pieces; set: one LaTeX set; func: one expression")
+    join: Literal["any", "all"] = Field(default="all", description="rel with several parts: 或 (any) or 且 (all)")
+    prev: str | None = Field(default=None, description="id of the previous step of the same derivation, earlier in the "
+                                                       "list; null = head of a chain or a standalone line")
+    ref: str | None = Field(default=None, description='set / func: the fact or calc function compared with, "W.s", "W.f"')
+
+
+class VetVerdict(Model):
+    """The kernel's verdict on one claim (§2.4.4). ``open`` always has a ``why``; ``bad`` always has a
+    ``counter``; a timeout is open, never bad."""
+
+    claim: str = Field(description="Claim.id")
+    state: VetState
+    why: VetWhy | None = Field(
+        default=None, description="open only")
+    counter: str | None = Field(default=None,
+                                description='bad only: Chinese, no LaTeX, for the repair diagnostic: "x=2 时左边 -1，右边 -5", '
+                                            '"左边等于 12，右边等于 13", "丢掉了解 x=3"')
+    sides: list[str] = Field(default_factory=list,
+                             description='rel: the exact value of every side that has one, SymPy str() ("29", "1/4", '
+                                         '"2*sqrt(6)/3"), in order; the compiler uses them for rule G2 and block rule 1')

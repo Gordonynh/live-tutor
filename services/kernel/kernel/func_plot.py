@@ -9,6 +9,7 @@ as floats; this module only chooses what to show and how densely to sample it.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 from typing import Callable
 
 import sympy as sp
@@ -171,3 +172,171 @@ def sample_curve(val: Val, win: dict[str, float], keys: dict[float, float]) -> l
     if cur:
         paths.append(cur)
     return [[[px, py] for px, py, _ in path] for path in paths if len(path) > 1]
+
+
+# ---------------------------------------------------------------- key points (v0.5, general tier)
+#
+# docs/V05-ARCH.md §2.4.2, revision 5 (TEACH §20.2.4 item 5): in a general-tier lesson the kernel works
+# out the real zeros and stationary points of every ``func`` of a plot2d figure and widens the window
+# until they are all inside, at most to 4 times its width; what still does not fit makes the figure
+# open (why plot) and is recorded in ``warnings``. Only ``Kernel.cover_keys`` calls this; exact-tier
+# figures are built by ``func.py`` alone and never change.
+
+KEY_TIMEOUT = 0.3  # s per solveset
+MAX_WIDEN = 4.0
+
+
+@dataclass
+class Keys:
+    """Key points of one function: real zeros and stationary points inside its domain, ascending (exact,
+    or ``CRootOf`` for a polynomial root without radicals: only the position matters here).
+    ``done`` is False when one of the two could not be listed (infinitely many, no closed form,
+    timeout); those are then not required to be visible."""
+
+    zeros: list[sp.Expr] = field(default_factory=list)
+    stationary: list[sp.Expr] = field(default_factory=list)
+    done: bool = True
+    gaps: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Cover:
+    """Result of ``cover_keys``: the (possibly widened) kernel result, the key points per function as
+    floats ``[(x, y)]``, and whether every listed key point is inside the window."""
+
+    result: object  # KernelResult
+    keys: dict[str, list[tuple[float, float]]]
+    covered: bool
+    widened: bool
+    warnings: list[str]
+
+
+def _fx(v: sp.Expr) -> float:
+    return float(sp.N(v, 20)) + 0.0
+
+
+def _real_points(e: sp.Expr, seconds: float | None, what: str) -> tuple[list[sp.Expr] | None, str | None]:
+    from .guard import call_with_timeout
+    from .errors import KernelTimeout
+
+    def solve():
+        if e.is_polynomial(X):
+            poly = sp.Poly(e, X)
+            if poly.domain.is_ZZ or poly.domain.is_QQ:  # positions only: CRootOf is fine here
+                return sp.FiniteSet(*set(sp.real_roots(poly)))
+        return sp.solveset(e, X, sp.S.Reals)
+
+    try:
+        sol = call_with_timeout(solve, seconds, what)
+    except KernelTimeout:
+        return None, f"{what}: timed out"
+    except (NotImplementedError, ValueError, TypeError):
+        return None, f"{what}: no exact method"
+    if sol is sp.S.EmptySet:
+        return [], None
+    if not isinstance(sol, sp.FiniteSet):
+        return None, f"{what}: not a finite set"
+    vals = list(sol)
+    if any(v.free_symbols or (v.has(sp.I) and not v.has(sp.CRootOf)) or v.is_real is False for v in vals):
+        return None, f"{what}: no closed form"
+    return sorted(vals, key=lambda v: float(sp.N(v, 20))), None
+
+
+def key_points(expr: sp.Expr, seconds: float | None = KEY_TIMEOUT) -> Keys:
+    """Real zeros and stationary points of an expression in x (``solveset`` under ``seconds`` each);
+    points where the function is not defined are dropped."""
+    out = Keys()
+    val = numeric(expr)
+    for attr, e, what in (("zeros", expr, "zeros"), ("stationary", sp.diff(expr, X), "stationary points")):
+        if e == 0 or not e.has(X):
+            continue  # a constant function: no zeros to show / stationary everywhere
+        vals, why = _real_points(e, seconds, what)
+        if vals is None:
+            out.done = False
+            out.gaps.append(why or what)
+            continue
+        setattr(out, attr, [v for v in vals if val(float(sp.N(v, 20))) is not None])
+    return out
+
+
+def cover(win: dict[str, float], pts: list[tuple[float, float]], max_widen: float = MAX_WIDEN) -> tuple[dict[str, float], bool]:
+    """Widen the window so the points are inside (padding ``PAD`` of the content on each side), at most to
+    ``max_widen`` times the width and height. Returns (window, all inside)."""
+    inside = lambda w: all(w["x0"] <= x <= w["x1"] and w["y0"] <= y <= w["y1"] for x, y in pts)  # noqa: E731
+    if inside(win):
+        return dict(win), True
+    xs = [win["x0"], win["x1"]] + [x for x, _ in pts]
+    ys = [win["y0"], win["y1"]] + [y for _, y in pts]
+    lo_x, hi_x = min(xs), max(xs)
+    lo_y, hi_y = min(ys), max(ys)
+    pad_x, pad_y = PAD * (hi_x - lo_x), PAD * (hi_y - lo_y)
+    want = {"x0": lo_x - (pad_x if lo_x < win["x0"] else 0), "x1": hi_x + (pad_x if hi_x > win["x1"] else 0),
+            "y0": lo_y - (pad_y if lo_y < win["y0"] else 0), "y1": hi_y + (pad_y if hi_y > win["y1"] else 0)}
+    out = {}
+    for a, b in (("x0", "x1"), ("y0", "y1")):
+        cap = max_widen * (win[b] - win[a])
+        lo, hi = want[a], want[b]
+        if hi - lo > cap:  # keep the original window and grow towards the side that needs it, up to the cap
+            extra = cap - (win[b] - win[a])
+            need_lo, need_hi = win[a] - lo, hi - win[b]
+            share = need_lo / (need_lo + need_hi) if need_lo + need_hi > 0 else 0.5
+            lo, hi = win[a] - extra * share, win[b] + extra * (1 - share)
+        out[a], out[b] = round(lo, 2) + 0.0, round(hi, 2) + 0.0
+    return out, inside(out)
+
+
+def cover_keys(scene, result, seconds: float | None = KEY_TIMEOUT) -> Cover:
+    """Key points of every ``func`` of a solved plot2d scene and the figure widened to show them
+    (curves resampled, ticks redone; points, pieces, span and tables unchanged)."""
+    from .func_expr import parse_body, parse_number
+
+    fig = result.fig
+    win = fig.window.model_dump()
+    exprs: dict[str, sp.Expr] = {}
+    for d in scene.funcs:
+        if isinstance(d.expr, str):
+            exprs[d.name] = parse_body(d.expr, d.line)
+        elif d.expr.fn == "deriv" and d.expr.args and d.expr.args[0] in exprs:
+            exprs[d.name] = sp.expand(sp.diff(exprs[d.expr.args[0]], X))
+    declared = [d.name for d in scene.funcs if isinstance(d.expr, str)]
+    warnings: list[str] = []
+    keys: dict[str, list[tuple[float, float]]] = {}
+    exact: dict[str, list[sp.Expr]] = {}
+    for name in declared:
+        k = key_points(exprs[name], seconds)
+        warnings += [f"key points of {name}: {n}, not required to be visible" for n in k.gaps]
+        zeros = set(k.zeros)
+        xs = sorted(zeros | set(k.stationary), key=lambda v: float(sp.N(v, 20)))
+        exact[name] = xs
+        keys[name] = [(_fx(x), 0.0 if x in zeros else _fx(exprs[name].subs(X, x))) for x in xs]
+    need = [p for ps in keys.values() for p in ps]
+    new, ok = cover(win, need)
+    if not ok:
+        warnings.append("figure: some key points stay outside the window even at 4 times its size")
+    if new == win:
+        return Cover(result, keys, ok, False, warnings)
+    span = scene.span
+    ends = []
+    if span is not None:
+        lo, hi = parse_number(span.lo, {}), parse_number(span.hi, {})
+        ends = [lo, hi]
+    out = result.model_copy(deep=True)
+    curves = {}
+    for name, curve in fig.curves.items():
+        e = exprs.get(name)
+        if e is None:
+            curves[name] = curve
+            continue
+        val = numeric(e)
+        marks = [(p.x, p.y) for p in fig.pts.values() if p.on == name]
+        on_curve = dict(keys.get(name, []))
+        for x in exact.get(name, []) + ends:
+            if val(_fx(x)) is not None:
+                marks.append((_fx(x), on_curve.get(_fx(x), _fx(e.subs(X, x)))))
+        curves[name] = {"tex": curve.tex, "paths": sample_curve(val, new, dict(marks))}
+    data = out.fig.model_dump()
+    data.update(window=new, xticks=int_ticks(new["x0"], new["x1"]), yticks=int_ticks(new["y0"], new["y1"]),
+                curves={k: (v if isinstance(v, dict) else v.model_dump()) for k, v in curves.items()})
+    out.fig = type(out.fig).model_validate(data)
+    out.warnings = list(out.warnings) + ["figure: window widened to show the zeros and stationary points"] + warnings
+    return Cover(out, keys, ok, True, warnings)

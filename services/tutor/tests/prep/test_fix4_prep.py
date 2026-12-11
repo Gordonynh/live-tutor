@@ -1,6 +1,7 @@
 """FIX4 #1 and #2 on prep with a model, through the real compiler and kernel: a Chinese numeral the
 model made up is a problem the repair loop must fix (not a warning to ignore); the writing steps
-ask for a 32K budget, stream it, and a reply cut at the limit fails as ``model_truncated``."""
+(fig, script) ask for a 32K budget (v0.5's scheme 8K), stream it, and a reply cut at the limit fails
+as ``model_truncated``."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from tutor.providers import ProviderError, ProviderHub
 from tutor.testing import KEY
 from tutor.testing.fakes import FakeChat, FakeHub
 from tutor.testing.scenarios import PROBLEM, scripted
+from tutor.testing.scenarios_v05 import classify
 
 MADE_UP = "> 所以 AC 等于七，二面角是一百度。\n"
 
@@ -36,7 +38,7 @@ def with_numeral(always: bool):
     def answer(req) -> str:
         text = req.system + "".join(m.text for m in req.messages)
         out = scripted(text)
-        if "这一步只做一件事" not in text and "讲到一半" not in text:  # script@v1 or its repair
+        if classify(req.system) == "script":  # script@v2 or its repair
             seen["n"] += 1
             if always or seen["n"] == 1:
                 head, sep, rest = out.partition("\n> ")
@@ -73,7 +75,11 @@ async def test_the_writing_steps_ask_for_a_32k_budget(real):
     chat = FakeChat(lambda req: scripted(req.system + "".join(m.text for m in req.messages)))
     final, _, _ = await run(real, chat)
     assert final.status == "ready"
-    assert {c.max_tokens for c in chat.calls} == {generate.WRITE_MAX_TOKENS} == {32_000}
+    writing = [c for c in chat.calls if classify(c.system) in ("fig", "script")]
+    assert len(writing) == 4 and {c.max_tokens for c in writing} == {generate.WRITE_MAX_TOKENS} == {32_000}
+    # v0.5: the scheme is a short JSON object and gets the smaller budget
+    schemes = [c for c in chat.calls if classify(c.system) == "scheme"]
+    assert len(schemes) == 1 and {c.max_tokens for c in schemes} == {generate.SCHEME_MAX_TOKENS} == {8_000}
 
 
 async def test_a_truncated_reply_is_its_own_failure_and_not_repaired(real):

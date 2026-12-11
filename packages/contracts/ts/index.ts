@@ -111,6 +111,27 @@ all turned by one camera; the coordinates are the ideal VSEPR geometry, bond len
 ``fig.meas`` on ``ang(…)`` writes ``tex`` at that arc. ``fig.view`` turns every molecule of the
 figure together, with the camera convention above.
 
+calc (v0.5, docs/V05-ARCH.md §2.3.1; ``W`` is a ``CalcFig``): the solve-first block of a model-written
+lesson. It takes no room on the board (the renderer's height is 0) and has no entity strings; its facts
+feed the narration, ``tab`` cells, ``line1d`` figures and slots.
+
+line1d entity strings (v0.5, §2.3.2; ``N`` is a ``LineFig``: a number line laid out by the kernel):
+
+* ``"axis"``          the axis with its arrow head and every tick with its label
+* ``"set(s)"``        the segments of set ``s`` (a key of ``sets``): thick strokes 8 px above the axis,
+                      a hollow ring at an open end, a dot at a closed end, an arrow at an unbounded end
+* ``"A"``             a named point (a key of ``pts``): dot on the axis and its ``tex`` under it
+
+diagram entity strings (v0.5, §2.3.3; ``S`` is a ``DiagramFig``: a schematic drawing normalised as one
+picture by the kernel; the client maps the box, flips y and draws, it never rescales one item alone):
+
+* ``"car"``           an item (a key of ``items``: box, oval, line, arrow, poly, arc, angle or label),
+                      with its label if it has one
+* ``"A"``             a named point (a key of ``pts``): a dot and its name
+* ``"all"``           every item and every point, in declaration order
+
+The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
+
 Nothing is visible until an op shows it, for every kind.
 */
 
@@ -129,11 +150,12 @@ contracts.kernel
 
 Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
-docs/V03-ARCH.md §2.
+docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
-kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``) and
-``MolScene`` (``mol3d``); ``AnyScene`` is the union. The result has the same shape for every kind:
+kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
+``MolScene`` (``mol3d``), and from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
+``DiagramScene`` (``diagram``); ``AnyScene`` is the union. The result has the same shape for every kind:
 a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
 for chem and mol3d, individuals for pedigree), proofs and checks.
 
@@ -178,11 +200,29 @@ export type Pair = [number, number];
 /** [c0, c1, t0, t1]: characters [c0,c1) of say are spoken during [t0,t1) ms */
 export type TimeSpan = [number, number, number, number];
 
-export type TextRole = "headline" | "derive" | "remark" | "conclusion";
+export type TextRole = "headline" | "derive" | "remark" | "conclusion" | "term" | "quote";
 
 export type MarkRel = "right" | "arc" | "parallel" | "equal";
 
 export type MatStyle = "rule" | "ring" | "frame" | "shade" | "bar";
+
+export type MarkStyle = "stress" | "shade" | "rule" | "ring";
+
+export type BoardVet = "ok" | "open";
+
+export type VetWhy = "parse" | "unbound" | "timeout" | "text" | "needs_check" | "premise" | "unit" | "plot" | "model";
+
+export type VetState = "ok" | "open" | "bad";
+
+export type TabStyle = "table" | "pair";
+
+export type DiagramKind = "box" | "oval" | "line" | "arrow" | "poly" | "arc" | "angle" | "label";
+
+export type LabelSide = "c" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
+
+export type SchemeKind = "read" | "idea" | "solve" | "verify" | "recap";
+
+export type ClaimKind = "rel" | "set" | "func";
 
 export type PlayState = "playing" | "paused" | "answering";
 
@@ -202,13 +242,13 @@ export type CapEvidence = "metadata" | "name" | "user" | "none";
 
 export type Term = string | Call;
 
-export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid";
+export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid" | "set" | "truth";
 
-export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig;
+export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig | CalcFig | LineFig | DiagramFig;
 
-export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene;
+export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene;
 
-export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView;
+export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic;
 
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter;
 
@@ -275,6 +315,39 @@ export interface BargeOnset {
   t: "barge.onset";
   utt: string | null;
   ms: number;
+}
+
+/**
+ * The figure of a ``fig W calc`` block (docs/V05-ARCH.md §2.3.1). The block's values are facts of the
+ * kernel result, not part of the figure; on the board it takes no room.
+ */
+export interface CalcFig {
+  kind: "calc";
+  /** general tier, when the scheme names an answer: whether a second, independent reading of the problem (prompt dual@v1) gave the same answer. agree: the answer fact is checked; differ / skipped: it is marked open (why=model). Absent: not compared (exact tier, no answer) */
+  dual?: "agree" | "differ" | "skipped" | null;
+}
+
+/**
+ * ``fig W calc`` (docs/V05-ARCH.md §2.3.1). Statements are evaluated in source order (``line``).
+ *
+ * ``asks``: ``Call.fn`` is one of the top-level operators (value solve roots factored expand simplify sum
+ * prod limit deriv integral interval); a right side that is not such a call is stored as
+ * ``Call(fn="value", args=[<expression>])`` (``ask p = choose(5,2)/2^5``). The arguments are strings in the
+ * calc expression syntax: scalar expressions over the block's names, calls of the block's ``func``s, the
+ * functions of ``CALC_FNS`` and, inside ``solve`` / ``roots`` / ``holds``, the relations eq lt le gt ge
+ * any all (``solve(eq(x**2-4*x+3,0),x)``). ``proves``: ``Call(fn="holds", args=[<relation>])``.
+ * ``checks``: ``expr`` is a scalar expression. The kernel parses all of them with its own whitelist grammar.
+ */
+export interface CalcScene {
+  /** figure name, e.g. W */
+  name: string;
+  kind: "calc";
+  vars: VarDecl[];
+  funcs: FuncDecl[];
+  lets: ConstDecl[];
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
 }
 
 /** ``fn(args…; kw…)``, e.g. ``foot(B, PC)``, ``plane(P,A,C)``, ``square(A,B,C,D; side=2)``. */
@@ -361,6 +434,39 @@ export interface ChemTerm {
   state: "gas" | "ppt" | null;
 }
 
+/**
+ * One checkable statement the compiler collected (§2.4.2). Kinds:
+ *
+ * * ``rel``: a relation or a chain of relations in LaTeX (``a_{10}=2+9\times 3=29``, ``1<x<3``,
+ *   ``x^2-4x+3=(x-1)(x-3)``). ``parts`` holds one piece, or several that the board joined with 或 / 且
+ *   (``join`` = any / all: ``x=1`` 或 ``x=3``). The kernel cuts each piece at its top-level relation symbols
+ *   itself and parses every side on its own. A continued ``eq`` (``=3n-1``) arrives with the last side of the
+ *   line before already put in front.
+ * * ``set``: an interval or a finite set in LaTeX (``[-2,5]``, ``(-\infty,1)\cup(3,+\infty)``,
+ *   ``\{1,3\}``), compared for equality with the fact ``ref`` (a literal ``span`` of a line1d); no
+ *   ``ref`` → open, why unbound.
+ * * ``func``: a plot2d function body in the kernel's expression syntax (``FuncDecl.expr``,
+ *   ``x**3-3*x+1``), compared with the calc function ``ref`` ("W.f"): identical → ok, otherwise open, why plot.
+ *
+ * ``prev`` links the steps of one derivation (an ``eq`` chain, §2.4.4): the kernel judges whether this
+ * claim is equivalent to the claim ``prev`` names, and anchors the chain on the basis (premise).
+ */
+export interface Claim {
+  /** chosen by the compiler, unique within one vet call; the verdict echoes it */
+  id: string;
+  /** 1-based source line, for the diagnostic */
+  line: number;
+  kind: ClaimKind;
+  /** rel: one or more LaTeX pieces; set: one LaTeX set; func: one expression */
+  parts: string[];
+  /** rel with several parts: 或 (any) or 且 (all) */
+  join?: "any" | "all";
+  /** id of the previous step of the same derivation, earlier in the list; null = head of a chain or a standalone line */
+  prev?: string | null;
+  /** set / func: the fact or calc function compared with, "W.s", "W.f" */
+  ref?: string | null;
+}
+
 export interface ClientCaps {
   /** echoCancellation is on for the microphone track */
   aec: boolean;
@@ -416,6 +522,17 @@ export interface ConnectionView {
   last_error?: ProviderErrorCode | null;
 }
 
+/**
+ * ``let a1 = 2``: a named constant of a calc block (a scalar expression over literal numbers and
+ * earlier names; a literal number must appear in the problem text, rule 2).
+ */
+export interface ConstDecl {
+  name: string;
+  /** scalar expression, written back: 2, 1/3, sqrt(2), a1+d */
+  expr: string;
+  line: number;
+}
+
 /** ``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models). */
 export interface DetectResult {
   status: "ok" | ProviderErrorCode;
@@ -424,6 +541,99 @@ export interface DetectResult {
   warning?: "partial_models" | "empty" | null;
   /** for the student / teacher, Chinese, never an upstream body */
   message?: string | null;
+}
+
+/**
+ * ``fig S diagram`` (docs/V05-ARCH.md §2.3.3). One coordinate system for the whole drawing: the
+ * bounding box of every finite point is scaled by one factor into at most 496 × 240 and moved to the
+ * origin; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.
+ */
+export interface DiagramFig {
+  kind: "diagram";
+  /** width of the drawing in board px, at most 496 */
+  w: number;
+  /** height of the drawing in board px, at most 240 */
+  h: number;
+  /** board px per script unit (1 when the drawing has no extent) */
+  scale: number;
+  /** named points (`pt`), in figure-box coordinates, y up */
+  pts: Record<string, Pair>;
+  /** item name -> item, in declaration order; an unnamed label is called label1, label2 … in its order */
+  items: Record<string, DiagramItem>;
+}
+
+/**
+ * One item of a diagram. Coordinates are board px inside the figure box, origin bottom-left, y up
+ * (the client flips y). What ``pts`` holds depends on ``kind``:
+ *
+ * * box, oval: [lower-left corner, upper-right corner] (an oval is the ellipse inscribed in that box)
+ * * line, arrow: [start, end] (the arrow head is at the end)
+ * * poly: the vertices of a closed polygon, at least three
+ * * arc: a sampled open polyline along the circle, from the start angle to the end angle
+ * * angle: [P, V, Q]: the mark of the angle at V between rays VP and VQ (an arc, or a small square when
+ *   ``right``)
+ * * label: [anchor]
+ */
+export interface DiagramItem {
+  kind: DiagramKind;
+  pts: Pair[];
+  /** angle only: drawn as a right-angle square; false for the other kinds */
+  right: boolean;
+  /** the item's text (a label item's own text); null = none */
+  label: Run[] | null;
+  /** anchor of the label: the point its side is measured from; null without label */
+  at: Pair | null;
+  /** where the label box sits relative to ``at`` (compass direction, c = centred on it), chosen by the kernel among 8 directions to avoid lines and other labels; null without label */
+  side: LabelSide | null;
+}
+
+/**
+ * One drawing statement of a diagram, in script units (any scale, y up). ``pts`` entries are a
+ * literal ``[x, y]`` or the name of a ``pt`` declared before:
+ *
+ * * ``box car (0,0) (4,2) "小车"`` / ``oval w1 (0.5,-0.4) (1.3,0.4)``: two opposite corners
+ * * ``line ground (-1,0) (9,0)`` / ``arrow f (4,1) (7,1) "$F$"``: start, end
+ * * ``poly roof A B C …``: three or more vertices
+ * * ``arc a O 2 0 90``: centre, then ``r`` and ``deg`` (start, end in degrees, counter-clockwise)
+ * * ``angle th B A C [right]``: three point names, the angle at the middle one
+ * * ``label "光滑水平面" at (4,-0.6)`` / ``label tip "…" at A``: anchor; unnamed labels are called
+ *   label1, label2 … in their order
+ *
+ * Every kind but label may end with a quoted label text.
+ */
+export interface DiagramItemDecl {
+  name: string;
+  kind: DiagramKind;
+  pts: (string | Pair)[];
+  /** arc: radius; null for the other kinds */
+  r: number | null;
+  /** arc: start and end angle in degrees; null for the other kinds */
+  deg: Pair | null;
+  /** angle: drawn as a right angle */
+  right: boolean;
+  /** text as written (may hold $…$); null = none */
+  label: string | null;
+  line: number;
+}
+
+/** ``pt A (0, 1.5)``: a named point of a diagram. */
+export interface DiagramPtDecl {
+  /** one capital letter plus optional digits */
+  name: string;
+  at: Pair;
+  line: number;
+}
+
+/**
+ * ``fig S diagram`` (docs/V05-ARCH.md §2.3.3). Coordinates are layout numbers, never spoken; the
+ * kernel normalises the whole drawing at once (``DiagramFig``). A diagram has no facts and no proofs.
+ */
+export interface DiagramScene {
+  /** figure name, e.g. S */
+  name: string;
+  kind: "diagram";
+  pts: DiagramPtDecl[];
+  items: DiagramItemDecl[];
 }
 
 export interface ErrorMsg {
@@ -459,6 +669,12 @@ export interface Fact {
   deg: FactForm | null;
   /** where a looked-up value comes from; absent for values the kernel computed */
   source?: string | null;
+  /** v0.5: the LaTeX name the board writes this quantity under (BE for F.be), so the vet layer can bind it in a literal formula; absent = none */
+  bind?: string | null;
+  /** v0.5 general tier: open when the value cannot be trusted as a reading of the problem (the answer of a calc block whose dual reading differed); absent = checked by construction */
+  vet?: BoardVet | null;
+  /** v0.5: why the fact is open (model) */
+  vet_why?: VetWhy | null;
 }
 
 export interface FactForm {
@@ -495,12 +711,13 @@ export interface FigTable {
 
 /**
  * ``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as
- * ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``).
+ * ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``). In a calc block (v0.5):
+ * ``func a(n) = 2 + 3*(n - 1)``, always a scalar expression.
  */
 export interface FuncDecl {
-  /** one lower-case letter plus optional digits */
+  /** plot2d: one lower-case letter plus optional digits; calc: one letter of either case plus optional digits */
   name: string;
-  /** the variable, "x" in v0.2 */
+  /** the variable: "x" in plot2d; in calc the name written in the brackets (n) */
   var: string;
   expr: Term;
   line: number;
@@ -567,6 +784,10 @@ export interface Lesson {
   figs: Record<string, AnyFig>;
   stanzas: Stanza[];
   qas: Qa[];
+  /** v0.5 teaching tier (script header `tier general`): exact = every computed number is a kernel slot, no vet marks; general = literal formulas allowed, every checkable claim vetted and marked ok / open. Absent = exact */
+  tier?: "exact" | "general";
+  /** v0.5 the core question of the lesson, one sentence (script header `aim …`) */
+  aim?: string | null;
 }
 
 export interface LessonCreate {
@@ -576,6 +797,19 @@ export interface LessonCreate {
 
 export interface LessonCreated {
   lesson_id: string;
+}
+
+/**
+ * The scheme of a model-written lesson (prompt scheme@v1, strict JSON; docs/V05-ARCH.md §3.2). The
+ * checks that need the fact table (3–6 parts, every fact exists, every ask used, the five kinds of a solve
+ * problem, a poll's answer not used before it) are done by the prep pipeline, not by this model.
+ */
+export interface LessonScheme {
+  /** the core question, one sentence */
+  aim: string;
+  parts: SchemePart[];
+  /** slot of what the problem asks for, "W.s10"; rule G5 and dual@v1 use it */
+  answer?: string | null;
 }
 
 /**
@@ -593,11 +827,103 @@ export interface LessonState {
   progress?: PrepProgress | null;
   /** who wrote the script: "replay" or "<connection>:<model>" */
   model?: string | null;
+  /** v0.5: the teaching tier of the lesson; absent before the tier is known */
+  tier?: "exact" | "general" | null;
+  /** v0.5 general tier: how many blocks were marked; absent for the exact tier */
+  vet?: VetCount | null;
+  /** v0.5 general tier: result of the second reading of the problem (CalcFig.dual); absent = not compared */
+  dual?: "agree" | "differ" | "skipped" | null;
 }
 
 export interface LetDecl {
   name: string;
   expr: Call;
+  line: number;
+}
+
+/**
+ * ``fig N line1d`` (docs/V05-ARCH.md §2.3.2). Every finite end and every point is a tick and lies
+ * inside ``window``; ticks use a 1 / 2 / 5 × 10^k step and the window reaches one step beyond.
+ */
+export interface LineFig {
+  kind: "line1d";
+  /** [x0, x1], x0 < x1: the part of the axis shown */
+  window: Pair;
+  /** left to right; the client may skip every other label when they overlap */
+  ticks: PlotTick[];
+  /** set name -> segments, left to right, disjoint */
+  sets: Record<string, LineSeg[]>;
+  /** named points */
+  pts: Record<string, LinePoint>;
+}
+
+export interface LinePoint {
+  x: number;
+  /** LaTeX written under the dot: the exact value */
+  tex: string;
+}
+
+/**
+ * ``pt A = W.r:1`` (the 1st value of the finite-set fact ``r``), ``pt A = W.a10`` (a scalar fact) or
+ * ``pt A = 3`` (a literal).
+ */
+export interface LinePtDecl {
+  /** one capital letter plus optional digits */
+  name: string;
+  /** the fact, "W.r"; null for a literal */
+  src: string | null;
+  /** 1-based position in a finite set fact (values ascending); null otherwise */
+  index: number | null;
+  /** the literal as a scalar expression; null when src is set */
+  expr: string | null;
+  line: number;
+}
+
+/**
+ * ``fig N line1d`` (docs/V05-ARCH.md §2.3.2). The parser leaves ``given`` empty; before calling
+ * ``KernelPort.evaluate`` the compiler puts in every fact the scene names (``from`` / ``pt``), keyed
+ * ``"W.s"``, taken from the results of the earlier figures. The kernel reads only ``given``.
+ */
+export interface LineScene {
+  /** figure name, e.g. N */
+  name: string;
+  kind: "line1d";
+  sets: LineSetDecl[];
+  pts: LinePtDecl[];
+  /** facts of other figures this scene names, "W.s" -> fact; filled by the compiler */
+  given?: Record<string, Fact>;
+}
+
+/** One interval of a set on the number line; a single value is a segment with lo == hi, both closed. */
+export interface LineSeg {
+  /** left end; null = minus infinity (drawn as an arrow to the window edge) */
+  lo: number | null;
+  /** right end; null = plus infinity */
+  hi: number | null;
+  /** the left end is not in the set (hollow ring); true when lo is null */
+  lo_open: boolean;
+  /** the right end is not in the set; true when hi is null */
+  hi_open: boolean;
+  /** LaTeX of the exact left end, e.g. "-1", "\frac{1}{2}"; null when lo is null */
+  lo_tex: string | null;
+  /** LaTeX of the exact right end; null when hi is null */
+  hi_tex: string | null;
+}
+
+/**
+ * A set on the number line: ``from W.s`` (the interval / finite-set fact ``s`` of calc block ``W``;
+ * the set is called ``s``) or ``span [-2, 5]`` (literal ends; the set is called ``span``).
+ */
+export interface LineSetDecl {
+  name: string;
+  /** from: the fact, "W.s"; null for span */
+  src: string | null;
+  /** span: left end, scalar expression or "-inf"; null for from */
+  lo: string | null;
+  /** span: right end, scalar expression or "inf"; null for from */
+  hi: string | null;
+  /** span: [ or ] → true; null for from */
+  closed: [boolean, boolean] | null;
   line: number;
 }
 
@@ -766,6 +1092,10 @@ export interface OpFigGrid {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.grid";
   fig: string;
   table: string;
@@ -786,6 +1116,10 @@ export interface OpFigMark {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.mark";
   fig: string;
   rel: MarkRel;
@@ -805,6 +1139,10 @@ export interface OpFigMeas {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.meas";
   fig: string;
   ents: string[];
@@ -821,6 +1159,10 @@ export interface OpFigPulse {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.pulse";
   fig: string;
   ents: string[];
@@ -835,6 +1177,10 @@ export interface OpFigShow {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.show";
   fig: string;
   ents: string[];
@@ -853,11 +1199,44 @@ export interface OpFigView {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "fig.view";
   fig: string;
   yaw?: number | null;
   pitch?: number | null;
   spin?: number | null;
+}
+
+/**
+ * ``mark #tag ~"quote" style := gloss`` (v0.5): emphasis on part of a block already written by ``jot``
+ * or ``eq``. ``[c0, c1)`` are code-point offsets into the block's source text: for a text block the
+ * concatenation of its runs' ``s`` (a math run contributes its LaTeX), for a formula its ``tex``. Without a
+ * quote the range is the whole block. Drawn after the block, in the time of one reveal unit.
+ */
+export interface OpLineMark {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "line.mark";
+  /** the `#tag` of the block it marks */
+  tag: string;
+  c0: number;
+  c1: number;
+  style: MarkStyle;
+  /** a short comment written beside the mark; absent = none */
+  gloss?: Run[] | null;
 }
 
 export interface OpMatMark {
@@ -869,6 +1248,10 @@ export interface OpMatMark {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "mat.mark";
   mat: string;
   page: number;
@@ -890,6 +1273,10 @@ export interface OpMatView {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "mat.view";
   mat: string;
   page: number;
@@ -907,8 +1294,69 @@ export interface OpMath {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "math";
   tex: string;
+  /** v0.5 `#tag` of the formula (without #) */
+  tag?: string | null;
+}
+
+/**
+ * ``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a
+ * question). The client crops ``quad`` out of the page image and fits it into the column.
+ */
+export interface OpPic {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "pic";
+  /** material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`) */
+  material: string;
+  page: number;
+  /** the region of the page to show */
+  quad: Quad;
+  /** the anchor block it comes from, relative form: "q1.fig1" */
+  src: string;
+}
+
+/**
+ * ``tab`` (v0.5): a table the script writes (a kernel-made table is ``fig.grid``). Row 0 is the head
+ * row. ``table``: a ruled grid, head row shaded; ``pair``: two columns side by side for comparing (甲 | 乙),
+ * always exactly two cells per row. The frame is drawn first, then the head, then the cells in reading
+ * order. Column widths are the client's (minimum = the longest unbreakable cell + 16, the rest by amount of
+ * text, total 520).
+ */
+export interface OpTab {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "tab";
+  /** rows[r][c] is the runs of one cell; every row has the same length */
+  rows: Run[][][];
+  style: TabStyle;
+  /** `#tag` of the table (without #) */
+  tag?: string | null;
 }
 
 /** ``jot``: one handwritten line; ``$…$`` parts become math runs. */
@@ -921,9 +1369,17 @@ export interface OpText {
   t: number;
   /** reveal duration in ms */
   dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
   k: "text";
   role: TextRole;
   runs: Run[];
+  /** v0.5 `#tag` of the line (without #), unique in the lesson; line.mark points at it */
+  tag?: string | null;
+  /** v0.5, role term only: the explanation under the term */
+  gloss?: Run[] | null;
 }
 
 export interface Page {
@@ -1100,7 +1556,8 @@ export interface Pos {
 
 /** Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text. */
 export interface PrepProgress {
-  step: "vision" | "fig" | "script" | "repair" | "compile" | "tts" | "align";
+  /** v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step) */
+  step: "vision" | "fig" | "script" | "repair" | "compile" | "tts" | "align" | "scheme" | "vet";
   /** 1-based; repair rounds count up */
   attempt?: number;
   max_attempts?: number;
@@ -1169,6 +1626,8 @@ export interface Ready {
   model: string;
   /** server speech recognition, e.g. "openai:whisper-1"; None: none (v0.4) */
   stt?: string | null;
+  /** v0.5: teaching tier of the lesson; the page shows the vet legend for general. Absent = exact */
+  tier?: "exact" | "general" | null;
 }
 
 export interface Resume {
@@ -1231,6 +1690,8 @@ export interface Run {
   t: "text" | "math";
   /** plain text, or LaTeX without the surrounding $ (no CJK inside math) */
   s: string;
+  /** v0.5 inline emphasis of the whole run; absent = none */
+  mark?: MarkStyle | null;
 }
 
 /** ``rxn KMnO4 + HCl(浓) -> KCl + MnCl2 + Cl2 ^ + H2O``: the unbalanced skeleton. */
@@ -1252,6 +1713,28 @@ export interface Scene {
   asks: AskDecl[];
   proves: ProveDecl[];
   checks: CheckDecl[];
+}
+
+/** One part of the scheme: becomes stanza ``id`` with this title and brief. */
+export interface SchemePart {
+  /** stanza id, "b1" */
+  id: string;
+  /** at most 16 characters */
+  title: string;
+  /** one-sentence summary */
+  brief: string;
+  /** read 审题 / idea 思路 / solve 求解 / verify 检验 / recap 小结 */
+  kind: SchemeKind;
+  /** slots this part uses, "W.a10" */
+  facts: string[];
+  /** the question asked after this part (v0.6); null = none */
+  poll?: SchemePoll | null;
+}
+
+export interface SchemePoll {
+  /** slot of the expected answer, "W.a10" */
+  expect: string;
+  kind: "open" | "choice";
 }
 
 /**
@@ -1290,6 +1773,8 @@ export interface Stanza {
   id: string;
   title: string;
   utts: Utt[];
+  /** v0.5 one-sentence summary for the scheme rail (script line `brief …`) */
+  brief?: string | null;
 }
 
 export interface TableRow {
@@ -1351,6 +1836,8 @@ export interface Utt {
   timing: "tts" | "interp";
   times: TimeSpan[];
   ops: Op[];
+  /** v0.5 general tier: open when the sentence says a number or a property that is only backed by open claims (rules G2 / G8); the caption shows a faint dot. Absent = nothing to flag */
+  vet?: "open" | null;
 }
 
 /**
@@ -1371,6 +1858,66 @@ export interface Utter {
   ms: number;
   /** size of the binary frame that follows; at most 1 MB */
   bytes: number;
+}
+
+/**
+ * ``var n int > 0``: an unknown and its domain. real = any real number, int = integers, pos = x > 0,
+ * nonneg = x >= 0; ``cond`` narrows it further.
+ */
+export interface VarDecl {
+  /** one lower-case letter plus optional digits (not e) */
+  name: string;
+  domain: "real" | "int" | "pos" | "nonneg";
+  /** e.g. "> 0"; null = none */
+  cond: string | null;
+  line: number;
+}
+
+/**
+ * What a lesson's claims are checked against (§2.4.1). Built by the compiler once per lesson (and once
+ * per live answer). The kernel derives its symbol bindings from ``scenes`` and ``facts`` itself
+ * (``kernel/vet/binds.py``: calc ``let a1`` binds a_1 / a_{1} / a1, ``func a(n)`` binds a_n / a_{n} / a(n)
+ * and turns a_{10} into a(10), ``f'(x)`` is deriv(f), a fact with ``bind`` binds that name); ``binds``
+ * only adds what the compiler knows and the kernel cannot see. The fingerprint of the basis is part of the
+ * vet cache key.
+ */
+export interface VetBasis {
+  /** the problem text as the lesson knows it (material text, anchor lines joined by newlines) */
+  problem: string;
+  /** the numbers of the problem text, as the compiler folds them for rule 2: "2", "0.25", "10" */
+  numbers: string[];
+  /** every fig block of the lesson, in script order (domains from calc `var`, relations of `ask` / `prove` / `check`) */
+  scenes: AnyScene[];
+  /** every fact of every figure, keyed "<fig>.<fact>": "W.a10", "F.be" */
+  facts: Record<string, Fact>;
+  /** extra bindings: LaTeX name as written ("a_n", "BE", "S_{10}") -> fact key "W.a10" or a calc name; empty in the usual case */
+  binds?: Record<string, string>;
+}
+
+/** v0.5: vet marks of a general-tier lesson (also in its meta.json). */
+export interface VetCount {
+  /** blocks marked 已核验 */
+  ok: number;
+  /** blocks marked 未核验 */
+  open: number;
+  /** stanzas cut because a bad claim could not be repaired (vet_cut) */
+  cut?: number;
+}
+
+/**
+ * The kernel's verdict on one claim (§2.4.4). ``open`` always has a ``why``; ``bad`` always has a
+ * ``counter``; a timeout is open, never bad.
+ */
+export interface VetVerdict {
+  /** Claim.id */
+  claim: string;
+  state: VetState;
+  /** open only */
+  why?: VetWhy | null;
+  /** bad only: Chinese, no LaTeX, for the repair diagnostic: "x=2 时左边 -1，右边 -5", "左边等于 12，右边等于 13", "丢掉了解 x=3" */
+  counter?: string | null;
+  /** rel: the exact value of every side that has one, SymPy str() ("29", "1/4", "2*sqrt(6)/3"), in order; the compiler uses them for rule G2 and block rule 1 */
+  sides?: string[];
 }
 
 export interface VoiceInfo {

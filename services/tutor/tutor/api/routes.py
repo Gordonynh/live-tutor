@@ -98,6 +98,15 @@ async def read_upload(request: Request, cap: int | None = None) -> tuple[str, by
         raise await refuse() from None
 
 
+def public_state(state: LessonState) -> LessonState:
+    """What ``GET /api/lessons/{id}`` returns (v0.5, docs/V05-ARCH.md §7.3): a ready state always names
+    its tier (the lesson's own when the state does not), so the page knows whether to show the vet
+    legend. v0.6 crops the poll answers here."""
+    if state.status == "ready" and state.lesson is not None and state.tier is None:
+        return state.model_copy(update={"tier": state.lesson.tier})
+    return state
+
+
 def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson_ttl_days: float | None = None) -> APIRouter:
     """``get_deps`` is called on first use, so importing the app does not load the kernel.
     ``lesson_ttl_days``: None reads ``LT_LESSON_TTL_DAYS`` (see ``prep.config``)."""
@@ -223,10 +232,12 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
 
     @router.get("/lessons/{lesson_id}")
     async def get_lesson(lesson_id: str) -> LessonState:
+        """v0.5: a ready lesson says its ``tier`` (general: also ``vet`` counts and ``dual``); the core
+        question is ``lesson.aim``, the stanza summaries ``lesson.stanzas[].brief``."""
         state = store.get(lesson_id)
         if state is None:
             raise HTTPException(404, detail=f"no lesson {lesson_id}")
-        return state
+        return public_state(state)
 
     @router.get("/lessons/{lesson_id}/events")
     async def lesson_events(lesson_id: str) -> EventSourceResponse:

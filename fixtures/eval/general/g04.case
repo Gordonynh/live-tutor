@@ -1,0 +1,110 @@
+# g04 一元二次不等式（大于零取两边；mock 场景 ineq 的底稿）
+=== meta
+id: g04
+topic: 不等式
+answer: W.s
+value: Union(Interval.open(-oo, 2), Interval.open(3, oo))
+heard: 为什么取两边
+=== problem
+解不等式x^2-5x+6>0。
+=== fig
+lesson g04 一元二次不等式
+use D1
+
+fig W calc
+  var x real
+  func f(x) = x^2 - 5*x + 6
+  ask r = solve(eq(f(x), 0), x)
+  ask s = solve(gt(f(x), 0), x)
+
+fig N line1d
+  from W.s
+  pt A = W.r:1
+  pt B = W.r:2
+=== scheme
+{"aim": "二次三项式大于零，x 落在哪里？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "解一个大于零的一元二次不等式", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "先求两根，再看开口方向", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "求解", "brief": "因式分解求两根，写出解集", "kind": "solve", "facts": ["W.r", "W.s"]},
+  {"id": "b4", "title": "画在数轴上", "brief": "解集是两根两边的两段", "kind": "solve", "facts": ["W.s"]},
+  {"id": "b5", "title": "检验", "brief": "两边和中间各取一个数代入", "kind": "verify", "facts": ["W.s"]},
+  {"id": "b6", "title": "小结", "brief": "大于零取两根两边", "kind": "recap", "facts": ["W.s"]}],
+ "answer": "W.s"}
+=== dual
+fig V calc
+  var x real
+  func g(x) = x^2 - 5*x + 6
+  ask goal = solve(gt(g(x), 0), x)
+=== script
+lesson g04 一元二次不等式
+tier general
+aim 二次三项式大于零，x 落在哪里？
+use D1
+
+fig W calc
+  var x real
+  func f(x) = x^2 - 5*x + 6
+  ask r = solve(eq(f(x), 0), x)
+  ask s = solve(gt(f(x), 0), x)
+
+fig N line1d
+  from W.s
+  pt A = W.r:1
+  pt B = W.r:2
+
+stanza b1 读题
+brief 解一个大于零的一元二次不等式
+> 先看题目：@1要解的是一个大于零的一元二次不等式。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"x^2-5x+6>0" ring
+@1 eq := x^2-5x+6>0
+
+stanza b2 思路
+brief 先求两根，再看开口方向
+> 思路是：@1先求对应方程的两根，再看抛物线开口。
+@1 jot headline := 求两根 → 看开口 → 取两边
+> 开口向上，@1大于零的部分在两根的外侧。
+@1 jot term := 开口向上 | 抛物线像一只碗，口朝上
+
+stanza b3 求解
+brief 因式分解求两根，写出解集
+> 左边分解因式，@1不等式变成两个一次因式的乘积大于零。
+@1 jot derive := 分解因式：$x^2-5x+6=(x-2)(x-3)$
+@1 eq := (x-2)(x-3)>0
+> 对应方程的两根是@1{=W.r}。
+@1 jot derive := 方程的两根：{=W.r}
+> 两个因式同号，乘积才大于零，@1所以 x 在两根外侧。
+@1 jot conclusion := 解集是 $x<2$ 或 $x>3$
+
+stanza b4 画在数轴上
+brief 解集是两根两边的两段
+> 画在数轴上：@1先画数轴，@2标出两根，@3两边各一段就是解集。
+@1 show N.axis
+@2 show N.A N.B
+@3 show N.set(s)
+
+stanza b5 检验
+brief 两边和中间各取一个数代入
+> 检验：@1取 x 等于零，在左边一段里，左边等于六，大于零。
+@1 eq := 0^2-5\times0+6=6>0
+> @1再取两根中间的二分之五，左边是负四分之一，不满足。
+@1 eq := \left(\frac{5}{2}\right)^2-5\times\frac{5}{2}+6=-\frac{1}{4}<0
+
+stanza b6 小结
+brief 大于零取两根两边
+> 所以解集是{=W.s}。@1开口向上的二次式，大于零取两根两边。
+@1 jot conclusion := 解集是 $x<2$ 或 $x>3$
+
+qa q1 为什么取两边 | 为什么不是中间 | 大于零为什么取两边
+> 开口向上的抛物线，两根外侧的部分在 x 轴上方，函数值大于零。
+@0 show N.axis N.set(s)
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。
+=== live
+> 抛物线开口向上，@1两根外侧在 x 轴上方，所以取两边。
+@1 show N.axis N.set(s)

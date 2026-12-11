@@ -253,7 +253,8 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
 
 test('the home page offers the two v0.3 lessons', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.demo')).toHaveCount(6);
+  await expect(page.locator('.demo')).toHaveCount(8); // p01–p06, and the v0.5 general-tier samples p08, p09
+  await expect(page.locator('.demo', { hasText: '等差数列' })).toHaveAttribute('href', /lesson=(golden-)?p08$/);
   await expect(page.locator('.demo', { hasText: '遗传系谱与患病概率' })).toHaveAttribute('href', /lesson=(golden-)?p05$/);
   await expect(page.locator('.demo', { hasText: '分子的空间结构与键角' })).toHaveAttribute('href', /lesson=(golden-)?p06$/);
 });

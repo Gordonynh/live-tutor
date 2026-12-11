@@ -1,6 +1,6 @@
 import asyncio
 
-from contracts import LessonState
+from contracts import LessonState, PrepProgress
 
 from tutor.prep.store import LessonStore
 
@@ -25,6 +25,30 @@ async def test_events_replay_the_current_state_then_follow_until_terminal(tmp_pa
     assert [s.status async for s in store.events("a")] == ["failed"]
     assert [s async for s in store.events("unknown")] == []
     assert store.ids() == ["a", "b"]
+
+
+async def test_a_late_subscriber_still_sees_every_progress_step_of_the_run(tmp_path):
+    """v0.5: with a fast model the scheme and vet steps are over before the page subscribes."""
+    store = LessonStore(tmp_path)
+    steps = [("model", "fig"), ("model", "scheme"), ("model", "script"), ("script", "vet"), ("tts", "tts")]
+    for status, step in steps:
+        store.publish(LessonState(id="a", status=status, progress=PrepProgress(step=step)))
+    store.publish(LessonState(id="a", status="tts", progress=PrepProgress(step="tts")))  # unchanged: one entry
+    got: list[str] = []
+
+    async def subscriber():
+        async for state in store.events("a"):
+            got.append(state.progress.step if state.progress else state.status)
+
+    task = asyncio.create_task(subscriber())
+    await asyncio.sleep(0)
+    store.publish(LessonState(id="a", status="failed", reason="x"))
+    await asyncio.wait_for(task, 1)
+    assert got == ["fig", "scheme", "script", "vet", "tts", "failed"]
+    # a new run of the same lesson starts a new trail
+    store.publish(LessonState(id="a", status="model", progress=PrepProgress(step="fig")))
+    store.publish(LessonState(id="a", status="failed", reason="y"))
+    assert [s.progress.step if s.progress else s.status async for s in store.events("a")] == ["fig", "failed"]
 
 
 def test_ids_are_confined_to_the_lessons_dir(tmp_path):

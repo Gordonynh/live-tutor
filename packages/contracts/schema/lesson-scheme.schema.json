@@ -1,0 +1,125 @@
+{
+  "$defs": {
+    "SchemePart": {
+      "additionalProperties": false,
+      "description": "One part of the scheme: becomes stanza ``id`` with this title and brief.",
+      "properties": {
+        "brief": {
+          "description": "one-sentence summary",
+          "title": "Brief",
+          "type": "string"
+        },
+        "facts": {
+          "description": "slots this part uses, \"W.a10\"",
+          "items": {
+            "type": "string"
+          },
+          "title": "Facts",
+          "type": "array"
+        },
+        "id": {
+          "description": "stanza id, \"b1\"",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "read 审题 / idea 思路 / solve 求解 / verify 检验 / recap 小结",
+          "enum": [
+            "read",
+            "idea",
+            "solve",
+            "verify",
+            "recap"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "poll": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchemePoll"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the question asked after this part (v0.6); null = none"
+        },
+        "title": {
+          "description": "at most 16 characters",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "brief",
+        "kind",
+        "facts"
+      ],
+      "title": "SchemePart",
+      "type": "object"
+    },
+    "SchemePoll": {
+      "additionalProperties": false,
+      "properties": {
+        "expect": {
+          "description": "slot of the expected answer, \"W.a10\"",
+          "title": "Expect",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "open",
+            "choice"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expect",
+        "kind"
+      ],
+      "title": "SchemePoll",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The scheme of a model-written lesson (prompt scheme@v1, strict JSON; docs/V05-ARCH.md §3.2). The\nchecks that need the fact table (3–6 parts, every fact exists, every ask used, the five kinds of a solve\nproblem, a poll's answer not used before it) are done by the prep pipeline, not by this model.",
+  "properties": {
+    "aim": {
+      "description": "the core question, one sentence",
+      "title": "Aim",
+      "type": "string"
+    },
+    "answer": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "slot of what the problem asks for, \"W.s10\"; rule G5 and dual@v1 use it",
+      "title": "Answer"
+    },
+    "parts": {
+      "items": {
+        "$ref": "#/$defs/SchemePart"
+      },
+      "title": "Parts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "aim",
+    "parts"
+  ],
+  "title": "LessonScheme",
+  "type": "object"
+}

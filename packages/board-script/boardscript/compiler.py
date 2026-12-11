@@ -18,6 +18,14 @@ reads free text (``spoken_numbers``), so it advises and does not stop the build.
 
 Unbaked means: every ``Utt`` has ``audio=None, dur=0, timing="interp", times=[]`` and every op
 ``t=0, dur=0``. ``bake`` fills those in.
+
+v0.5 (docs/V05-ARCH.md §2): figure kinds ``calc``, ``line1d`` (the compiler fills ``LineScene.given``
+before the kernel sees it) and ``diagram``; the ops ``tab``, ``pic``, ``line.mark`` (``mark #tag``, rule 4:
+the quote must match the block exactly), inline emphasis (``Run.mark``), ``jot term`` / ``quote``, ``#tag``
+(unique, defined before ``mark`` uses it), ``aim`` / ``brief``, and the scheme rules when a scheme is given.
+A ``tier general`` script relaxes rule 2 into rules G1–G8: the board may carry literal numbers and
+formulas, and every checkable claim goes through ``KernelPort.vet`` (``general.py``). The exact tier is
+unchanged: p01–p06 compile to the same bytes as in v0.4.
 """
 
 from __future__ import annotations
@@ -34,16 +42,21 @@ from contracts import (
     AnchorIndex,
     AnchorLine,
     Call,
+    Claim,
     KernelPort,
     KernelResult,
     Lesson,
+    LessonScheme,
     Material,
+    VetVerdict,
 )
 
 from .errors import Diag, ScriptError
 from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot
 from .parser import (
     ANGLE_SOURCES,
+    CALC_FNS,
+    CALC_RELS,
     EVENT_WORDS,
     FUNC_FNS,
     IDENT_RE,
@@ -60,9 +73,14 @@ from .parser import (
     split_points,
 )
 from . import arith
+from . import general as gen
 from .quote import find_quote, normalize, span_quad
 
 QA_VERBS = {"pulse", "mark", "show", "jot", "meas", "grid"}  # §9.2, V02-ARCH §2.3
+LINE_ENTS = "axis、set(集合名)、点名"
+DIAGRAM_ENTS = "图形名、点名、all"
+SET_FACT_KINDS = ("interval", "set", "points")  # what `from W.s` of a line1d may take
+OPEN_RULES = ("error", "warn")
 RESERVED_QA = {"_fallback", "_filler"}
 FULL_PAGE = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
 
@@ -185,10 +203,11 @@ def symbol_numbers(text: str) -> list[tuple[str, str]]:
     return out
 
 
-def spoken_numbers(text: str) -> list[tuple[str, str]]:
+def spoken_numbers(text: str, keep_counts: str = "") -> list[tuple[str, str]]:
     """(numeral as written, its value) for every Chinese numeral in ``text`` that states a
     quantity: not part of a word (三角形, 第二问, 二氧化锰), not a small count before a measure word.
-    Financial numerals and 廿 / 卅 count too (FIX4 #4)."""
+    Financial numerals and 廿 / 卅 count too (FIX4 #4). ``keep_counts``: measure words whose small counts
+    are kept anyway (the general tier's counting lessons, FIX5 #8: 「其余的人有五种排法」)."""
     text = ZH_WORD_RE.sub(lambda m: " " * len(m.group()), fold_numerals(text))
     out = []
     for m in ZH_NUM_RE.finditer(text):
@@ -197,7 +216,8 @@ def spoken_numbers(text: str) -> list[tuple[str, str]]:
             continue
         rest = text[m.end():]
         small = "." not in value and int(value) < 10
-        if small and rest[:1] and rest[0] in ZH_MEASURE and not ZH_PARTICLE_RE.match(rest) and not rest.startswith("根号"):
+        if small and rest[:1] and rest[0] in ZH_MEASURE and not ZH_PARTICLE_RE.match(rest) and not rest.startswith("根号") \
+                and rest[0] not in keep_counts:
             continue  # (三根号二 is 3√2, not three roots)
         out.append((m.group(), value))
     return out
@@ -251,18 +271,41 @@ class _Fig:
 
 
 @dataclass
+class _Tag:
+    """A block that defines a ``#tag`` (v0.5), for ``mark #tag``."""
+
+    kind: str  # text | math | tab
+    src: str  # text block: its runs' ``s`` joined; formula: its tex
+    sec: int
+    say: int
+    at: int
+    line: int
+
+
+@dataclass
 class Compiled:
     lesson: Lesson
     results: dict[str, KernelResult]  # figure name -> kernel output
     diags: list[Diag]  # warnings (errors raise)
+    vet: list[tuple[Claim, VetVerdict]] = field(default_factory=list)  # general tier: every claim and its verdict
 
 
 class _Compiler:
     def __init__(self, script: Script, kernel: KernelPort, anchors, problem_text: str | None,
-                 materials: Mapping[str, Material] | None, strict_checks: bool, strict_quotes: bool = False):
+                 materials: Mapping[str, Material] | None, strict_checks: bool, strict_quotes: bool = False,
+                 scheme: LessonScheme | None = None, open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS):
         self.script, self.kernel = script, kernel
         self.problem_text, self.strict_checks = problem_text, strict_checks
         self.strict_quotes = strict_quotes
+        if open_rule not in OPEN_RULES:
+            raise ValueError(f"open_rule must be one of {OPEN_RULES}, not {open_rule!r}")
+        self.scheme, self.open_rule, self.vet_budget_ms = scheme, open_rule, vet_budget_ms
+        self.general = script.tier == "general"
+        self.gen = gen.GeneralTier(self) if self.general else None
+        self.tags: dict[str, _Tag] = {}
+        self.vet_log: list[tuple[Claim, VetVerdict]] = []
+        self._pos = (0, 0, 0)  # (section index, say index, cue offset) of the action being compiled
+        self._sec: Section | None = None
         self.diags: list[Diag] = []
         self.figs: dict[str, _Fig] = {}
         self.broken: set[str] = set()  # figures already reported; do not cascade "unknown figure"
@@ -300,10 +343,26 @@ class _Compiler:
         for fb in s.figs:
             self._fig(fb)
         self._numbers()
-        stanzas = [{"id": sec.id, "title": sec.title, "utts": self._utts(sec, sec.id)} for sec in s.stanzas]
-        qas = [{"id": sec.id, "triggers": sec.triggers, "utts": self._utts(sec, f"qa.{sec.id}")} for sec in s.qas]
+        if s.aim is not None:
+            self._head_text(s.aim, s.aim_line or s.line, "aim ")
+        sections = list(s.stanzas) + list(s.qas)
+        stanzas = [{"id": sec.id, "title": sec.title, "utts": self._utts(sec, sec.id, i), "brief": sec.brief}
+                   for i, sec in enumerate(s.stanzas)]
+        qas = [{"id": sec.id, "triggers": sec.triggers, "utts": self._utts(sec, f"qa.{sec.id}", len(s.stanzas) + i)}
+               for i, sec in enumerate(s.qas)]
+        for sec in sections:
+            if sec.brief is not None:
+                self._head_text(sec.brief, sec.brief_line or sec.line, "brief ")
+        if self.general:  # FIX5 #13: titles are shown in the scheme rail too (exact tier: unchanged)
+            for sec in s.stanzas:
+                if sec.title:
+                    self._head_text(sec.title, sec.line, "stanza 标题")
         self._structure()
         self._rule6()
+        if self.scheme is not None:
+            gen.check_scheme(self, self.scheme)
+        if self.gen is not None:
+            self.vet_log = self.gen.finish()
         errors = [d for d in self.diags if d.severity == "error"]
         if errors:
             raise ScriptError(errors)
@@ -313,8 +372,25 @@ class _Compiler:
             "v": CONTRACT_VERSION, "id": s.id or "lesson", "title": s.title, "column_w": COLUMN_W,
             "warnings": warnings, "materials": self.materials,
             "figs": {name: f.result.fig for name, f in self.figs.items()},
-            "stanzas": stanzas, "qas": qas,
+            "stanzas": stanzas, "qas": qas, "tier": s.tier, "aim": s.aim,
         })
+
+    def problem_string(self) -> str:
+        """The problem text as the lesson knows it (rule 2's text; the vet basis)."""
+        if self.problem_text is not None:
+            return self.problem_text
+        return "\n".join(m.text for m in self.materials.values() if m.text)
+
+    def _head_text(self, text: str, line: int, where: str) -> None:
+        """``aim`` / ``brief``: rule 2 in the exact tier; in the general tier a number that is neither in the
+        problem text nor a kernel value is reported as a warning (these lines carry no vet mark)."""
+        if not self.general:
+            self._check_numbers(text, line, where)
+            return
+        self._check_spoken(text, line, where)
+        known = self._known_numbers()
+        for num in sorted({m.group() for m in NUM_RE.finditer(_nfkc(text))} - known):
+            self.warn(line, 2, f"{where}里的数 {num} 既不在题目原文里，也不是内核算出的值")
 
     def _structure(self) -> None:
         s = self.script
@@ -352,7 +428,7 @@ class _Compiler:
             self.broken.add(sc.name)
             return
         self.kernel_warnings += [f"图 {sc.name}：{w}" for w in res.warnings]
-        for chk in sc.checks:
+        for chk in getattr(sc, "checks", []):
             got = res.checks.get(chk.name)
             if got is not None and not got.ok:
                 msg = f"check {chk.name}：脚本写的是 {got.expected}，内核算出的是 {got.got}"
@@ -366,13 +442,112 @@ class _Compiler:
             for face in res.fig.faces:
                 edges |= {frozenset((a, b)) for a, b in zip(face, face[1:] + face[:1])}
         self.figs[sc.name] = _Fig(fb, res, edges)
+        if self.gen is not None:
+            self.gen.figure(fb, res)
 
     def _model_ok(self, fb: FigBlock) -> bool:
         """Rule 1 inside the fig block: every point and name is defined before it is used."""
         n0 = len(self.diags)
         {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok,
-         "pedigree": self._ped_ok, "mol3d": self._mol_ok}[fb.scene.kind](fb)
+         "pedigree": self._ped_ok, "mol3d": self._mol_ok, "calc": self._calc_ok, "line1d": self._line_ok,
+         "diagram": self._diagram_ok}[fb.scene.kind](fb)
         return len(self.diags) == n0
+
+    def _calc_ok(self, fb: FigBlock) -> None:
+        """calc (V05-ARCH §2.3.1): statements count from their line on. A name is a ``var``, a ``let``, an
+        earlier ``ask`` or a function (where a function is an argument: ``value(a, 10)``); a top-level operator
+        may bind a variable of its own (``sum(a(k), k, 1, 10)``). The parser has checked the namespace and the
+        calls; the meaning is the kernel's."""
+        sc = fb.scene
+        scalars: set[str] = set()  # vars, lets, asks
+        funcs: set[str] = set()
+        proves: set[str] = set()
+        leaves = {"pi", "e", "inf"} | CALC_FNS | CALC_RELS
+
+        def names(text: str, line: int, allowed: set[str]) -> None:
+            for ident in dict.fromkeys(IDENT_RE.findall(text)):
+                if ident in allowed or ident in leaves:
+                    continue
+                what = "是一条 prove，不是一个数" if ident in proves else "还没有定义（先写 var / let / ask 行）"
+                self.err(line, 1, f"名字 {ident} {what}")
+
+        stmts = [("var", d) for d in sc.vars] + [("func", d) for d in sc.funcs] + [("let", d) for d in sc.lets] \
+            + [("ask", d) for d in sc.asks] + [("prove", d) for d in sc.proves]
+        for head, d in sorted(stmts, key=lambda hd: hd[1].line):
+            if head == "var":
+                if d.cond:
+                    names(d.cond, d.line, scalars | {d.name})
+                scalars.add(d.name)
+            elif head == "func":
+                names(d.expr, d.line, scalars | funcs | {d.var})
+                funcs.add(d.name)
+            elif head == "let":
+                names(d.expr, d.line, scalars | funcs)
+                scalars.add(d.name)
+            elif head == "ask":
+                args = d.expr.args
+                bound = {a for i, a in enumerate(args) if i in gen.bound_positions(d.expr.fn, len(args))
+                         and isinstance(a, str) and IDENT_RE.fullmatch(a)}
+                for a in args:
+                    if isinstance(a, str):
+                        names(a, d.line, scalars | funcs | bound)
+                scalars.add(d.name)
+            else:
+                for a in d.expr.args:
+                    if isinstance(a, str):
+                        names(a, d.line, scalars | funcs)
+                proves.add(d.name)
+        asks = {a.name for a in sc.asks}
+        for chk in sc.checks:
+            if chk.name not in asks:
+                self.err(chk.line, 1, f"check 的对象 {chk.name} 不是一个 ask")
+            names(chk.expr, chk.line, scalars | funcs)
+
+    def _line_ok(self, fb: FigBlock) -> None:
+        """line1d (V05-ARCH §2.3.2): ``from W.s`` / ``pt A = W.x`` name a fact of an earlier figure. The
+        facts are copied into ``LineScene.given`` (the kernel reads only that) and count as used (rule 6)."""
+        sc = fb.scene
+        given = {}
+        for decl, what in [*((s, "from") for s in sc.sets), *((p, "pt") for p in sc.pts)]:
+            if decl.src is None:
+                continue
+            head, _, name = decl.src.partition(".")
+            fig = self.figs.get(head)
+            if fig is None:
+                if head not in self.broken:
+                    later = any(f.scene.name == head for f in self.script.figs)
+                    self.err(decl.line, 1, f"图「{head}」{'要写在这条数轴前面' if later else '不存在'}"
+                                           "（数轴取的是前面 calc 块算出的事实）")
+                continue
+            fact = fig.result.facts.get(name)
+            if fact is None:
+                self.err(decl.line, 1, f"事实 {decl.src} 不存在；可用的事实：{'、'.join(fig.result.facts) or '无'}")
+                continue
+            if what == "from" and fact.kind not in SET_FACT_KINDS:
+                self.err(decl.line, 1, f"from 取的是区间或有限解集，{decl.src} 是 {fact.kind}")
+                continue
+            if what == "pt":
+                want = ("set", "points") if decl.index is not None else NUMERIC_KINDS
+                if fact.kind not in want:
+                    hint = "（有限解集要写 :第几个）" if fact.kind in ("set", "points") else ""
+                    self.err(decl.line, 1, f"pt 取的是一个数，{decl.src} 是 {fact.kind}{hint}")
+                    continue
+            fig.used.add(name)
+            given[decl.src] = fact
+        sc.given = given
+
+    def _diagram_ok(self, fb: FigBlock) -> None:
+        """diagram (V05-ARCH §2.3.3): the parser has checked names and points. A label is board text: its
+        ``$…$`` must pair up and hold no Chinese (rule 5)."""
+        for item in fb.scene.items:
+            if item.label is None:
+                continue
+            if item.label.count("$") % 2:
+                self.err(item.line, None, "标签里的 $ 不成对")
+                continue
+            for i, piece in enumerate(item.label.split("$")):
+                if i % 2:
+                    self._no_cjk(piece, item.line)
 
     def _scalar_names(self, text: str, line: int, asks: set[str], others: set[str]) -> None:
         """A scalar expression of a v0.3 figure: arithmetic over earlier asks."""
@@ -643,6 +818,21 @@ class _Compiler:
         solids: list[tuple[int, str, set[str]]] = []  # (line, what, numbers written there)
         for fb in self.script.figs:
             sc = fb.scene
+            if sc.kind == "calc":  # V05-ARCH §2.3.1: a constant comes from the problem text (0 and 1 are free)
+                solids += [(d.line, "let 行", set(EXPR_NUM_RE.findall(d.expr)) - EQ_FREE) for d in sc.lets]
+                continue
+            if sc.kind == "line1d":  # literal ends and points: exact tier only (the general tier vets them)
+                if not self.general:
+                    solids += [(d.line, "span 行", set(EXPR_NUM_RE.findall(f"{d.lo},{d.hi}"))) for d in sc.sets if d.src is None]
+                    solids += [(d.line, "pt 行", set(EXPR_NUM_RE.findall(d.expr))) for d in sc.pts if d.expr is not None]
+                continue
+            if sc.kind == "diagram":  # coordinates are layout; the numbers of a label obey rule 2 / 2G
+                if not self.general:
+                    solids += [(d.line, "标签", {m.group() for m in NUM_RE.finditer(_nfkc(d.label))})
+                               for d in sc.items if d.label]
+                continue
+            if sc.kind == "plot2d" and self.general:  # rule G1: the functions are compared with calc instead
+                continue
             if sc.kind == "plot2d":
                 solids += [(f.line, "func 行", set(EXPR_NUM_RE.findall(f.expr))) for f in sc.funcs if isinstance(f.expr, str)]
                 if sc.span is not None:
@@ -688,12 +878,12 @@ class _Compiler:
             self.err(line, 2, f"{where}里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
     def _check_eq(self, act: Action) -> None:
-        """Rule 2 on an ``eq`` line: a number outside a slot must be in the problem text. 0 and 1
-        are free (``f'(x)=0``), and so is the index of a name (``x_1``, ``A_1``)."""
+        """Rule 2 on an ``eq`` line (and a formula cell of a ``tab``): a number outside a slot must be in the
+        problem text. 0 and 1 are free (``f'(x)=0``), and so is the index of a name (``x_1``, ``A_1``)."""
         for part in act.text:
             if isinstance(part, str):
                 for num in sorted({_nfkc(m.group()) for m in EQ_NUM_RE.finditer(part)} - self.numbers - EQ_FREE):
-                    self.err(act.line, 2, f"eq 里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
+                    self.err(act.line, 2, f"{act.verb} 里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
     def _known_numbers(self) -> set[str]:
         """What a hand-written Chinese numeral may state without a slot: a number of the problem
@@ -723,6 +913,8 @@ class _Compiler:
     def _rule6(self) -> None:
         for fig in self.figs.values():
             sc, used = fig.block.scene, set(fig.used)
+            if sc.kind in ("line1d", "diagram"):
+                continue
 
             def scan(term: str | Call) -> None:
                 if isinstance(term, Call):
@@ -740,10 +932,10 @@ class _Compiler:
                 for what, arg in zip(fixed + tail[:1] * len(decl.expr.args), decl.expr.args):
                     if what in "SA":
                         scan(arg)
-            if sc.kind == "plot2d":  # an ask a point, a derived function or the span is built on is used
+            if sc.kind in ("plot2d", "calc"):  # an ask a point, a derived function or the span is built on is used
                 for decl in [*sc.lets, *sc.funcs]:
                     scan(decl.expr)
-                if sc.span is not None:
+                if getattr(sc, "span", None) is not None:
                     scan(sc.span.lo)
                     scan(sc.span.hi)
             for chk in sc.checks:
@@ -755,25 +947,60 @@ class _Compiler:
 
     # ------------------------------------------------------------ utterances
 
-    def _utts(self, sec: Section, prefix: str) -> list[dict]:
+    def _utts(self, sec: Section, prefix: str, index: int = 0) -> list[dict]:
         out = []
         self._running = None
+        self._sec = sec
+        if self.gen is not None:
+            self.gen.begin_section(index, sec)
         for i, say in enumerate(sec.says, 1):
             uid = f"{prefix}.u{i}"
             text, cues = self._say(say)
+            if self.gen is not None:
+                self.gen.begin_say(i)
             ops: list[dict] = []
             for act in say.actions:
                 if act.cue not in cues:
                     self.err(act.line, 1, f"提示点 @{act.cue} 没有出现在上面那句讲稿里")
                 elif sec.kind == "qa" and act.verb not in QA_VERBS:
                     self.err(act.line, None, f"qa 分支里不能用 {act.verb}，只能用 {' / '.join(sorted(QA_VERBS))}")
-                elif (body := self._op(act)) is not None:
-                    ops.append({"id": f"{uid}.{len(ops) + 1}", "at": cues[act.cue], "t": 0, "dur": 0, **body})
-            out.append({"id": uid, "say": text, "audio": None, "dur": 0, "timing": "interp", "times": [], "ops": ops})
+                else:
+                    self._pos = (index, i, cues[act.cue])
+                    if (body := self._op(act)) is not None:
+                        op = {"id": f"{uid}.{len(ops) + 1}", "at": cues[act.cue], "t": 0, "dur": 0, **body}
+                        ops.append(op)
+                        self._after_op(act, op)
+            utt = {"id": uid, "say": text, "audio": None, "dur": 0, "timing": "interp", "times": [], "ops": ops}
+            if self.gen is not None:
+                self.gen.utt(say, utt)
+            out.append(utt)
         return out
 
+    def _after_op(self, act: Action, op: dict) -> None:
+        """Bookkeeping once an op exists: the ``#tag`` it defines (v0.5) and the general tier's vet blocks."""
+        sec, say, at = self._pos
+        if op["k"] in ("text", "math", "tab") and act.tag is not None:
+            if act.tag in self.tags:
+                self.err(act.line, 1, f"标签 #{act.tag} 重复定义（第{self.tags[act.tag].line}行已经用过）；每个标签全课唯一")
+            else:
+                src = "".join(r["s"] for r in op["runs"]) if op["k"] == "text" else op.get("tex", "")
+                self.tags[act.tag] = _Tag(op["k"], src, sec, say, at, act.line)
+        if self.gen is None:
+            return
+        if op["k"] == "text":
+            self.gen.jot(act, op)
+        elif op["k"] == "math":
+            self.gen.eq(act, op)
+        elif op["k"] == "tab":
+            self.gen.tab(act, op)
+        elif op["k"] == "line.mark":
+            self.gen.mark(act, op)
+        elif op["k"].startswith("fig."):
+            self.gen.fig_op(op["fig"], op)
+
     def _say(self, say: Say) -> tuple[str, dict[int, int]]:
-        """Final spoken text and the character offset of every cue in it (``@0`` = 0)."""
+        """Final spoken text and the character offset of every cue in it (``@0`` = 0). In the general tier the
+        numbers of the narration are checked after vetting (rule G2, ``general.py``), not here."""
         out, cues = "", {0: 0}
         for part in say.parts:
             if isinstance(part, Cue):
@@ -781,8 +1008,9 @@ class _Compiler:
             elif isinstance(part, Slot):
                 out += self._slot(part, "say", say.line)
             else:
-                self._check_numbers(part, say.line, "讲稿")
-                self._check_spoken(part, say.line, "讲稿")
+                if not self.general:
+                    self._check_numbers(part, say.line, "讲稿")
+                    self._check_spoken(part, say.line, "讲稿")
                 out += part
         for wrong in arith.check_spoken([None if isinstance(p, Cue) else self._arith_part(p) for p in say.parts]):
             self.err(say.line, 2, f"讲稿里的算式不成立：{wrong}")
@@ -875,21 +1103,30 @@ class _Compiler:
 
     def _op(self, act: Action) -> dict | None:
         if act.verb == "jot":
-            runs = self._runs(act)
-            self._check_arith(act)
-            return {"k": "text", "role": act.role, "runs": runs} if runs else None
+            return self._jot(act)
         if act.verb == "eq":
-            self._check_eq(act)
-            self._check_arith(act)
-            return {"k": "math", "tex": self._tex(act)}
+            if not self.general:  # rule G1: literal numbers are allowed and vetted instead
+                self._check_eq(act)
+                self._check_arith(act)
+            op = {"k": "math", "tex": self._tex(act)}
+            return {**op, "tag": act.tag} if act.tag is not None else op
         if act.verb == "grid":
             return self._grid(act)
+        if act.verb == "tab":
+            return self._tab(act)
+        if act.verb == "pic":
+            return self._pic(act)
+        if act.verb == "mark" and act.tag is not None:
+            return self._line_mark(act)
         if act.verb in ("show", "pulse", "meas"):
             if len({r.head for r in act.refs}) != 1:
                 self.err(act.line, None, "一条动作只能指向同一张图")
                 return None
             fig = self._figctx(act.refs[0].head, act.line)
             if fig is None:
+                return None
+            if act.verb == "meas" and fig.kind in ("line1d", "diagram"):
+                self.err(act.line, None, f"meas 不能用在{'数轴' if fig.kind == 'line1d' else '示意图'}上；要写数请用 jot 或 eq")
                 return None
             if act.verb == "meas" and fig.kind == "chem":
                 self._tex(act)  # still expand the value: its slots count as used, its errors are reported
@@ -949,11 +1186,49 @@ class _Compiler:
         if m := CJK_RE.search(tex):
             self.err(line, 5, f"公式里不能有中文「{m.group()}」（{tex[:30]}）；把中文移到 $…$ 外面")
 
+    def _jot(self, act: Action) -> dict | None:
+        """``jot``: runs (with inline emphasis, v0.5), and for ``term`` the explanation in ``gloss``."""
+        if act.role == "quote" and not (self._sec is not None and gen.is_live_qa(self._sec)):
+            self.err(act.line, None, "jot quote 只用在临场回答（qa live<k>）里，引用学生的问题")
+            return None
+        runs = self._runs(act)
+        if not self.general:
+            self._check_arith(act)
+        if not runs:
+            return None
+        op = {"k": "text", "role": act.role, "runs": runs}
+        if act.tag is not None:
+            op["tag"] = act.tag
+        if act.role == "term":
+            gloss = self._runs_of(act.gloss or [], act.line)
+            if not gloss:
+                self.err(act.line, None, "术语签的释义是空的")
+                return None
+            op["gloss"] = gloss
+        return op
+
     def _runs(self, act: Action) -> list[dict]:
+        """A jot payload as runs; a stretch with inline emphasis (``**…**`` …) gets ``mark`` on its runs.
+        Without emphasis this is exactly the v0.4 cut (``_runs_of``)."""
+        if not act.pieces or all(p.mark is None for p in act.pieces):
+            return self._runs_of(act.text, act.line)
+        out: list[dict] = []
+        for piece in act.pieces:
+            for run in self._runs_of(list(piece.parts), act.line):
+                if piece.mark is not None:
+                    run["mark"] = piece.mark
+                if out and out[-1]["t"] == run["t"] and out[-1].get("mark") == run.get("mark"):
+                    out[-1]["s"] += run["s"]
+                else:
+                    out.append(run)
+        return out
+
+    def _runs_of(self, parts: Sequence[str | Slot], line: int, where: str = "jot ") -> list[dict]:
         """Split a jot payload into text / math runs. A value slot outside ``$…$`` is math; a
         proof slot outside math is spliced in as board source. Math that follows math with
         nothing in between is one run (``$x_1=${=G.x1}`` -> ``x_1=-1``): typeset apart, the
-        ``=`` would get its space on one side only."""
+        ``=`` would get its space on one side only. Rule 2 is checked here in the exact tier; the
+        general tier checks the numbers after vetting."""
         runs: list[dict] = []
         math = False
         buf = ""
@@ -961,7 +1236,7 @@ class _Compiler:
         def flush(kind: str) -> None:
             nonlocal buf
             if buf and kind == "math":
-                self._no_cjk(buf, act.line)
+                self._no_cjk(buf, line)
             if buf and runs and runs[-1]["t"] == kind:
                 runs[-1]["s"] += buf
             elif buf:
@@ -974,26 +1249,97 @@ class _Compiler:
                 if i:
                     flush("math" if math else "text")
                     math = not math
-                if written and not math:  # the author's own words (not a proof the kernel worded)
-                    self._check_spoken(piece, act.line, "jot ")
+                if written and not math and not self.general:  # the author's own words (not a proof the kernel worded)
+                    self._check_spoken(piece, line, where)
                 buf += piece
 
-        for part in act.text:
+        for part in parts:
             if isinstance(part, str):
-                self._check_numbers(part, act.line, "jot ")
+                if not self.general:
+                    self._check_numbers(part, line, where)
                 feed(part, written=True)
             elif math:
-                buf += self._slot(part, "tex", act.line)
+                buf += self._slot(part, "tex", line)
             elif part.kind == "=":
                 flush("text")
-                buf = self._slot(part, "tex", act.line)
+                buf = self._slot(part, "tex", line)
                 flush("math")
             else:
-                feed(self._slot(part, "board", act.line))
+                feed(self._slot(part, "board", line))
         if math:
-            self.err(act.line, None, "jot 里的 $ 不成对")
+            self.err(line, None, f"{where.strip()} 里的 $ 不成对")
         flush("text")
         return runs
+
+    def _cell_runs(self, cell: list[str | Slot], line: int) -> list[dict]:
+        """One table cell. A cell written without ``$`` that is only a short formula (``n``, ``a_n``, ``-3``, a
+        slot) is one math run; anything else is cut like a jot (``$…$`` math, the rest text)."""
+        if not gen.plain_math_cell(cell):
+            return self._runs_of(cell, line, "tab ")
+        if not self.general:  # rule 2 as on an eq line: 0, 1 and the index of a name are free
+            self._check_eq(Action(line=line, cue=0, verb="tab", text=list(cell)))
+        tex = "".join(p.strip() if isinstance(p, str) else self._slot(p, "tex", line) for p in cell)
+        return [{"t": "math", "s": tex}] if tex else []
+
+    def _tab(self, act: Action) -> dict | None:
+        """``tab`` (v0.5): a table the script writes; every row has the same number of cells (parser)."""
+        rows = [[self._cell_runs(cell, act.line) for cell in row] for row in act.rows or []]
+        if not rows:
+            return None
+        op = {"k": "tab", "rows": rows, "style": act.style or "table"}
+        return {**op, "tag": act.tag} if act.tag is not None else op
+
+    def _pic(self, act: Action) -> dict | None:
+        """``pic D1.q1.fig1`` (v0.5): a picture card cropped from an anchor block of a material."""
+        ref = act.refs[0]
+        alias, aid = ref.head, ".".join(ref.path)
+        if alias not in self.aliases:
+            what = "是图，不是材料" if alias in self.figs or alias in self.broken else "不是 use 声明过的材料"
+            self.err(act.line, 1, f"pic 的「{alias}」{what}；pic 裁切的是材料里的题图，如 pic D1.q1.fig1")
+            return None
+        if self._no_index(alias, act.line) or (found := self._anchor(alias, aid, act.line)) is None:
+            return None
+        block, ln = found
+        if ln is not None:
+            self.err(act.line, 1, f"pic 裁切的是一个锚点块（如 {alias}.{block.id}），{alias}.{aid} 是其中的一行")
+            return None
+        return {"k": "pic", "material": alias, "page": block.page, "quad": block.quad, "src": aid}
+
+    def _line_mark(self, act: Action) -> dict | None:
+        """``mark #tag ~"quote" style := gloss`` (v0.5) → ``line.mark``. The block must have been written
+        before (rule 1: same lesson order, not later in the same sentence; a qa branch only marks its own
+        blocks) and the quote must be in it exactly (rule 4; white space does not count). ``[c0, c1)`` index
+        the block's source: a text block's runs joined, a formula's tex."""
+        tag = self.tags.get(act.tag)
+        sec, say, at = self._pos
+        if tag is None:
+            self.err(act.line, 1, f"标签 #{act.tag} 还没有定义：mark 只能指向前面已经写出的、带 #{act.tag} 的 jot 或 eq")
+            return None
+        if tag.kind == "tab":
+            self.err(act.line, 1, f"#{act.tag} 是表格；mark 只能标 jot 或 eq 写出的块")
+            return None
+        if self._sec is not None and self._sec.kind == "qa" and tag.sec != sec:
+            self.err(act.line, 1, f"qa 分支里的 mark 只能指向本分支写出的块，#{act.tag} 写在第{tag.line}行")
+            return None
+        if (tag.sec, tag.say) == (sec, say) and tag.at > at:
+            self.err(act.line, 1, f"mark #{act.tag} 的提示点在这个块写出之前；把 mark 的提示点放到块的后面")
+            return None
+        if act.quote is None:
+            c0, c1 = 0, len(tag.src)
+        else:
+            hit = _find_exact(tag.src, act.quote)
+            if hit is None:
+                where = "公式（按 LaTeX 源码）" if tag.kind == "math" else "这一行"
+                self.err(act.line, 4, f"引文「{act.quote}」在 #{act.tag} 的{where}里没有精确匹配；"
+                                      f"mark 的引文必须和块里写的一字不差（块的内容：{tag.src[:40]}）")
+                return None
+            c0, c1 = hit
+        op = {"k": "line.mark", "tag": act.tag, "c0": c0, "c1": c1, "style": act.style or "shade"}
+        if act.gloss:
+            gloss = self._runs_of(act.gloss, act.line, "mark 批注 ")
+            if gloss:
+                op["gloss"] = gloss
+        return op
 
     # ------------------------------------------------------------ figure references
 
@@ -1029,6 +1375,8 @@ class _Compiler:
             return self._ent_ped(fig, ref, line)
         if fig.kind == "mol3d":
             return self._ent_mol(fig, ref, line)
+        if fig.kind in ("calc", "line1d", "diagram"):
+            return self._ent_v05(fig, ref, line)
         name = ref.path[0] if len(ref.path) == 1 else ""
         res = fig.result
         if ref.args is None:
@@ -1214,6 +1562,29 @@ class _Compiler:
             return None
         return f"{name}({mol.id})"
 
+    def _ent_v05(self, fig: _Fig, ref: Ref, line: int) -> str | None:
+        """Entities of the v0.5 figures (the module docstring of contracts/lesson.py). line1d: ``axis``, ``set(s)``, a
+        point; diagram: an item, a point, ``all``; calc has none (it takes no room on the board)."""
+        name = ref.path[0] if len(ref.path) == 1 else ""
+        f, args = fig.result.fig, ref.args
+        if fig.kind == "calc":
+            self.err(line, 1, f"图 {ref.head} 是演算块（calc），板上不占位置、没有实体；它的值用槽位 {{={ref.head}.x}} 写出来")
+            return None
+        if fig.kind == "line1d":
+            if args is None and (name == "axis" or name in f.pts):
+                return name
+            if name == "set" and args is not None and len(args) == 1 and args[0] in f.sets:
+                return f"set({args[0]})"
+            if name == "set" and args is not None and len(args) == 1:
+                self.err(line, 1, f"数轴 {ref.head} 上没有集合 {args[0]}；有：{'、'.join(f.sets) or '无'}")
+                return None
+            self._not_ent(fig, ref, line, LINE_ENTS)
+            return None
+        if args is None and (name == "all" or name in f.items or name in f.pts):
+            return name
+        self._not_ent(fig, ref, line, DIAGRAM_ENTS)
+        return None
+
     def _grid(self, act: Action) -> dict | None:
         """``grid G.trend [row=<key>] [col=<n> [to=<m>]]`` → ``fig.grid`` with explicit cells: the
         selected rows × columns plus the header cell of every selected row (V02-ARCH §2.3). The
@@ -1357,26 +1728,49 @@ def _optstr(v: float | str) -> str:
     return v if isinstance(v, str) else f"{v:g}"
 
 
+def _find_exact(src: str, quote: str) -> tuple[int, int] | None:
+    """``[c0, c1)`` of the first occurrence of ``quote`` in ``src``; white space is ignored on both sides
+    (``(n-1)d`` finds ``(n - 1)d``), nothing else is. None when it is not there."""
+    i = src.find(quote)
+    if i >= 0:
+        return i, i + len(quote)
+    want = "".join(quote.split())
+    if not want:
+        return None
+    keep = [k for k, ch in enumerate(src) if not ch.isspace()]
+    packed = "".join(src[k] for k in keep)
+    j = packed.find(want)
+    if j < 0:
+        return None
+    return keep[j], keep[j + len(want) - 1] + 1
+
+
 def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks,
-              strict_quotes: bool = False) -> _Compiler:
+              strict_quotes: bool = False, scheme: LessonScheme | None = None, open_rule: str = "warn",
+              vet_budget_ms: int = gen.PREP_BUDGET_MS) -> _Compiler:
     script = parse(source) if isinstance(source, str) else source
-    return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
+    return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
+                     scheme, open_rule, vet_budget_ms)
 
 
 def compile_detailed(source: str | Script, kernel: KernelPort,
                      anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
                      problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-                     strict_checks: bool = True, strict_quotes: bool = False) -> Compiled:
-    """Like ``compile`` but also returns the kernel results and the warning diagnostics."""
-    c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
+                     strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
+                     open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> Compiled:
+    """Like ``compile`` but also returns the kernel results, the warning diagnostics and (general tier)
+    every claim with its verdict."""
+    c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
+                  scheme, open_rule, vet_budget_ms)
     lesson = c.run()
-    return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags)
+    return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags, c.vet_log)
 
 
 def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the documented name
             anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
             problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-            strict_checks: bool = True, strict_quotes: bool = False) -> Lesson:
+            strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
+            open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> Lesson:
     """Compile a ``.bs`` source (or a parsed ``Script``) into an unbaked ``Lesson``.
 
     ``anchors``: the anchor index of the lesson's material(s), in ``use`` order; without it,
@@ -1385,19 +1779,29 @@ def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the docume
     warning (the kernel value wins). ``strict_quotes=True`` (the prep pipeline) makes a material
     quote that has a Latin letter or a digit in it and does not match its anchor an error instead
     of a coarse side bar: such a miss means the script is about another problem (FIX3 §1).
+
+    v0.5: ``scheme`` (a model-written lesson's ``LessonScheme``) turns on the scheme rules (stanza ids,
+    titles and briefs as in the scheme) and names the answer of rule G5. General tier only:
+    ``open_rule`` is what rule G4 (more than 40 % of the claims open) does, ``"error"`` in the early
+    repair rounds and ``"warn"`` (default) in the last one and for hand-written lessons;
+    ``vet_budget_ms`` bounds the one ``KernelPort.vet`` call (prep 20000, a live answer 800 per
+    sentence). The kernel must satisfy ``contracts.VetPort`` for a ``tier general`` script.
     Raises ``ScriptError`` listing every violation with its line.
     """
     return compile_detailed(source, kernel, anchors, problem_text=problem_text, materials=materials,
-                            strict_checks=strict_checks, strict_quotes=strict_quotes).lesson
+                            strict_checks=strict_checks, strict_quotes=strict_quotes, scheme=scheme,
+                            open_rule=open_rule, vet_budget_ms=vet_budget_ms).lesson
 
 
 def lint(source: str | Script, kernel: KernelPort,
          anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
          problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
-         strict_checks: bool = True, strict_quotes: bool = False) -> list[Diag]:
+         strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
+         open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> list[Diag]:
     """Every error and warning of a script, without raising."""
     try:
-        c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes)
+        c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
+                      scheme, open_rule, vet_budget_ms)
     except ScriptError as e:  # syntax errors
         return e.diags
     try:

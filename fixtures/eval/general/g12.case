@@ -1,0 +1,68 @@
+# g12 二倍角的逆用：余弦平方减正弦平方
+=== meta
+id: g12
+topic: 三角恒等
+answer: W.v
+value: sqrt(2)/2
+=== problem
+求cos^2(π/8)-sin^2(π/8)的值。
+=== fig
+lesson g12 二倍角公式逆用
+use D1
+
+fig W calc
+  ask v = cos(pi/8)^2 - sin(pi/8)^2
+  check v == sqrt(2)/2
+=== scheme
+{"aim": "余弦平方减正弦平方，能不能一步算出来？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "求一个余弦平方减正弦平方的值", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "逆用余弦的二倍角公式", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "化简求值", "brief": "化成一个角的余弦", "kind": "solve", "facts": ["W.v"]},
+  {"id": "b4", "title": "检验", "brief": "看近似值是否合理", "kind": "verify", "facts": ["W.v"]},
+  {"id": "b5", "title": "小结", "brief": "见到平方差想二倍角", "kind": "recap", "facts": ["W.v"]}],
+ "answer": "W.v"}
+=== dual
+fig V calc
+  ask goal = cos(2*pi/8)
+=== script
+lesson g12 二倍角公式逆用
+tier general
+aim 余弦平方减正弦平方，能不能一步算出来？
+use D1
+
+fig W calc
+  ask v = cos(pi/8)^2 - sin(pi/8)^2
+  check v == sqrt(2)/2
+
+stanza b1 读题
+brief 求一个余弦平方减正弦平方的值
+> 先看题目：@1同一个角的余弦平方减正弦平方。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"cos^2(π/8)-sin^2(π/8)" ring
+
+stanza b2 思路
+brief 逆用余弦的二倍角公式
+> 余弦平方减正弦平方，@1正好是二倍角余弦公式的右边。
+@1 eq := \cos2\theta=\cos^2\theta-\sin^2\theta
+
+stanza b3 化简求值
+brief 化成一个角的余弦
+> 逆用公式，@1原式等于四分之派的余弦，也就是{=W.v}。
+@1 eq := \cos^2\frac{\pi}{8}-\sin^2\frac{\pi}{8}=\cos\frac{\pi}{4}=\frac{\sqrt{2}}{2}
+
+stanza b4 检验
+brief 看近似值是否合理
+> 检验一下：@1这个值大约是零点七零七，在零和一之间，合理。
+@1 eq := \frac{\sqrt{2}}{2}\approx0.707
+
+stanza b5 小结
+brief 见到平方差想二倍角
+> 所以原式的值是{=W.v}。@1见到同角的余弦平方减正弦平方，就想到二倍角。
+@1 jot conclusion := 值为 $\cos\frac{\pi}{4}=\frac{\sqrt{2}}{2}$
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

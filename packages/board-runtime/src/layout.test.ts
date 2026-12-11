@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Run } from '@lt/contracts';
+import type { Op, Run, Utt } from '@lt/contracts';
 import { golden } from './golden';
-import { COLUMN_W, DEFAULT_LAYOUT, collectItems, estimateMeasurer, fragProgress, layoutColumn, type BoardItem } from './layout';
+import { COLUMN_W, DEFAULT_LAYOUT, GLOSS_ROW, TERM, VET_MARK_W, VET_ROW, collectItems, estimateMeasurer, fragProgress, layoutColumn, picBox, type BoardItem } from './layout';
 
 const utts = (id: 'p01' | 'p02') => golden(id).stanzas.flatMap((b) => b.utts);
 const text = (runs: Run[], role: 'derive' | 'headline' = 'derive'): BoardItem => ({ id: 't', kind: 'text', role, runs });
@@ -85,5 +85,89 @@ describe('layoutColumn', () => {
   it('lays out p02 as well', () => {
     const l2 = layoutColumn(collectItems(utts('p02')), estimateMeasurer);
     expect(l2.blocks.map((b) => b.kind)).toEqual(['fig', 'text', 'text', 'math', 'math', 'text']);
+  });
+});
+
+// ---------- v0.5 ----------
+
+const op = (o: Record<string, unknown>, i: number): Op => ({ id: `b1.u1.${i + 1}`, at: 0, t: 0, dur: 300, ...o }) as unknown as Op;
+const uttOf = (ops: Record<string, unknown>[]): Utt => ({ id: 'b1.u1', say: '', audio: null, dur: 1000, timing: 'interp', times: [], ops: ops.map(op) }) as unknown as Utt;
+
+describe('collectItems (v0.5)', () => {
+  it('collects tab and pic blocks, tags, vet marks, and hangs line marks on the block of their tag', () => {
+    const items = collectItems([
+      uttOf([
+        { k: 'text', role: 'derive', runs: [{ t: 'text', s: '公差' }], tag: 'k1', vet: 'open', vet_why: 'text' },
+        { k: 'line.mark', tag: 'k1', c0: 0, c1: 2, style: 'ring' },
+        { k: 'line.mark', tag: 'nope', c0: 0, c1: 2, style: 'ring' },
+        { k: 'tab', style: 'table', rows: [[[{ t: 'text', s: 'n' }]]], tag: 't', vet: 'ok' },
+        { k: 'pic', material: 'D1', page: 0, quad: [0, 0, 1, 0, 1, 1, 0, 1], src: 'q1.fig1' },
+        { k: 'fig.show', fig: 'N', ents: ['axis'], vet: 'ok' },
+        { k: 'fig.show', fig: 'N', ents: ['set(s)'] },
+      ]),
+    ]);
+    expect(items.map((i) => i.kind)).toEqual(['text', 'tab', 'pic', 'fig']);
+    expect(items[0]).toMatchObject({ tag: 'k1', vet: 'open', vet_why: 'text', marks: [{ id: 'b1.u1.2' }] });
+    expect(items[1]).toMatchObject({ kind: 'tab', tag: 't', vet: 'ok' });
+    expect(items[2]).not.toHaveProperty('vet');
+    expect(items[3]).toMatchObject({ kind: 'fig', fig: 'N', vet: 'ok' });
+  });
+
+  it('adds nothing to the items of an exact-tier lesson', () => {
+    for (const it of collectItems(utts('p01'))) for (const k of ['vet', 'vet_why', 'tag', 'marks', 'gloss']) expect(it).not.toHaveProperty(k);
+  });
+});
+
+describe('layoutColumn (v0.5)', () => {
+  const term = (id: string, s: string, gloss: string): BoardItem => ({ id, kind: 'text', role: 'term', runs: [{ t: 'text', s }], gloss: [{ t: 'text', s: gloss }] });
+
+  it('draws a term card: the term, its explanation smaller and dim under it, a frame round both', () => {
+    const b = layoutColumn([term('a', '公差', '相邻两项的差')], estimateMeasurer).blocks[0]!;
+    expect(b.card).toEqual({ x: TERM.left, w: 6 * 16 + 2 * TERM.padX });
+    expect(b.lines).toHaveLength(2);
+    expect(b.lines[1]).toMatchObject({ size: TERM.gloss, tone: 'dim' });
+    expect(b.lines[1]!.frags[0]!.c0).toBe(-1); // the explanation is not part of the source
+    expect(b.lines[0]!.frags[0]!.x).toBe(TERM.left + TERM.padX);
+  });
+
+  it('puts term cards side by side while the row has room, then starts a new row', () => {
+    const items = Array.from({ length: 6 }, (_, i) => term(`t${i}`, '等差中项', '若 a, A, b 成等差数列，A 叫 a 与 b 的等差中项'));
+    const blocks = layoutColumn(items, estimateMeasurer).blocks;
+    const rows = new Map<number, string[]>();
+    for (const b of blocks) rows.set(b.y, [...(rows.get(b.y) ?? []), b.id]);
+    expect([...rows.values()].every((r) => r.length >= 1)).toBe(true);
+    expect(rows.size).toBeGreaterThan(1);
+    for (const ids of rows.values()) {
+      const row = blocks.filter((b) => ids.includes(b.id));
+      const last = row[row.length - 1]!;
+      expect(last.card!.x + last.card!.w).toBeLessThanOrEqual(TERM.left + TERM.maxW);
+      expect(new Set(row.map((b) => b.h)).size).toBe(1);
+    }
+    // a non-card block after a row starts below the tallest card
+    const mixed = layoutColumn([term('a', '公差', '差'), term('b', '首项', '第一项'), { id: 'x', kind: 'text', role: 'derive', runs: [{ t: 'text', s: '下一行' }] }], estimateMeasurer).blocks;
+    expect(mixed[1]!.y).toBe(mixed[0]!.y);
+    expect(mixed[2]!.y).toBe(mixed[0]!.y + mixed[0]!.h + DEFAULT_LAYOUT.gap);
+  });
+
+  it('keeps room for vet marks: at a line end, right of a formula, in a row under a figure / tab / pic', () => {
+    const wide = 'a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z+a+b+c+d+e+f+g+h+i+j+k+l+m+n';
+    const m = layoutColumn([{ id: 'm', kind: 'math', tex: wide, vet: 'open' }], estimateMeasurer).blocks[0]!;
+    expect(m.right).toBeLessThanOrEqual(COLUMN_W - DEFAULT_LAYOUT.padX - VET_MARK_W.open + 0.01);
+    const [fig, tab] = layoutColumn([{ id: 'f', kind: 'fig', fig: 'N', h: 96, vet: 'ok' }, { id: 't', kind: 'tab', rows: [], style: 'table', h: 50 }], estimateMeasurer).blocks;
+    expect(fig!.h).toBe(96 + VET_ROW);
+    expect(tab!.h).toBe(50);
+    expect(GLOSS_ROW).toBe(22);
+  });
+
+  it('fits a picture card into 480 × 360, enlarging a small crop at most 1.5 times', () => {
+    const big = picBox(1600, 900, [0, 0, 1, 0, 1, 1, 0, 1]);
+    expect([big.w, big.h]).toEqual([480, 270]);
+    expect(big.x).toBe(40);
+    expect(big.blockH).toBe(270 + 24);
+    const small = picBox(1600, 900, [0.1, 0.1, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2]);
+    expect([small.w, small.h]).toEqual([240, 135]);
+    expect(small.crop).toEqual({ x: 160, y: 90, w: 160, h: 90 });
+    const tall = picBox(1000, 4000, [0, 0, 1, 0, 1, 1, 0, 1]);
+    expect(tall.h).toBe(360);
   });
 });

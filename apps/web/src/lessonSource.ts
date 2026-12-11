@@ -48,7 +48,7 @@ export async function loadLesson(id: string, onStatus: (s: LessonStatus) => void
       return { lesson, baseUrl: '/fixtures/golden/', hosted: false };
     } catch {
       // a missing fixture falls through to the dev server's index.html, which is not JSON
-      throw new LessonFailed('not_found', `没有这个样例：${id}。可用的样例是 golden-p01 到 golden-p06。`);
+      throw new LessonFailed('not_found', `没有这个样例：${id}。可用的样例是 golden-p01 到 golden-p06、golden-p08、golden-p09。`);
     }
   }
   for (;;) {

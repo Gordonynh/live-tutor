@@ -1,0 +1,549 @@
+"""Symbol bindings of the vet layer (docs/V05-ARCH.md §2.4.3 item 5): ``VetBasis`` → ``Env``.
+
+What is bound, and how the LaTeX on the board reaches it (the parser asks ``Env`` while it reads,
+by placeholder, never by guessing names after parsing):
+
+* calc ``var x real`` → the unknown ``x`` with its domain (``var n int > 0`` → the integers ≥ 1);
+* calc ``let a1 = 2`` → ``a_1``, ``a_{1}`` and ``a1`` mean 2;
+* calc ``func a(n) = …`` → ``a_n`` / ``a_{n}`` / ``a(n)`` are the function, ``a_{10}`` is ``a(10)``,
+  ``a'(x)`` its derivative;
+* calc ``ask`` names → their facts (``ask s10 = …`` binds ``s10``, ``s_{10}`` and ``S_{10}``);
+* a fact with ``Fact.bind`` (``F.be`` with bind ``BE``, ``W.a10`` with bind ``a_{10}``) binds that name;
+* ``VetBasis.binds`` adds names the compiler knows (LaTeX name → fact key or calc name); it wins.
+
+Names that are not bound stay free symbols: single letters are unknowns (domain: real unless a calc
+``var`` says otherwise); subscripted names and unknown function calls become unbound placeholders
+(``S__n``, ``f__(x)``), which can still take part in an identity but make any other claim ``open`` /
+``unbound``.
+
+The calc expression syntax (``2+3*(n-1)``, ``eq(x**2-4*x+3,0)``) and the SymPy ``str()`` of a fact
+(``2*sqrt(6)/3``, ``Interval.open(-1, 4)``, ``{1, 3}``) are read with one Lark whitelist grammar (``CALC``)
+and a transformer that builds SymPy nodes from a fixed table; nothing is ever ``eval``-ed.
+
+``Env.refs`` are the basis relations a claim can be anchored on (§2.4.4): every calc ``solve`` /
+``roots`` / ``interval`` ask (its relation and solution set; ``Fact.vet = open`` marks a ``dual``
+disagreement), every ``prove holds(…)`` over one unknown, and every relation written in the problem text
+(``$x^2-4x+3=0$``; these only anchor the head of a chain that is not a conclusion, they never make a
+claim ``bad``; relations inside choice options and conditional clauses 若 / 当 … 时 are skipped).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+
+import sympy as sp
+from lark import Lark, Transformer, v_args
+from lark.exceptions import LarkError, VisitError
+
+from contracts import CalcScene, VetBasis
+
+from ..guard import call_with_timeout
+from . import chain
+from .latex_in import Group, NoNames, Piece, VetOpen, read
+
+CALC = r"""
+?start: expr
+?expr: sum
+?sum: product
+    | sum "+" product   -> add
+    | sum "-" product   -> sub
+?product: unary
+    | product "*" unary -> mul
+    | product "/" unary -> div
+?unary: "-" unary       -> neg
+    | "+" unary
+    | power
+?power: atom
+    | atom "**" unary   -> pow
+    | atom "^" unary    -> pow
+?atom: NUMBER           -> number
+    | NAME "(" [args] ")"   -> call
+    | NAME              -> name
+    | "(" expr ")"
+    | "(" expr "," [args] ")" -> tuple
+    | "{" [args] "}"    -> fset
+args: expr ("," expr)*
+NAME: /[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z]+)?/
+NUMBER: /\d+(\.\d+)?/
+%import common.WS
+%ignore WS
+"""
+_parser = Lark(CALC, parser="lalr", maybe_placeholders=True)
+MAX_TEXT = 2000
+MAX_DIGITS = 40
+
+_F1 = {"sqrt": sp.sqrt, "exp": sp.exp, "ln": sp.log, "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
+       "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "abs": sp.Abs, "Abs": sp.Abs, "floor": sp.floor,
+       "ceil": sp.ceiling, "ceiling": sp.ceiling, "fact": sp.factorial, "factorial": sp.factorial}
+_CONST = {"pi": sp.pi, "e": sp.E, "E": sp.E, "I": sp.I, "oo": sp.oo, "inf": sp.oo, "zoo": sp.zoo, "nan": sp.nan,
+          "True": sp.true, "False": sp.false, "EmptySet": sp.S.EmptySet, "Reals": sp.S.Reals,
+          "Integers": sp.S.Integers, "Naturals": sp.S.Naturals, "Naturals0": sp.S.Naturals0}
+_RELS = ("eq", "lt", "le", "gt", "ge", "ne")
+
+
+@dataclass(frozen=True)
+class CRel:
+    """A calc relation ``eq(a, b)``; ``any`` / ``all`` of relations is a ``CJoin``."""
+
+    op: str
+    lhs: sp.Expr
+    rhs: sp.Expr
+
+
+@dataclass(frozen=True)
+class CJoin:
+    join: str
+    items: tuple
+
+
+@v_args(inline=True)
+class _Build(Transformer):
+    def __init__(self, resolve, call):
+        super().__init__()
+        self._resolve = resolve
+        self._call = call
+
+    def number(self, tok):
+        if len(tok) > MAX_DIGITS:
+            raise ValueError("number too long")
+        return sp.Rational(str(tok))
+
+    def name(self, tok):
+        s = str(tok)
+        v = self._resolve(s)
+        if v is None:
+            if s in _CONST:
+                return _CONST[s]
+            raise ValueError(f"unknown name {s}")
+        return v
+
+    def args(self, *xs):
+        return list(xs)
+
+    def call(self, tok, args):
+        fn, a = str(tok), args or []
+        if fn in _F1 and len(a) == 1:
+            return _F1[fn](a[0])
+        if fn == "log":
+            return sp.log(*a)
+        if fn in ("choose", "binomial"):
+            return sp.binomial(*a)
+        if fn == "perm":
+            return sp.factorial(a[0]) / sp.factorial(a[0] - a[1])
+        if fn == "gcd":
+            return sp.gcd(*a)
+        if fn == "lcm":
+            return sp.lcm(*a)
+        if fn in _RELS and len(a) == 2:
+            return CRel(fn, a[0], a[1])
+        if fn in ("Eq", "Ne") and len(a) == 2:
+            return CRel(fn.lower(), a[0], a[1])
+        if fn in ("any", "all"):
+            return CJoin(fn, tuple(a))
+        if fn == "Interval":
+            return sp.Interval(*a)
+        if fn.startswith("Interval.") and len(a) == 2:
+            kind = fn.split(".")[1]
+            flags = {"open": (True, True), "Lopen": (True, False), "Ropen": (False, True)}.get(kind)
+            if flags is None:
+                raise ValueError(fn)
+            return sp.Interval(a[0], a[1], *flags)
+        if fn == "Union":
+            return sp.Union(*a)
+        if fn == "Intersection":
+            return sp.Intersection(*a)
+        if fn == "FiniteSet":
+            return sp.FiniteSet(*a)
+        if fn == "Range" and 1 <= len(a) <= 3:
+            return sp.Range(*a)
+        v = self._call(fn, a)
+        if v is None:
+            raise ValueError(f"function {fn} is not allowed")
+        return v
+
+    def fset(self, args):
+        return sp.FiniteSet(*(args or []))
+
+    def tuple(self, first, rest):
+        return sp.Tuple(first, *(rest or []))
+
+    def add(self, a, b):
+        return a + b
+
+    def sub(self, a, b):
+        return a - b
+
+    def mul(self, a, b):
+        return a * b
+
+    def div(self, a, b):
+        if b == 0:
+            raise ValueError("division by zero")
+        return a / b
+
+    def neg(self, a):
+        return -a
+
+    def pow(self, a, b):
+        if getattr(b, "is_Integer", False) and getattr(a, "is_number", False) and abs(b) > 1000:
+            raise ValueError("exponent too large")
+        return a**b
+
+
+def parse_calc(text: str, resolve=lambda name: None, call=lambda name, args: None):
+    """Calc syntax / SymPy ``str()`` → SymPy (or ``CRel`` / ``CJoin``). Raises ``ValueError``."""
+    text = (text or "").strip()
+    if not text or len(text) > MAX_TEXT:
+        raise ValueError("empty or too long")
+    try:
+        return _Build(resolve, call).transform(_parser.parse(text))
+    except VisitError as e:
+        raise ValueError(str(e.orig_exc)) from None
+    except LarkError as e:
+        raise ValueError(str(e).splitlines()[0]) from None
+
+
+def norm_key(name: str) -> str:
+    """LaTeX name as the board writes it → binding key: ``a_{10}`` → ``a_10``, ``S_{ n }`` → ``S_n``."""
+    s = re.sub(r"\s+", "", name)
+    return re.sub(r"_\{([^{}]*)\}", r"_\1", s)
+
+
+@dataclass
+class Ref:
+    """A basis relation over one unknown: its atomic relations, its solution set and where it comes from."""
+
+    sym: sp.Symbol
+    rels: tuple  # ((op, lhs, rhs), …) of a plain conjunction; empty when it is an any-join
+    truth: object  # sp.Set or None
+    src: str  # calc | prove | problem
+    key: str
+    model: bool = False  # the answer of a calc block whose dual reading differed (Fact.vet open)
+
+
+@dataclass
+class Env:
+    names: dict = field(default_factory=dict)  # calc name → value (vars → their Symbol)
+    funcs: dict = field(default_factory=dict)  # calc func → (var Symbol, body)
+    plot_funcs: dict = field(default_factory=dict)  # "W.f" → (var, body), for func claims
+    table: dict = field(default_factory=dict)  # explicit LaTeX names (norm_key) → value or ("func", name)
+    domains: dict = field(default_factory=dict)  # Symbol → (kind, Set)
+    facts: dict = field(default_factory=dict)  # "W.s" → (value, model flag)
+    refs: list = field(default_factory=list)
+    declared: set = field(default_factory=set)  # names of calc vars
+    exprs: list = field(default_factory=list)  # function bodies and expression facts: what a_n / S_n stand for
+    fp: str = ""
+    multi: frozenset = frozenset()
+
+    # -- what the LaTeX parser asks (latex_in.Names)
+    def explicit(self, key: str):
+        v = self.table.get(key)
+        return None if isinstance(v, tuple) else v
+
+    def func(self, name: str):
+        v = self.table.get(name)
+        if isinstance(v, tuple):
+            return self.funcs.get(v[1])
+        return self.funcs.get(name)
+
+    def letter(self, name: str) -> sp.Expr:
+        v = self.explicit(name)
+        if v is not None:
+            return v
+        if name in self.names:
+            return self.names[name]
+        if name == "e":
+            return sp.E
+        if name == "i":
+            return sp.I
+        return sp.Symbol(name, real=True)
+
+    def named(self, name: str) -> sp.Expr:
+        v = self.explicit(name)
+        if v is not None:
+            return v
+        if name in self.names:
+            return self.names[name]
+        return sp.Symbol(f"{name}__", real=True)
+
+    def subscripted(self, base: str, sub: str, arg) -> sp.Expr:
+        v = self.explicit(f"{base}_{sub}")
+        if v is not None:
+            return v
+        fn = self.func(base)
+        if fn is not None:
+            var, body = fn
+            return body.subs(var, arg())
+        if sub.isalnum():
+            for b in (base, base.swapcase()):
+                if b != base and (self.func(b) is not None):
+                    continue
+                if b + sub in self.names:
+                    return self.names[b + sub]
+                key = norm_key(f"{b}_{sub}")
+                if b != base and self.explicit(key) is not None:
+                    return self.explicit(key)
+        return sp.Symbol(f"{base}__{sub}", real=True)
+
+    # -- domains and references
+    def domain(self, sym: sp.Symbol):
+        return self.domains.get(sym, ("real", sp.S.Reals))
+
+    def refs_for(self, sym: sp.Symbol) -> list:
+        return [r for r in self.refs if r.sym == sym]
+
+
+def fingerprint(basis: VetBasis) -> str:
+    return hashlib.sha256(basis.model_dump_json().encode("utf-8")).hexdigest()[:32]
+
+
+_BASE = {"real": sp.S.Reals, "int": sp.S.Integers, "pos": sp.Interval.open(0, sp.oo), "nonneg": sp.Interval(0, sp.oo)}
+
+
+def _domain(kind: str, cond: str | None, sym: sp.Symbol):
+    base = _BASE.get(kind, sp.S.Reals)
+    if cond:
+        m = re.fullmatch(r"\s*(>=|<=|!=|>|<|=)\s*(.+)", cond)
+        if m:
+            try:
+                val = parse_calc(m.group(2))
+                rel = {">": sp.Gt, "<": sp.Lt, ">=": sp.Ge, "<=": sp.Le}.get(m.group(1))
+                if rel is not None and getattr(val, "is_number", False):
+                    base = sp.Intersection(base, sp.solveset(rel(sym, val), sym, sp.S.Reals))
+                elif m.group(1) == "!=" and getattr(val, "is_number", False):
+                    base = sp.Complement(base, sp.FiniteSet(val))
+            except (ValueError, TypeError):
+                pass
+    return kind, base
+
+
+def _flat_rels(r) -> tuple | None:
+    """A CRel / all-CJoin → ((op, lhs, rhs), …); None for any-joins."""
+    if isinstance(r, CRel):
+        return ((r.op, r.lhs, r.rhs),)
+    if isinstance(r, CJoin) and r.join == "all":
+        out = []
+        for it in r.items:
+            sub = _flat_rels(it)
+            if sub is None:
+                return None
+            out.extend(sub)
+        return tuple(out)
+    return None
+
+
+def _crel_truth(r, sym, dom):
+    if isinstance(r, CRel):
+        return chain.atom_truth(r.op, r.lhs, r.rhs, sym, dom)
+    if isinstance(r, CJoin):
+        sets = [_crel_truth(it, sym, dom) for it in r.items]
+        if any(s is None for s in sets):
+            return None
+        return sp.Union(*sets) if r.join == "any" else sp.Intersection(*sets)
+    return None
+
+
+def _value_of_fact(fact):
+    """Fact → SymPy value (Expr, Set or bool) from its ``exact`` string, or None."""
+    try:
+        v = parse_calc(fact.exact, lambda name: sp.Symbol(name, real=True) if name not in _CONST else None)
+    except (ValueError, TypeError):
+        return None
+    if fact.kind in ("set", "interval", "points"):
+        return v if isinstance(v, sp.Set) else None
+    if fact.kind == "truth":
+        return v if v in (sp.true, sp.false) else None
+    return v if isinstance(v, sp.Expr) else None
+
+
+def _scene_env(env: Env, scene: CalcScene, basis: VetBasis) -> None:
+    w = scene.name
+    local: dict = {}
+
+    def resolve(name):
+        if name in local:
+            return local[name]
+        return None
+
+    def call(name, args):
+        fn = env.funcs.get(name) if name in local.get("__funcs__", set()) else None
+        if fn is not None and len(args) == 1:
+            return fn[1].subs(fn[0], args[0])
+        return None
+
+    local["__funcs__"] = set()
+    for v in scene.vars:
+        sym = sp.Symbol(v.name, real=True)
+        local[v.name] = sym
+        env.names[v.name] = sym
+        env.declared.add(v.name)
+        env.domains[sym] = _domain(v.domain, v.cond, sym)
+    stmts = sorted([(f.line, "func", f) for f in scene.funcs] + [(c.line, "let", c) for c in scene.lets]
+                   + [(a.line, "ask", a) for a in scene.asks] + [(p.line, "prove", p) for p in scene.proves],
+                   key=lambda x: x[0])
+    for _, kind, st in stmts:
+        try:
+            if kind == "func":
+                var = local.get(st.var) if isinstance(local.get(st.var), sp.Symbol) else sp.Symbol(st.var, real=True)
+                if not isinstance(st.expr, str):
+                    continue  # function-valued let (plot2d deriv form): not used in calc
+                saved = local.get(st.var)
+                local[st.var] = var
+                body = parse_calc(st.expr, resolve, call)
+                if saved is None:
+                    local.pop(st.var, None)
+                else:
+                    local[st.var] = saved
+                env.funcs[st.name] = (var, body)
+                env.exprs.append(body)
+                env.plot_funcs[f"{w}.{st.name}"] = (var, body)
+                local["__funcs__"].add(st.name)
+            elif kind == "let":
+                v = parse_calc(st.expr, resolve, call)
+                local[st.name] = v
+                env.names[st.name] = v
+            elif kind == "ask":
+                fact = basis.facts.get(f"{w}.{st.name}")
+                val = _value_of_fact(fact) if fact is not None else None
+                model = bool(fact is not None and fact.vet == "open")
+                c = st.expr
+                if val is None and c.fn == "value":
+                    if len(c.args) == 1:
+                        val = parse_calc(c.args[0], resolve, call)
+                    elif len(c.args) == 2 and c.args[0] in env.funcs:
+                        var, body = env.funcs[c.args[0]]
+                        val = body.subs(var, parse_calc(c.args[1], resolve, call))
+                if isinstance(val, sp.Expr):
+                    local[st.name] = val
+                    env.names[st.name] = val
+                    if val.free_symbols:
+                        env.exprs.append(val)
+                if val is not None:
+                    env.facts[f"{w}.{st.name}"] = (val, model)
+                if c.fn in ("solve", "roots", "interval") and len(c.args) == 2 and isinstance(local.get(c.args[1]),
+                                                                                              sp.Symbol):
+                    sym = local[c.args[1]]
+                    r = parse_calc(c.args[0], resolve, call)
+                    if isinstance(r, sp.Expr):
+                        r = CRel("eq", r, sp.Integer(0))
+                    dom = env.domain(sym)[1]
+                    truth = val if isinstance(val, sp.Set) else _guarded(lambda: _crel_truth(r, sym, dom))
+                    rels = _flat_rels(r) or ()
+                    env.refs.append(Ref(sym, rels, chain.nice(truth), "calc", f"{w}.{st.name}", model))
+            elif kind == "prove":
+                c = st.expr
+                if c.fn != "holds" or len(c.args) != 1:
+                    continue
+                r = parse_calc(c.args[0], resolve, call)
+                frees = set()
+                for a in (_flat_rels(r) or ()):
+                    frees |= a[1].free_symbols | a[2].free_symbols
+                if len(frees) == 1:
+                    sym = frees.pop()
+                    dom = env.domain(sym)[1]
+                    truth = _guarded(lambda: _crel_truth(r, sym, dom))
+                    env.refs.append(Ref(sym, _flat_rels(r) or (), chain.nice(truth), "prove", f"{w}.{st.name}"))
+        except (ValueError, TypeError, AttributeError, VetOpen):
+            continue  # a statement the vet layer cannot read binds nothing
+
+
+def _guarded(fn):
+    try:
+        return call_with_timeout(fn, 0.3, "vet basis")
+    except Exception:  # noqa: BLE001 - an unreadable basis relation anchors nothing
+        return None
+
+
+_MATH = re.compile(r"\$([^$]+)\$")
+# choice options: from a 「A.」/「(B)」/「C、」 label to the end of the line or sentence
+_OPTION = re.compile(r"(?:^|(?<=[\s　（(）)，。；;:：]))[（(]?[A-HＡ-Ｈ][)）]?\s*[.．、:：]")
+# a conditional / premise clause: 若 / 当 / 如果 / 假如 / 假设 / 倘若 … up to 时 / 则 / ， / 。
+_COND = re.compile(r"(?:若|当|如果|假如|假设|倘若|要是)[^，,。；;！？!?\n]*?(?:时|则|，|,|。|；|;|\n|$)")
+
+
+def _premise_spans(problem: str) -> list[tuple[int, int]]:
+    """Character spans of the problem text whose relations must not anchor anything: choice options
+    (a wrong option is printed on purpose) and conditional clauses (「当 $x=4$ 时」, 「若 $x>5$」)."""
+    spans = []
+    for m in _OPTION.finditer(problem):
+        ends = [k for k in (problem.find(c, m.end()) for c in "\n。；;") if k >= 0]
+        spans.append((m.start(), min(ends) if ends else len(problem)))
+    for m in _COND.finditer(problem):
+        spans.append((m.start(), m.end()))
+    return spans
+
+
+def _problem_refs(env: Env, problem: str) -> None:
+    problem = problem or ""
+    skip = _premise_spans(problem)
+    for m in _MATH.finditer(problem):
+        if any(a <= m.start() < b for a, b in skip):
+            continue
+        try:
+            segs = read(m.group(1), env)
+        except VetOpen:
+            continue
+        for seg in segs:
+            if not isinstance(seg, Piece) or not seg.ops or "approx" in seg.ops or "in" in seg.ops:
+                continue
+            atoms = tuple((op, seg.sides[k].expr, seg.sides[k + 1].expr) for k, op in enumerate(seg.ops))
+            frees = set().union(*(a[1].free_symbols | a[2].free_symbols for a in atoms))
+            if len(frees) != 1 or "__" in str(next(iter(frees))):
+                continue
+            sym = frees.pop()
+            dom = env.domain(sym)[1]
+
+            def solve(atoms=atoms, sym=sym, dom=dom):
+                out = dom
+                for op, lhs, rhs in atoms:
+                    t = chain.atom_truth(op, lhs, rhs, sym, dom)
+                    if t is None:
+                        return None
+                    out = sp.Intersection(out, t)
+                return out
+
+            truth = chain.nice(_guarded(solve))
+            if truth is not None:
+                env.refs.append(Ref(sym, atoms, truth, "problem", "problem"))
+
+
+def build(basis: VetBasis) -> Env:
+    """The environment of one basis. Pure; the caller caches it by ``fingerprint``."""
+    env = Env(fp=fingerprint(basis))
+    for scene in basis.scenes:
+        if isinstance(scene, CalcScene):
+            _scene_env(env, scene, basis)
+    # facts with a board name (template figures, value(a, 10) asks)
+    for key, fact in basis.facts.items():
+        if key not in env.facts:
+            val = _value_of_fact(fact)
+            if val is not None:
+                env.facts[key] = (val, fact.vet == "open")
+        if fact.bind and key in env.facts and isinstance(env.facts[key][0], sp.Expr):
+            env.table.setdefault(norm_key(fact.bind), env.facts[key][0])
+    # explicit bindings from the compiler win
+    for name, target in basis.binds.items():
+        k = norm_key(name)
+        if target in env.facts and isinstance(env.facts[target][0], sp.Expr):
+            env.table[k] = env.facts[target][0]
+        elif target in env.funcs:
+            env.table[k] = ("func", target)
+        elif target in env.names:
+            env.table[k] = env.names[target]
+        elif "." in target and target.split(".", 1)[1] in env.names:  # "W.d": a let / var of calc block W
+            env.table[k] = env.names[target.split(".", 1)[1]]
+        elif "." in target and target.split(".", 1)[1] in env.funcs:
+            env.table[k] = ("func", target.split(".", 1)[1])
+    multi = {k for k in env.table if "_" not in k and len(k) > 1}
+    multi |= {k for k in env.names if len(k) > 1 and re.fullmatch(r"[A-Za-z]+\d*|[A-Za-z]\d+", k)}
+    env.multi = frozenset(m for m in multi if m.isascii() and m.isalnum())
+    _problem_refs(env, basis.problem)
+    return env
+
+
+EMPTY = Env()
+NO_NAMES = NoNames()
+
+__all__ = ["CJoin", "CRel", "Env", "Ref", "build", "fingerprint", "norm_key", "parse_calc", "Group"]

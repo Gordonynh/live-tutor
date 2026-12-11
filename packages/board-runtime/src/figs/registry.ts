@@ -8,7 +8,11 @@
 //   pedigree.ts  pedigree charts: standard symbols, marriage and descent lines, genotype tags (v0.3)
 //   mol3d.ts     ball-and-stick molecules: depth-sorted orthographic projection, lobes, angle arcs (v0.3)
 //   table.ts     kernel-made tables revealed by `fig.grid` (not a figure kind: its own board block)
-//   draw.ts      helpers shared by the three: seeded rough.js strokes, text / math runs, halos
+//   calc         v0.5 worked values (`fig W calc`): takes no room on the board (height 0, never placed)
+//   line1d.ts    v0.5 number lines: axis, ticks with numbers, sets with open / closed ends, points
+//   diagram.ts   v0.5 sketches: one normalised coordinate system, labels on kernel-chosen sides, 示意
+//   tab.ts       v0.5 tables the script writes (`tab`; not a figure kind: its own board block)
+//   draw.ts      helpers shared by the renderers: seeded rough.js strokes, text / math runs, halos
 //
 // A renderer is a pure function of (fig, ops with progress, box): rendering the same time twice
 // gives the same string, and nothing is kept between frames.
@@ -68,6 +72,18 @@ export function registerFigRenderer<K extends FigKind>(r: FigRenderer<K>): void 
 export function figRenderer(kind: string): FigRenderer | undefined {
   return renderers.get(kind as FigKind);
 }
+
+/**
+ * `calc` (v0.5, docs/V05-ARCH.md §2.3.1): its values are facts for the script, tables, number lines
+ * and polls; the figure itself takes no room and is never drawn. The board skips blocks of height 0.
+ */
+export const calcRenderer: FigRenderer<'calc'> = {
+  kind: 'calc',
+  drag: null,
+  height: () => 0,
+  placed: () => false,
+  svg: () => '',
+};
 
 export const figPlaced = <K extends FigKind>(r: FigRenderer<K>, ops: FigOps): boolean => (r.placed ? r.placed(ops) : ops.some(([op]) => op.k === 'fig.show'));
 

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ChemFig, Fig, Lesson, MolFig, PedFig, PlotFig } from '@lt/contracts';
 
-export function golden(id: 'p01' | 'p02' | 'p03' | 'p04' | 'p05' | 'p06'): Lesson {
+// p08 / p09: the v0.5 general-tier samples (compiled by fixtures/tools/build_golden_v05.py)
+export function golden(id: 'p01' | 'p02' | 'p03' | 'p04' | 'p05' | 'p06' | 'p08' | 'p09'): Lesson {
   return JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../fixtures/golden', `${id}.lesson.json`), 'utf8')) as Lesson;
 }
 

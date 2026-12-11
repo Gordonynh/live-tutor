@@ -1,0 +1,96 @@
+# g05 分式不等式
+=== meta
+id: g05
+topic: 不等式
+answer: W.s
+value: Interval.Lopen(-2, 1)
+=== problem
+解不等式(x-1)/(x+2)≤0。
+=== fig
+lesson g05 分式不等式
+use D1
+
+fig W calc
+  var x real
+  func f(x) = (x - 1)/(x + 2)
+  ask z = solve(eq(x - 1, 0), x)
+  ask p = solve(eq(x + 2, 0), x)
+  ask s = solve(le(f(x), 0), x)
+
+fig N line1d
+  from W.s
+  pt A = W.p:1
+  pt B = W.z:1
+=== scheme
+{"aim": "分式小于等于零，分母那一点能不能取？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "解一个分式不等式", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "化成整式不等式，分母不能为零", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "求解", "brief": "求出分子和分母的零点，定解集", "kind": "solve", "facts": ["W.z", "W.p", "W.s"]},
+  {"id": "b4", "title": "画在数轴上", "brief": "左端空心，右端实心", "kind": "solve", "facts": ["W.s"]},
+  {"id": "b5", "title": "检验", "brief": "取一个数代入原不等式", "kind": "verify", "facts": ["W.s"]},
+  {"id": "b6", "title": "小结", "brief": "分母的零点永远取不到", "kind": "recap", "facts": ["W.s"]}],
+ "answer": "W.s"}
+=== dual
+fig V calc
+  var x real
+  ask goal = solve(le((x - 1)/(x + 2), 0), x)
+=== script
+lesson g05 分式不等式
+tier general
+aim 分式小于等于零，分母那一点能不能取？
+use D1
+
+fig W calc
+  var x real
+  func f(x) = (x - 1)/(x + 2)
+  ask z = solve(eq(x - 1, 0), x)
+  ask p = solve(eq(x + 2, 0), x)
+  ask s = solve(le(f(x), 0), x)
+
+fig N line1d
+  from W.s
+  pt A = W.p:1
+  pt B = W.z:1
+
+stanza b1 读题
+brief 解一个分式不等式
+> 先看题目：@1这是一个分式不等式，带等号。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"(x-1)/(x+2)≤0" ring
+@1 eq := \frac{x-1}{x+2}\le0
+
+stanza b2 思路
+brief 化成整式不等式，分母不能为零
+> 分式小于等于零，@1和分子分母乘积小于等于零是一回事，但是分母不能为零。
+@1 jot headline := 化成整式 → 去掉分母的零点 → 定解集
+
+stanza b3 求解
+brief 求出分子和分母的零点，定解集
+> 分子的零点是{=W.z}，@1分母的零点是{=W.p}。
+@1 jot derive := 分子的零点 {=W.z}，分母的零点 {=W.p}
+> 两者异号或分子为零时成立，@1分母那一点去掉，所以解集是左开右闭。
+@1 jot conclusion := 解集是 $x\in(-2,1]$
+
+stanza b4 画在数轴上
+brief 左端空心，右端实心
+> 画在数轴上：@1先画数轴，@2标出两个零点，@3中间一段是解集，左端空心，右端实心。
+@1 show N.axis
+@2 show N.A N.B
+@3 show N.set(s)
+
+stanza b5 检验
+brief 取一个数代入原不等式
+> 取 x 等于零检验：@1左边是负二分之一，小于等于零。
+@1 eq := \frac{0-1}{0+2}=-\frac{1}{2}\le0
+
+stanza b6 小结
+brief 分母的零点永远取不到
+> 所以解集是{=W.s}。@1带等号的分式不等式，分子的零点能取，分母的零点永远取不到。
+@1 jot conclusion := 解集为 $x\in(-2,1]$
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

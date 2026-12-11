@@ -1,0 +1,79 @@
+# g09 独立重复试验：恰好三次正面
+=== meta
+id: g09
+topic: 概率计数
+answer: W.p
+value: 5/16
+=== problem
+抛一枚均匀的硬币5次，每次正面朝上的概率为1/2，求恰好出现3次正面朝上的概率。
+=== fig
+lesson g09 独立重复试验
+use D1
+
+fig W calc
+  ask c = choose(5, 3)
+  ask p = choose(5, 3)*(1/2)^5
+  check p == 5/16
+=== scheme
+{"aim": "五次里恰好三次正面，有几种出现方式？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "抛五次硬币，求恰好三次正面的概率", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "重复试验：选出哪几次正面，再乘每种的概率", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "数方式", "brief": "五次里选三次正面", "kind": "solve", "facts": ["W.c"]},
+  {"id": "b4", "title": "求概率", "brief": "方式数乘每种方式的概率", "kind": "solve", "facts": ["W.p"]},
+  {"id": "b5", "title": "检验", "brief": "约分核对结果", "kind": "verify", "facts": ["W.p"]},
+  {"id": "b6", "title": "小结", "brief": "恰好 k 次用组合数乘概率", "kind": "recap", "facts": ["W.p"]}],
+ "answer": "W.p"}
+=== dual
+fig V calc
+  ask goal = choose(5, 3)/2^5
+=== script
+lesson g09 独立重复试验
+tier general
+aim 五次里恰好三次正面，有几种出现方式？
+use D1
+
+fig W calc
+  ask c = choose(5, 3)
+  ask p = choose(5, 3)*(1/2)^5
+  check p == 5/16
+
+stanza b1 读题
+brief 抛五次硬币，求恰好三次正面的概率
+> 先看题目：@1硬币抛五次，@2每次正面朝上的概率是二分之一，@3求恰好三次正面的概率。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"硬币5次" ring
+@2 mark D1.q1.L1 ~"概率为1/2" ring
+@3 mark D1.q1.L1 ~"恰好出现3次正面朝上" rule
+
+stanza b2 思路
+brief 重复试验：选出哪几次正面，再乘每种的概率
+> 每次抛硬币互不影响，@1这是重复试验，每次正面的概率都一样。
+@1 jot term := 重复试验 | 每次抛掷互不影响，正面的概率都一样
+@1 jot headline := 选出正面的位置 → 每种方式的概率 → 相乘
+
+stanza b3 数方式
+brief 五次里选三次正面
+> 五次里选出三次是正面，@1有{=W.c}种选法。
+@1 eq := \binom{5}{3}=10
+
+stanza b4 求概率
+brief 方式数乘每种方式的概率
+> 每一种方式的概率都是二分之一的五次方，@1乘起来就是{=W.p}。
+@1 jot conclusion := 所求概率 $\binom{5}{3}\left(\frac{1}{2}\right)^5=\frac{5}{16}$
+
+stanza b5 检验
+brief 约分核对结果
+> 检验一下：@1十乘三十二分之一，约分正好是{=W.p}。
+@1 eq := \frac{10}{32}=\frac{5}{16}
+
+stanza b6 小结
+brief 恰好 k 次用组合数乘概率
+> 所以恰好三次正面的概率是{=W.p}。@1恰好几次，就用组合数乘每种方式的概率。
+@1 jot conclusion := 概率为 $\frac{10}{32}=\frac{5}{16}$
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

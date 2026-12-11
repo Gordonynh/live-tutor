@@ -1,0 +1,93 @@
+# g07 古典概型：两数之和为偶数（mock 场景 prob 的底稿）
+=== meta
+id: g07
+topic: 概率计数
+answer: W.p
+value: 2/5
+heard: 为什么要分两种情况
+=== problem
+从1,2,3,4,5这5个数中任取2个不同的数，求取出的两个数之和为偶数的概率。
+=== fig
+lesson g07 古典概型
+use D1
+
+fig W calc
+  ask n  = choose(5, 2)
+  ask m1 = choose(3, 2)
+  ask m2 = choose(2, 2)
+  ask p  = (choose(3, 2) + choose(2, 2))/choose(5, 2)
+  check p == 2/5
+=== scheme
+{"aim": "和为偶数有哪几种取法？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "五个数里任取两个，求和为偶数的概率", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "和为偶数：两个都是奇数或两个都是偶数", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "数基本事件", "brief": "一共有多少种取法", "kind": "solve", "facts": ["W.n"]},
+  {"id": "b4", "title": "数有利事件", "brief": "分两类数，再求概率", "kind": "solve", "facts": ["W.m1", "W.m2", "W.p"]},
+  {"id": "b5", "title": "检验", "brief": "用对立事件再算一遍", "kind": "verify", "facts": ["W.p"]},
+  {"id": "b6", "title": "小结", "brief": "分类计数，再除以总数", "kind": "recap", "facts": ["W.p"]}],
+ "answer": "W.p"}
+=== dual
+fig V calc
+  ask goal = (choose(3, 2) + choose(2, 2))/choose(5, 2)
+=== script
+lesson g07 古典概型
+tier general
+aim 和为偶数有哪几种取法？
+use D1
+
+fig W calc
+  ask n  = choose(5, 2)
+  ask m1 = choose(3, 2)
+  ask m2 = choose(2, 2)
+  ask p  = (choose(3, 2) + choose(2, 2))/choose(5, 2)
+  check p == 2/5
+
+stanza b1 读题
+brief 五个数里任取两个，求和为偶数的概率
+> 先看题目：@1从五个数里任取两个，@2求和为偶数的概率。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"任取2个不同的数" ring
+@2 mark D1.q1.L1 ~"两个数之和为偶数" rule
+
+stanza b2 思路
+brief 和为偶数：两个都是奇数或两个都是偶数
+> 两个数的和是偶数，@1要么两个都是奇数，要么两个都是偶数。
+@1 tab pair := 都是奇数 | 奇数加奇数得偶数 / 都是偶数 | 偶数加偶数得偶数
+@1 jot term := 古典概型 | 每个基本事件等可能
+
+stanza b3 数基本事件
+brief 一共有多少种取法
+> 从五个数里取两个，@1一共有{=W.n}种取法。
+@1 eq := \binom{5}{2}=10
+
+stanza b4 数有利事件
+brief 分两类数，再求概率
+> 两个奇数有{=W.m1}种，@1两个偶数有{=W.m2}种。
+@1 tab #t := 情况 | 取法数 / 两个奇数 | $\binom{3}{2}=3$ / 两个偶数 | $\binom{2}{2}=1$
+> 所以概率是有利的取法除以总数，@1等于{=W.p}。
+@1 jot conclusion := 所求概率 $\frac{3+1}{10}=\frac{2}{5}$
+
+stanza b5 检验
+brief 用对立事件再算一遍
+> 换个角度检验：@1和为奇数，是一奇一偶，有三乘二等于六种。
+@1 eq := 3\times2=6
+> @1用一减去它的概率，结果一样。
+@1 eq := 1-\frac{6}{10}=\frac{2}{5}
+
+stanza b6 小结
+brief 分类计数，再除以总数
+> 所以所求概率是{=W.p}。@1先分类数有利的取法，再除以总的取法。
+@1 jot conclusion := 概率为 $\frac{3+1}{10}=\frac{2}{5}$
+
+qa q1 为什么要分两种情况 | 为什么分类 | 为什么分奇数偶数
+> 两个数的和是偶数，只可能是奇加奇或者偶加偶，所以分这两类数。
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。
+=== live
+> 和为偶数只有两种情况：@1两个奇数，或者两个偶数。
+@1 jot remark := 奇数加奇数、偶数加偶数，和才是偶数

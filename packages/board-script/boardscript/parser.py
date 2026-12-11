@@ -1,6 +1,8 @@
 """``parse(text) -> Script``: line-oriented reader for ``.bs`` files (MVP-ARCH §4.1, §9.2;
 figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2; ``pedigree`` and ``mol3d``:
-docs/V03-ARCH.md §2).
+docs/V03-ARCH.md §2; v0.5: ``tier`` / ``aim`` / ``brief``, figure kinds ``calc`` / ``line1d`` /
+``diagram``, the verbs ``tab`` / ``pic``, ``mark #tag``, ``jot term`` / ``quote``, ``#tag``, ``chain=`` and
+inline emphasis: docs/V05-ARCH.md §2.3, docs/handoff/V05-A.md).
 
 Each line is classified by its head word; structured lines are parsed with the Lark grammar in
 ``grammar.lark`` and every name is then checked against a whitelist. Nothing is evaluated.
@@ -21,12 +23,14 @@ from pydantic import TypeAdapter
 from contracts import AnyScene, Call
 
 from .errors import Diag, ScriptError
-from .nodes import Action, Cue, FigBlock, Part, Ref, Say, Script, Section, Slot
+from .nodes import Action, Cue, FigBlock, Marked, Part, Ref, Say, Script, Section, Slot
 
 # Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2, docs/V03-ARCH.md §2). Each
 # kind has its own model-layer statements (``KIND_HEADS``), measures and predicates; the
 # presentation layer is shared.
-FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d"})
+FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "calc", "line1d", "diagram"})
+TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d"})  # v0.5: the exact-tier template figures
+TIERS = ("exact", "general")  # v0.5 header `tier <name>`; exact when absent
 
 TEMPLATES = {"pyramid", "prism", "cube", "cuboid"}
 SOLID_KEYS = {"apex", "base", "over", "height", "top"}
@@ -95,20 +99,54 @@ MOL_SIG: dict[str, tuple[str, str]] = {
     "eq": ("AA", ""),
 }
 
-VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid"}
-ROLES = {"headline", "derive", "remark", "conclusion"}
-STYLES = {"rule", "ring", "frame", "shade", "bar"}
+# ---- calc (V05-ARCH §2.3.1). Expressions are written back as text; the kernel parses them with its whitelist.
+VAR_DOMAINS = ("real", "int", "pos", "nonneg")
+VAR_NAME_RE = re.compile(r"[a-z][0-9]*")
+CALC_FUNC_NAME_RE = re.compile(r"[A-Za-z][0-9]*")
+CALC_FNS = FUNC_FNS | {"asin", "acos", "atan", "floor", "ceil", "choose", "perm", "fact", "gcd", "lcm"}
+CALC_TOP = {"value", "solve", "roots", "factored", "expand", "simplify", "sum", "prod", "limit", "deriv", "integral",
+            "interval"}  # only as the outermost call of an `ask`
+CALC_RELS = {"eq", "lt", "le", "gt", "ge", "any", "all"}  # relations: arguments of a top-level operator or of holds
+CALC_PREDICATES = {"holds"}
+CALC_RESERVED = CALC_FNS | CALC_TOP | CALC_RELS | CALC_PREDICATES | {"e", "pi", "inf"}
+
+# ---- line1d (V05-ARCH §2.3.2)
+FACT_REF_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?::([1-9][0-9]*))?")
+LINE_LEAVES = {"inf", "pi", "e"}  # the only names a literal end or point may contain
+
+# ---- diagram (V05-ARCH §2.3.3)
+DIAGRAM_ITEMS = ("box", "oval", "line", "arrow", "poly", "arc", "angle", "label")
+_NUM = r"-?\d+(?:\.\d+)?"
+DIAGRAM_TOKEN_RE = re.compile(
+    rf'\s*(?:\(\s*({_NUM})\s*,\s*({_NUM})\s*\)|"([^"]*)"|({_NUM})(?![\w.])|([A-Za-z_][A-Za-z0-9_]*))')
+
+VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid", "tab", "pic"}
+ROLES = {"headline", "derive", "remark", "conclusion", "term", "quote"}
+STYLES = {"rule", "ring", "frame", "shade", "bar"}  # material marks
+MARK_STYLES = ("stress", "shade", "rule", "ring")  # v0.5: inline emphasis and `mark #tag`
+TAB_STYLES = ("table", "pair")  # v0.5: `tab [style]`, table when absent
+EMPHASIS = {"**": ("stress", "**"), "==": ("shade", "=="), "__": ("rule", "__"), "[[": ("ring", "]]")}  # opener -> (mark, closer)
+TAG_RE = re.compile(r"#([A-Za-z_][A-Za-z0-9_]*)")
+CHAIN_RE = re.compile(r"chain=([A-Za-z_][A-Za-z0-9_]*)")
+TAG_MARK_RE = re.compile(r'#([A-Za-z_][A-Za-z0-9_]*)(?:\s+~"([^"]*)")?(?:\s+([A-Za-z_]+))?\s*(?::=(.*))?')
 KIND_HEADS = {  # model-layer statements per figure kind, in the order they are listed to the author
     "solid3d": ("solid", "param", "let", "seg", "ask", "prove", "check"),
     "plot2d": ("func", "span", "let", "ask", "prove", "check"),
     "chem": ("rxn", "ask", "prove", "check"),
     "pedigree": ("gene", "ind", "mate", "mode", "let", "ask", "prove", "check"),
     "mol3d": ("mol", "ask", "prove", "check"),
+    "calc": ("var", "func", "let", "ask", "prove", "check"),
+    "line1d": ("from", "span", "pt"),
+    "diagram": ("pt", *DIAGRAM_ITEMS),
 }
 MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
-# the statement a fig block cannot do without
-REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol"}
-_REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols"}  # where the scene keeps it (default: its own name)
+# the statement a fig block cannot do without ("a 或 b": one of them)
+REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol", "calc": "ask",
+            "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS)}
+# where the scene keeps it (default: its own name)
+_REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols", "ask": "asks", "from": "sets", "span": "sets",
+                 **{head: "items" for head in DIAGRAM_ITEMS}}
+_FACT_KINDS = TEMPLATE_KINDS | {"calc"}  # kinds whose scene has asks / proves / checks
 
 POINT = r"[A-Z][0-9]*"
 POINT_RE = re.compile(POINT)
@@ -120,7 +158,7 @@ SLOT_RE = re.compile(r"\{([=?])(%s)\.(%s)(?::(%s))?\}" % (_ID, _ID, _ID))
 SAY_RE = re.compile(r"@(\d+)|" + SLOT_RE.pattern)
 ACTION_RE = re.compile(r"@(\d+)\s+([A-Za-z_]+)\s*(.*)")
 
-STARTS = ["m_fig", "m_solid", "m_param", "m_def", "m_seg", "m_check", "m_func", "m_span",
+STARTS = ["m_fig", "m_solid", "m_param", "m_def", "m_seg", "m_check", "m_func", "m_span", "m_var", "m_expr",
           "a_refs", "a_mark", "a_view", "a_grid"]
 
 
@@ -229,6 +267,12 @@ def _model_line(head: str, rest: str, no: int, fig: dict) -> None:
         _ped_line(head, rest, no, fig)
     elif kind == "mol3d":
         _mol_line(head, rest, no, fig)
+    elif kind == "calc":
+        _calc_line(head, rest, no, fig)
+    elif kind == "line1d":
+        _line1d_line(head, rest, no, fig)
+    elif kind == "diagram":
+        _diagram_line(head, rest, no, fig)
     else:
         _solid_line(head, rest, no, fig)
 
@@ -445,6 +489,239 @@ def _mol_line(head: str, rest: str, no: int, fig: dict) -> None:
         _check(rest, no, fig)
 
 
+def _calls(node: Tree | Token) -> list[str]:
+    """Names of every function called in an expression tree, outermost first."""
+    if isinstance(node, Token):
+        return []
+    found = [str(node.children[0])] if node.data == "call" else []
+    for child in node.children:
+        if isinstance(child, Tree):
+            found += _calls(child)
+    return found
+
+
+def _leaves(node: Tree | Token) -> list[str]:
+    """Names (not numbers, not called functions) used in an expression tree."""
+    if isinstance(node, Token):
+        return [str(node)] if node.type == "ID" else []
+    kids = node.children[1:] if node.data == "call" else node.children
+    return [name for child in kids if child is not None for name in _leaves(child)]
+
+
+def _calc_name(fig: dict, name: str, head: str) -> str:
+    """One namespace for the names of a calc block (var, func, let, ask, prove)."""
+    if name in CALC_RESERVED:
+        raise _Bad(f"「{name}」是函数名或保留名，不能当作 {head} 的名字")
+    if name in fig["aux"]["names"]:
+        raise _Bad(f"名字「{name}」在这个 calc 块里已经用过")
+    fig["aux"]["names"].add(name)
+    return name
+
+
+def _calc_scalar(node: Tree | Token, fig: dict, what: str, rels: bool = False) -> str:
+    """A calc expression written back as text. Calls: ``CALC_FNS``, the block's functions and, when
+    ``rels``, the relations; a top-level operator (``CALC_TOP``) is never allowed here."""
+    top = next((fn for fn in _calls(node) if fn in CALC_TOP), None)
+    if top:
+        raise _Bad(f"「{top}(…)」只能写在 ask 的最外层（ask <名> = {top}(…)），{what}里不能用")
+    return _scalar(node, CALC_FNS | fig["aux"]["funcs"] | (CALC_RELS if rels else set()))
+
+
+def _calc_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``calc`` figure (V05-ARCH §2.3.1)."""
+    if head == "var":
+        name, domain, cmp_, expr = _tree("m_var", rest).children
+        if not VAR_NAME_RE.fullmatch(name) or name == "e":
+            raise _Bad(f"未知量的名字是一个小写字母加可选数字（e 除外），而不是「{name}」")
+        if domain not in VAR_DOMAINS:
+            raise _Bad(f"var 的定义域写 {' / '.join(VAR_DOMAINS)} 之一，而不是「{domain}」（例：var n int > 0）")
+        cond = f"{cmp_} {_calc_scalar(expr, fig, 'var 的条件')}" if cmp_ is not None else None
+        fig["vars"].append({"name": _calc_name(fig, str(name), head), "domain": str(domain), "cond": cond, "line": no})
+    elif head == "func":
+        name, var, body = _tree("m_func", rest).children
+        if not CALC_FUNC_NAME_RE.fullmatch(name) or name == "e":
+            raise _Bad(f"calc 的函数名是一个字母加可选数字（e 除外），而不是「{name}」")
+        if not VAR_NAME_RE.fullmatch(var) or var == "e" or var == name:
+            raise _Bad(f"func 括号里的自变量是一个小写字母加可选数字，而不是「{var}」")
+        expr = _calc_scalar(body, fig, "函数体")
+        fig["funcs"].append({"name": _calc_name(fig, str(name), head), "var": str(var), "expr": expr, "line": no})
+        fig["aux"]["funcs"].add(str(name))
+    elif head == "let":
+        name, expr = _def(head, rest)
+        fig["lets"].append({"name": _calc_name(fig, name, head), "expr": _calc_scalar(expr, fig, "let 的右边"),
+                            "line": no})
+    elif head == "ask":
+        name, expr = _def(head, rest)
+        if isinstance(expr, Tree) and expr.data == "call" and expr.children[0] in CALC_TOP:
+            fn, args, kws = expr.children
+            if kws is not None or args is None:
+                raise _Bad(f"「{fn}(…)」要写参数，且不带「;」后面的命名参数")
+            call = Call(fn=str(fn), args=[_calc_scalar(a, fig, f"{fn} 的参数", rels=True) for a in args.children])
+        else:
+            call = Call(fn="value", args=[_calc_scalar(expr, fig, "ask 的右边")])
+        fig["asks"].append({"name": _calc_name(fig, name, head), "expr": call, "line": no})
+    elif head == "prove":
+        name, expr = _def(head, rest)
+        if not (isinstance(expr, Tree) and expr.data == "call" and expr.children[0] in CALC_PREDICATES):
+            raise _Bad("calc 的 prove 要写成「prove <名> = holds(<关系>)」，关系用 eq lt le gt ge any all 写")
+        _, args, kws = expr.children
+        rel = args.children[0] if args is not None and len(args.children) == 1 and kws is None else None
+        if not (isinstance(rel, Tree) and rel.data == "call" and rel.children[0] in CALC_RELS):
+            raise _Bad("holds(…) 里恰好写一个关系：eq lt le gt ge any all 之一，如 holds(gt(s10, 100))")
+        call = Call(fn="holds", args=[_calc_scalar(rel, fig, "holds 的参数", rels=True)])
+        fig["proves"].append({"name": _calc_name(fig, name, head), "expr": call, "line": no})
+    else:  # check
+        name, expr = _tree("m_check", rest).children
+        fig["checks"].append({"name": str(name), "expr": _calc_scalar(expr, fig, "check 的右边"), "line": no})
+
+
+def _line_scalar(node: Tree | Token, what: str) -> str:
+    """A literal number of a line1d figure: numbers, + - * / ^, sqrt …, pi, e; inf only as a whole end."""
+    bad = next((n for n in _leaves(node) if n not in LINE_LEAVES), None)
+    if bad:
+        raise _Bad(f"{what}只能写数（可用 pi、e、sqrt(…)），不能写「{bad}」；要用内核算出的值请写 from W.s 或 pt A = W.x")
+    text = _scalar(node, FUNC_FNS)
+    if "inf" in text and text not in ("inf", "-inf"):
+        raise _Bad(f"{what}里的 inf 只能单独写成 inf 或 -inf")
+    return text
+
+
+def _line1d_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``line1d`` figure (V05-ARCH §2.3.2)."""
+    if head == "from":
+        m = FACT_REF_RE.fullmatch(rest)
+        if not m or m.group(3):
+            raise _Bad("from 要写成「from <图>.<事实>」，如 from W.s（取 calc 的区间或有限解集）")
+        name = m.group(2)
+        if any(s["name"] == name for s in fig["sets"]):
+            raise _Bad(f"集合「{name}」在这条数轴上写了两次")
+        fig["sets"].append({"name": name, "src": f"{m.group(1)}.{name}", "lo": None, "hi": None, "closed": None,
+                            "line": no})
+    elif head == "span":
+        if any(s["name"] == "span" for s in fig["sets"]):
+            raise _Bad("一条数轴只能有一行 span")
+        lbr, lo, hi, rbr = _tree("m_span", rest).children
+        lo, hi = _line_scalar(lo, "span 的端点"), _line_scalar(hi, "span 的端点")
+        closed = [lbr.data == "closed", rbr.data == "closed"]
+        if lo == "inf" or hi == "-inf":
+            raise _Bad("span 左端不能是 inf，右端不能是 -inf")
+        if (lo == "-inf" and closed[0]) or (hi == "inf" and closed[1]):
+            raise _Bad("无穷的一端要用圆括号：span (-inf, 2]")
+        fig["sets"].append({"name": "span", "src": None, "lo": lo, "hi": hi, "closed": closed, "line": no})
+    else:  # pt
+        name, sep, value = rest.partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or not POINT_RE.fullmatch(name) or not value:
+            raise _Bad("pt 要写成「pt <点名> = <图>.<事实>[:<第几个>]」或「pt <点名> = <数>」，如 pt A = W.r:1")
+        if any(p["name"] == name for p in fig["pts"]):
+            raise _Bad(f"点 {name} 在这条数轴上写了两次")
+        m = FACT_REF_RE.fullmatch(value)
+        if m:
+            pt = {"src": f"{m.group(1)}.{m.group(2)}", "index": int(m.group(3)) if m.group(3) else None, "expr": None}
+        else:
+            expr = _line_scalar(_tree("m_expr", value).children[0], "pt 的值")
+            if "inf" in expr:
+                raise _Bad("点不能在无穷远处")
+            pt = {"src": None, "index": None, "expr": expr}
+        fig["pts"].append({"name": name, **pt, "line": no})
+
+
+def _diagram_tokens(rest: str) -> list[tuple[str, object]]:
+    """``("pair", (x, y))``, ``("text", s)``, ``("num", v)`` or ``("word", w)`` for each token."""
+    out: list[tuple[str, object]] = []
+    pos = 0
+    while pos < len(rest):
+        if rest[pos:].strip() == "":
+            break
+        m = DIAGRAM_TOKEN_RE.match(rest, pos)
+        if not m or m.end() == pos:
+            raise _Bad(f"看不懂「{rest[pos:].strip()[:20]}」：坐标写 (x, y)，文字加英文双引号，点名用 pt 声明过的名字")
+        x, y, text, num, word = m.groups()
+        out.append(("pair", (float(x), float(y))) if x is not None else ("text", text) if text is not None
+                   else ("num", float(num)) if num is not None else ("word", word))
+        pos = m.end()
+    return out
+
+
+def _diagram_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``diagram`` figure (V05-ARCH §2.3.3). Read token by token, not by Lark."""
+    toks = _diagram_tokens(rest)
+    points = {p["name"] for p in fig["pts"]}
+
+    def where(tok: tuple[str, object]) -> str | list[float]:
+        kind, val = tok
+        if kind == "pair":
+            return list(val)  # type: ignore[arg-type]
+        if kind == "word" and POINT_RE.fullmatch(str(val)):
+            if val not in points:
+                raise _Bad(f"点 {val} 没有用 pt 声明（pt {val} (x, y)），要先声明再用")
+            return str(val)
+        raise _Bad(f"这里要一个坐标 (x, y) 或一个声明过的点名，而不是「{val}」")
+
+    if head == "pt":
+        if len(toks) != 2 or toks[0][0] != "word" or not POINT_RE.fullmatch(str(toks[0][1])) or toks[1][0] != "pair":
+            raise _Bad("示意图的 pt 要写成「pt <点名> (x, y)」，点名是一个大写字母加可选数字")
+        name = str(toks[0][1])
+        if name in points:
+            raise _Bad(f"点 {name} 在这张图里写了两次")
+        fig["pts"].append({"name": name, "at": list(toks[1][1]), "line": no})  # type: ignore[arg-type]
+        return
+
+    label = None
+    if head == "label":
+        name = None
+        if toks and toks[0][0] == "word" and NAME_RE.fullmatch(str(toks[0][1])) and toks[0][1] != "at":
+            name = str(toks.pop(0)[1])
+        if len(toks) != 3 or toks[0][0] != "text" or toks[1] != ("word", "at"):
+            raise _Bad('label 要写成「label [名字] "文字" at (x, y)」或「… at <点名>」')
+        label, pts = str(toks[0][1]), [where(toks[2])]
+        if name is None:
+            fig["aux"]["labels"] += 1
+            name = f"label{fig['aux']['labels']}"
+        item = {"pts": pts}
+    else:
+        if not toks or toks[0][0] != "word" or not NAME_RE.fullmatch(str(toks[0][1])) or toks[0][1] == "all":
+            raise _Bad(f"{head} 后面先写这个图形的名字（小写字母开头，all 除外），如 {head} car …")
+        name = str(toks.pop(0)[1])
+        if toks and toks[-1][0] == "text":
+            label = str(toks.pop()[1])
+        item = _diagram_item(head, toks, where)
+    if name in fig["aux"]["items"]:
+        raise _Bad(f"图形名「{name}」在这张图里用了两次")
+    fig["aux"]["items"].add(name)
+    if label is not None and not label.strip():
+        raise _Bad("标签文字是空的")
+    fig["items"].append({"name": name, "kind": head, "pts": item["pts"], "r": item.get("r"), "deg": item.get("deg"),
+                         "right": item.get("right", False), "label": label, "line": no})
+
+
+def _diagram_item(head: str, toks: list[tuple[str, object]], where) -> dict:
+    """The geometry part of one diagram statement (after the name, before the label)."""
+    if head in ("box", "oval", "line", "arrow"):
+        if len(toks) != 2:
+            what = "两个对角" if head in ("box", "oval") else "起点和终点"
+            raise _Bad(f'{head} 要写成「{head} <名字> <{what}> ["标签"]」，每个点写 (x, y) 或点名')
+        return {"pts": [where(t) for t in toks]}
+    if head == "poly":
+        if len(toks) < 3:
+            raise _Bad('poly 至少要三个顶点：「poly <名字> P1 P2 P3 … ["标签"]」')
+        return {"pts": [where(t) for t in toks]}
+    if head == "arc":
+        if len(toks) != 4 or any(t[0] != "num" for t in toks[1:]):
+            raise _Bad('arc 要写成「arc <名字> <圆心> <半径> <起始角> <终止角> ["标签"]」，角用度、逆时针')
+        r, d0, d1 = (float(t[1]) for t in toks[1:])  # type: ignore[arg-type]
+        if r <= 0:
+            raise _Bad("arc 的半径要大于 0")
+        return {"pts": [where(toks[0])], "r": r, "deg": [d0, d1]}
+    # angle
+    right = bool(toks) and toks[-1] == ("word", "right")
+    if right:
+        toks = toks[:-1]
+    if len(toks) != 3 or not all(t[0] == "word" and POINT_RE.fullmatch(str(t[1])) for t in toks):
+        raise _Bad('angle 要写成「angle <名字> P V Q [right] ["标签"]」：三个声明过的点名，角在中间那个点')
+    return {"pts": [where(t) for t in toks], "right": right}
+
+
 def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
     if head == "solid":
         if fig["solid"] is not None:
@@ -543,6 +820,116 @@ def _payload(text: str) -> list[str | Slot]:
     return parts
 
 
+def _split_top(text: str, at) -> list[str]:
+    """Cut ``text`` where ``at(text, i)`` is true for a character outside ``$…$``; the cut character is dropped."""
+    out, pos, math = [], 0, False
+    for i, ch in enumerate(text):
+        if ch == "$":
+            math = not math
+        elif not math and at(text, i):
+            out.append(text[pos:i])
+            pos = i + 1
+    return [*out, text[pos:]]
+
+
+def _is_bar(text: str, i: int) -> bool:
+    return text[i] in "|｜"
+
+
+def _is_row_sep(text: str, i: int) -> bool:
+    """A ``/`` with white space (or the end of the payload) on both sides separates two table rows."""
+    return text[i] == "/" and (i == 0 or text[i - 1].isspace()) and (i + 1 == len(text) or text[i + 1].isspace())
+
+
+def _merge(parts: list[str | Slot], piece: str | Slot) -> None:
+    if isinstance(piece, str) and parts and isinstance(parts[-1], str):
+        parts[-1] += piece
+    elif piece != "":
+        parts.append(piece)
+
+
+def _emphasis(payload: list[str | Slot]) -> list[Marked]:
+    """Cut a jot payload at the inline emphasis markers (``**…**`` stress, ``==…==`` shade, ``__…__`` rule,
+    ``[[…]]`` ring). Markers inside ``$…$`` are LaTeX and stay; markers do not nest."""
+    out: list[Marked] = []
+    cur: list[str | Slot] = []
+    mark: str | None = None
+    closer: str | None = None
+    math = False
+
+    def flush(next_mark: str | None) -> None:
+        nonlocal cur, mark
+        if mark is not None and not any(p.strip() if isinstance(p, str) else True for p in cur):
+            raise _Bad("强调记号中间是空的")
+        if cur:
+            out.append(Marked(mark, tuple(cur)))
+        cur, mark = [], next_mark
+
+    for part in payload:
+        if isinstance(part, Slot):
+            cur.append(part)
+            continue
+        buf, i = "", 0
+        while i < len(part):
+            two = part[i:i + 2]
+            if part[i] == "$":
+                math = not math
+            elif not math and closer is not None and two == closer:
+                _merge(cur, buf)
+                buf, closer = "", None
+                flush(None)
+                i += 2
+                continue
+            elif not math and two in EMPHASIS:
+                if closer is not None:
+                    raise _Bad(f"强调记号不能嵌套：「{two}」写在了另一个强调里面")
+                _merge(cur, buf)
+                buf = ""
+                flush(EMPHASIS[two][0])
+                closer = EMPHASIS[two][1]
+                i += 2
+                continue
+            elif not math and two == "]]":
+                raise _Bad("强调记号「]]」前面没有「[[」")
+            buf += part[i]
+            i += 1
+        _merge(cur, buf)
+    if closer is not None:
+        raise _Bad(f"强调记号没有配对：缺少收尾的「{closer}」")
+    flush(None)
+    return out
+
+
+def _heads(head: str, verb: str, words: tuple[str, ...] | set[str], chain: bool = False) -> dict[str, str]:
+    """The words between the verb and ``:=``: ``#tag``, ``chain=<name>`` (only when ``chain``) and one
+    plain word out of ``words`` (a role or a style), each at most once."""
+    found: dict[str, str] = {}
+    for word in head.split():
+        m_tag, m_chain = TAG_RE.fullmatch(word), CHAIN_RE.fullmatch(word)
+        key, val = ("tag", m_tag.group(1)) if m_tag else ("chain", m_chain.group(1)) if m_chain else ("word", word)
+        if key == "chain" and not chain:
+            raise _Bad(f"只有 eq 能写 chain=，{verb} 不行")
+        if key == "word" and word not in words:
+            raise _Bad(f"{verb} 和 := 之间看不懂「{word}」")
+        if key in found:
+            raise _Bad(f"{verb} 的「{word}」重复了")
+        found[key] = val
+    return found
+
+
+def _tab_rows(text: str, style: str) -> list[list[list[str | Slot]]]:
+    """``n | 1 | 2 / a_n | {=W.a1} | {=W.a2}``: rows split at a `` / `` (white space on both sides), cells at
+    ``|``; neither counts inside ``$…$``. Cells may be empty; every row has the same number of cells."""
+    rows = [[_payload(cell.strip()) for cell in _split_top(row, _is_bar)] for row in _split_top(text, _is_row_sep)]
+    if any(all(not cell for cell in row) for row in rows):
+        raise _Bad("tab 里有一行全是空的（行之间用两边带空格的 / 隔开，单元之间用 |）")
+    if len({len(row) for row in rows}) != 1:
+        raise _Bad(f"tab 每行的单元数要相同，这里是 {'、'.join(str(len(r)) for r in rows)}")
+    if style == "pair" and len(rows[0]) != 2:
+        raise _Bad(f"tab pair 是两栏对照，每行恰好两个单元，这里是 {len(rows[0])} 个")
+    return rows
+
+
 def _ref(node: Tree) -> Ref:
     *ids, args = node.children
     return Ref(str(ids[0]), tuple(str(i) for i in ids[1:]),
@@ -553,18 +940,58 @@ def _action(no: int, cue: int, verb: str, rest: str) -> Action:
     if verb not in VERBS:
         raise _Bad(f"未知的动词「{verb}」，可用：{'、'.join(sorted(VERBS))}")
     act = Action(line=no, cue=cue, verb=verb)
-    if verb in ("jot", "eq"):
+    if verb in ("jot", "eq", "tab"):
         head, sep, text = rest.partition(":=")
         head, text = head.strip(), text.strip()
         if not sep or not text:
-            raise _Bad(f"{verb} 要写成「{verb}{' <角色>' if verb == 'jot' else ''} := 内容」")
+            usage = {"jot": "jot <角色> [#标签] := 内容", "eq": "eq [#标签] [chain=名] := 公式",
+                     "tab": "tab [pair] [#标签] := 单元 | 单元 / 单元 | 单元"}[verb]
+            raise _Bad(f"{verb} 要写成「{usage}」")
         if verb == "jot":
-            if head not in ROLES:
-                raise _Bad(f"jot 的角色「{head}」不认识，可用：{'、'.join(sorted(ROLES))}")
-            act.role = head
-        elif head:
-            raise _Bad("eq 和 := 之间不能有别的东西")
-        act.text = _payload(text)
+            role = head.split()[0] if head.split() else ""
+            if role not in ROLES:
+                raise _Bad(f"jot 的角色「{role}」不认识，可用：{'、'.join(sorted(ROLES))}")
+            act.tag = _heads(" ".join(head.split()[1:]), verb, ()).get("tag")
+            act.role = role
+            if role == "term":
+                halves = _split_top(text, _is_bar)
+                if len(halves) != 2 or not halves[0].strip() or not halves[1].strip():
+                    raise _Bad("术语签要写成「jot term := 术语 | 释义」：恰好一个 |，两边都不空")
+                text = halves[0].strip()
+                act.gloss = _payload(halves[1].strip())
+            act.pieces = _emphasis(_payload(text))
+            act.text = []
+            for piece in act.pieces:
+                for part in piece.parts:
+                    _merge(act.text, part)
+        elif verb == "eq":
+            found = _heads(head, verb, (), chain=True)
+            act.tag, act.chain = found.get("tag"), found.get("chain")
+            act.text = _payload(text)
+        else:
+            found = _heads(head, verb, TAB_STYLES)
+            act.tag, act.style = found.get("tag"), found.get("word", "table")
+            act.rows = _tab_rows(text, act.style)
+    elif verb == "pic":
+        if ":=" in rest or rest.split()[:1] == ["gen"]:
+            raise _Bad("pic 只能裁切材料里的题图：「pic D1.q1.fig1」（生成插图是 v0.8 的功能）")
+        refs = [_ref(r) for r in _tree("a_refs", rest).children]
+        if len(refs) != 1 or not refs[0].path or refs[0].args is not None:
+            raise _Bad("pic 后面写一个材料里的题图，如「pic D1.q1.fig1」")
+        act.refs = refs
+    elif verb == "mark" and rest.startswith("#"):
+        m = TAG_MARK_RE.fullmatch(rest)
+        if not m:
+            raise _Bad('标注已写的块要写成「mark #标签 [~"引文"] [stress|shade|rule|ring] [:= 批注]」')
+        tag, quote, style, gloss = m.groups()
+        if quote is not None and not quote:
+            raise _Bad("mark 的引文是空的")
+        if style is not None and style not in MARK_STYLES:
+            raise _Bad(f"mark #{tag} 的样式「{style}」不认识，可用：{'、'.join(MARK_STYLES)}")
+        if gloss is not None and not gloss.strip():
+            raise _Bad("mark 的 := 后面是空的")
+        act.tag, act.quote, act.style = tag, quote, style or "shade"
+        act.gloss = _payload(gloss.strip()) if gloss is not None else None
     elif verb in ("show", "pulse"):
         act.refs = [_ref(r) for r in _tree("a_refs", rest).children]
     elif verb == "meas":
@@ -638,6 +1065,28 @@ def parse(text: str) -> Script:
                     script.uses.append((alias, no))
             elif head == "!unsupported":
                 script.unsupported.append((rest or "未说明原因", no))
+            elif head in ("tier", "aim"):
+                fig, lost_fig = None, False
+                if sec is not None:
+                    raise _Bad(f"{head} 是脚本头，要写在第一个 stanza 之前")
+                if getattr(script, f"{head}_line") is not None:
+                    raise _Bad(f"{head} 只能写一次")
+                if head == "tier":
+                    if rest not in TIERS:
+                        raise _Bad(f"tier 后面写 {' 或 '.join(TIERS)}，而不是「{rest}」")
+                    script.tier, script.tier_line = rest, no
+                else:
+                    if not rest:
+                        raise _Bad("aim 后面写这节课的核心问题，一句话")
+                    script.aim, script.aim_line = rest, no
+            elif head == "brief":
+                if sec is None or sec.kind != "stanza":
+                    raise _Bad("brief 写在 stanza 下面，一句话概括这一段")
+                if sec.brief_line is not None:
+                    raise _Bad(f"stanza {sec.id} 的 brief 只能写一次")
+                if not rest:
+                    raise _Bad("brief 后面要写一句话")
+                sec.brief, sec.brief_line = rest, no
             elif head == "fig":
                 fig, lost_fig = None, True
                 if sec is not None:
@@ -647,13 +1096,18 @@ def parse(text: str) -> Script:
                     raise _Bad(f"只支持 {'、'.join(sorted(FIG_KINDS))}，不支持「{kind}」")
                 if any(f["name"] == name for f in figs):
                     raise _Bad(f"图「{name}」重复定义")
-                fig = {"name": str(name), "kind": str(kind), "asks": [], "proves": [], "checks": [], "line": no,
-                       "seg_lines": {}, "bad": set(), "once": set()}
+                fig = {"name": str(name), "kind": str(kind), "line": no, "seg_lines": {}, "bad": set(), "once": set(),
+                       "aux": {"names": set(), "funcs": set(), "items": set(), "labels": 0}}
+                if kind in _FACT_KINDS:
+                    fig.update({"asks": [], "proves": [], "checks": []})
                 fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
                             "plot2d": {"funcs": [], "span": None, "lets": []},
                             "chem": {"rxn": None},
                             "pedigree": {"alleles": ["A", "a"], "inds": [], "mates": [], "mode": None, "lets": []},
-                            "mol3d": {"mols": []}}[fig["kind"]])
+                            "mol3d": {"mols": []},
+                            "calc": {"vars": [], "funcs": [], "lets": []},
+                            "line1d": {"sets": [], "pts": []},
+                            "diagram": {"pts": [], "items": []}}[fig["kind"]])
                 figs.append(fig)
                 lost_fig = False
             elif head in MODEL_HEADS:
@@ -688,10 +1142,11 @@ def parse(text: str) -> Script:
 
     for f in figs:
         line, seg_lines, bad = f.pop("line"), f.pop("seg_lines"), f.pop("bad")
-        f.pop("once")
+        f.pop("once"), f.pop("aux")
         need = REQUIRED[f["kind"]]
-        if not f[_REQUIRED_KEY.get(need, need)]:
-            if need not in bad:
+        alts = need.split(" 或 ")
+        if not any(f[_REQUIRED_KEY.get(h, h)] for h in alts):
+            if not bad & set(alts):
                 diags.append(Diag(line, None, f"图「{f['name']}」缺少 {need} 行"))
             continue
         if not diags:

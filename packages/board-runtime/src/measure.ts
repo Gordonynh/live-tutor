@@ -33,11 +33,43 @@ export async function loadBoardFont(text: string): Promise<void> {
   }
 }
 
+type RunsLike = { t: string; s: string }[] | null | undefined;
+interface OpLike {
+  k: string;
+  runs?: RunsLike;
+  /** v0.5: a term's explanation, a line mark's comment */
+  gloss?: RunsLike;
+  /** v0.5: the cells of a tab */
+  rows?: RunsLike[][];
+  vet?: string | null;
+}
+interface LessonLike {
+  stanzas: { utts: { ops: OpLike[] }[] }[];
+  qas: { utts: { ops: OpLike[] }[] }[];
+  /** v0.5: diagram labels are written in the board font too */
+  figs?: Record<string, { kind: string; items?: Record<string, { label?: RunsLike }> }>;
+}
+
 /** Every character a lesson can write on the board (for `loadBoardFont`). */
-export function boardText(lesson: { stanzas: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[]; qas: { utts: { ops: { k: string; runs?: { t: string; s: string }[] }[] }[] }[] }): string {
+export function boardText(lesson: LessonLike): string {
   const chars = new Set<string>();
+  const add = (runs: RunsLike): void => {
+    for (const run of runs ?? []) if (run.t === 'text') for (const ch of run.s) chars.add(ch);
+  };
+  let extra = '';
   for (const group of [...lesson.stanzas, ...lesson.qas])
     for (const utt of group.utts)
-      for (const op of utt.ops) for (const run of op.runs ?? []) if (run.t === 'text') for (const ch of run.s) chars.add(ch);
+      for (const op of utt.ops) {
+        add(op.runs);
+        add(op.gloss);
+        for (const row of op.rows ?? []) for (const cell of row) add(cell);
+        if (op.vet) extra = '已核验未核验';
+      }
+  for (const fig of Object.values(lesson.figs ?? {}))
+    if (fig.kind === 'diagram') {
+      extra += '示意';
+      for (const item of Object.values(fig.items ?? {})) add(item.label);
+    }
+  for (const ch of extra) chars.add(ch);
   return [...chars].join('') || '字';
 }

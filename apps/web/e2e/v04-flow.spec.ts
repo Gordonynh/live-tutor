@@ -1,11 +1,12 @@
 // v0.4 end to end in real Chrome against the real tutor service and the protocol mock acting as both
 // vendors (docs/V04-ARCH.md §8.3). No real key anywhere: the mock accepts only "lt-mock-key".
 //
-//   scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube
+//   scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series
 //
 // The "cube" scenario scripts the model (tutor.testing.scenarios): a new problem (not one of the six
-// hand-written lessons) whose first fig and script answers are broken and repaired, a grounded
-// one-sentence live answer, and what the mock STT "hears" from the fake microphone.
+// hand-written lessons) whose first fig and script answers are broken and repaired (v0.5: the scheme
+// step between them passes at once), a grounded one-sentence live answer, and what the mock STT
+// "hears" from the fake microphone. The mock may serve other scenarios too (v05-general.spec.ts).
 //
 // 1. With no model configured, the same problem fails with "model_not_configured" and links to /settings.
 // 2. Settings: add an OpenAI-compatible and an Anthropic connection, detect, pick a model per role,
@@ -14,7 +15,7 @@
 //    A typed question no qa branch has is answered by the model; a spoken one goes fake mic → server
 //    STT (mock /audio/transcriptions) → the model.
 // The test restores the tutor's settings file (roles reset, its connections deleted) when it ends.
-// Skipped unless the tutor's settings API answers 200 and the mock runs the cube scenario.
+// Skipped unless the tutor's settings API answers 200 and the mock serves the cube scenario.
 // LT_E2E_MOCK_URL: the mock as the test reaches it; LT_E2E_MOCK_FROM_TUTOR: as the tutor reaches it.
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -90,10 +91,17 @@ const mockCalls = async (request: APIRequestContext, suffix: string): Promise<nu
 let errors: string[] = [];
 test.beforeEach(async ({ page, request }) => {
   const api = await request.get('/api/settings/providers').then((r) => r.status(), () => 0);
-  const scenario = await request
+  const scenarios = await request
     .get(`${MOCK}/_mock/info`)
-    .then(async (r) => (r.ok() ? ((await r.json()) as { scenario: string | null }).scenario : null), () => null);
-  test.skip(api !== 200 || scenario !== 'cube', `needs the tutor (settings API → ${api || 'no answer'}) and the protocol mock with --scenario cube at ${MOCK}`);
+    .then(
+      async (r) => {
+        if (!r.ok()) return [];
+        const info = (await r.json()) as { scenario: string | null; scenarios?: string[] };
+        return info.scenarios ?? (info.scenario ? [info.scenario] : []);
+      },
+      () => [] as string[],
+    );
+  test.skip(api !== 200 || !scenarios.includes('cube'), `needs the tutor (settings API → ${api || 'no answer'}) and the protocol mock with --scenario cube at ${MOCK}`);
   errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 });
@@ -176,7 +184,7 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     const utts = state.lesson.stanzas.flatMap((s) => s.utts);
     expect(utts.length).toBeGreaterThan(3);
     expect(utts.every((u) => u.audio?.startsWith('audio/'))).toBe(true);
-    expect(await mockCalls(request, '/v1/messages')).toBe(messagesBefore + 4); // fig, repair, script, repair
+    expect(await mockCalls(request, '/v1/messages')).toBe(messagesBefore + 5); // fig, repair, scheme, script, repair
     expect(await mockCalls(request, '/audio/speech')).toBeGreaterThanOrEqual(speechBefore + utts.length);
 
     await page.getByTestId('play').click();

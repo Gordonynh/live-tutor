@@ -26,9 +26,12 @@ returns the text, one word per character (CJK) or per Latin token, evenly spaced
 TTS → align round trip can be tested without any real model.
 
 Run by hand for the web page (non-default port, nothing else on it):
-    scripts/py python -m tutor.testing.provider_mock --port 7871 [--scenario cube]
+    scripts/py python -m tutor.testing.provider_mock --port 7871 [--scenario cube[,series,…]]
 ``--scenario cube`` scripts the chat answers and what the STT "hears" from a microphone
-(``tutor.testing.scenarios``) so the browser flow test can prepare and answer a new problem.
+(``tutor.testing.scenarios``) so the browser flow test can prepare and answer a new problem. Any
+scenario of ``tutor.testing.scenarios.SCENARIOS`` works (v0.5 adds ``series``, ``ineq``, …); a comma
+list serves several at once, each request going to the scenario whose problem it quotes, so one mock
+runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``).
 """
 
 from __future__ import annotations
@@ -111,6 +114,8 @@ class MockConfig:
     spoken: dict[str, str] = field(default_factory=dict)  # sha256(audio) -> text
     log: list[dict[str, Any]] = field(default_factory=list)
     scenario: str | None = None  # name of the scripted scenario (tutor.testing.scenarios), for /_mock/info
+    scenarios: list[str] = field(default_factory=list)  # every scenario served (``--scenario a,b``)
+    problems: dict[str, str] = field(default_factory=dict)  # scenario -> its problem text, for /_mock/info
     # FIX4 #8: tokens a thinking / reasoning model spends before its text; they count toward the
     # request's max_tokens. None: by effort (``THINKING_BY_EFFORT``; Opus 5.5's default is medium).
     # Text costs one token per character (a conservative CJK estimate).
@@ -188,7 +193,13 @@ def make_app(cfg: MockConfig) -> FastAPI:
 
     @app.get("/_mock/info")
     async def info():
-        return {"scenario": cfg.scenario, "key_hint": "lt-mock-key"}
+        out: dict[str, Any] = {"scenario": cfg.scenario, "scenarios": cfg.scenarios or ([cfg.scenario] if cfg.scenario else []),
+                               "key_hint": "lt-mock-key"}
+        if cfg.scenario and cfg.scenario in cfg.problems:
+            out["problem"] = cfg.problems[cfg.scenario]
+        if cfg.problems:
+            out["problems"] = cfg.problems
+        return out
 
     @app.get("/_mock/log")
     async def calls():
@@ -505,14 +516,22 @@ class MockServer:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m tutor.testing.provider_mock")
     ap.add_argument("--port", type=int, default=7871)
-    ap.add_argument("--scenario", choices=["cube"], help="scripted model answers and STT transcript (tutor.testing.scenarios)")
+    from .scenarios import SCENARIOS, combined
+
+    ap.add_argument("--scenario", metavar="NAME[,NAME…]",
+                    help="scripted model answers and STT transcript (tutor.testing.scenarios): one of "
+                         f"{', '.join(sorted(SCENARIOS))}, or a comma list served together")
     args = ap.parse_args()
     cfg = MockConfig()
     if args.scenario:
-        from .scenarios import SCENARIOS
-
-        sc = SCENARIOS[args.scenario]
-        cfg.reply, cfg.heard, cfg.scenario = sc["reply"], sc["heard"], args.scenario
+        names = [n.strip() for n in args.scenario.split(",") if n.strip()]
+        bad = [n for n in names if n not in SCENARIOS]
+        if not names or bad:
+            ap.error(f"unknown scenario {', '.join(bad) or '(empty)'}; choose from {', '.join(sorted(SCENARIOS))}")
+        first = SCENARIOS[names[0]]
+        cfg.reply = first["reply"] if len(names) == 1 else combined(names)
+        cfg.heard, cfg.scenario, cfg.scenarios = first["heard"], names[0], names
+        cfg.problems = {n: SCENARIOS[n]["problem"] for n in names if SCENARIOS[n].get("problem")}
     srv = MockServer(cfg, port=args.port).start()
     print(f"provider mock on {srv.url}  key={KEY}  scenario={args.scenario or '-'}\n"
           f"  anthropic base_url {srv.anthropic_base}\n  openai base_url    {srv.openai_base}", flush=True)

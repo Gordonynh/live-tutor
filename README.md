@@ -1,8 +1,10 @@
-# live-tutor：实时讲题导师（v0.4）
+# live-tutor：实时讲题导师（v0.5）
 
 上传一道高考题，AI 老师出声讲解：左边是原题，讲到哪句就在哪句上划线、画圈；右边白板逐字写推导，并按题型画图：立体几何是可以拖动旋转的三维图（虚实线、辅助线、直角与角弧、度量值），函数题是逐段画出的函数图像（单调区间色带、极值点、切线、导数正负表），氧化还原题是配平中的方程式（化合价、逐个出现的系数、双线桥和单线桥），遗传题是逐代画出的系谱图（基因型标在每个人下面，旁边列棋盘格），物质结构题是可以拖动旋转的球棍模型（孤电子对、价层电子对的四面体、键角）。听不懂随时打断提问，答完从被打断那句的句首接着讲。
 
 **不配置任何模型也能用**：六节课的课程脚本是手写的（p01 四棱锥二面角、p02 直三棱柱线面角、p03 函数的单调性与最值、p04 氧化还原方程式配平、p05 遗传系谱与患病概率、p06 分子的空间结构与键角），其余环节都是真的：OCR 入库、脚本编译、内核求值（几何、函数、化学、遗传、分子结构五个模块，SymPy 和有理数精确计算）、edge-tts 配音、时间轴烘焙、浏览器播放、WebSocket 会话与打断。板书和讲稿里的每个数（导数、区间、最值、化合价、系数、电子数、基因型的概率、电子对数、键角）都由内核算出，脚本里不写；遗传方式、每一步推理和分子的形状是内核证过的断言，证不出来就编译不过。v0.4 起可以接大模型和语音模型（见下面的「模型与语音配置」）：没见过的题由模型写板演脚本，问答分支答不上的问题由模型现场回答，模型写的东西照样要过编译器的全部规则，数字只能来自内核。本机没有任何密钥，v0.4 的模型流程只对着本地的协议模拟服务跑通过，还没有调用过真实的模型服务。
+
+**v0.5：模板之外的题也能讲。** 五种模板图（精确档）表达不了的题走**通用档**：模型先写一个 `calc` 演算块（变量、已知、所求，内核用 SymPy 精确求解），再用通用板书（公式、表格、数轴 `line1d`、示意图 `diagram`、术语签、行内强调、高亮批注）写课；模型直接写的每条式子都由核验层（`vet`，SymPy）核对：核对通过的行尾打小绿勾「已核验」，核不了的标灰色「未核验」，核对失败的退回模型修复，修不好的截掉，**核验失败的内容到不了学生面前**。题目所求另由第二次独立读题（`dual@v1`）确认，对不上就把答案标「未核验」。模型回答 `!unsupported` 时立即转通用档，不再白白修复。每节模型写的课都有课纲（左栏 `SchemeRail`），通用档的课页面右上角有核验图例。模板题（p01–p06）的课一个字节都没变。规格见 [`docs/V05-ARCH.md`](docs/V05-ARCH.md)，联调结果见 [`docs/handoff/V05.md`](docs/handoff/V05.md)。
 
 截图在 [`docs/demo/`](docs/demo/)：
 
@@ -26,7 +28,7 @@ pnpm dev           # 一条命令起三个进程：web 5273、tutor 7860、inges
 
 打开 <http://127.0.0.1:5273/>：
 
-- 点六张样例卡片之一听课（四棱锥二面角、直三棱柱线面角、函数的单调性与最值、氧化还原配平、遗传系谱与患病概率、分子的空间结构与键角）；也可以直接开 `/?lesson=p01` … `/?lesson=p06`。
+- 点六张样例卡片之一听课（四棱锥二面角、直三棱柱线面角、函数的单调性与最值、氧化还原配平、遗传系谱与患病概率、分子的空间结构与键角）；也可以直接开 `/?lesson=p01` … `/?lesson=p06`。v0.5 另有两张通用档的样例卡片（等差数列 p08、一元二次不等式 p09，手写脚本、真编译器和核验层编出来的无声课 `golden-p08` / `golden-p09`）。
 - 按空格或「打断提问」暂停，说出或输入问题（p01「为什么角BED是平面角」「第二问没听懂」；p03「极大值和最大值不是一个东西吗」「增区间能用并集吗」；p04「盐酸为什么配十六」「那单线桥呢」；p05「三分之二是怎么来的」「Ⅱ-1为什么是aa」「生一个患病男孩的概率」；p06「氨气为什么是三角锥形」「为什么都是sp3杂化」「水的键角不是104.5度吗」）；输入框上方有三条示例问题可以直接点。p06 的模型可以用鼠标拖着转，双击复位。
 - 人声自动打断默认关闭（外放时的回声消除还没有实测）。戴耳机时在地址后加 `&vad=1` 打开；加 `&mic=0` 则完全不用麦克风，只留按钮和打字。
 - 在首页上传 `fixtures/golden/d1.png` … `d6.png`（或粘贴对应的题目文字）走一遍完整的备课流程。
@@ -35,10 +37,13 @@ pnpm dev           # 一条命令起三个进程：web 5273、tutor 7860、inges
 其他命令：
 
 ```bash
-pnpm test                            # 名表检查 + 契约新鲜度 + 全部 pytest（两个环境）+ tsc + vitest
+pnpm test                            # 名表检查 + 契约新鲜度 + 精确档金样（p01–p06 与 v0.4 逐字节比）+ p08/p09 金样新鲜度 + 全部 pytest（两个环境，含 v0.5 的 12 道评测题）+ tsc + vitest
 scripts/py python scripts/check-names.py   # 只跑名表检查（见 docs/MVP-ARCH.md §11）
-pnpm test:e2e                        # Playwright（本机 Chrome），58 条；依赖后端的用例要先 pnpm dev 并备好六节课，v0.4 的整条流程（v04-flow.spec.ts、settings.spec.ts 的真后端那条）还要先起协议模拟服务（见下），否则这些用例 skip
-scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key
+pnpm test:e2e                        # Playwright（本机 Chrome），64 条；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series（见下），否则这些用例 skip
+scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key；场景可以逗号连写，按题目原文分派（v0.5 的场景见 tutor/testing/scenarios_v05.py）
+scripts/py python fixtures/tools/golden_check.py check      # 精确档回归：p01–p06 的 lesson.json 与 v0.4 基线逐字节相同（v0.6 起加 --mask-timing）
+scripts/py python fixtures/tools/vet_report.py run          # v0.5 评测：12 道通用档题过真实备课管道，统计已核验 / 未核验和讲稿里每个数的来路
+scripts/py python fixtures/tools/build_golden_v05.py        # 重编 p08 / p09 的无声金样（--check 只比较）
 LT_DEMO_SHOTS=1 pnpm test:e2e demo.spec.ts   # 只有带这个变量才重写 docs/demo/*.png；再加 LT_DEMO_COLD=1 会先清空 TTS 缓存，才截得到「备课中」那张
 scripts/py tutor-prep p01            # 重新备一节课 → data/lessons/p01/；--tts silent 生成无声版
 scripts/py python fixtures/tools/check_reveals.py data/lessons/p05   # 检查一节备好的课：没有哪个数比念到它的那个词早出现
@@ -53,7 +58,7 @@ scripts/py pytest services/kernel -q # 在主环境里跑任意命令；ingest �
 - 没有设置语音识别模型时，语音提问用的是 Chrome 的 Web Speech API，麦克风音频会发到 Google 的识别服务；连不上时语音打断自动关闭，按钮和打字始终可用。设置了 `stt` 模型后，页面录一句（16 kHz WAV，只在内存里）经会话 WebSocket 发给 tutor，由 tutor 转给识别服务；地址加 `?asr=web` 仍用浏览器识别。按了「打断提问」却没听到声音时，页面会再听两次，然后提示改用打字，20 秒后自动接着讲。
 - 讲题服务（tutor）中途断开时页面会说明，并改用课程包里的问答分支在本地回答；重新连上后自动切回。
 - `data/` 不入库。换机器后重跑 `pnpm bootstrap`（或六条 `tutor-prep`）。
-- 没有后端也能看：`/?lesson=golden-p01` … `golden-p06` 直接读 `fixtures/golden/`，无声。
+- 没有后端也能看：`/?lesson=golden-p01` … `golden-p06`、`golden-p08`、`golden-p09` 直接读 `fixtures/golden/`，无声。
 
 ## 现在能做什么
 
@@ -66,6 +71,7 @@ scripts/py pytest services/kernel -q # 在主环境里跑任意命令；ingest �
 | 播放器 | 自写 SVG 显示列表播放器：一只可听时钟，逐字板书、MathJax 公式（化学式用它自带的 mhchem）、材料上的手绘标注；图按种类走渲染器登记表：3D 图正交投影与解析虚实线，函数图像（曲线逐段画出、色带、切线、区间、刻度数字自动让开曲线和辅助线），化学方程式（系数出现时别的不挪位、化合价对准元素符号、线桥；一行排不下就折行，线桥走两行之间），遗传系谱图（方框、圆圈、菱形，逐代画出，基因型标在符号下面，图例），分子的球棍模型（正交投影的 SVG，原子、键和孤电子对的瓣一起按深度排序，键角弧、价层电子对的虚线框，可拖动旋转），逐格揭示的表格；跟着讲课滚动时，压在固定图块下面的那一行整行滚出去，不留半行；暂停、拖动、跳段都只是改时钟 |
 | 打断与问答 | 空格 / 按钮打断（`?vad=1` 时另有页面内 VAD：Silero，失败退到能量门限，压低 → 暂停）；Web Speech 识别；服务端判回声；问题先和触发短语比字面（点到的线、角、第几问、函数值、物质、系谱图上的个体、基因型、杂化类型要对得上；系谱课里「Ⅱ-2 的父母」「Ⅱ-2 的妻子」按图读成那几个人，图上没有的（「Ⅰ-1 的父母」）谁也答不了，单说的「孩子」「父母」是问的对象，触发短语里没有它的分支不答；数字和汉字数词、化学式和中文名、`Ⅱ-2` 和「二代二号」、`Aa` 和「大 A 小 a」算同一个东西，`Aa`、`AA`、`aa` 是三个不同的东西），比不上再按每条分支讲的是什么来判（从触发短语和回答文字建的词表），命中就播放手写的问答分支（可闪动图上的线和角；问早了、要指的东西还没画出来时，回答期间临时画出来，答完消失），否则播 `_fallback`；答完回到被打断句的句首，没有打断任何一句（讲完以后、两句之间）就不重播；会话断线时退到本地回答 |
 | 未知题目 | 入库、显示原题。没有写课模型：课程状态 `failed / model_not_configured`，页面有提示和去设置页的链接。有写课模型：两步备课（先图后讲稿），每步编译不过最多修 3 轮，页面显示进度；模型出错按原因报 `model_auth` / `model_rate_limited` / `model_timeout` / `model_unreachable` / `model_error` |
+| 通用档（v0.5） | 选档：模板图能表达就走精确档（v0.4 原样），否则（模型只写 `calc` / `line1d` / `diagram`、回答 `!unsupported`、或模板图修 3 轮仍不过）走通用档。备课多两步：课纲 `scheme@v1`（严格 JSON，3–6 段，审题 / 思路 / 求解 / 检验 / 小结）和第二次独立读题 `dual@v1`。核验层：LaTeX 子集自写解析（不用 `parse_latex`，不 `eval`），等式链、推导链（增根 `open`、失根 `bad`）、前提锚定（链头抄错题的整条链都「未核验」）、单位一律「未核验」、表格表头能绑定时逐格核对；块的核验结论还要求正文里的数和关系词有着落；讲稿说的数必须在题目、槽位或就近的已核验板书里（规则 G2）。修不好的段截掉并补固定收尾句（`vet_cut`）。页面：课纲侧栏、核验图例（计数与 `lesson.json` 一致，答案未经独立确认时多一行）、`Utt.vet = open` 的字幕后一个淡点、备课进度多「写课纲」「核验」两步 |
 | 模型与语音（v0.4） | Anthropic Messages 和 OpenAI 兼容两种连接、自动探测模型并按能力分类、六个角色可手动指定；现场回答逐句编译核数；第三方 TTS（OpenAI 兼容、百炼、豆包语音、MiniMax）和字级时间对齐；服务端识别。见「模型与语音配置」 |
 
 ## 模型与语音配置
@@ -114,11 +120,11 @@ scripts/py pytest services/kernel -q # 在主环境里跑任意命令；ingest �
 
 **隐私。** 题目文字（和题图，若设置了 `vision`）会发给你配置的模型服务；学生的录音只在内存里转发给识别服务，不落盘；问题和回答的原文不写日志。
 
-**本地试一遍整条流程（不用任何真实密钥）：** `scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube` 起协议模拟服务，在设置页添加「其他 OpenAI 兼容地址」`http://127.0.0.1:7871/openai/v1` 和「Anthropic 兼容网关」`http://127.0.0.1:7871/anthropic`，密钥都填 `lt-mock-key`；写课选 `claude-opus-5-5`，回答选 `deepseek-chat`，语音合成选 `tts-1`（音色 `alloy`），识别选 `whisper-1`；然后在首页粘贴「在正方体 ABCD-A1B1C1D1 中，棱长为 2。求直线 A1C 与平面 ABCD 所成角的正切值。」。模拟服务的语音是静音。真实服务的冒烟测试：设好 `.env.example` 里的 `LT_LIVE_*` 和 `LT_LIVE_SMOKE=1` 后跑 `scripts/py pytest services/tutor/tests/providers/test_providers_live.py`。
+**本地试一遍整条流程（不用任何真实密钥）：** `scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series` 起协议模拟服务，在设置页添加「其他 OpenAI 兼容地址」`http://127.0.0.1:7871/openai/v1` 和「Anthropic 兼容网关」`http://127.0.0.1:7871/anthropic`，密钥都填 `lt-mock-key`；写课选 `claude-opus-5-5`，回答选 `deepseek-chat`，语音合成选 `tts-1`（音色 `alloy`），识别选 `whisper-1`；然后在首页粘贴「在正方体 ABCD-A1B1C1D1 中，棱长为 2。求直线 A1C 与平面 ABCD 所成角的正切值。」（模板题，精确档）或「已知等差数列 {a_n} 中，a_1=2，公差 d=3。求 a_10 及前 10 项和 S_10。」（非模板题，通用档：板上有 ✓ 和「未核验」）。模拟服务的语音是静音。真实服务的冒烟测试：设好 `.env.example` 里的 `LT_LIVE_*` 和 `LT_LIVE_SMOKE=1` 后跑 `scripts/py pytest services/tutor/tests/providers/test_providers_live.py`。
 
 ## 还是桩的部分
 
-- **大模型**：适配器、两步备课、现场回答都写好了，但**只对着协议模拟服务测过**，真实模型能不能在 3 轮修复内写出编译得过的脚本、现场回答的首句延迟，都没有量过。没有配置模型时只有 `ReplayModel`：只在题目文字和样例相同（不计空格、全半角和句读；字母分大小写，数字、正负号、指数、括号都要一样）时重放 `fixtures/scripts/*.bs`，相像但不相同的题目一律按没有模型处理；所以重新拍的照片只要 OCR 错一个字就不会被认成样例。内核不会的题（比如两对等位基因的遗传题）即使配了模型也会以 `script_error` 结束。
+- **大模型**：适配器、备课（v0.5：图 → 课纲 → 第二次读题 → 讲稿）、现场回答都写好了，但**只对着协议模拟服务测过**，真实模型能不能在 3 轮修复内写出编译得过的脚本、通用档的「未核验」比例、现场回答的首句延迟，都没有量过；v0.5 评测集的 12 道题的回答是手写的，1% 的「未核验」比例只是基线，不代表模型质量。没有配置模型时只有 `ReplayModel`：只在题目文字和样例相同（不计空格、全半角和句读；字母分大小写，数字、正负号、指数、括号都要一样）时重放 `fixtures/scripts/*.bs`，相像但不相同的题目一律按没有模型处理；所以重新拍的照片只要 OCR 错一个字就不会被认成样例。内核模板不会的题（比如两对等位基因的遗传题）v0.5 起走通用档，能讲，但只有 `calc` 能算、核验层能核的部分打绿勾。
 - **临场回答**：不配置 `answerer` 时只有脚本里预制的问答分支（p01 有 13 条、p02 有 11 条、p03 有 13 条、p04 有 19 条、p05 有 18 条、p06 有 20 条，另加 `_fallback` 和 `_filler`），不会现场推理。匹配器是确定性的规则，不是模型：留出的 160 句问法（每节课 40 句，写的时候没看触发短语）经真实会话发一遍，153 句有分支能答的里第一次命中 121 句（79%；p01 30/38、p02 30/35、p03 31/40、p04 30/40），播错分支 2 句（都在 p03），其余落到 `_fallback`；匹配器定稿后另写的 60 句是 38/54（70%）、播错 1 句。评审前的匹配器在同一批题上是 104 句（68%）。细节和这组数字的局限见 [`docs/handoff/FIX2.md`](docs/handoff/FIX2.md) §3。**p05 / p06 没有干净的命中率**：这两节课的留出题和分支出自同一个人之手，多数就是触发短语本身（39 / 40 和 40 / 40 说明不了什么）；换了说法另写的 30 句确认题是 p05 5 / 15、p06 8 / 15，没有播错，其余落到 `_fallback`，而且其中 4 句是联调时看着改好的（见 [`docs/handoff/V03.md`](docs/handoff/V03.md) §5）。v0.3 评审另写了 90 句：修之前 p05 能答的 32 句里命中 13 句、p06 的 31 句里命中 17 句，播错 5 句；修之后是 21 句和 22 句，没有播错，但这 90 句是看着改的，同样不算干净的数（[`docs/handoff/FIX3.md`](docs/handoff/FIX3.md) §3）。也就是说新课上换一种说法多半答不上。
 - **服务端 ASR**：只接第三方识别服务（设置 `stt` 角色），一句话录完再整段上传，不是流式；本机识别（sherpa-onnx / SenseVoice）、Pipecat、WebRTC 都没有做。
 - **学科范围**：立体几何的四种模板；一元函数的单调性与最值（验收范围是多项式，不含参数、分段函数、圆锥曲线）；一条「恰好一种元素被氧化、一种被还原」的反应的配平（歧化、归中、多种元素同时变价会在 `rxn` 那一行报「不支持」；配法不唯一的反应里，只有「靠得失电子守恒就能定下来」的那一类能配，如 KMnO₄ + H₂O₂ + H₂SO₄）。遗传：一对等位基因的系谱题（两对基因、连锁、致死、人群基因频率都不做；夫妻必须在同一代里相邻；真题里「题设只在图里」的系谱要先做题图解析，没有做，p05 材料上的图是照题意加画的）。物质结构：只收 AXₙ（一个中心原子、周围是同一种原子）；HCN、乙烯、乙炔、甲醛、带孤电子对的五对和六对（XeF₄、SF₄）都在 `mol` 那一行报「不支持」；有孤电子对的分子只有 NH₃、H₂O 有键角。
@@ -169,6 +175,7 @@ packages/contracts（pydantic 模型 → JSON Schema → TS 类型，跨包唯�
 - [`docs/V03-ARCH.md`](docs/V03-ARCH.md)：v0.3 的规格（`pedigree` 和 `mol3d` 两种图：模型层语句、内核的推断与读法、契约、渲染器、匹配器的新名字）。[`docs/handoff/V03.md`](docs/handoff/V03.md)：v0.3 联调结果、截图里看到并改掉的问题、留出题集的实测和缺口，**与 v0.3 的其他文档有出入时以它为准**；各包细节见 [设计](docs/handoff/V03-DESIGN.md)、[遗传内核](docs/handoff/V03-kernel-bio.md)、[分子内核](docs/handoff/V03-kernel-mol.md)、[编译器](docs/handoff/V03-compiler.md)、[运行时](docs/handoff/V03-runtime.md)。
 - [`docs/handoff/FIX3.md`](docs/handoff/FIX3.md)：v0.3 评审后的修复（13 条缺陷的处理结果：相像的题目不再套用样例、匹配器的三条新规则、编译器的 `meas` 绑定和算式检查、分子内核的限制、渲染上的五处），实测数字和缺口。**与 v0.3 的其他文档有出入时以它为准。**
 - [`docs/V04-ARCH.md`](docs/V04-ARCH.md)：v0.4 的规格（provider 层、探测与角色、现场回答、两步备课、语音、设置页、隐私）。[`docs/handoff/V04.md`](docs/handoff/V04.md)：v0.4 联调结果、测试和缺口，**与 v0.4 的其他文档有出入时以它为准**；各包细节见 [设计](docs/handoff/V04-DESIGN.md)、[providers](docs/handoff/V04-providers.md)、[用模型](docs/handoff/V04-model-use.md)、[语音](docs/handoff/V04-voice.md)、[设置页](docs/handoff/V04-web-settings.md)。
+- [`docs/V05-ARCH.md`](docs/V05-ARCH.md)：v0.5–v0.8 的架构（两档讲题、通用板书与核验、提问—作答、手写观感、实时语音）；名字一律按 [`docs/GLOSSARY-V05.md`](docs/GLOSSARY-V05.md)。[`docs/handoff/V05.md`](docs/handoff/V05.md)：v0.5 联调结果、验收表、实测数字和缺口，**与 v0.5 的其他文档有出入时以它为准**；各包细节见 [契约与文法](docs/handoff/V05-A.md)、[内核](docs/handoff/V05-B.md)、[核验层](docs/handoff/V05-C.md)、[编译器](docs/handoff/V05-D.md)、[备课路由](docs/handoff/V05-E.md)、[运行时](docs/handoff/V05-F.md)、[页面](docs/handoff/V05-G.md)、[样例与评测](docs/handoff/V05-H.md)。
 - [`docs/GITHUB-SURVEY.md`](docs/GITHUB-SURVEY.md)：组件选型调研。
 
 ## 许可与第三方

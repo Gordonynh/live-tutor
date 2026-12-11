@@ -11,6 +11,11 @@ the problem is not a fixture) writes the lesson in two steps with up to three re
 (``generate.write_unknown``), reporting ``LessonState.progress``; every state says who wrote the
 script (``LessonState.model``). Replay and the scripted test models keep the v0.3 single request.
 
+v0.5 (docs/V05-ARCH.md §2.6): the writing routes to the exact or the general tier; every state after
+the fig step carries ``LessonState.tier``, the ready one also ``vet`` (general tier: blocks marked
+已核验 / 未核验, stanzas cut) and ``dual`` (the second reading of the answer). ``meta.json`` records
+``tier``, ``fallback_from`` (unsupported / fig_failed / null), ``vet`` and ``dual``.
+
 Voicing is all or nothing (see ``voice``): sentences the engine failed on are retried after the
 batch, and if any is still missing the lesson is written fully silent (``timing: "interp"``, a line
 in ``lesson.warnings``) instead of mixing voiced and silent sentences. It stays ``ready``: a silent
@@ -28,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
 
-from contracts import Lesson, LessonState, MaterialDetail, PrepProgress, TtsPort, TtsResult, Utt
+from contracts import Lesson, LessonState, MaterialDetail, PrepProgress, TtsPort, TtsResult, Utt, VetCount
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
 from ..providers.base import ProviderError
@@ -249,9 +254,12 @@ async def prepare(
     """Build one lesson package. Never raises: failures come back as ``status="failed"``."""
 
     who: str | None = None  # LessonState.model, once the writer is known
+    tier: str | None = None  # LessonState.tier, once the writing has decided (v0.5)
 
     def emit(status: str, progress: PrepProgress | None = None, **kw) -> LessonState:
-        state = LessonState(id=lesson_id, status=status, progress=progress, model=who, **kw)
+        nonlocal tier
+        tier = kw.pop("tier", tier)
+        state = LessonState(id=lesson_id, status=status, progress=progress, model=who, tier=tier, **kw)
         on_state(state)
         return state
 
@@ -264,6 +272,7 @@ async def prepare(
         writer = writer_of(deps.model, problem, hint)
         who = label_of(writer)
         prompts: dict[str, str] = {}
+        written: generate.Written | None = None
         if getattr(writer, "two_step", False):
             written = await _write_unknown(writer, deps, bundle, problem, material_id, emit)
             script, compiled, prompts = written.script, written.compiled, written.prompts
@@ -272,14 +281,20 @@ async def prepare(
             script, compiled = await write_script(writer, deps.toolchain, req, bundle, problem, emit)
         lesson = compiled.lesson
         lesson.id = lesson_id
+        vet: VetCount | None = None
+        dual: str | None = None
+        if written is not None:
+            lesson.tier = written.tier  # type: ignore[assignment]  # prep decides the tier, the header says the same
+            vet, dual = written.vet, written.dual
 
         emit("tts", PrepProgress(step="tts") if prompts else None)
         voiced, warnings = await voice(lesson, deps.tts)
         lesson = await asyncio.to_thread(deps.toolchain.bake, lesson, voiced)
-        lesson.warnings = [*lesson.warnings, *warnings]
-        extra = _meta_files(deps, bundle, who, prompts) if deps.package_meta else None
+        lesson.warnings = [*lesson.warnings, *(written.warnings if written else []), *warnings]
+        extra = _meta_files(deps, bundle, who, prompts, written) if deps.package_meta else None
         await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced, extra)
-        return emit("ready", lesson=lesson)
+        tier = lesson.tier
+        return emit("ready", lesson=lesson, vet=vet, dual=dual)
     except ProviderError as e:  # docs/V04-ARCH.md §2.7: public text only, never the upstream body
         log.info("prep %s: model failed (%s)", lesson_id, e.code)
         state = emit("failed", reason=PROVIDER_REASON.get(e.code, "model_error"), message=e.public)
@@ -314,7 +329,8 @@ async def _write_unknown(writer: ModelPort, deps: PrepDeps, bundle: MaterialBund
     examples = deps.examples_dir or repo_root() / "fixtures" / "scripts"
     try:
         return await generate.write_unknown(writer, deps.toolchain, bundle, problem, examples_dir=examples,
-                                            emit=lambda status, progress: emit(status, progress), reading=reading)
+                                            emit=lambda status, progress, **kw: emit(status, progress, **kw),
+                                            reading=reading)
     except generate.StepFailed as e:
         what = {"fig": "模型层（fig 块）", "script": "讲稿（stanza 和 qa）"}.get(e.step, e.step)
         raise PrepFailed("script_error", f"{what}修复 {generate.MAX_FIXES} 次后仍未通过编译：\n"
@@ -323,8 +339,14 @@ async def _write_unknown(writer: ModelPort, deps: PrepDeps, bundle: MaterialBund
         raise PrepFailed("model_timeout", "模型响应超时") from e
 
 
-def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts: dict[str, str]) -> dict[str, str]:
+def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts: dict[str, str],
+                written: generate.Written | None = None) -> dict[str, str]:
     detail = MaterialDetail(material=bundle.material, index=bundle.index, summary=bundle.summary)
     meta = {"model": who, "prompts": prompts, "tts": getattr(deps.tts, "name", None),
             "align": getattr(deps.tts, "align_name", None)}
+    if written is not None:  # v0.5 (§2.6.3): never the problem text, nor the model's unsupported reason
+        vet = written.vet
+        meta.update({"tier": written.tier, "fallback_from": written.fallback_from,
+                     "vet": None if vet is None else {**vet.model_dump(), "timeout": generate.vet_timeouts(written.compiled)},
+                     "dual": written.dual, "attempts": written.attempts})
     return {"material.json": detail.model_dump_json(), "meta.json": json.dumps(meta, ensure_ascii=False)}

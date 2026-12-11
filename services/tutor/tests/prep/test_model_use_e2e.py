@@ -1,6 +1,7 @@
 """model-use builder's end-to-end tests: a NEW problem (no hand-written lesson, not a fixture)
 prepared by a scripted model through the real compiler and kernel, with a broken first answer in
-each step, to a ready package; then a live answer on that package.
+the fig and script steps (v0.5: the scheme step between them passes at once), to a ready package;
+then a live answer on that package.
 
 1. ``FakeHub`` / ``FakeChat`` (no network at all).
 2. The real ``ProviderHub`` against the local protocol mock (``tutor.testing.provider_mock``):
@@ -44,15 +45,19 @@ def check_ready(final: LessonState, states: list[LessonState], folder, model: st
     assert final.status == "ready", final.message
     assert final.model == model
     steps = [(s.progress.step, s.progress.attempt) for s in states if s.progress and s.status == "model"]
-    assert steps == [("fig", 1), ("repair", 2), ("script", 1), ("repair", 2)]
+    assert steps == [("fig", 1), ("repair", 2), ("scheme", 1), ("script", 1), ("repair", 2)]
     lesson = final.lesson
-    assert lesson.id == "cube" and [s.id for s in lesson.stanzas] == ["b1", "b2", "b3"]
+    assert lesson.id == "cube" and [s.id for s in lesson.stanzas] == ["b1", "b2", "b3", "b4", "b5"]
+    assert lesson.tier in (None, "exact") and final.tier == "exact"  # a template figure: the exact tier
+    assert lesson.aim and all(s.brief for s in lesson.stanzas)  # the scheme's aim and briefs
     says = [u.say for u in all_utts(lesson)]
     assert "所以正切值等于 AA1 除以 AC，结果是二分之根号二。" in says and not any("√" in s for s in says)
     kernel = json.loads((folder / "kernel.json").read_text(encoding="utf-8"))
     assert kernel["F"]["facts"]["t"]["exact"] == "sqrt(2)/2"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    assert meta["model"] == model and meta["prompts"] == {"fig": "fig@v1", "script": "script@v1", "repair": "repair@v1"}
+    assert meta["model"] == model and meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v1", "script": "script@v2",
+                                                           "repair": "repair@v2"}
+    assert meta["tier"] == "exact" and meta["attempts"] == {"fig": 2, "scheme": 1, "script": 2}
     material = json.loads((folder / "material.json").read_text(encoding="utf-8"))
     assert material["material"]["kind"] == "text" and material["index"]["blocks"][0]["lines"][0]["id"] == "q1.L1"
     assert not any(PROBLEM[:12] in (s.progress.detail or "") for s in states if s.progress)
@@ -66,10 +71,10 @@ async def test_a_new_problem_end_to_end_with_a_scripted_model(real):
     final = await prepare("cube", real, text=PROBLEM, on_state=states.append)
     folder = real.lessons_dir / "cube"
     check_ready(final, states, folder, "conn:writer")
-    assert len(chat.calls) == 4
+    assert len(chat.calls) == 5  # fig, its repair, scheme, script, its repair
     fix = chat.calls[1].messages[-1].text
     assert "[规则1]" in fix or "Z" in fix  # the fig diagnostic names the unknown point
-    assert "[规则2]" in chat.calls[3].messages[-1].text  # the untraceable 2.83
+    assert "[规则2]" in chat.calls[4].messages[-1].text  # the untraceable 2.83
 
     brain = LiveBrain(final.lesson, hub, folder, SessionClips())
     assert brain.match(QUESTION, ctx()) == LIVE_QA
@@ -102,7 +107,7 @@ async def test_a_new_problem_through_the_protocol_mock(real, provider_mock, tmp_
         folder = real.lessons_dir / "cube"
         check_ready(final, states, folder, f"{a.id}:claude-opus-5-5")
         messages = [e for e in provider_mock.cfg.log if e["path"].endswith("/v1/messages")]
-        assert len(messages) == 4 and all(KEY not in json.dumps(e, ensure_ascii=False) for e in provider_mock.cfg.log)
+        assert len(messages) == 5 and all(KEY not in json.dumps(e, ensure_ascii=False) for e in provider_mock.cfg.log)
         speech = [e for e in provider_mock.cfg.log if e["path"].endswith("/audio/speech")]
         assert len(speech) == len(list(all_utts(final.lesson)))  # the lesson was voiced by the tts role
         assert all(u.audio and u.audio.startswith("audio/") for u in all_utts(final.lesson))

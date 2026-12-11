@@ -1,14 +1,14 @@
 """AST of a ``.bs`` file. The model layer is stored as a ``contracts`` scene (the kernel's input:
-``Scene`` for solid3d, ``PlotScene``, ``ChemScene``, ``PedScene``, ``MolScene``); the presentation
-layer as the small dataclasses below."""
+``Scene`` for solid3d, ``PlotScene``, ``ChemScene``, ``PedScene``, ``MolScene``, and from v0.5
+``CalcScene``, ``LineScene``, ``DiagramScene``); the presentation layer as the small dataclasses below."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from contracts import ChemScene, MolScene, PedScene, PlotScene, Scene
+from contracts import CalcScene, ChemScene, DiagramScene, LineScene, MolScene, PedScene, PlotScene, Scene
 
-SceneT = Scene | PlotScene | ChemScene | PedScene | MolScene
+SceneT = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,16 @@ class Ref:
         return ".".join((self.head, *self.path)) + tail
 
 
+@dataclass(frozen=True)
+class Marked:
+    """A stretch of a ``jot`` payload with one inline emphasis (v0.5): ``mark`` is ``stress`` (``**…**``),
+    ``shade`` (``==…==``), ``rule`` (``__…__``), ``ring`` (``[[…]]``) or None (no emphasis). ``parts`` are as
+    in ``Action.text``, markers removed; a ``$…$`` math segment never spans two stretches."""
+
+    mark: str | None
+    parts: tuple[str | Slot, ...]
+
+
 @dataclass
 class Action:
     """One ``@n <verb> …`` line."""
@@ -55,12 +65,18 @@ class Action:
     line: int
     cue: int
     verb: str
-    refs: list[Ref] = field(default_factory=list)
+    refs: list[Ref] = field(default_factory=list)  # show / pulse / meas / grid / view / material mark; pic (v0.5)
     role: str | None = None  # jot
-    text: list[str | Slot] | None = None  # jot / eq payload, meas value
-    quote: str | None = None  # material mark
-    style: str | None = None  # material mark
+    text: list[str | Slot] | None = None  # jot / eq payload, meas value; jot term: the term (emphasis markers removed)
+    quote: str | None = None  # material mark; mark #tag (v0.5): the quoted part of the block, None = whole block
+    style: str | None = None  # material mark; mark #tag: stress / shade / rule / ring; tab: table / pair
     opts: dict[str, float | str] = field(default_factory=dict)  # view, grid
+    # ---- v0.5 (docs/V05-ARCH.md §2.3)
+    tag: str | None = None  # jot / eq / tab: the `#tag` this line defines; mark: the `#tag` it points at (no #)
+    chain: str | None = None  # eq: `chain=<name>`, an explicit derivation chain
+    gloss: list[str | Slot] | None = None  # jot term: the explanation after `|`; mark #tag: the comment after `:=`
+    pieces: list[Marked] | None = None  # jot: the payload cut at inline emphasis (always set for jot)
+    rows: list[list[list[str | Slot]]] | None = None  # tab: rows[r][c] = payload of one cell
 
 
 @dataclass
@@ -80,6 +96,8 @@ class Section:
     id: str
     line: int
     title: str = ""
+    brief: str | None = None  # v0.5 stanza: the `brief` line (scheme rail summary)
+    brief_line: int | None = None
     triggers: list[str] = field(default_factory=list)
     says: list[Say] = field(default_factory=list)
 
@@ -96,6 +114,10 @@ class Script:
     id: str | None = None
     title: str = ""
     line: int = 1  # line of the `lesson` header
+    tier: str = "exact"  # v0.5 header `tier exact|general`; "exact" when absent
+    tier_line: int | None = None
+    aim: str | None = None  # v0.5 header `aim <core question>`
+    aim_line: int | None = None
     uses: list[tuple[str, int]] = field(default_factory=list)  # (alias, line)
     figs: list[FigBlock] = field(default_factory=list)
     unsupported: list[tuple[str, int]] = field(default_factory=list)  # (reason, line)

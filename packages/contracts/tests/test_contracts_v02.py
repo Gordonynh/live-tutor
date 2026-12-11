@@ -58,7 +58,7 @@ def test_fact_without_a_number():
                   spoken="一到正无穷", float=None, deg=None)
     assert c.Fact.model_validate_json(fact.model_dump_json()) == fact
     with pytest.raises(ValidationError):
-        c.Fact.model_validate({**fact.model_dump(), "kind": "set"})
+        c.Fact.model_validate({**fact.model_dump(), "kind": "range"})  # ("set" is a calc kind since v0.5)
 
 
 def test_fig_union_and_grid_op():

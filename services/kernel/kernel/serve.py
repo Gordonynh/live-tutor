@@ -4,6 +4,9 @@ kernel in-process; this exists only to poke at it by hand. Standard library only
     GET  /health                      -> {"ok": true}
     POST /evaluate   <Scene JSON>     -> KernelResult JSON
     POST /holds      {"scene": <Scene>, "rel": <Call>}  -> {"holds": true | false | null}
+    POST /vet        {"basis": <VetBasis>, "claims": [<Claim>…], "budget_ms": 20000}  -> [<VetVerdict>…]
+    POST /vet/parse  {"tex": "<LaTeX>", "basis": <VetBasis>?}  -> how the vet layer reads one formula:
+                     {"segments": [[{"sides": ["a(10)", "29"], "ops": ["eq"]}]]} or {"open": "<why>", "detail": "…"}
 
 Bad input returns 422 ``{"error": "...", "line": n}``.
 
@@ -22,6 +25,40 @@ from .engine import Kernel
 from .errors import KernelError
 
 MAX_BODY = 1 << 20
+
+
+def vet_json(k, body: dict) -> str:
+    """``POST /vet``: the kernel's ``vet`` (``kernel.vet.run`` when the kernel has none)."""
+    from contracts import Claim, VetBasis
+
+    from .vet import run
+
+    basis = VetBasis.model_validate(body["basis"])
+    claims = [Claim.model_validate(c) for c in body["claims"]]
+    budget = int(body.get("budget_ms", 20000))
+    fn = getattr(k, "vet", None) or run
+    return "[" + ",".join(v.model_dump_json() for v in fn(basis, claims, budget)) + "]"
+
+
+def vet_parse(body: dict) -> dict:
+    """``POST /vet/parse``: the SymPy reading of one formula, for debugging the LaTeX reader."""
+    from contracts import VetBasis
+
+    from .vet import env_for
+    from .vet.latex_in import NoNames, VetOpen, read
+
+    env = env_for(VetBasis.model_validate(body["basis"])) if body.get("basis") else NoNames()
+    try:
+        segs = read(str(body["tex"]), env)
+    except VetOpen as e:
+        return {"open": e.why, "detail": e.detail}
+
+    def show(node):
+        if hasattr(node, "sides"):
+            return [{"sides": [str(s.expr) for s in node.sides], "ops": node.ops}]
+        return [{"join": node.join, "kids": [show(kid) for kid in node.kids]}]
+
+    return {"segments": [show(s) for s in segs]}
 
 
 def make_server(host: str = "127.0.0.1", port: int = 7861, kernel: Kernel | None = None) -> ThreadingHTTPServer:
@@ -49,6 +86,10 @@ def make_server(host: str = "127.0.0.1", port: int = 7861, kernel: Kernel | None
                     return self._send(200, k.evaluate(body).model_dump_json())
                 if self.path == "/holds":
                     return self._send(200, {"holds": k.holds(body["scene"], body["rel"])})
+                if self.path == "/vet":
+                    return self._send(200, vet_json(k, body))
+                if self.path == "/vet/parse":
+                    return self._send(200, vet_parse(body))
                 return self._send(404, {"error": "not found"})
             except KernelError as e:
                 self._send(422, {"error": e.msg, "line": e.line})
@@ -67,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=7861)
     args = ap.parse_args(argv)
     srv = make_server(args.host, args.port)
-    print(f"kernel-serve on http://{args.host}:{srv.server_address[1]}  (POST /evaluate, POST /holds)")
+    print(f"kernel-serve on http://{args.host}:{srv.server_address[1]}  (POST /evaluate, /holds, /vet, /vet/parse)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

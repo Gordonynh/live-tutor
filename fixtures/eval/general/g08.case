@@ -1,0 +1,82 @@
+# g08 排列：相邻问题用捆绑法
+=== meta
+id: g08
+topic: 概率计数
+answer: W.t
+value: 48
+=== problem
+5名同学站成一排，其中甲、乙2人必须相邻，共有多少种不同的排法？
+=== fig
+lesson g08 相邻排列
+use D1
+
+fig W calc
+  ask b = fact(5 - 1)
+  ask w = fact(2)
+  ask t = fact(5 - 1)*fact(2)
+  check t == 48
+=== scheme
+{"aim": "两个人必须挨着，怎样数排法？",
+ "parts": [
+  {"id": "b1", "title": "读题", "brief": "五人排一排，甲乙必须相邻", "kind": "read", "facts": []},
+  {"id": "b2", "title": "思路", "brief": "把相邻的两人捆成一个整体", "kind": "idea", "facts": []},
+  {"id": "b3", "title": "排整体", "brief": "整体和其余同学一起排", "kind": "solve", "facts": ["W.b"]},
+  {"id": "b4", "title": "排内部", "brief": "整体内部两人互换，再相乘", "kind": "solve", "facts": ["W.w", "W.t"]},
+  {"id": "b5", "title": "检验", "brief": "按相邻位置再数一遍", "kind": "verify", "facts": ["W.t"]},
+  {"id": "b6", "title": "小结", "brief": "相邻问题用捆绑法", "kind": "recap", "facts": ["W.t"]}],
+ "answer": "W.t"}
+=== dual
+fig V calc
+  ask goal = fact(5 - 1)*fact(2)
+=== script
+lesson g08 相邻排列
+tier general
+aim 两个人必须挨着，怎样数排法？
+use D1
+
+fig W calc
+  ask b = fact(5 - 1)
+  ask w = fact(2)
+  ask t = fact(5 - 1)*fact(2)
+  check t == 48
+
+stanza b1 读题
+brief 五人排一排，甲乙必须相邻
+> 先看题目：@1五名同学站成一排，@2甲、乙两人必须挨着。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"5名同学站成一排" rule
+@2 mark D1.q1.L1 ~"必须相邻" ring
+
+stanza b2 思路
+brief 把相邻的两人捆成一个整体
+> 必须相邻，@1就把甲、乙捆在一起，当成一个整体。
+@1 jot term := 捆绑法 | 相邻的元素先看成一个整体
+@1 jot headline := 捆成整体 → 整体参与排列 → 整体内部再排
+
+stanza b3 排整体
+brief 整体和其余同学一起排
+> 这个整体和另外几位同学，@1一共四个对象排成一排，有{=W.b}种。
+@1 jot derive := 四个对象全排列：$4!=24$
+
+stanza b4 排内部
+brief 整体内部两人互换，再相乘
+> 整体里面甲、乙可以互换，@1有{=W.w}种。
+@1 jot derive := 内部互换：$2!=2$
+> 两步相乘，@1一共{=W.t}种。
+@1 jot conclusion := 共有 $24\times2=48$ 种排法
+
+stanza b5 检验
+brief 按相邻位置再数一遍
+> 换个数法检验：@1甲乙相邻的位置有四对，每对两种顺序，其余的人有六种排法。
+@1 eq := 4\times2\times6=48
+
+stanza b6 小结
+brief 相邻问题用捆绑法
+> 所以一共有{=W.t}种排法。@1相邻问题，先捆绑，再松绑。
+@1 jot conclusion := 共 $4!\times2!=48$ 种
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

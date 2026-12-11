@@ -233,6 +233,7 @@ class Session:
             tts=getattr(brain, "tts_name", self._tts_name),
             model=getattr(brain, "name", "unknown"),
             stt=stt,
+            tier=lesson.tier if isinstance(lesson, Lesson) else None,  # v0.5: the page shows the vet legend for general
         ))
 
     def _stt_name(self) -> str | None:

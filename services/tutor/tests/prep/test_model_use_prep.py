@@ -19,6 +19,46 @@ from tutor.prep.pipeline import prepare
 from tutor.prep.prompts import KIND_EXAMPLE, cheatsheet, example, guess_kind, prompt
 from tutor.providers import ProviderError
 from tutor.testing.fakes import FakeChat, FakeHub
+from tutor.testing.scenarios_v05 import classify
+
+# scheme@v1 (v0.5) for p01's fact table: the five kinds, one part per stanza of P01_FIVE below.
+P01_SCHEME = json.dumps({
+    "aim": "二面角 B-PC-D 有多大？",
+    "parts": [
+        {"id": "b1", "title": "审题", "brief": "看清图形和两问", "kind": "read", "facts": [], "poll": None},
+        {"id": "b2", "title": "第一问", "brief": "证明 BD 垂直于平面 PAC", "kind": "idea",
+         "facts": ["F.c1", "F.c4"], "poll": None},
+        {"id": "b3", "title": "作出平面角", "brief": "过 B 作 PC 的垂线，找出二面角的平面角", "kind": "solve",
+         "facts": ["F.c2", "F.c3", "F.pb", "F.pc"], "poll": None},
+        {"id": "b4", "title": "计算", "brief": "用余弦定理算出平面角", "kind": "verify",
+         "facts": ["F.be", "F.bd", "F.cosphi", "F.phi"], "poll": None},
+        {"id": "b5", "title": "小结", "brief": "回顾找平面角的方法", "kind": "recap", "facts": ["F.phi"], "poll": None},
+    ],
+    "answer": "F.phi",
+}, ensure_ascii=False)
+
+
+def five(script: str) -> str:
+    """A v0.4 script with the recap stanza a v0.5 scheme asks for (the golden toolchain only reads the header)."""
+    head, sep, tail = script.partition("\nqa ")
+    return head.rstrip() + "\n\nstanza b5 小结\n> 回顾一下找平面角的方法。\n\n" + sep.lstrip("\n") + tail if sep else script
+
+
+def stepwise(**answers):
+    """A FakeChat reply function answering by step (``classify`` reads the system prompt): ``answers[step]``
+    is one answer or a list used in order (the last repeats); a step without answers gets ``answers["script"]``."""
+    queues = {k: list(v) if isinstance(v, list) else [v] for k, v in answers.items()}
+    used: dict[str, int] = {}
+
+    def answer(req):
+        step = classify(req.system)
+        step = step if step in queues else "script"
+        n = used.get(step, 0)
+        used[step] = n + 1
+        q = queues[step]
+        return q[min(n, len(q) - 1)]
+
+    return answer
 
 
 def unknown(p01_text: str) -> str:
@@ -38,10 +78,14 @@ async def run(deps, lesson_id: str, **kw) -> tuple[LessonState, list[LessonState
 # ------------------------------------------------------------------ prompt files
 
 
-def test_the_five_prompt_files_load_and_check_their_placeholders():
-    for name in ("fig", "script", "repair", "live", "vision"):
+def test_the_prompt_files_load_and_check_their_placeholders():
+    # v0.5: fig, script and repair are at v2; scheme@v1 and dual@v1 are new; the v1 files stay readable
+    latest = {"fig": 2, "script": 2, "repair": 2, "scheme": 1, "dual": 1, "live": 1, "vision": 1}
+    for name, v in latest.items():
         p = prompt(name)
-        assert p.id == f"{name}@v1" and p.body.strip()
+        assert p.id == f"{name}@v{v}" and p.body.strip()
+    for name in ("fig", "script", "repair"):
+        assert prompt(name, 1).id == f"{name}@v1"
     fig = prompt("fig")
     with pytest.raises(KeyError):
         fig.render(cheatsheet="x")  # rules and example missing
@@ -92,22 +136,27 @@ def test_progress_detail_never_carries_problem_text(p01_text):
 # ------------------------------------------------------------------ the two steps
 
 
-async def test_a_good_first_answer_needs_two_calls_and_reports_its_steps(deps, p01_text, p01_script):
-    chat = FakeChat(p01_script)
+async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps, p01_text, p01_script):
+    chat = FakeChat(stepwise(fig=p01_script, scheme=P01_SCHEME, script=five(p01_script)))
     deps.model = writer(chat)
     deps.package_meta = True
     final, states = await run(deps, "g1", text=unknown(p01_text))
     assert final.status == "ready" and final.model == "conn:m"
-    assert len(chat.calls) == 2  # fig, then script
-    assert "lesson、use 和 fig 块" in chat.calls[0].messages[0].text and "<kernel_facts>" in chat.calls[1].messages[0].text
-    assert "{=F.be}" in chat.calls[1].messages[0].text  # the facts of the first step reach the second
+    assert [classify(c.system) for c in chat.calls] == ["fig", "scheme", "script"]  # v0.5 adds the scheme
+    assert "lesson、use 和 fig 块" in chat.calls[0].messages[0].text
+    assert "{=F.be}" in chat.calls[1].messages[0].text  # the facts of the fig step reach the scheme …
+    assert "<kernel_facts>" in chat.calls[2].messages[0].text and "{=F.be}" in chat.calls[2].messages[0].text  # … and the script
+    assert "二面角 B-PC-D 有多大" in chat.calls[2].messages[0].text  # the script step is given the scheme
     steps = [(s.status, s.progress.step, s.progress.attempt) for s in states if s.progress]
-    assert steps == [("model", "fig", 1), ("script", "compile", 1), ("model", "script", 1), ("script", "compile", 1),
-                     ("tts", "tts", 1)]
+    assert steps == [("model", "fig", 1), ("script", "compile", 1), ("model", "scheme", 1), ("model", "script", 1),
+                     ("script", "compile", 1), ("tts", "tts", 1)]
     assert all(s.model == "conn:m" for s in states[1:])
+    assert final.tier == "exact" and all(s.tier == "exact" for s in states if s.progress and s.progress.step != "fig"
+                                         and s.progress.step != "compile")
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    assert meta["model"] == "conn:m" and meta["prompts"] == {"fig": "fig@v1", "script": "script@v1"}
+    assert meta["model"] == "conn:m"
+    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v1", "script": "script@v2"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 
@@ -116,22 +165,29 @@ async def test_a_script_that_never_compiles_fails_after_bounded_repairs(deps, p0
     deps.model = writer(chat)
     final, states = await run(deps, "bad", text=unknown(p01_text))
     assert (final.status, final.reason, final.model) == ("failed", "script_error", "conn:m")
-    assert len(chat.calls) == MAX_ATTEMPTS == 4  # the fig step never passed, so no script step
+    # v0.5: the fig step fails 4 times and falls back to the general tier (fig_fallback); that tier's
+    # script never compiles either: 4 more answers, then script_error. The scheme step in between is
+    # dropped after its 2 repair rounds.
+    steps = [classify(c.system) for c in chat.calls]
+    assert steps == ["fig"] * MAX_ATTEMPTS + ["scheme"] * 3 + ["script"] * MAX_ATTEMPTS and MAX_ATTEMPTS == 4
     repairs = [s.progress.attempt for s in states if s.progress and s.progress.step == "repair"]
-    assert repairs == [2, 3, 4]
-    assert "修复 3 次后仍未通过编译" in final.message and "没有 fig 块" in final.message
+    assert repairs == [2, 3, 4, 2, 3, 2, 3, 4]  # fig, scheme, script
+    assert final.tier == "general"
+    assert "修复 3 次后仍未通过编译" in final.message
     last = chat.calls[-1]
     assert [m.role for m in last.messages] == ["user", "assistant", "user"]
-    assert "<diagnostics>" in last.messages[-1].text and "  1| lesson p99" in last.messages[-1].text
+    assert "没有通过编译" in last.messages[-1].text and "| tier general" in last.messages[-1].text
 
 
 async def test_the_script_step_is_repaired_on_its_own(deps, p01_text, p01_script):
-    body = p01_script[p01_script.index("stanza b1"):]
-    chat = FakeChat([p01_script, "stanza b1 x\n> 没有兜底。\n", body])  # fig ok; script without _fallback; fixed
+    body = five(p01_script)[p01_script.index("stanza b1"):]
+    no_fallback = body[:body.index("qa _fallback")]
+    # fig ok; scheme ok; script without _fallback; fixed
+    chat = FakeChat(stepwise(fig=p01_script, scheme=P01_SCHEME, script=[no_fallback, body]))
     deps.model = writer(chat)
 
     def golden_needs_fallback(src, materials, *, problem_text=None, strict=True, _inner=deps.toolchain.compile):
-        if "stanza b1 x" in src:
+        if "stanza b1" in src and "qa _fallback" not in src:
             from tutor.prep.toolchain import ScriptError
             raise ScriptError(["第30行 缺少 qa _fallback（每课必须有一条兜底回答）"])
         return _inner(src, materials, problem_text=problem_text, strict=strict)
@@ -141,7 +197,8 @@ async def test_the_script_step_is_repaired_on_its_own(deps, p01_text, p01_script
     assert final.status == "ready", final.message
     repair = [s.progress for s in states if s.progress and s.progress.step == "repair"]
     assert len(repair) == 1 and repair[0].attempt == 2 and "缺少 qa _fallback" in repair[0].detail
-    assert len(chat.calls) == 3 and chat.calls[2].messages[1].text.startswith("stanza b1 x")
+    assert len(chat.calls) == 4 and chat.calls[3].messages[1].text.startswith("stanza b1") \
+        and "qa _fallback" not in chat.calls[3].messages[1].text
 
 
 @pytest.mark.parametrize("code, reason", [("auth", "model_auth"), ("forbidden", "model_auth"),
