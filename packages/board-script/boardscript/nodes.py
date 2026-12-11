@@ -1,6 +1,8 @@
 """AST of a ``.bs`` file. The model layer is stored as a ``contracts`` scene (the kernel's input:
 ``Scene`` for solid3d, ``PlotScene``, ``ChemScene``, ``PedScene``, ``MolScene``, and from v0.5
-``CalcScene``, ``LineScene``, ``DiagramScene``); the presentation layer as the small dataclasses below."""
+``CalcScene``, ``LineScene``, ``DiagramScene``); the presentation layer as the small dataclasses below.
+v0.6 (docs/handoff/V06-A.md): ``PollBlock`` / ``Opt`` (``poll`` blocks), the verbs ``swap`` / ``wipe`` / ``page``
+(``Action``), and the calc block of a live answer's ``% `` lines (``FigBlock.live`` / ``FigBlock.imports``)."""
 
 from __future__ import annotations
 
@@ -77,6 +79,8 @@ class Action:
     gloss: list[str | Slot] | None = None  # jot term: the explanation after `|`; mark #tag: the comment after `:=`
     pieces: list[Marked] | None = None  # jot: the payload cut at inline emphasis (always set for jot)
     rows: list[list[list[str | Slot]]] | None = None  # tab: rows[r][c] = payload of one cell
+    # ---- v0.6 (docs/handoff/V06-A.md): swap #tag := … → tag + text (raw payload; the compiler reads it as runs or
+    # LaTeX by the kind of the tagged block, see parser.emphasis); wipe #tag → tag; page → nothing
 
 
 @dataclass
@@ -102,11 +106,52 @@ class Section:
     says: list[Say] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class CalcImport:
+    """``% let h = F.be`` in a live answer (v0.6): the calc name ``h`` stands for the exact value of fact ``F.be``
+    of an earlier figure. ``parser.fold_imports`` turns it into a ``let`` before the kernel sees the scene."""
+
+    name: str
+    src: str  # "F.be"
+    line: int
+
+
 @dataclass
 class FigBlock:
     scene: SceneT
     line: int
     seg_lines: dict[str, int] = field(default_factory=dict)  # solid3d only
+    live: str | None = None  # v0.6: id of the qa branch whose `% ` lines made this calc block (named LIVE_FIG)
+    imports: list[CalcImport] = field(default_factory=list)  # v0.6, live calc block only
+
+
+@dataclass
+class Opt:
+    """``opt B {=W.s2} why=把不等号方向弄反了`` in a choice poll (v0.6)."""
+
+    line: int
+    letter: str  # "A" … "D", in order
+    value: Slot | str  # a value slot {=W.x} / {=W.x:deg}, or LaTeX (the script's $…$ without the dollars)
+    why: str | None = None  # the mistake this option stands for; None for the right option
+
+
+@dataclass
+class PollBlock:
+    """``poll k1 after=b4 open expect={=W.a10} wait=30`` and the lines under it (v0.6, docs/V05-ARCH.md §3.4).
+    ``>`` lines are the question, ``+`` the words for a right answer, ``-`` the hint, ``=`` the reveal; action
+    lines ``@n …`` belong to the sentence above them, whatever its group."""
+
+    id: str
+    line: int
+    after: str  # stanza id
+    kind: str  # "open" | "choice"
+    expect: Slot | str | None = None  # slot or LaTeX; required for open, optional for choice
+    wait: int | None = None  # seconds as written (5–120); None = not written (the compiler uses 30)
+    ask: list[Say] = field(default_factory=list)
+    right: list[Say] = field(default_factory=list)
+    hint: list[Say] = field(default_factory=list)
+    reveal: list[Say] = field(default_factory=list)
+    opts: list[Opt] = field(default_factory=list)  # choice only, 2–4
 
 
 @dataclass
@@ -123,6 +168,7 @@ class Script:
     unsupported: list[tuple[str, int]] = field(default_factory=list)  # (reason, line)
     stanzas: list[Section] = field(default_factory=list)
     qas: list[Section] = field(default_factory=list)
+    polls: list[PollBlock] = field(default_factory=list)  # v0.6, in file order
 
     @property
     def scenes(self) -> list[SceneT]:

@@ -13,7 +13,8 @@ import { BOARD_FONT } from '../font';
 import { estimateMeasurer } from '../layout';
 import { mathMarkup, typesetMath, type MathSvg } from '../typeset';
 import { clamp, clamp01, easeOut, esc, f2 } from '../util';
-import { HALO, INK, PULSE, haloMath, polyD, roughEllipse, roughLine, strokeReveal, type Pt } from './draw';
+import { HALO, INK, PULSE, haloMath, polyD, type Pt } from './draw';
+import { ROUGH, sketchD, sketchEllipse, sketchLine, sketchSvg, type SketchPen, type Stroke } from './sketch';
 import type { FigBox, FigOps, FigRenderer } from './registry';
 
 /** Row pitch and margins of the chart in logical px; the block height follows from the generations. */
@@ -413,12 +414,12 @@ function tagSpots(fig: PedFig, lay: PedLayout, tags: Map<string, Tag>, w: number
 
 // ---------- drawing ----------
 
-/** The outline of a symbol as one hand-drawn sub-path (the seed is the individual, so it never changes). */
-function outline(ind: Pick<PedInd, 'sex'>, x: number, y: number, s: number, seed: string): string {
-  if (ind.sex === 'female') return roughEllipse(x, y, 2 * s, 2 * s, seed, { roughness: 0.5 });
+/** The outline of a symbol, hand-drawn in one stroke per pass (the seed is the individual, so it never changes). */
+function outline(ind: Pick<PedInd, 'sex'>, x: number, y: number, s: number, seed: string): Stroke[] {
+  if (ind.sex === 'female') return sketchEllipse(x, y, 2 * s, 2 * s, seed, { roughness: 0.5, width: 2 });
   const k = DIAMOND * s;
   const pts: Pt[] = ind.sex === 'male' ? [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s], [x - s, y - s]] : [[x, y - k], [x + k, y], [x, y + k], [x - k, y], [x, y - k]];
-  return roughLine(pts, seed, { roughness: 0.5, bowing: 0.6 });
+  return sketchLine(pts, seed, { roughness: 0.5, bowing: 0.6, width: 2 });
 }
 
 /** A symbol of the legend: small and plain. */
@@ -452,23 +453,23 @@ export function pedigreeSvg(fig: PedFig, ops: FigOps, box: FigBox): string {
   const flashes: string[] = [];
   const symbols: string[] = [];
   const over: string[] = [];
-  const stroke = { roughness: 0.45, bowing: 0.4 };
+  const stroke: SketchPen = { roughness: 0.45, bowing: 0.4, width: 1.8 };
 
   // marriage lines
   for (const [u, p] of st.pair) {
     const g = lay.unions[u]!;
-    lines.push(`<g data-ent="pair(${g.key})">${strokeReveal(roughLine(g.pair, `ped-pair-${g.key}`, stroke), easeOut(p), C.line, 1.8)}</g>`);
+    lines.push(`<g data-ent="pair(${g.key})">${sketchSvg(sketchLine(g.pair, `ped-pair-${g.key}`, stroke), easeOut(p), C.line)}</g>`);
   }
   // descent lines: the stem, then the bar outwards from it, then down to every child
   for (const [u, p] of st.kids) {
     const g = lay.unions[u]!;
     const k = kidsSegs(g);
     let body = '';
-    if (!k.bar.length) body = strokeReveal(roughLine(k.stem, `ped-stem-${g.key}`, stroke), easeOut(p), C.line, 1.8);
+    if (!k.bar.length) body = sketchSvg(sketchLine(k.stem, `ped-stem-${g.key}`, stroke), easeOut(p), C.line);
     else {
-      body += strokeReveal(roughLine(k.stem, `ped-stem-${g.key}`, stroke), easeOut(clamp01(p / 0.35)), C.line, 1.8);
-      k.bar.forEach((b, i) => (body += strokeReveal(roughLine(b, `ped-bar-${g.key}-${i}`, stroke), easeOut(clamp01((p - 0.3) / 0.35)), C.line, 1.8)));
-      k.drops.forEach((d, i) => (body += strokeReveal(roughLine(d, `ped-drop-${g.key}-${i}`, stroke), easeOut(clamp01((p - 0.6) / 0.4)), C.line, 1.8)));
+      body += sketchSvg(sketchLine(k.stem, `ped-stem-${g.key}`, stroke), easeOut(clamp01(p / 0.35)), C.line);
+      k.bar.forEach((b, i) => (body += sketchSvg(sketchLine(b, `ped-bar-${g.key}-${i}`, stroke), easeOut(clamp01((p - 0.3) / 0.35)), C.line)));
+      k.drops.forEach((d, i) => (body += sketchSvg(sketchLine(d, `ped-drop-${g.key}-${i}`, stroke), easeOut(clamp01((p - 0.6) / 0.4)), C.line)));
     }
     lines.push(`<g data-ent="kids(${g.key})">${body}</g>`);
   }
@@ -479,11 +480,12 @@ export function pedigreeSvg(fig: PedFig, ops: FigOps, box: FigBox): string {
     if (p <= 0) continue;
     const [x, y] = lay.at.get(ind.id)!;
     const stems = lay.unions.filter((g) => g.kids.length && g.mid[1] < y + s + 10 && g.barY > y + s).map((g) => g.mid[0]);
-    const d = outline(ind, x, y, s, `ped-${ind.id}`);
+    const ol = outline(ind, x, y, s, `ped-${ind.id}`);
+    const d = sketchD(ol);
     const inner = clamp01((p - 0.45) / 0.55);
     let body = `<path d="${d}Z" fill="${HALO}" stroke="none"/>`;
     if (ind.pheno === 'affected') body += `<path d="${d}Z" fill="${C.ink}" fill-opacity="${f2(0.92 * inner)}" stroke="none"/>`;
-    body += strokeReveal(d, easeOut(clamp01(p / 0.7)), C.ink, 2);
+    body += sketchSvg(ol, easeOut(clamp01(p / 0.7)), C.ink);
     if (ind.pheno === 'unknown') body += question(x, y, s * 1.25, inner);
     // the number at the lower right; at the lower left when a descent line comes down there
     const numSize = (NUM_SIZE * s) / SYM;
@@ -499,7 +501,7 @@ export function pedigreeSvg(fig: PedFig, ops: FigOps, box: FigBox): string {
   for (const [id, p] of st.ring) {
     const [x, y] = lay.at.get(id)!;
     const r = s * 1.58;
-    symbols.push(`<g data-ent="ring(${id})">${strokeReveal(roughEllipse(x, y, 2 * r, 2 * r, `ped-ring-${id}`, { roughness: 0.8 }), easeOut(p), C.ring, 2.2)}</g>`);
+    symbols.push(`<g data-ent="ring(${id})">${sketchSvg(sketchEllipse(x, y, 2 * r, 2 * r, `ped-ring-${id}`, { roughness: ROUGH.arc, width: 2.2 }), easeOut(p), C.ring)}</g>`);
   }
 
   // generation numerals, in the column on the left

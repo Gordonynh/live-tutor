@@ -1122,6 +1122,87 @@
       "title": "OpMath",
       "type": "object"
     },
+    "OpPage": {
+      "additionalProperties": false,
+      "description": "``page`` (v0.6, §4.4): a new board page starts at ``t``; the old page slides away (dragging the clock back\nbefore ``t`` brings it back). Blocks after it are laid out on the new page. Figures the new page uses are\npinned again at its top.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "page",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k"
+      ],
+      "title": "OpPage",
+      "type": "object"
+    },
     "OpPic": {
       "additionalProperties": false,
       "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.",
@@ -1252,6 +1333,227 @@
         "src"
       ],
       "title": "OpPic",
+      "type": "object"
+    },
+    "OpPoll": {
+      "additionalProperties": false,
+      "description": "The card of a choice poll on the board (v0.6, §3.4): the stem, then one box per option. Written in the\nfirst sentence of ``Poll.ask``; the stem takes the first half of ``dur``, the boxes appear one by one in the\nsecond half, and the options become clickable only when the card is fully written. The result (tick on the\npicked letter if right, cross if wrong) is session state from ``poll.result``, not an op: wiping or\nrewinding never changes it.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "poll",
+          "title": "K",
+          "type": "string"
+        },
+        "opts": {
+          "description": "2–4 options, letters A, B, … in order",
+          "items": {
+            "$ref": "#/$defs/PollOpt"
+          },
+          "title": "Opts",
+          "type": "array"
+        },
+        "poll": {
+          "description": "id of the poll (Poll.id), e.g. \"k2\"",
+          "title": "Poll",
+          "type": "string"
+        },
+        "stem": {
+          "description": "the question written above the boxes",
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "title": "Stem",
+          "type": "array"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "poll",
+        "stem",
+        "opts"
+      ],
+      "title": "OpPoll",
+      "type": "object"
+    },
+    "OpSwap": {
+      "additionalProperties": false,
+      "description": "``swap #tag := …`` (v0.6, §4.4): rewrite a block already written by ``jot`` or ``eq``. The block keeps\nits place, its role and its tag; its height is reserved as max(old, new) when the column is laid out, so\nnothing below it moves. At ``t`` the old content fades out in 120 ms and the new content is written in\n``dur``. Exactly one of ``runs`` (the block is a text line) and ``tex`` (the block is a formula) is set.\n``vet`` / ``vet_why`` (general tier) are the marks of the new content.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "swap",
+          "title": "K",
+          "type": "string"
+        },
+        "runs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "new content of a text block",
+          "title": "Runs"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "description": "the `#tag` of the block it rewrites (without #)",
+          "title": "Tag",
+          "type": "string"
+        },
+        "tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "new content of a formula block",
+          "title": "Tex"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tag"
+      ],
+      "title": "OpSwap",
       "type": "object"
     },
     "OpTab": {
@@ -1503,6 +1805,121 @@
       "title": "OpText",
       "type": "object"
     },
+    "OpWipe": {
+      "additionalProperties": false,
+      "description": "``wipe #tag`` (v0.6, §4.4): the block fades out at ``t`` (``dur`` is the fade); its room stays empty\nuntil the end of the page, so nothing below it moves.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "wipe",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "description": "the `#tag` of the block it removes (without #)",
+          "title": "Tag",
+          "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tag"
+      ],
+      "title": "OpWipe",
+      "type": "object"
+    },
+    "PollOpt": {
+      "additionalProperties": false,
+      "description": "One option of a choice poll as the page sees it (script ``opt B {=W.s2} why=…``). Which option is right\nis not here: it is in ``Poll.key``, which never leaves the server.",
+      "properties": {
+        "letter": {
+          "description": "\"A\", \"B\", \"C\" or \"D\", in script order",
+          "title": "Letter",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading of the value (the kernel's reading for a slot); the judge and the screen reader use it",
+          "title": "Spoken",
+          "type": "string"
+        },
+        "tex": {
+          "description": "LaTeX of the option's value, no CJK (a slot expanded, or the literal $…$ of the script)",
+          "title": "Tex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "letter",
+        "tex",
+        "spoken"
+      ],
+      "title": "PollOpt",
+      "type": "object"
+    },
     "Run": {
       "additionalProperties": false,
       "properties": {
@@ -1567,7 +1984,7 @@
       "type": "integer"
     },
     "id": {
-      "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches",
+      "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches, \"poll.<poll id>.<group>.u<n>\" in polls (group: ask / right / hint / reveal; v0.6)",
       "title": "Id",
       "type": "string"
     },
@@ -1585,9 +2002,13 @@
             "mat.mark": "#/$defs/OpMatMark",
             "mat.view": "#/$defs/OpMatView",
             "math": "#/$defs/OpMath",
+            "page": "#/$defs/OpPage",
             "pic": "#/$defs/OpPic",
+            "poll": "#/$defs/OpPoll",
+            "swap": "#/$defs/OpSwap",
             "tab": "#/$defs/OpTab",
-            "text": "#/$defs/OpText"
+            "text": "#/$defs/OpText",
+            "wipe": "#/$defs/OpWipe"
           },
           "propertyName": "k"
         },
@@ -1630,6 +2051,18 @@
           },
           {
             "$ref": "#/$defs/OpPic"
+          },
+          {
+            "$ref": "#/$defs/OpPoll"
+          },
+          {
+            "$ref": "#/$defs/OpSwap"
+          },
+          {
+            "$ref": "#/$defs/OpWipe"
+          },
+          {
+            "$ref": "#/$defs/OpPage"
           }
         ]
       },

@@ -1,4 +1,9 @@
-"""REST payloads of the tutor service (MVP-ARCH §5, §9.1)."""
+"""REST payloads of the tutor service (MVP-ARCH §5, §9.1).
+
+v0.6 (docs/V05-ARCH.md §3.5, §7.3; handoff docs/handoff/V06-A.md): the prep event stream gains the named SSE event
+``stanza.ready`` (``StanzaReady``), sent while the lesson is still being prepared; ``GET /api/lessons/{id}`` and
+every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`` / ``Poll.reveal`` removed;
+``GET /api/lessons/{id}/speed/{x}`` returns the ``Lesson`` voiced for speed x (404 when there is none)."""
 
 from __future__ import annotations
 
@@ -73,3 +78,18 @@ class LessonState(Model):
     dual: Literal["agree", "differ", "skipped"] | None = Field(
         default=None, exclude_if=lambda v: v is None,
         description="v0.5 general tier: result of the second reading of the problem (CalcFig.dual); absent = not compared")
+    speeds: list[float] | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="v0.6 (V05-ARCH §5.5): the playback speeds besides 1 that have a package "
+                    "(GET /api/lessons/{id}/speed/{x}); absent = none, the page offers 1× only")
+
+
+class StanzaReady(Model):
+    """Data of the named SSE event ``stanza.ready`` on ``/api/lessons/{id}/events`` (v0.6, preparing while
+    playing). The ordinary unnamed events (``LessonState``) go on as before. ``lesson`` is the page's copy (no poll
+    answers) of everything playable so far: materials, figures, every ready stanza in order (``b0`` first) with
+    the polls that follow them, and the qa branches written so far (at least ``_fallback``). A stanza once sent
+    never changes; the page appends the new ones to its timeline."""
+
+    stanza: str = Field(description='id of the stanza that just became playable, "b0", "b1", …')
+    lesson: Lesson = Field(description="the playable part of the lesson, without poll answers")

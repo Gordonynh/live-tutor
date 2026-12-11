@@ -1,0 +1,31 @@
+# v0.6 timing baseline of the exact-tier lessons (docs/V05-ARCH.md §5.2, revision 15; WP6-I).
+# Written by: scripts/py python fixtures/tools/golden_check.py baseline  (only after check --mask-timing passed)
+# Checked by: scripts/py python fixtures/tools/golden_check.py check
+# bytes/            raw bytes of fixtures/golden/pNN.lesson.json (= the builders' output, v0.6 bake)
+# timing/           [op id, t, dur] of every op of that file
+# compiled/         compact JSON of bake(compile(.bs, Kernel(), anchors)).model_dump(mode='json') (v0.6 bake)
+# compiled-timing/  [op id, t, dur] of every op of that lesson
+55c87c82444d3efbbb2ce39e83d7ff20a3a8521a778cc1757246147e9973b894  bytes/p01.lesson.json
+7238779bd619b4bd0d17ac23309d6da5600559bcdeb2fc4e1d5ef97166517184  bytes/p02.lesson.json
+04b9628a4c6b0d58805e018c3681aee51972d09a10a4ce1ab478d94dc33c9fa7  bytes/p03.lesson.json
+8d90e17f9e2e04f2d8cc3c76ef4228754923fdd36f7eaa57be0ec7b86e1d84fe  bytes/p04.lesson.json
+05a98a9aeeb46d4a8719e120d9962d08d8a1109799bf5928146cae9491a8ffdd  bytes/p05.lesson.json
+18eecaad69908c8fc3b9193cfd192f7fd2767f92c2d87433477ce4064a2e8f76  bytes/p06.lesson.json
+4cf012feee21b3825a2b29a1ae1677781923b8f778e35186282334132afdcfb8  timing/p01.lesson.json
+7f85cd80745a027b5d2952b8912061cd073eed446d7223e7b55220d1cf242df7  timing/p02.lesson.json
+bd0a3b292c482c850d11290f405969d334bf53e08c914e320ef2a4fb495d9be3  timing/p03.lesson.json
+fac2b5fc7eab398bffb584a8810cae2543b0956a6cae37380a888fd1fa69ac2b  timing/p04.lesson.json
+2cb1508e2b44e59e17a0f636c806fbe20d94cfb564ee5e2934884e459b908457  timing/p05.lesson.json
+075dcde38ccf9bb1fed20e7828e37c9a393bb0c03a835d04a527fb5c60eeb104  timing/p06.lesson.json
+0a1abe553864ed944670e0225ddf03ed7a94bae2629e8fefad940be312be5abc  compiled/p01.lesson.json
+51bf0981ce6bff5bdb21ad44ecedf9ae619221a0b356f000ff4c5090725d04c6  compiled/p02.lesson.json
+b0a3da21551d2104617acf3d0a58c6d65210badba67ea971ca7d60014747b739  compiled/p03.lesson.json
+17c13fef9d173cf21f23932a7c55971fc8f5871e5da5dd902b89804a12b0919c  compiled/p04.lesson.json
+abef96dba14c341e65b6f48b6bc57f251c2b04d18e78ed5e82786b4acbe02adc  compiled/p05.lesson.json
+33f858c081a1a11d1505a0f1b012dd6d59f2e2789ab1aba42866fb3a76593c57  compiled/p06.lesson.json
+4cf012feee21b3825a2b29a1ae1677781923b8f778e35186282334132afdcfb8  compiled-timing/p01.lesson.json
+5cd4571a2ab9ff9f98c43eea278c383e43fd2cbbd23fadd94754633ad4987cb6  compiled-timing/p02.lesson.json
+bd0a3b292c482c850d11290f405969d334bf53e08c914e320ef2a4fb495d9be3  compiled-timing/p03.lesson.json
+fac2b5fc7eab398bffb584a8810cae2543b0956a6cae37380a888fd1fa69ac2b  compiled-timing/p04.lesson.json
+2cb1508e2b44e59e17a0f636c806fbe20d94cfb564ee5e2934884e459b908457  compiled-timing/p05.lesson.json
+075dcde38ccf9bb1fed20e7828e37c9a393bb0c03a835d04a527fb5c60eeb104  compiled-timing/p06.lesson.json

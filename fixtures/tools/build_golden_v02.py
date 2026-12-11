@@ -929,7 +929,7 @@ def build(pid: str) -> dict[str, dict]:
     lesson = {"v": c.CONTRACT_VERSION, "id": script["id"], "title": script["title"], "column_w": c.COLUMN_W, "warnings": [],
               "materials": {script["use"]: {"id": index["material"], "kind": "photo", "pages": index["pages"], "text": text}},
               "figs": {kernel["name"]: kernel["fig"]}, "stanzas": stanzas, "qas": qas}
-    lesson = c.Lesson.model_validate(lesson).model_dump(mode="json")
+    lesson = base.v06_timing(c.Lesson.model_validate(lesson).model_dump(mode="json"))  # v0.6 bake (§5.2)
     # rule 6: every ask is used by a slot or by another statement
     src = (SCRIPTS / f"{pid}.bs").read_text(encoding="utf-8")
     for ask in scene["asks"]:

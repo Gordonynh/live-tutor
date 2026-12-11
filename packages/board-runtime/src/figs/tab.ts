@@ -7,14 +7,21 @@
 //           A cell wider than its column wraps; a piece wider than the column shrinks the cell.
 //   pair    two columns side by side (甲 | 乙) with a divider, 236 + 48 + 236; row 0 are the headings.
 //
-// Reveal (RENDER §20): the frame first, then the head row, then the cells in reading order, each
-// for a share of the time by its amount of text. Pure: same (op, progress, width) → same string.
-import type { Run, TabStyle } from '@lt/contracts';
+// Reveal (RENDER §20): the frame first — its rules one hand-drawn stroke after another, horizontals then
+// verticals (v0.6) — then the head row's tint, then the cells in reading order, each for a share of the
+// time by its amount of text and written left to right behind a front (v0.6; v0.5 faded them in). The
+// stroke or cell being written carries `data-tip` (the board's pen rides on it).
+//
+// v0.6 choice card (`OpPoll`, OPS §13.1, RENDER §20.3): the question in the first half, then the option
+// boxes one by one in the second (each: its frame, then its letter and value). The card only shows; the
+// page's PollCard takes the taps. Pure: same (op, progress, width) → same string.
+import type { OpPoll, Run, TabStyle } from '@lt/contracts';
 import { estimateMeasurer } from '../layout';
 import { mathMarkup, typesetMath } from '../typeset';
 import { clamp, clamp01, easeOut, esc, f2 } from '../util';
 import { BOARD_FONT } from '../font';
-import { INK, roughLine, strokeReveal } from './draw';
+import { INK } from './draw';
+import { ROUGH, sketchLine, sketchSvg, type Stroke, tipMark } from './sketch';
 
 export const TAB_W = 520;
 export const TAB_CELL = 18;
@@ -224,6 +231,35 @@ function cellMarkup(cell: CellGeom, left: number, top: number, colW: number, row
   return out;
 }
 
+/** The rules of a table frame (horizontals, then verticals) as strokes, with their widths. */
+function frameStrokes(tab: TabLike, g: TabGeom): Stroke[] {
+  const left = g.cols[0]!.x;
+  const right = g.cols[g.cols.length - 1]!.x + g.cols[g.cols.length - 1]!.w;
+  const [top, bottom] = [g.ys[0]!, g.ys[g.ys.length - 1]!];
+  const out: Stroke[] = [];
+  const pen = (width: number) => ({ roughness: ROUGH.grid, bowing: 0.25, width, single: true });
+  if (g.style === 'table') {
+    g.ys.forEach((y, i) => out.push(...sketchLine([[left, y], [right, y]], `${tab.id}-h${i}`, pen(i === 0 || i === g.ys.length - 1 ? 1.5 : i === 1 ? 1.3 : 1))));
+    const xs = [...g.cols.map((c) => c.x), right];
+    xs.forEach((x, i) => out.push(...sketchLine([[x, top], [x, bottom]], `${tab.id}-v${i}`, pen(i === 0 || i === xs.length - 1 ? 1.5 : 1))));
+  } else {
+    out.push(...sketchLine([[g.divider!, top], [g.divider!, bottom]], `${tab.id}-d`, pen(1.5)));
+    if (g.ys.length > 2) for (const [i, c] of g.cols.entries()) out.push(...sketchLine([[c.x, g.ys[1]! - 3], [c.x + c.w, g.ys[1]! - 3]], `${tab.id}-u${i}`, pen(1.1)));
+  }
+  return out;
+}
+
+/** An id fit for a clip path, made of `s`. */
+const clipId = (s: string): string => `lt-${s.replace(/[^\w-]/g, '_')}`;
+
+/** Content written left to right behind a front: `q` of its width [x0, x1] shows; the front carries the pen tip. */
+function written(body: string, q: number, id: string, x0: number, x1: number, top: number, h: number, attrs = ''): string {
+  if (q <= 0) return '';
+  if (q >= 1) return `<g${attrs}>${body}</g>`;
+  const fx = x0 + (x1 - x0) * q;
+  return `<clipPath id="${id}"><rect x="${f2(x0 - 4)}" y="${f2(top - 4)}" width="${f2(fx - x0 + 4)}" height="${f2(h + 8)}"/></clipPath><g${attrs} clip-path="url(#${id})">${body}</g>${tipMark(fx, top + h * 0.6)}`;
+}
+
 /** Inner SVG markup of a tab at reveal progress `p` in a `w`-wide block. */
 export function tabSvg(tab: TabLike, p: number, w = 560): string {
   if (p <= 0) return '';
@@ -231,22 +267,19 @@ export function tabSvg(tab: TabLike, p: number, w = 560): string {
   const out: string[] = [];
   const left = g.cols[0]!.x;
   const right = g.cols[g.cols.length - 1]!.x + g.cols[g.cols.length - 1]!.w;
-  const [top, bottom] = [g.ys[0]!, g.ys[g.ys.length - 1]!];
+  const top = g.ys[0]!;
+  const frame = frameStrokes(tab, g);
   let from: number;
   if (g.style === 'table') {
-    // frame [0, 0.3]: horizontals then verticals, each from its start; the head row's tint follows
+    // frame [0, 0.3]: one rule after another; the head row's tint follows
     const e = easeOut(clamp01(p / 0.3));
     const tint = clamp01((p - 0.15) / 0.15);
     if (tint > 0 && g.ys.length > 2) out.push(`<rect data-head x="${f2(left)}" y="${f2(top)}" width="${f2(right - left)}" height="${f2(g.ys[1]! - top)}" fill="${HEAD_FILL}" fill-opacity="${f2(0.9 * tint)}"/>`);
-    g.ys.forEach((y, i) => out.push(strokeReveal(roughLine([[left, y], [right, y]], `${tab.id}-h${i}`, { roughness: 0.45, bowing: 0.25 }), e, RULE, i === 0 || i === g.ys.length - 1 ? 1.5 : i === 1 ? 1.3 : 1)));
-    const xs = [...g.cols.map((c) => c.x), right];
-    xs.forEach((x, i) => out.push(strokeReveal(roughLine([[x, top], [x, bottom]], `${tab.id}-v${i}`, { roughness: 0.45, bowing: 0.25 }), e, RULE, i === 0 || i === xs.length - 1 ? 1.5 : 1)));
+    out.push(sketchSvg(frame, e, RULE, { extra: ' data-rule' }));
     from = 0.25;
   } else {
     // pair: the divider [0, 0.4]; a short rule under the headings
-    const e = easeOut(clamp01(p / 0.4));
-    out.push(strokeReveal(roughLine([[g.divider!, top], [g.divider!, bottom]], `${tab.id}-d`, { roughness: 0.5, bowing: 0.3 }), e, RULE, 1.5));
-    if (g.ys.length > 2) for (const [i, c] of g.cols.entries()) out.push(strokeReveal(roughLine([[c.x, g.ys[1]! - 3], [c.x + c.w, g.ys[1]! - 3]], `${tab.id}-u${i}`, { roughness: 0.5, bowing: 0.3 }), e, RULE, 1.1));
+    out.push(sketchSvg(frame, easeOut(clamp01(p / 0.4)), RULE, { extra: ' data-rule' }));
     from = 0.2;
   }
   const win = cellWindows(g, from);
@@ -256,9 +289,73 @@ export function tabSvg(tab: TabLike, p: number, w = 560): string {
       const q = b > a ? clamp01((p - a) / (b - a)) : p >= b ? 1 : 0;
       if (q <= 0 || !cell.lines.length) return;
       const col = g.cols[c]!;
-      const body = cellMarkup(cell, col.x, g.ys[r]!, col.w, g.ys[r + 1]! - g.ys[r]!, g.style === 'pair' ? 'left' : 'centre', r === 0);
-      out.push(`<g data-cell="${r},${c}" opacity="${f2(clamp(q, 0, 1))}">${body}</g>`);
+      const rowH = g.ys[r + 1]! - g.ys[r]!;
+      const align = g.style === 'pair' ? 'left' : 'centre';
+      const body = cellMarkup(cell, col.x, g.ys[r]!, col.w, rowH, align, r === 0);
+      const x0 = align === 'centre' ? col.x + (col.w - cell.w) / 2 : col.x + TAB_PAD;
+      out.push(written(body, clamp(q, 0, 1), clipId(`${tab.id}-c${r}-${c}`), x0, x0 + cell.w, g.ys[r]! + (rowH - cell.h) / 2, cell.h, ` data-cell="${r},${c}"`));
     }),
   );
   return out.join('');
 }
+
+// ---------- v0.6 choice card ----------
+
+/** Choice card geometry (RENDER §20.3, in the 520-wide column inside a `w`-wide block). */
+export const POLL_CARD = { w: 520, stem: 20, opt: 19, optMinH: 40, optPad: 8, optGap: 8, badgeX: 20, badgeR: 11, textX: 42, stemGap: 10, radius: 10 } as const;
+
+export interface PollCardGeom {
+  stem: CellGeom;
+  x0: number;
+  opts: { letter: string; y: number; h: number; cell: CellGeom }[];
+  h: number;
+}
+
+/** Layout of a choice card. */
+export function pollCardGeom(op: Pick<OpPoll, 'stem' | 'opts'>, w = 560): PollCardGeom {
+  const x0 = (w - POLL_CARD.w) / 2;
+  const stem = layoutCell(op.stem, POLL_CARD.w - 24, POLL_CARD.stem);
+  let y = TOP + stem.h + POLL_CARD.stemGap;
+  const opts = op.opts.map((o) => {
+    const cell = layoutCell([{ t: 'math', s: o.tex }], POLL_CARD.w - POLL_CARD.textX - 16, POLL_CARD.opt);
+    const h = Math.max(POLL_CARD.optMinH, cell.h + 2 * POLL_CARD.optPad);
+    const out = { letter: o.letter, y, h, cell };
+    y += h + POLL_CARD.optGap;
+    return out;
+  });
+  return { stem, x0, opts, h: y - POLL_CARD.optGap + TOP };
+}
+
+/** Block height of a choice card. */
+export const pollCardHeight = (op: Pick<OpPoll, 'stem' | 'opts'>): number => pollCardGeom(op).h;
+
+/** Inner SVG markup of a choice card at reveal progress `p`: question [0, 0.5], then the options one by one. */
+export function pollCardSvg(op: Pick<OpPoll, 'id' | 'stem' | 'opts'>, p: number, w = 560): string {
+  if (p <= 0) return '';
+  const g = pollCardGeom(op, w);
+  const out: string[] = [];
+  const stemBody = cellMarkup(g.stem, g.x0 + 4 - TAB_PAD, TOP, POLL_CARD.w, g.stem.h, 'left', false);
+  out.push(written(stemBody, clamp01(p / 0.5), clipId(`${op.id}-stem`), g.x0 + 4, g.x0 + 4 + g.stem.w, TOP, g.stem.h, ' data-stem'));
+  const n = Math.max(1, g.opts.length);
+  g.opts.forEach((o, i) => {
+    const q = clamp01((p - 0.5 - (0.5 * i) / n) / (0.5 / n));
+    if (q <= 0) return;
+    const [bx, bw] = [g.x0, POLL_CARD.w];
+    const r = POLL_CARD.radius;
+    const box: Pt2[] = [[bx + r, o.y], [bx + bw - r, o.y], [bx + bw, o.y + r], [bx + bw, o.y + o.h - r], [bx + bw - r, o.y + o.h], [bx + r, o.y + o.h], [bx, o.y + o.h - r], [bx, o.y + r], [bx + r, o.y]];
+    let body = sketchSvg(sketchLine(box, `${op.id}-opt${o.letter}`, { roughness: ROUGH.grid, bowing: 0.3, width: 1.5, single: true }), easeOut(clamp01(q / 0.5)), RULE);
+    const t = clamp01((q - 0.5) / 0.5);
+    if (t > 0) {
+      const cy = o.y + o.h / 2;
+      body += `<g opacity="${f2(t)}"><circle cx="${f2(bx + POLL_CARD.badgeX)}" cy="${f2(cy)}" r="${POLL_CARD.badgeR}" fill="${HEAD_FILL}"/>` +
+        `<text x="${f2(bx + POLL_CARD.badgeX)}" y="${f2(cy + 5)}" text-anchor="middle" font-size="14" fill="${INK}" style="font-family:${esc(BOARD_FONT)}">${esc(o.letter)}</text></g>`;
+      const tx = bx + POLL_CARD.textX;
+      const ty = o.y + (o.h - o.cell.h) / 2;
+      body += written(cellMarkup(o.cell, tx - TAB_PAD, ty, o.cell.w + 2 * TAB_PAD, o.cell.h, 'left', false), t, clipId(`${op.id}-o${o.letter}`), tx, tx + o.cell.w, ty, o.cell.h);
+    }
+    out.push(`<g data-opt="${esc(o.letter)}">${body}</g>`);
+  });
+  return out.join('');
+}
+
+type Pt2 = [number, number];

@@ -2,7 +2,9 @@
 figure kinds ``plot2d`` and ``chem``: docs/V02-ARCH.md §2; ``pedigree`` and ``mol3d``:
 docs/V03-ARCH.md §2; v0.5: ``tier`` / ``aim`` / ``brief``, figure kinds ``calc`` / ``line1d`` /
 ``diagram``, the verbs ``tab`` / ``pic``, ``mark #tag``, ``jot term`` / ``quote``, ``#tag``, ``chain=`` and
-inline emphasis: docs/V05-ARCH.md §2.3, docs/handoff/V05-A.md).
+inline emphasis: docs/V05-ARCH.md §2.3, docs/handoff/V05-A.md; v0.6: ``poll`` blocks with ``+ - =`` lines and
+``opt … why=``, the verbs ``swap`` / ``wipe`` / ``page``, and the ``% <calc statement>`` lines of a live answer:
+docs/V05-ARCH.md §3.3, §3.4, §4.4, docs/handoff/V06-A.md).
 
 Each line is classified by its head word; structured lines are parsed with the Lark grammar in
 ``grammar.lark`` and every name is then checked against a whitelist. Nothing is evaluated.
@@ -20,10 +22,12 @@ from lark.exceptions import UnexpectedCharacters, UnexpectedEOF, UnexpectedInput
 
 from pydantic import TypeAdapter
 
-from contracts import AnyScene, Call
+from collections.abc import Mapping
+
+from contracts import AnyScene, CalcScene, Call, ConstDecl, Fact
 
 from .errors import Diag, ScriptError
-from .nodes import Action, Cue, FigBlock, Marked, Part, Ref, Say, Script, Section, Slot
+from .nodes import Action, CalcImport, Cue, FigBlock, Marked, Opt, Part, PollBlock, Ref, Say, Script, Section, Slot
 
 # Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2, docs/V03-ARCH.md §2). Each
 # kind has its own model-layer statements (``KIND_HEADS``), measures and predicates; the
@@ -120,7 +124,7 @@ _NUM = r"-?\d+(?:\.\d+)?"
 DIAGRAM_TOKEN_RE = re.compile(
     rf'\s*(?:\(\s*({_NUM})\s*,\s*({_NUM})\s*\)|"([^"]*)"|({_NUM})(?![\w.])|([A-Za-z_][A-Za-z0-9_]*))')
 
-VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid", "tab", "pic"}
+VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid", "tab", "pic", "swap", "wipe", "page"}
 ROLES = {"headline", "derive", "remark", "conclusion", "term", "quote"}
 STYLES = {"rule", "ring", "frame", "shade", "bar"}  # material marks
 MARK_STYLES = ("stress", "shade", "rule", "ring")  # v0.5: inline emphasis and `mark #tag`
@@ -129,6 +133,20 @@ EMPHASIS = {"**": ("stress", "**"), "==": ("shade", "=="), "__": ("rule", "__"),
 TAG_RE = re.compile(r"#([A-Za-z_][A-Za-z0-9_]*)")
 CHAIN_RE = re.compile(r"chain=([A-Za-z_][A-Za-z0-9_]*)")
 TAG_MARK_RE = re.compile(r'#([A-Za-z_][A-Za-z0-9_]*)(?:\s+~"([^"]*)")?(?:\s+([A-Za-z_]+))?\s*(?::=(.*))?')
+# ---- poll (V05-ARCH §3.4, v0.6)
+POLL_KINDS = ("open", "choice")
+POLL_GROUPS = {">": "ask", "+": "right", "-": "hint", "=": "reveal"}  # line mark -> PollBlock list
+POLL_GROUP_ZH = {"ask": "> 行（问题）", "right": "+ 行（答对时说的话）", "hint": "- 行（提示）", "reveal": "= 行（揭晓答案）"}
+OPT_LETTERS = "ABCD"
+POLL_WAIT = (5, 120)  # seconds a `wait=` may give
+_VALUE = r"\{[^{}]*\}|\$[^$]*\$"  # a slot or a $…$ LaTeX value
+POLL_ARG_RE = re.compile(rf"\s*(?:after=(\S*)|wait=(\S*)|expect=({_VALUE}|\S*)|(\S+))")
+OPT_RE = re.compile(rf"([A-Za-z])\s+({_VALUE})(?:\s+why=(.*))?")
+
+# ---- live answer (V05-ARCH §3.3, v0.6): `% <calc statement>` lines before the first sentence of a qa branch
+LIVE_FIG = "Z"  # name of the calc block the `% ` lines make
+IMPORT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)")
+
 KIND_HEADS = {  # model-layer statements per figure kind, in the order they are listed to the author
     "solid3d": ("solid", "param", "let", "seg", "ask", "prove", "check"),
     "plot2d": ("func", "span", "let", "ask", "prove", "check"),
@@ -900,6 +918,15 @@ def _emphasis(payload: list[str | Slot]) -> list[Marked]:
     return out
 
 
+def emphasis(payload: list[str | Slot]) -> list[Marked]:
+    """Public form of the inline-emphasis cut (v0.6, for ``swap #tag := …`` whose target turns out to be a text
+    block): ``ValueError`` with a Chinese message when the markers do not pair up or nest."""
+    try:
+        return _emphasis(payload)
+    except _Bad as e:
+        raise ValueError(str(e)) from None
+
+
 def _heads(head: str, verb: str, words: tuple[str, ...] | set[str], chain: bool = False) -> dict[str, str]:
     """The words between the verb and ``:=``: ``#tag``, ``chain=<name>`` (only when ``chain``) and one
     plain word out of ``words`` (a role or a style), each at most once."""
@@ -992,6 +1019,20 @@ def _action(no: int, cue: int, verb: str, rest: str) -> Action:
             raise _Bad("mark 的 := 后面是空的")
         act.tag, act.quote, act.style = tag, quote, style or "shade"
         act.gloss = _payload(gloss.strip()) if gloss is not None else None
+    elif verb == "swap":
+        head, sep, text = rest.partition(":=")
+        tag = TAG_RE.fullmatch(head.strip())
+        if not sep or not tag or not text.strip():
+            raise _Bad("改写已写的块要写成「swap #标签 := 新内容」（jot 的块写文字，eq 的块写公式）")
+        act.tag, act.text = tag.group(1), _payload(text.strip())
+    elif verb == "wipe":
+        tag = TAG_RE.fullmatch(rest)
+        if not tag:
+            raise _Bad("擦掉一块要写成「wipe #标签」，一次一个标签")
+        act.tag = tag.group(1)
+    elif verb == "page":
+        if rest:
+            raise _Bad(f"page 后面不写东西（换一页板），这里多了「{rest[:20]}」")
     elif verb in ("show", "pulse"):
         act.refs = [_ref(r) for r in _tree("a_refs", rest).children]
     elif verb == "meas":
@@ -1019,6 +1060,166 @@ def _action(no: int, cue: int, verb: str, rest: str) -> Action:
     return act
 
 
+# ---------------------------------------------------------------- poll blocks (v0.6)
+
+
+def _poll_value(text: str, what: str) -> Slot | str:
+    """A poll's expected value or an option: a value slot ``{=W.x}`` / ``{=W.x:deg}``, or ``$…$`` LaTeX."""
+    if text.startswith("{"):
+        m = SLOT_RE.fullmatch(text)
+        if not m:
+            raise _Bad(f"{what}「{text}」不是槽位，写成 {{=W.x}} 或 $…$")
+        slot = _slot(m)
+        if slot.kind != "=":
+            raise _Bad(f"{what}要写一个值 {{=W.x}}，关系结论 {text} 不能当答案")
+        return slot
+    if len(text) >= 2 and text[0] == text[-1] == "$" and text[1:-1].strip():
+        return text[1:-1].strip()
+    raise _Bad(f"{what}写成槽位 {{=W.x}} 或 $…$，而不是「{text}」")
+
+
+def _poll_header(rest: str, no: int) -> PollBlock:
+    """``k1 after=b4 open expect={=W.a10} wait=30`` (keys in any order, each once)."""
+    pid, _, tail = rest.partition(" ")
+    if not IDENT_RE.fullmatch(pid):
+        raise _Bad("poll 要写成「poll <id> after=<段> open|choice [expect=…] [wait=秒]」，id 由字母、数字、下划线组成")
+    found: dict[str, object] = {}
+    pos, tail = 0, tail.strip()
+    while pos < len(tail):
+        m = POLL_ARG_RE.match(tail, pos)
+        if not m or m.end() == pos:
+            break
+        pos = m.end()
+        after, wait, expect, word = m.groups()
+        key = "after" if after is not None else "wait" if wait is not None else "expect" if expect is not None else "kind"
+        if key in found:
+            raise _Bad(f"poll {pid} 的 {key if key != 'kind' else 'open / choice'} 写了两次")
+        if key == "after":
+            if not IDENT_RE.fullmatch(after):
+                raise _Bad(f"after= 后面写段的 id（如 after=b4），而不是「{after}」")
+            found[key] = after
+        elif key == "wait":
+            if not re.fullmatch(r"\d+", wait) or not POLL_WAIT[0] <= int(wait) <= POLL_WAIT[1]:
+                raise _Bad(f"wait= 写等待的秒数，{POLL_WAIT[0]} 到 {POLL_WAIT[1]} 之间的整数，而不是「{wait}」")
+            found[key] = int(wait)
+        elif key == "expect":
+            found[key] = _poll_value(expect, "expect=")
+        else:
+            if word not in POLL_KINDS:
+                raise _Bad(f"poll {pid} 看不懂「{word}」：写 after=…、open 或 choice、expect=…、wait=…")
+            found[key] = word
+    if "after" not in found:
+        raise _Bad(f"poll {pid} 要写 after=<段>：它跟在哪一段后面")
+    if "kind" not in found:
+        raise _Bad(f"poll {pid} 要写 open（说出或打出答案）或 choice（选择题）")
+    return PollBlock(id=pid, line=no, after=str(found["after"]), kind=str(found["kind"]),
+                     expect=found.get("expect"), wait=found.get("wait"))  # type: ignore[arg-type]
+
+
+def _poll_opt(rest: str, no: int, poll: PollBlock) -> None:
+    """``opt B {=W.s2} why=…``: appended to ``poll.opts``. A bad line with a readable letter is still counted (with
+    a placeholder value; the script fails anyway), so the letters after it are not reported too."""
+    if poll.kind != "choice":
+        raise _Bad(f"poll {poll.id} 是 open，不能写 opt（选项只属于 choice）")
+    i = OPT_LETTERS.index(poll.opts[-1].letter) + 1 if poll.opts and poll.opts[-1].letter in OPT_LETTERS else 0
+    if i >= len(OPT_LETTERS):
+        raise _Bad(f"poll {poll.id} 最多 {len(OPT_LETTERS)} 个选项")
+    letter = rest[:1]
+    try:
+        m = OPT_RE.fullmatch(rest)
+        if not m:
+            raise _Bad("选项要写成「opt <字母> {=W.x} [why=错因]」或「opt <字母> $…$ [why=错因]」")
+        _, value, why = m.groups()
+        if why is not None and not why.strip():
+            raise _Bad(f"选项 {letter} 的 why= 后面是空的")
+        if letter != OPT_LETTERS[i]:
+            raise _Bad(f"poll {poll.id} 的选项按 A、B、C、D 的顺序写，这里应是 {OPT_LETTERS[i]}，而不是「{letter}」")
+        poll.opts.append(Opt(no, letter, _poll_value(value, f"选项 {letter} "), why.strip() if why is not None else None))
+    except _Bad:
+        if letter.upper() in OPT_LETTERS:
+            poll.opts.append(Opt(no, letter.upper(), "?", None))
+        raise
+
+
+def _poll_done(poll: PollBlock) -> list[Diag]:
+    """Structure of a finished poll block (the meaning, rules P1–P4, is the compiler's)."""
+    diags = []
+    for group, zh in POLL_GROUP_ZH.items():
+        if not getattr(poll, group):
+            diags.append(Diag(poll.line, None, f"poll {poll.id} 缺少 {zh}"))
+    if poll.kind == "open" and poll.expect is None:
+        diags.append(Diag(poll.line, None, f"poll {poll.id} 是 open，要写 expect=<期望答案>（槽位 {{=W.x}} 或 $…$）"))
+    if poll.kind == "choice" and len(poll.opts) < 2:
+        diags.append(Diag(poll.line, None, f"poll {poll.id} 是 choice，至少要两个 opt 行"))
+    return diags
+
+
+# ---------------------------------------------------------------- live answers (v0.6)
+
+
+def fold_imports(fb: FigBlock, facts: Mapping[str, Fact]) -> CalcScene:
+    """The scene the kernel evaluates for a calc block with imports (the ``% `` lines of a live answer): each
+    ``% let h = F.be`` becomes ``let h = <SymPy exact value of F.be>`` in front of the block's own lets, and the
+    block is otherwise unchanged. ``facts`` maps ``"F.be"`` to the fact computed by the earlier figure. Only facts
+    with one number (``float`` not null) can be imported; anything else raises ``ScriptError`` with the import's
+    line. Without imports the scene is returned as it is."""
+    sc = fb.scene
+    if not fb.imports:
+        return sc  # type: ignore[return-value]
+    assert isinstance(sc, CalcScene)
+    diags, lets = [], []
+    for imp in fb.imports:
+        fact = facts.get(imp.src)
+        if fact is None:
+            diags.append(Diag(imp.line, None, f"事实 {imp.src} 不存在（% let 只能取前面图里算出的事实）"))
+        elif fact.float is None:
+            diags.append(Diag(imp.line, None, f"{imp.src} 不是一个数（{fact.kind}），不能拿来现算"))
+        else:
+            lets.append(ConstDecl(name=imp.name, expr=fact.exact, line=imp.line))
+    if diags:
+        raise ScriptError(diags)
+    return sc.model_copy(update={"lets": [*lets, *sc.lets]})
+
+
+def _live_line(line: str, no: int, sec: Section | None, state: dict, figs: list[dict]) -> None:
+    """One ``% <calc statement>`` line. ``state`` holds the live calc block (``fig``, made by the first line) and
+    the qa branch that owns it (``owner``)."""
+    if sec is None or sec.kind != "qa":
+        raise _Bad("% 行只能写在临场回答（qa 分支）里")
+    if sec.says:
+        raise _Bad("% 行要写在这个 qa 分支的第一句讲稿（>）前面")
+    live = state.get("fig")
+    if live is None:
+        if any(f["name"] == LIVE_FIG for f in figs):
+            raise _Bad(f"脚本里已经有图「{LIVE_FIG}」，% 行算出的块要用这个名字")
+        live = {"name": LIVE_FIG, "kind": "calc", "line": no, "seg_lines": {}, "bad": set(), "once": set(),
+                "aux": {"names": set(), "funcs": set(), "items": set(), "labels": 0, "imports": []},
+                "asks": [], "proves": [], "checks": [], "vars": [], "funcs": [], "lets": [], "live": sec.id}
+        figs.append(live)
+        state.update(fig=live, owner=sec.id)
+    elif state["owner"] != sec.id:
+        raise _Bad(f"只有一个 qa 分支能写 % 行（qa {state['owner']} 已经写了）")
+    stmt = line[1:].strip()
+    head, _, rest = stmt.partition(" ")
+    rest = rest.split(" #")[0].split("\t#")[0].strip()
+    try:
+        if head not in KIND_HEADS["calc"]:
+            raise _Bad(f"% 后面写一条 calc 语句：{' / '.join(KIND_HEADS['calc'])}，而不是「{head[:20]}」")
+        m = IMPORT_RE.fullmatch(rest) if head == "let" else None
+        if m:
+            name, src = m.groups()
+            if not NAME_RE.fullmatch(name):
+                raise _Bad(f"let 的名字应以小写字母开头，而不是「{name}」")
+            if src.partition(".")[0] == LIVE_FIG:
+                raise _Bad(f"% let 取的是前面图里的事实，不能取 {LIVE_FIG} 自己的")
+            live["aux"]["imports"].append(CalcImport(_calc_name(live, name, head), src, no))
+        else:
+            _model_line(head, rest, no, live)
+    except _Bad:
+        live["bad"].add("ask")  # reported already; do not also report "needs an ask"
+        raise
+
+
 # ---------------------------------------------------------------- file
 
 
@@ -1031,6 +1232,16 @@ def parse(text: str) -> Script:
     sec: Section | None = None
     seen_ids: set[tuple[str, str]] = set()
     has_header = False
+    poll: PollBlock | None = None  # v0.6: the open poll block
+    poll_last: Say | None = None  # its last sentence, of any group (action lines attach to it)
+    lost_poll = False  # the last `poll` header was bad: its lines are skipped
+    live: dict = {}  # v0.6: the calc block of the `% ` lines ("fig") and the qa branch that wrote them ("owner")
+
+    def close_poll() -> None:
+        nonlocal poll, poll_last, lost_poll
+        if poll is not None:
+            diags.extend(_poll_done(poll))
+        poll, poll_last, lost_poll = None, None, False
 
     for no, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
         line = raw.strip()
@@ -1038,8 +1249,40 @@ def parse(text: str) -> Script:
             continue
         head, _, rest = line.partition(" ")
         rest = rest.strip()
+        body = sec is not None or poll is not None or lost_poll or bool(script.polls)
         try:
-            if line.startswith(">"):
+            if (poll is not None or lost_poll) and (line[0] in POLL_GROUPS or line[0] == "@" or head == "opt"):
+                if lost_poll:
+                    continue
+                assert poll is not None
+                if line[0] in POLL_GROUPS:
+                    poll_last = Say(no, [])
+                    getattr(poll, POLL_GROUPS[line[0]]).append(poll_last)
+                    poll_last.parts = _say_parts(line[1:].strip())
+                elif line[0] == "@":
+                    m = ACTION_RE.fullmatch(line)
+                    if not m:
+                        raise _Bad("动作行要写成「@n <动词> …」")
+                    if poll_last is None:
+                        raise _Bad("动作行必须跟在一句讲稿（> + - =）后面")
+                    poll_last.actions.append(_action(no, int(m.group(1)), m.group(2), m.group(3).strip()))
+                else:
+                    _poll_opt(rest, no, poll)
+            elif line[0] in "+-=" or head == "opt":
+                raise _Bad("+ - = 行和 opt 行只能写在 poll 块里")
+            elif line.startswith("%"):
+                _live_line(line, no, sec, live, figs)
+            elif head == "poll":
+                close_poll()
+                fig, lost_fig, sec, lost_poll = None, False, None, True
+                if not script.stanzas:
+                    raise _Bad("poll 块写在它跟着的那个 stanza 后面")
+                block = _poll_header(rest, no)
+                if any(p.id == block.id for p in script.polls):
+                    raise _Bad(f"poll 的 id「{block.id}」重复")
+                poll, lost_poll = block, False
+                script.polls.append(poll)
+            elif line.startswith(">"):
                 if sec is None:
                     raise _Bad("讲稿行（>）必须写在 stanza 或 qa 下面")
                 sec.says.append(Say(no, _say_parts(line[1:].strip())))
@@ -1067,7 +1310,7 @@ def parse(text: str) -> Script:
                 script.unsupported.append((rest or "未说明原因", no))
             elif head in ("tier", "aim"):
                 fig, lost_fig = None, False
-                if sec is not None:
+                if body:
                     raise _Bad(f"{head} 是脚本头，要写在第一个 stanza 之前")
                 if getattr(script, f"{head}_line") is not None:
                     raise _Bad(f"{head} 只能写一次")
@@ -1089,7 +1332,7 @@ def parse(text: str) -> Script:
                 sec.brief, sec.brief_line = rest, no
             elif head == "fig":
                 fig, lost_fig = None, True
-                if sec is not None:
+                if body:
                     raise _Bad("fig 块必须写在第一个 stanza 之前")
                 name, kind = _tree("m_fig", rest).children
                 if kind not in FIG_KINDS:
@@ -1117,6 +1360,7 @@ def parse(text: str) -> Script:
                     raise _Bad(f"「{head}」只能写在 fig 块里（呈现层不能新增实体或事实）")
                 _model_line(head, rest.split(" #")[0].split("\t#")[0].strip(), no, fig)
             elif head in ("stanza", "qa"):
+                close_poll()
                 fig, lost_fig = None, False
                 sid, _, tail = rest.partition(" ")
                 if not IDENT_RE.fullmatch(sid):
@@ -1139,18 +1383,21 @@ def parse(text: str) -> Script:
                 sec.says.append(Say(no, []))  # keep the following action lines attached
             elif head in MODEL_HEADS and fig is not None:
                 fig["bad"].add(head)  # reported already; do not also report "missing solid / func / rxn"
+    close_poll()
 
     for f in figs:
         line, seg_lines, bad = f.pop("line"), f.pop("seg_lines"), f.pop("bad")
+        owner, imports = f.pop("live", None), f["aux"].get("imports", [])
         f.pop("once"), f.pop("aux")
         need = REQUIRED[f["kind"]]
         alts = need.split(" 或 ")
         if not any(f[_REQUIRED_KEY.get(h, h)] for h in alts):
             if not bad & set(alts):
-                diags.append(Diag(line, None, f"图「{f['name']}」缺少 {need} 行"))
+                what = "% 行里至少要有一条 ask（现算的量）" if owner else f"图「{f['name']}」缺少 {need} 行"
+                diags.append(Diag(line, None, what))
             continue
         if not diags:
-            script.figs.append(FigBlock(_SCENE.validate_python(f), line, seg_lines))
+            script.figs.append(FigBlock(_SCENE.validate_python(f), line, seg_lines, live=owner, imports=imports))
     if diags:
         raise ScriptError(diags)
     return script

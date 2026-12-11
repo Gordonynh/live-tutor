@@ -225,7 +225,9 @@ def test_golden_p03_script_examples():
     assert [(o.k, o.at, o.cells) for o in u.ops] == [("fig.grid", 0, [(1, 0), (1, 1)]), ("fig.grid", 23, [(2, 0), (2, 1)])]
     u = utts["b4.u2"]  # arcs are drawn one after the other
     assert [(o.k, o.ents) for o in u.ops] == [("fig.show", ["arc(f,1)"]), ("fig.show", ["arc(f,2)"]), ("fig.show", ["arc(f,3)"])]
-    assert all(700 <= o.dur <= 1600 for o in u.ops)
+    # v0.6 (§5.2): shapes cost by stroke length, never under the 400 ms floor; one pen: each arc after the last
+    assert all(o.dur >= 400 for o in u.ops)
+    assert all(b.t >= a.t + a.dur + 80 for a, b in zip(u.ops, u.ops[1:]))
     u = utts["b5.u3"]  # a value slot right after $…$ joins that math run (one formula, even spacing round "=")
     assert u.say == "先看极值点：f(负一) 等于三，f(一) 等于负一。"
     assert [r.model_dump() for r in u.ops[1].runs] == [{"t": "math", "s": "f(-1)=3"}]

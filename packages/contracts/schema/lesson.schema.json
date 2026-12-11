@@ -2142,6 +2142,87 @@
       "title": "OpMath",
       "type": "object"
     },
+    "OpPage": {
+      "additionalProperties": false,
+      "description": "``page`` (v0.6, §4.4): a new board page starts at ``t``; the old page slides away (dragging the clock back\nbefore ``t`` brings it back). Blocks after it are laid out on the new page. Figures the new page uses are\npinned again at its top.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "page",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k"
+      ],
+      "title": "OpPage",
+      "type": "object"
+    },
     "OpPic": {
       "additionalProperties": false,
       "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.",
@@ -2272,6 +2353,227 @@
         "src"
       ],
       "title": "OpPic",
+      "type": "object"
+    },
+    "OpPoll": {
+      "additionalProperties": false,
+      "description": "The card of a choice poll on the board (v0.6, §3.4): the stem, then one box per option. Written in the\nfirst sentence of ``Poll.ask``; the stem takes the first half of ``dur``, the boxes appear one by one in the\nsecond half, and the options become clickable only when the card is fully written. The result (tick on the\npicked letter if right, cross if wrong) is session state from ``poll.result``, not an op: wiping or\nrewinding never changes it.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "poll",
+          "title": "K",
+          "type": "string"
+        },
+        "opts": {
+          "description": "2–4 options, letters A, B, … in order",
+          "items": {
+            "$ref": "#/$defs/PollOpt"
+          },
+          "title": "Opts",
+          "type": "array"
+        },
+        "poll": {
+          "description": "id of the poll (Poll.id), e.g. \"k2\"",
+          "title": "Poll",
+          "type": "string"
+        },
+        "stem": {
+          "description": "the question written above the boxes",
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "title": "Stem",
+          "type": "array"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "poll",
+        "stem",
+        "opts"
+      ],
+      "title": "OpPoll",
+      "type": "object"
+    },
+    "OpSwap": {
+      "additionalProperties": false,
+      "description": "``swap #tag := …`` (v0.6, §4.4): rewrite a block already written by ``jot`` or ``eq``. The block keeps\nits place, its role and its tag; its height is reserved as max(old, new) when the column is laid out, so\nnothing below it moves. At ``t`` the old content fades out in 120 ms and the new content is written in\n``dur``. Exactly one of ``runs`` (the block is a text line) and ``tex`` (the block is a formula) is set.\n``vet`` / ``vet_why`` (general tier) are the marks of the new content.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "swap",
+          "title": "K",
+          "type": "string"
+        },
+        "runs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "new content of a text block",
+          "title": "Runs"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "description": "the `#tag` of the block it rewrites (without #)",
+          "title": "Tag",
+          "type": "string"
+        },
+        "tex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "new content of a formula block",
+          "title": "Tex"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tag"
+      ],
+      "title": "OpSwap",
       "type": "object"
     },
     "OpTab": {
@@ -2521,6 +2823,93 @@
         "runs"
       ],
       "title": "OpText",
+      "type": "object"
+    },
+    "OpWipe": {
+      "additionalProperties": false,
+      "description": "``wipe #tag`` (v0.6, §4.4): the block fades out at ``t`` (``dur`` is the fade); its room stays empty\nuntil the end of the page, so nothing below it moves.",
+      "properties": {
+        "at": {
+          "description": "character offset of the cue in Utt.say",
+          "title": "At",
+          "type": "integer"
+        },
+        "dur": {
+          "description": "reveal duration in ms",
+          "title": "Dur",
+          "type": "integer"
+        },
+        "id": {
+          "description": "<utt id>.<n>, n counts from 1 within the utterance",
+          "title": "Id",
+          "type": "string"
+        },
+        "k": {
+          "const": "wipe",
+          "title": "K",
+          "type": "string"
+        },
+        "t": {
+          "description": "start, ms from the start of the utterance",
+          "title": "T",
+          "type": "integer"
+        },
+        "tag": {
+          "description": "the `#tag` of the block it removes (without #)",
+          "title": "Tag",
+          "type": "string"
+        },
+        "vet": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check)",
+          "title": "Vet"
+        },
+        "vet_why": {
+          "anyOf": [
+            {
+              "enum": [
+                "parse",
+                "unbound",
+                "timeout",
+                "text",
+                "needs_check",
+                "premise",
+                "unit",
+                "plot",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.5: why the block is open; only with vet = open",
+          "title": "Vet Why"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "t",
+        "dur",
+        "k",
+        "tag"
+      ],
+      "title": "OpWipe",
       "type": "object"
     },
     "Page": {
@@ -3024,6 +3413,223 @@
       "title": "PlotWindow",
       "type": "object"
     },
+    "Poll": {
+      "additionalProperties": false,
+      "description": "The tutor asks and waits (script ``poll k1 after=b4 open expect={=W.a10} wait=30``; docs/V05-ARCH.md §3.4).\nAfter the last sentence of stanza ``after`` the player plays ``ask`` and waits ``wait_ms`` for a ``reply``.\nThe server judges and answers ``poll.result``: ``hint`` is played from this lesson, ``right`` / ``reveal``\narrive inside ``poll.result.utts`` because the page never has them. Sentence ids: ``poll.<id>.<group>.u<n>``.\n\nIn the server's lesson package every field is filled; the page's ``lesson.json`` has ``key``, ``right`` and\n``reveal`` removed (empty → left out of the JSON). ``ask`` and ``hint`` never contain the answer (rule P2).",
+      "properties": {
+        "after": {
+          "description": "id of the stanza the poll follows, \"b4\"",
+          "title": "After",
+          "type": "string"
+        },
+        "ask": {
+          "description": "the question (script `>` lines)",
+          "items": {
+            "$ref": "#/$defs/Utt"
+          },
+          "title": "Ask",
+          "type": "array"
+        },
+        "hint": {
+          "description": "played after the first wrong answer or timeout (script `-` lines)",
+          "items": {
+            "$ref": "#/$defs/Utt"
+          },
+          "title": "Hint",
+          "type": "array"
+        },
+        "id": {
+          "description": "\"k1\"; unique in the lesson",
+          "title": "Id",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PollKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "server only: the answer"
+        },
+        "kind": {
+          "description": "open: the student says or types a value; choice: the student picks an option (the card OpPoll is in the first ask sentence)",
+          "enum": [
+            "open",
+            "choice"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "opts": {
+          "description": "choice only: the options",
+          "items": {
+            "$ref": "#/$defs/PollOpt"
+          },
+          "title": "Opts",
+          "type": "array"
+        },
+        "reveal": {
+          "description": "server only: the answer, after the second wrong answer or timeout (script `=` lines; contains the expected value)",
+          "items": {
+            "$ref": "#/$defs/Utt"
+          },
+          "title": "Reveal",
+          "type": "array"
+        },
+        "right": {
+          "description": "server only: played when the answer is right (script `+` lines)",
+          "items": {
+            "$ref": "#/$defs/Utt"
+          },
+          "title": "Right",
+          "type": "array"
+        },
+        "wait_ms": {
+          "description": "how long the page waits for an answer (script `wait=30` is seconds; 30 s when absent)",
+          "title": "Wait Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "after",
+        "kind",
+        "wait_ms",
+        "ask",
+        "hint"
+      ],
+      "title": "Poll",
+      "type": "object"
+    },
+    "PollKey": {
+      "additionalProperties": false,
+      "description": "The answer of a poll (§3.4). **Server only**: removed from the ``lesson.json`` a page receives, and never\nsent in any message, log line or file name.",
+      "properties": {
+        "expect": {
+          "$ref": "#/$defs/PollValue",
+          "description": "the expected answer (choice: the value of the right option)"
+        },
+        "letter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "choice: the letter of the right option",
+          "title": "Letter"
+        },
+        "opts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PollValue"
+          },
+          "description": "choice: the value of every option, by letter",
+          "title": "Opts",
+          "type": "object"
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "\"W.a10\" when the expectation is a slot; absent for a literal value (general tier)",
+          "title": "Slot"
+        },
+        "why": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "choice: why each wrong option is wrong (script `why=`), by letter; no numbers",
+          "title": "Why",
+          "type": "object"
+        }
+      },
+      "required": [
+        "expect"
+      ],
+      "title": "PollKey",
+      "type": "object"
+    },
+    "PollOpt": {
+      "additionalProperties": false,
+      "description": "One option of a choice poll as the page sees it (script ``opt B {=W.s2} why=…``). Which option is right\nis not here: it is in ``Poll.key``, which never leaves the server.",
+      "properties": {
+        "letter": {
+          "description": "\"A\", \"B\", \"C\" or \"D\", in script order",
+          "title": "Letter",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading of the value (the kernel's reading for a slot); the judge and the screen reader use it",
+          "title": "Spoken",
+          "type": "string"
+        },
+        "tex": {
+          "description": "LaTeX of the option's value, no CJK (a slot expanded, or the literal $…$ of the script)",
+          "title": "Tex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "letter",
+        "tex",
+        "spoken"
+      ],
+      "title": "PollOpt",
+      "type": "object"
+    },
+    "PollValue": {
+      "additionalProperties": false,
+      "description": "An exact value the judge compares an answer with. Server only (inside ``PollKey``).",
+      "properties": {
+        "deg": {
+          "default": false,
+          "description": "the value is in degrees (the slot was written {=F.x:deg}); the student may say 度",
+          "title": "Deg",
+          "type": "boolean"
+        },
+        "exact": {
+          "description": "SymPy str() of the exact value: \"29\", \"2*sqrt(6)/3\", \"{1, 3}\", \"Interval.open(1, 3)\"",
+          "title": "Exact",
+          "type": "string"
+        },
+        "kind": {
+          "description": "the kernel fact kind of the value: \"scalar\", \"length\", \"angle\", \"set\", \"interval\", \"points\", \"count\", … (a literal value of the general tier: \"scalar\", \"set\" or \"interval\")",
+          "title": "Kind",
+          "type": "string"
+        },
+        "latex": {
+          "description": "board form, no CJK",
+          "title": "Latex",
+          "type": "string"
+        },
+        "spoken": {
+          "description": "Chinese reading",
+          "title": "Spoken",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "exact",
+        "latex",
+        "spoken"
+      ],
+      "title": "PollValue",
+      "type": "object"
+    },
     "Qa": {
       "additionalProperties": false,
       "description": "Pre-authored answer branch (§9.2). Ids starting with ``_`` are reserved and never matched\nby triggers: ``_fallback`` (required, played when nothing matches) and ``_filler`` (optional,\neach utt is one short filler the client plays right after ``ruling.commit``).",
@@ -3186,7 +3792,7 @@
           "type": "integer"
         },
         "id": {
-          "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches",
+          "description": "\"<stanza>.u<n>\" in stanzas, \"qa.<qa id>.u<n>\" in qa branches, \"poll.<poll id>.<group>.u<n>\" in polls (group: ask / right / hint / reveal; v0.6)",
           "title": "Id",
           "type": "string"
         },
@@ -3204,9 +3810,13 @@
                 "mat.mark": "#/$defs/OpMatMark",
                 "mat.view": "#/$defs/OpMatView",
                 "math": "#/$defs/OpMath",
+                "page": "#/$defs/OpPage",
                 "pic": "#/$defs/OpPic",
+                "poll": "#/$defs/OpPoll",
+                "swap": "#/$defs/OpSwap",
                 "tab": "#/$defs/OpTab",
-                "text": "#/$defs/OpText"
+                "text": "#/$defs/OpText",
+                "wipe": "#/$defs/OpWipe"
               },
               "propertyName": "k"
             },
@@ -3249,6 +3859,18 @@
               },
               {
                 "$ref": "#/$defs/OpPic"
+              },
+              {
+                "$ref": "#/$defs/OpPoll"
+              },
+              {
+                "$ref": "#/$defs/OpSwap"
+              },
+              {
+                "$ref": "#/$defs/OpWipe"
+              },
+              {
+                "$ref": "#/$defs/OpPage"
               }
             ]
           },
@@ -3398,12 +4020,33 @@
       "title": "Materials",
       "type": "object"
     },
+    "polls": {
+      "description": "v0.6 the questions the tutor asks, in the order of their `after` stanzas; absent = none. A page's copy has no key / right / reveal",
+      "items": {
+        "$ref": "#/$defs/Poll"
+      },
+      "title": "Polls",
+      "type": "array"
+    },
     "qas": {
       "items": {
         "$ref": "#/$defs/Qa"
       },
       "title": "Qas",
       "type": "array"
+    },
+    "speed": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.6 playback speed this package was voiced and baked for: 1.25 or 1.5 (GET /api/lessons/{id}/speed/{x}); absent = 1. Utterance and op ids are the same in every speed package",
+      "title": "Speed"
     },
     "stanzas": {
       "items": {

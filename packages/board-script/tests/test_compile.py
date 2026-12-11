@@ -34,10 +34,13 @@ def test_with_the_real_kernel(pid, source, anchors, golden):
     """Cross-package check through the KernelPort contract (boardscript itself never imports kernel)."""
     from kernel import Kernel
 
-    got = bake(compile(source(pid), Kernel(), anchors(pid))).model_dump(mode="json")
+    lesson = compile(source(pid), Kernel(), anchors(pid))
     want = golden(f"{pid}.lesson.json")
-    got["figs"]["F"]["camera"] = want["figs"]["F"]["camera"]  # any non-degenerate view is fine
-    assert_equals_golden(got, want)
+    # any non-degenerate view is fine; v0.6: set before baking, the bake measures strokes in that view (§5.2)
+    fig = lesson.figs["F"]
+    camera = type(fig.camera).model_validate(want["figs"]["F"]["camera"])
+    lesson = lesson.model_copy(update={"figs": {**lesson.figs, "F": fig.model_copy(update={"camera": camera})}})
+    assert_equals_golden(bake(lesson).model_dump(mode="json"), want)
 
 
 def test_unbaked_structure_matches_golden(pid, source, kernel, anchors, golden):

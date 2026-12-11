@@ -6,7 +6,8 @@ import type { PlotFig, PlotPoint } from '@lt/contracts';
 import { pulseLevel } from '../fig3d';
 import { mathMarkup, typesetMath } from '../typeset';
 import { clamp, clamp01, easeOut, f2 } from '../util';
-import { HALO, INK, PULSE, arrowHead, haloMath, nameLabel, polyD, roughLine, strokeReveal, type Pt } from './draw';
+import { HALO, INK, PULSE, haloMath, nameLabel, polyD, type Pt } from './draw';
+import { ROUGH, sketchArrow, sketchLine, sketchSvg, tipMark } from './sketch';
 import type { FigBox, FigOps, FigRenderer } from './registry';
 
 export const PLOT_H = 316;
@@ -311,10 +312,9 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
       let body = '';
       for (const t of fig.xticks) body += `<line x1="${f2(fr.sx(t.v))}" y1="${f2(fr.top)}" x2="${f2(fr.sx(t.v))}" y2="${f2(fr.bottom)}" stroke="${C.grid}" stroke-width="1" opacity="${f2(pl)}"/>`;
       for (const t of fig.yticks) body += `<line x1="${f2(fr.left)}" y1="${f2(fr.sy(t.v))}" x2="${f2(fr.right)}" y2="${f2(fr.sy(t.v))}" stroke="${C.grid}" stroke-width="1" opacity="${f2(pl)}"/>`;
-      body += strokeReveal(roughLine([[fr.left - 8, fr.axisY], xEnd], 'plot-x', { roughness: 0.5, bowing: 0.3 }), easeOut(px), C.axis, 1.7);
-      body += strokeReveal(roughLine([[fr.axisX, fr.bottom + 8], yEnd], 'plot-y', { roughness: 0.5, bowing: 0.3 }), easeOut(py), C.axis, 1.7);
-      if (px >= 1) body += `<path d="${arrowHead(xEnd, 1, 0, 8)}" fill="none" stroke="${C.axis}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
-      if (py >= 1) body += `<path d="${arrowHead(yEnd, 0, -1, 8)}" fill="none" stroke="${C.axis}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+      // v0.6: each axis and its arrow head in one hand-drawn stroke (axes are not kernel data: they may wobble)
+      body += sketchSvg(sketchArrow([[fr.left - 8, fr.axisY], xEnd], 'plot-x', { roughness: ROUGH.axis, bowing: 0.3, width: 1.7 }, 8), easeOut(px), C.axis, { extra: ' data-axis="x"' });
+      body += sketchSvg(sketchArrow([[fr.axisX, fr.bottom + 8], yEnd], 'plot-y', { roughness: ROUGH.axis, bowing: 0.3, width: 1.7 }, 8), easeOut(py), C.axis, { extra: ' data-axis="y"' });
       for (const t of fig.xticks) body += `<line x1="${f2(fr.sx(t.v))}" y1="${f2(fr.axisY - 4)}" x2="${f2(fr.sx(t.v))}" y2="${f2(fr.axisY)}" stroke="${C.axis}" stroke-width="1.4" opacity="${f2(pl)}"/>`;
       for (const t of fig.yticks) body += `<line x1="${f2(fr.axisX)}" y1="${f2(fr.sy(t.v))}" x2="${f2(fr.axisX + 4)}" y2="${f2(fr.sy(t.v))}" stroke="${C.axis}" stroke-width="1.4" opacity="${f2(pl)}"/>`;
       body += nameLabel('x', xEnd[0] - 2, fr.axisY + 13, pl, 16, C.axis) + nameLabel('y', fr.axisX - 13, yEnd[1] + 3, pl, 16, C.axis) + nameLabel('O', fr.axisX - 10, fr.axisY + 11, pl, 15, C.axis);
@@ -332,7 +332,9 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
       const arcs = (fig.pieces[e.f] ?? []).map((_, k) => `arc(${e.f},${k + 1})`);
       if (e.t === 'curve' ? arcs.length > 0 && arcs.every(done) : done(e.f) && !arcs.every(done)) continue;
       const lines = cutPolylines(curvePolylines(fig, fr, e.f, e.t === 'arc' ? pieceRange(fig, e.f, e.i) : undefined), p);
-      layer.curves.push(ent(key, lines.map((ln) => `<path d="${polyD(ln)}" fill="none" stroke="${C.curve}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`).join('')));
+      // kernel data: the exact polyline, never sketched; the pen rides on its front while it is drawn
+      const front = p < 1 ? lines[lines.length - 1]?.[lines[lines.length - 1]!.length - 1] : undefined;
+      layer.curves.push(ent(key, lines.map((ln) => `<path d="${polyD(ln)}" fill="none" stroke="${C.curve}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`).join('') + (front ? tipMark(front[0], front[1]) : '')));
     } else if (e.t === 'zone') {
       const [x0, x1] = pieceRange(fig, e.f, e.i);
       const dir = fig.pieces[e.f]![e.i - 1]!.dir;
@@ -361,7 +363,7 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
       layer.guides.push(ent(key, dashed(polyD([[fr.left, y], [fr.left + (fr.right - fr.left) * easeOut(p), y]]), C.level, 1, 1.4, '7 5')));
     } else if (e.t === 'tan') {
       const [a, b] = tanSeg(e.p, easeOut(p));
-      layer.marks.push(ent(key, `<path d="${polyD([a, b])}" fill="none" stroke="${C.tangent}" stroke-width="2" stroke-linecap="round"/>`));
+      layer.marks.push(ent(key, `<path d="${polyD([a, b])}" fill="none" stroke="${C.tangent}" stroke-width="2" stroke-linecap="round"/>` + (p < 1 ? tipMark(b[0], b[1]) : '')));
     } else if (e.t === 'span') {
       const sp = fig.span!;
       const [xa, xb] = [fr.sx(sp.x0), fr.sx(sp.x1)];
@@ -370,7 +372,7 @@ export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
       const body =
         dashed(polyD([[xa, fr.bottom], [xa, fr.bottom - (fr.bottom - fr.top) * e1]]), C.span, 1, 1.3) +
         dashed(polyD([[xb, fr.bottom], [xb, fr.bottom - (fr.bottom - fr.top) * e1]]), C.span, 1, 1.3) +
-        strokeReveal(roughLine([[xa, fr.axisY], [xb, fr.axisY]], 'plot-span', { roughness: 0.4, bowing: 0.2 }), e1, C.span, 4, ' stroke-opacity="0.85"') +
+        sketchSvg(sketchLine([[xa, fr.axisY], [xb, fr.axisY]], 'plot-span', { roughness: ROUGH.curve, bowing: 0.2, width: 4, opacity: 0.85, single: true }), e1, C.span) +
         [[xa, sp.closed[0]], [xb, sp.closed[1]]].map(([x, closed]) => `<circle cx="${f2(x as number)}" cy="${f2(fr.axisY)}" r="${f2(4.2 * easeOut(pe))}" fill="${closed ? C.span : HALO}" stroke="${C.span}" stroke-width="1.8"/>`).join('');
       layer.marks.push(ent(key, body));
     }

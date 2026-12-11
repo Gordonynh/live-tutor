@@ -3,7 +3,7 @@
 // (machine.ts) and tells the page what to do with the player through VoiceEvent.
 import type { ClientCaps, DownMsg, UpMsg } from '@lt/contracts';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from '../voiceBridge';
-import { DEFAULTS, INITIAL, step, type Effect, type Input, type State, type TimerName, type Tunables } from './machine';
+import { DEFAULTS, INITIAL, pollInput, step, type Effect, type Input, type PageEvent, type PollVoice, type State, type TimerName, type Tunables } from './machine';
 import { captureSupported, createServerAsr, UploadError } from './capture';
 import { createSpeech, type AsrCallbacks, type AsrHandle } from './speech';
 import { createVad, type VadCallbacks, type VadHandle } from './vad';
@@ -107,16 +107,22 @@ function defaultUrl(): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/session`;
 }
 
+/** v0.6: the answer number of a `ruling` / `live.utt` / `turn.end`, when the server sent one */
+function turnOf(msg: object): { turn?: number } {
+  const t = (msg as { turn?: unknown }).turn;
+  return typeof t === 'number' ? { turn: t } : {};
+}
+
 function isEditable(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el?.tagName && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(el.tagName) || el.isContentEditable);
 }
 
-export class VoiceClient implements VoiceBridge {
+export class VoiceClient implements VoiceBridge, PollVoice {
   private state: State = INITIAL;
   private readonly tun: Tunables;
   private readonly deps: VoiceDeps;
-  private readonly listeners = new Set<(e: VoiceEvent) => void>();
+  private readonly listeners = new Set<(e: PageEvent) => void>();
   private readonly timers = new Map<TimerName, ReturnType<typeof setTimeout>>();
   private queue: Input[] = [];
   private running = false;
@@ -160,9 +166,11 @@ export class VoiceClient implements VoiceBridge {
     return { aec: this.aec, route: 'local', asr, vad: this.vad?.kind ?? 'none' };
   }
 
+  /** listeners receive VoiceEvent and, v0.6, the poll events and session remarks (`PageEvent`) */
   on(listener: (e: VoiceEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    const fn = listener as (e: PageEvent) => void;
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   /**
@@ -223,6 +231,25 @@ export class VoiceClient implements VoiceBridge {
 
   resume(): void {
     this.dispatch({ type: 'user.resume' });
+  }
+
+  // ------------------------------------------------------------------ v0.6 polls (PollVoice)
+
+  pollOpen(poll: string): void {
+    this.dispatch({ type: 'poll.open', poll });
+  }
+
+  pollClose(): void {
+    this.dispatch({ type: 'poll.close' });
+  }
+
+  reply(r: Parameters<PollVoice['reply']>[0]): void {
+    const input = pollInput(r);
+    if (input) this.dispatch(input);
+  }
+
+  pollExpired(): void {
+    this.dispatch({ type: 'poll.expired' });
   }
 
   // ------------------------------------------------------------------ audio
@@ -413,13 +440,23 @@ export class VoiceClient implements VoiceBridge {
         this.sendPos(true);
         break;
       case 'ruling':
-        this.dispatch({ type: 'ruling', verdict: msg.verdict, text: msg.text ?? null, reason: msg.reason ?? null, qa: msg.qa ?? null });
+        this.dispatch({ type: 'ruling', verdict: msg.verdict, text: msg.text ?? null, reason: msg.reason ?? null, qa: msg.qa ?? null, ...turnOf(msg) });
         break;
       case 'live.utt':
-        this.dispatch({ type: 'live', seq: msg.seq, utt: msg.utt });
+        this.dispatch({ type: 'live', seq: msg.seq, utt: msg.utt, ...turnOf(msg) });
         break;
       case 'turn.end':
-        this.dispatch({ type: 'turn.end', resume: msg.resume });
+        this.dispatch({ type: 'turn.end', resume: msg.resume, ...turnOf(msg) });
+        break;
+      // v0.6
+      case 'poll.result':
+        this.dispatch({ type: 'poll.result', result: msg });
+        break;
+      case 'notice':
+        this.emit({ type: 'notice', code: msg.code, text: msg.text });
+        break;
+      case 'tutor.state':
+        this.emit({ type: 'tutor.state', state: msg.state });
         break;
       case 'asr.final':
         this.settleUpload(msg.id ?? null, msg.text);
@@ -466,6 +503,7 @@ export class VoiceClient implements VoiceBridge {
   private perform(fx: Effect): void {
     switch (fx.do) {
       case 'emit':
+      case 'poll':
         this.emit(fx.event);
         break;
       case 'send': {
@@ -497,7 +535,7 @@ export class VoiceClient implements VoiceBridge {
     else this.dispatch({ type: 'timer', name });
   }
 
-  private emit(event: VoiceEvent): void {
+  private emit(event: PageEvent): void {
     for (const fn of [...this.listeners]) {
       try {
         fn(event);

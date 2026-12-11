@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Run } from '@lt/contracts';
 import { estimateMeasurer } from '../layout';
 import { typesetMath } from '../typeset';
-import { PAIR_COL, PAIR_GAP, TAB_CELL, TAB_MIN_ROW, TAB_PAD, TAB_W, cellWindows, tabColumnWidths, tabGeom, tabHeight, tabSvg } from './tab';
+import { PAIR_COL, PAIR_GAP, TAB_CELL, TAB_MIN_ROW, TAB_PAD, TAB_W, cellWindows, pollCardGeom, pollCardHeight, pollCardSvg, tabColumnWidths, tabGeom, tabHeight, tabSvg } from './tab';
 
 const t = (s: string): Run[] => [{ t: 'text', s }];
 const mth = (s: string): Run[] => [{ t: 'math', s }];
@@ -61,18 +61,24 @@ describe('tab geometry', () => {
 });
 
 describe('tab reveal (frame → head → cells)', () => {
-  it('draws nothing at 0, the frame first, then the cells in reading order', () => {
+  it('draws nothing at 0, the frame first (one rule after another), then the cells in reading order', () => {
     expect(tabSvg(SERIES, 0)).toBe('');
     const early = tabSvg(SERIES, 0.2);
-    expect(early).toContain('pathLength="1"');
+    expect(early).toContain('data-rule');
+    expect(early).toContain('data-tip'); // the pen is on the rule being drawn
     expect(early).not.toContain('data-cell');
+    // rules come one after another: early on, the first rule is drawn and the last is not
+    const first = tabSvg(SERIES, 0.03);
+    expect(first.match(/data-rule/g)!.length).toBeLessThan(early.match(/data-rule/g)!.length);
     const win = cellWindows(tabGeom(SERIES), 0.25);
     expect(win.get('0,0')![0]).toBe(0.25);
     expect(win.get('1,3')![1]).toBeCloseTo(1);
     expect(win.get('0,1')![0]).toBeCloseTo(win.get('0,0')![1]);
     const mid = tabSvg(SERIES, (win.get('0,2')![0] + win.get('0,2')![1]) / 2);
-    expect(mid).toMatch(/data-cell="0,1" opacity="1"/);
-    expect(mid).toMatch(/data-cell="0,2" opacity="0\.5"/);
+    // a written cell shows whole; the one being written is cut at its front, where the pen is
+    expect(mid).toMatch(/<g data-cell="0,1">/);
+    expect(mid).toMatch(/<g data-cell="0,2" clip-path="url\(#lt-b2_u1_3-c0-2\)">/);
+    expect(mid).toMatch(/data-cell="0,2"[^]*data-tip=/);
     expect(mid).not.toContain('data-cell="1,0"');
     const done = tabSvg(SERIES, 1);
     expect(done.match(/data-cell=/g)).toHaveLength(8);
@@ -91,5 +97,43 @@ describe('tab reveal (frame → head → cells)', () => {
 
   it('matches the snapshot', () => {
     expect(tabSvg(SERIES, 1)).toMatchSnapshot();
+  });
+});
+
+describe('choice card (v0.6 OpPoll): question first, then the options one by one', () => {
+  const CARD = {
+    id: 'poll.k2.ask.u1.1',
+    stem: t('不等式的解集是？'),
+    opts: [
+      { letter: 'A', tex: '(1,3)', spoken: '一到三的开区间' },
+      { letter: 'B', tex: '(-1,4)', spoken: '负一到四的开区间' },
+      { letter: 'C', tex: '(-\\infty,1)', spoken: '负无穷到一' },
+    ],
+  };
+
+  it('lays the options under the question, each box at least 40 high', () => {
+    const g = pollCardGeom(CARD);
+    expect(g.opts.map((o) => o.letter)).toEqual(['A', 'B', 'C']);
+    for (const o of g.opts) expect(o.h).toBeGreaterThanOrEqual(40);
+    expect(g.opts[0]!.y).toBeGreaterThan(g.stem.h);
+    expect(g.opts[1]!.y).toBeGreaterThan(g.opts[0]!.y + g.opts[0]!.h);
+    expect(pollCardHeight(CARD)).toBe(g.h);
+  });
+
+  it('writes the question in the first half and the options after it, in order', () => {
+    expect(pollCardSvg(CARD, 0)).toBe('');
+    const q = pollCardSvg(CARD, 0.25);
+    expect(q).toContain('data-stem');
+    expect(q).toContain('clip-path'); // the question is being written
+    expect(q).not.toContain('data-opt');
+    const a = pollCardSvg(CARD, 0.6);
+    expect(a).toContain('data-opt="A"');
+    expect(a).not.toContain('data-opt="B"');
+    const all = pollCardSvg(CARD, 1);
+    expect(all.match(/data-opt=/g)).toHaveLength(3);
+    expect(all).not.toContain('data-tip');
+    expect(pollCardSvg(CARD, 1)).toBe(all);
+    // no right / wrong anywhere on the card: that is session state
+    expect(all).not.toMatch(/right|correct/);
   });
 });

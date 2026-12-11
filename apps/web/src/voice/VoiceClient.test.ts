@@ -485,3 +485,36 @@ describe('VoiceClient', () => {
     expect(h.client.phase).toBe('off');
   });
 });
+
+describe('VoiceClient v0.6 wiring (integration)', () => {
+  it('replies to a poll, passes poll.result / notice / tutor.state to the page, and numbers turns', async () => {
+    const h = harness({}, { vad: false });
+    await ready(h);
+    const events = h.events as unknown as { type: string; [k: string]: unknown }[];
+    h.client.pollOpen('k1');
+    h.client.reply({ text: '负一', via: 'typed' });
+    const reply = h.ws.sent.at(-1) as unknown as Record<string, unknown>;
+    expect(reply).toEqual({ t: 'reply', poll: 'k1', text: '负一', via: 'typed' });
+    h.ws.down({ t: 'poll.result', poll: 'k1', outcome: 'right', play: 'right', tries: 1, utts: [] } as unknown as DownMsg);
+    expect(events.find((e) => e.type === 'poll.result')).toMatchObject({ result: { poll: 'k1', outcome: 'right' } });
+    h.client.pollOpen('k2');
+    h.client.reply({ pick: 'B', via: 'tap' });
+    expect(h.ws.sent.at(-1)).toMatchObject({ t: 'reply', poll: 'k2', pick: 'B', via: 'tap' });
+    h.ws.down({ t: 'poll.result', poll: 'k2', outcome: 'wrong', play: 'hint', tries: 1, pick: 'B' } as unknown as DownMsg);
+    h.client.pollOpen('k2');
+    h.client.pollExpired();
+    expect(h.ws.sent.at(-1)).toMatchObject({ t: 'poll.timeout', poll: 'k2' });
+    h.ws.down({ t: 'notice', code: 'model_fallback', text: 'x' } as unknown as DownMsg);
+    h.ws.down({ t: 'tutor.state', state: 'thinking' } as unknown as DownMsg);
+    expect(events.filter((e) => e.type === 'notice' || e.type === 'tutor.state').map((e) => e.type)).toEqual(['notice', 'tutor.state']);
+    // turns ride on commit / live / turn.end
+    h.ws.down({ t: 'poll.result', poll: 'k2', outcome: 'reveal', play: 'reveal', tries: 2, utts: [] } as unknown as DownMsg);
+    h.events.splice(0);
+    h.client.ask('为什么');
+    h.ws.down({ t: 'ruling', verdict: 'commit', text: '为什么', reason: null, qa: null, turn: 3 } as unknown as DownMsg);
+    h.ws.down({ t: 'live.utt', seq: 0, utt: utt('live.u1'), turn: 3 } as unknown as DownMsg);
+    h.ws.down({ t: 'turn.end', resume: null, turn: 3 } as unknown as DownMsg);
+    const turns = events.filter((e) => ['commit', 'live', 'turn.end'].includes(e.type)).map((e) => [e.type, e.turn]);
+    expect(turns).toEqual([['commit', 3], ['live', 3], ['turn.end', 3]]);
+  });
+});

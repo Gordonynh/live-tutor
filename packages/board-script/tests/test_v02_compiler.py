@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from boardscript import ScriptError, bake, bake_utt, compile, compile_detailed, lint, parse
-from boardscript.bake import BOUNDS, SLOW_ENT, SLOW_SHOW, glyphs
+from boardscript.bake import BOUNDS, ITEM_CAP_MS, SHAPE_MS, SLOW_ENT, SLOW_SHOW, glyphs
 from boardscript.parser import formula_elements, species_id
 from contracts import KernelPort, KernelResult, Run, Utt
 
@@ -565,10 +565,13 @@ def test_slow_entities_get_more_time():
     long = bake_utt(utt([{"k": "fig.show", "fig": "G", "ents": ["A"]}, {"k": "fig.show", "fig": "G", "ents": ["A", "arc(f,1)"]},
                          {"k": "fig.grid", "fig": "G", "table": "trend", "cells": [[0, 0]]},
                          {"k": "fig.pulse", "fig": "G", "ents": ["f"]}]))
-    assert [op.dur for op in long.ops] == [900, 1600, 1200, 1000]  # the upper bounds; pulse is not a slow show
+    # v0.6 (§5.2): pen ops cost by REVEAL_COST: a point is the 400 ms shape floor, an arc is measured longer, a grid
+    # cell is its text (floor 400); one pen: each starts 80 ms after the previous ends. The pulse keeps BOUNDS.
+    assert [op.dur for op in long.ops] == [400, 576, 400, BOUNDS["fig.pulse"][1]]
+    assert [op.t for op in long.ops] == [0, 480, 480 + 576 + 80, 0]
     short = bake_utt(utt([{"k": "fig.show", "fig": "R", "ents": ["coefs"]}, {"k": "fig.show", "fig": "R", "ents": ["eqn"]},
                           {"k": "fig.grid", "fig": "G", "table": "trend", "cells": [[0, 0]]}], say="嗯"))
-    assert [op.dur for op in short.ops] == [400, 700, 400]  # the lower bounds
+    assert [op.dur for op in short.ops] == [400, 400, 400]  # the floors: a short sentence never squeezes a shape below
 
 
 def test_ce_draws_nothing_itself():
@@ -579,8 +582,9 @@ def test_ce_draws_nothing_itself():
 def test_baked_goldens_use_the_new_bounds(source, kernel, anchors):
     lesson = bake(compile(source("p03"), kernel("p03"), anchors("p03")))
     ops = {op.id: op for sec in lesson.stanzas for u in sec.utts for op in u.ops}
-    assert ops["b4.u2.1"].ents == ["arc(f,1)"] and 700 <= ops["b4.u2.1"].dur <= 1600 and ops["b4.u2.1"].dur > 900
-    assert all(400 <= op.dur <= 1200 for op in ops.values() if op.k == "fig.grid")
+    # v0.6 (§5.2): shapes by stroke length measured on the figure, grids by the text of their cells
+    assert ops["b4.u2.1"].ents == ["arc(f,1)"] and ops["b4.u2.1"].dur >= SHAPE_MS
+    assert all(SHAPE_MS <= op.dur <= ITEM_CAP_MS for op in ops.values() if op.k == "fig.grid")
 
 
 # ---------------------------------------------------------------- with the real kernels

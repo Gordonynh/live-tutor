@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import type { Lesson, LessonState, LessonStatus, PrepProgress } from '@lt/contracts';
-import { FakeClock, Player, boardText, canvasMeasurer, loadBoardFont, type PlayerState, type Position } from '@lt/board-runtime';
-import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage } from './lessonSource';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
+import type { Lesson, LessonState, LessonStatus, Poll, PollResult, PrepProgress, StanzaReady } from '@lt/contracts';
+import { FakeClock, Player, boardText, canvasMeasurer, loadBoardFont, type Clock, type PlayerState, type Position } from '@lt/board-runtime';
+import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
 import { SchemeRail, hasScheme } from './lesson/SchemeRail';
 import { VetLegend } from './lesson/VetLegend';
+import { Menu } from './lesson/Menu';
+import { NoticeStack, dropNotice, pushNotice, type NoticeItem } from './lesson/NoticeStack';
+import { PollCard, RAIL_CSS, RAIL_TEXT, cardWritten, pollOfUtt, railMark, type RailMark } from './lesson/PollCard';
+import { POLL_PROMPT, PollTimer, freezeCountdown, remainingOf, startCountdown, thawCountdown, type Countdown } from './lesson/PollTimer';
+import { readPrefs, writePref, type Prefs, type Speed } from './lesson/prefs';
+import { openness, withOpened } from './lesson/opened';
 import { LocalVoice } from './localVoice';
+import { hasPollVoice, type PageEvent, type PollVoice } from './voice/machine';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
 type Load =
@@ -59,17 +66,124 @@ const fmtTime = (ms: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-const toPlayback = (p: Position): PlaybackPos => ({
+const toPlayback = (p: Position, polling = false): PlaybackPos => ({
   stanza: p.stanza,
   utt: p.utt,
   ms: Math.round(p.ms),
-  state: p.state === 'playing' || p.state === 'answering' ? p.state : 'paused',
+  // v0.6: while the tutor waits for a poll answer the page reports `polling` (ms never includes syncMs)
+  state: polling || (p.state as string) === 'polling' ? 'polling' : p.state === 'playing' || p.state === 'answering' ? p.state : 'paused',
 });
 
-function statusLabel(state: PlayerState, phase: VoicePhase): string {
+const STATE_TEXT: Record<string, string> = { idle: '准备中', playing: '讲解中', paused: '已暂停', answering: '回答中', ended: '讲完了', polling: '等你回答' };
+
+export function statusLabel(state: PlayerState, phase: VoicePhase, polling = false, thinking = false): string {
   if (phase === 'listening') return '在听…';
-  if (phase === 'deciding') return '想一想…';
-  return { idle: '准备中', playing: '讲解中', paused: '已暂停', answering: '回答中', ended: '讲完了' }[state];
+  if (phase === 'deciding' || thinking) return '想一想…';
+  if (polling) return STATE_TEXT.polling!;
+  return STATE_TEXT[state] ?? '';
+}
+
+// ---- v0.6 polls on the page (docs/V05-ARCH.md §3.4; docs/handoff/V06-A.md §3) ----
+
+/** Said when the poll cannot be judged (no session: the page has neither the answer nor the reveal, §3.4 item 6). */
+export const OFFLINE_POLL_LINE = '这道题我们连上以后再对答案';
+/** Shown when the answer could not be read and the server sent no voiced sentence for it. */
+export const UNCLEAR_LINE = '你能说一下算出来的数吗？';
+/** Playback caught up with a lesson still being prepared (§3.5). */
+export const CATCH_UP_LINE = '我们稍等一下，后面的内容还在准备。';
+
+/** In-page memory for the card after the last sentence (§8: never stored, never sent). */
+export interface Tally {
+  /** questions the tutor took up (ruling commit) */
+  asked: number;
+  /** ... of them answered from a prepared branch */
+  branches: number;
+  /** polls finished, and right without / after a hint */
+  polls: number;
+  right: number;
+  hinted: number;
+}
+export const EMPTY_TALLY: Tally = { asked: 0, branches: 0, polls: 0, right: 0, hinted: 0 };
+
+export function tallyLines(t: Tally): string[] {
+  const lines = [`提问 ${t.asked} 次${t.asked ? `，其中 ${t.branches} 次用了预先准备的回答` : ''}`];
+  if (t.polls) lines.push(`课堂提问 ${t.polls} 道：答对 ${t.right + t.hinted} 道${t.hinted ? `（${t.hinted} 道是提示后答对）` : ''}`);
+  return lines;
+}
+
+/** P / T shortcuts (§8): only outside inputs, without modifiers, and never while an IME is composing. */
+export function shortcutOf(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'metaKey' | 'ctrlKey' | 'altKey' | 'isComposing' | 'keyCode' | 'target'>): 'play' | 'type' | null {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || isEditable(e.target)) return null;
+  if (e.key === 'p' || e.key === 'P') return 'play';
+  if (e.key === 't' || e.key === 'T') return 'type';
+  return null;
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el?.tagName && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(el.tagName) || el.isContentEditable);
+}
+
+/** Enter that an IME uses to commit a composition must not send the line (isComposing and keyCode 229, §8). */
+export const imeEnter = (e: Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode'>): boolean => e.key === 'Enter' && (e.isComposing || e.keyCode === 229);
+
+/** `ruling.turn` / `live.utt.turn` / `turn.end.turn` when the bridge passes them on (v0.6; absent = unnumbered). */
+const turnOf = (e: object): number | null => {
+  const t = (e as { turn?: unknown }).turn;
+  return typeof t === 'number' ? t : null;
+};
+
+/** The board-vs-sound offset goes to the clock when it can take one (WP6-J `AudioClock.syncMs`). */
+function applySync(clock: Clock, ms: number): void {
+  const c = clock as Clock & { syncMs?: number; setSyncMs?: (ms: number) => void };
+  if (typeof c.setSyncMs === 'function') c.setSyncMs(ms);
+  else if ('syncMs' in c) c.syncMs = ms;
+}
+
+/** What the poll card shows. */
+interface PollUi {
+  poll: Poll;
+  waiting: boolean;
+  written: boolean;
+  results: PollResult[];
+  pending: string | null;
+  remark: string | null;
+  countdown: Countdown | null;
+}
+
+/** What the page's controls ask of the poll in progress (set up inside the lesson effect). */
+interface PollControls {
+  answer(text: string): void;
+  pick(letter: string): void;
+  typing(on: boolean): void;
+  expire(): void;
+}
+
+/** Speeds that have a lesson package; the 1× one is the lesson itself. The lesson state names them
+ *  (`LessonState.speeds`), so a lesson without packages costs no request (and no 404 in the console). */
+async function probeSpeeds(id: string): Promise<Map<Speed, Lesson>> {
+  const out = new Map<Speed, Lesson>();
+  let listed: number[] = [];
+  try {
+    const r = await fetch(`/api/lessons/${encodeURIComponent(id)}`);
+    if (r.ok && (r.headers.get('content-type') ?? '').includes('json')) listed = ((await r.json()) as LessonState).speeds ?? [];
+  } catch {
+    /* no state: no packages */
+  }
+  await Promise.all(
+    ([1.25, 1.5] as const).filter((x) => listed.includes(x)).map(async (x) => {
+      try {
+        const r = await fetch(`/api/lessons/${encodeURIComponent(id)}/speed/${x}`);
+        if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return;
+        const body = (await r.json()) as Lesson | { lesson?: Lesson };
+        const lesson = 'stanzas' in body ? body : body.lesson;
+        if (lesson?.stanzas) out.set(x, lesson);
+      } catch {
+        /* no such speed */
+      }
+    }),
+  );
+  return out;
 }
 
 // ---- prep progress (v0.4 finer status; v0.5 adds the scheme and vet steps and the general-tier sentence) ----
@@ -162,9 +276,12 @@ function PrepLine({ info }: { info: PrepInfo }) {
  * was cut). Other warnings are already Chinese and are said as they are.
  */
 export function warningText(w: string): string {
-  const m = /^(fig_fallback|vet_cut)(?:\s*[:：]\s*(\S.*))?$/.exec(w.trim());
+  const m = /^(fig_fallback|vet_cut|prep_tail|poll_dropped)(?:\s*[:：]\s*(\S.*))?$/.exec(w.trim());
   if (!m) return w;
   if (m[1] === 'vet_cut') return '有一步没能核对清楚，后面的计算先不讲。';
+  // v0.6 streamed prep: the details name stanzas and rules, not for the student
+  if (m[1] === 'prep_tail') return '这节课只备到这里：后面的步骤没能通过检查，先讲到这里。';
+  if (m[1] === 'poll_dropped') return '有一道课堂提问没能通过检查，这次先不问了。';
   const why = m[2] ? (FALLBACK_WHY[m[2]] ?? '') : '';
   return `图形模板没能讲好这道题${why ? `（${why}）` : ''}，这节课改用通用讲法：能核验的步骤标 ✓，其余标「未核验」。`;
 }
@@ -186,6 +303,11 @@ export function LessonPage({ id }: { id: string }) {
   const navRef = useRef<HTMLElement>(null);
   const playerRef = useRef<Player | null>(null);
   const voiceRef = useRef<VoiceBridge | null>(null);
+  const pollRef = useRef<PollControls | null>(null);
+  /** v0.6 speed packages: switches the lesson the player plays (set up inside the lesson effect) */
+  const speedRef = useRef<((s: Speed) => Promise<boolean>) | null>(null);
+  /** v0.6: applies the learner's volume again (on top of the voice layer's dip) */
+  const volRef = useRef<(() => void) | null>(null);
 
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
   const [lesson, setLesson] = useState<Lesson | null>(null);
@@ -204,16 +326,76 @@ export function LessonPage({ id }: { id: string }) {
   const [draft, setDraft] = useState('');
   const [page, setPage] = useState<{ w: number; h: number } | null>(null);
   const [failedMaterial, setFailedMaterial] = useState<{ url: string; text: string } | null>(null);
+  // ---- v0.6
+  const [prefs, setPrefs] = useState<Prefs>(() => readPrefs());
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const [speeds, setSpeeds] = useState<Speed[]>([1]);
+  const [notices, setNotices] = useState<NoticeItem[]>([]);
+  const [thinking, setThinking] = useState(false);
+  const [pollUi, setPollUi] = useState<PollUi | null>(null);
+  const [railMarks, setRailMarks] = useState<Record<string, RailMark>>({});
+  const [tally, setTally] = useState<Tally>(EMPTY_TALLY);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     let dead = false;
     const cleanup: (() => void)[] = [];
     const say = (who: Msg['who'], text: string): void => setLog((l) => [...l.slice(-40), { who, text }]);
+    let noticeId = 0;
+    const notice = (code: string, text: string): void => setNotices((l) => pushNotice(l, { id: ++noticeId, code, text, at: Date.now() }));
+
+    // v0.6 §3.5: a lesson still being prepared streams its stanzas (`stanza.ready`); the first one is enough to start
+    let firstStanza: (r: StanzaReady) => void = () => {};
+    const early = new Promise<StanzaReady>((r) => (firstStanza = r));
+    let onStanza: ((r: StanzaReady) => void) | null = null;
+    let streaming = false; // playing a lesson that is still being prepared
+    if (!id.startsWith('golden-') && typeof EventSource !== 'undefined') {
+      const es = new EventSource(`/api/lessons/${encodeURIComponent(id)}/events`);
+      es.addEventListener('stanza.ready', (e) => {
+        try {
+          const r = JSON.parse((e as MessageEvent<string>).data) as StanzaReady;
+          if (!r?.lesson?.stanzas) return;
+          firstStanza(r);
+          onStanza?.(r);
+        } catch {
+          /* not a StanzaReady */
+        }
+      });
+      // the prep side's notices (`prep_tail` when streaming stopped part way), fixed texts from the server
+      es.addEventListener('notice', (e) => {
+        try {
+          const n = JSON.parse((e as MessageEvent<string>).data) as { code?: unknown; text?: unknown };
+          if (typeof n.code === 'string' && typeof n.text === 'string') notice(n.code, n.text);
+        } catch {
+          /* not a Notice */
+        }
+      });
+      es.onmessage = (e: MessageEvent<string>) => {
+        try {
+          const s = JSON.parse(e.data) as LessonState;
+          if (s.status === 'ready' || s.status === 'failed') es.close();
+        } catch {
+          /* not a LessonState */
+        }
+      };
+      es.onerror = () => es.close();
+      cleanup.push(() => es.close());
+    }
 
     void (async () => {
       try {
-        const src = await loadLesson(id, (status) => !dead && setLoad({ phase: 'preparing', status }), () => !dead);
+        const hostedSrc = (l: Lesson): LessonSource => ({
+          lesson: l,
+          baseUrl: `/api/lessons/${encodeURIComponent(id)}/`,
+          materialUrl: (_alias, material, pg) => `/api/materials/${encodeURIComponent(material.id)}/${pg.img}`,
+          hosted: true,
+        });
+        const full = loadLesson(id, (status) => !dead && !streaming && setLoad({ phase: 'preparing', status }), () => !dead);
+        full.catch(() => {}); // handled below or, once streaming, ignored (the stanzas already played stay)
+        const first = await Promise.race([full.then((src) => ({ src, early: false })), early.then((r) => ({ src: hostedSrc(r.lesson), early: true }))]);
+        const src = first.src;
+        streaming = first.early;
         await loadBoardFont(boardText(src.lesson));
         if (dead) return;
 
@@ -221,6 +403,195 @@ export function LessonPage({ id }: { id: string }) {
         const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer() });
         playerRef.current = player;
         cleanup.push(() => player.destroy());
+        applySync(player.clock, prefsRef.current.syncMs);
+        /** volume the voice layer asked for (dip), times the learner's own volume */
+        let dipLevel = 1;
+        const setVol = (v: number): void => {
+          dipLevel = v;
+          player.setVolume(v * prefsRef.current.volume);
+        };
+        setVol(1);
+        volRef.current = () => setVol(dipLevel);
+        cleanup.push(() => (volRef.current = null));
+
+        // ---------------- v0.6 polls (docs/V05-ARCH.md §3.4; the player waits at each poll and says `polling`)
+        interface Asking {
+          poll: Poll;
+          countdown: Countdown | null;
+          timer: ReturnType<typeof setTimeout> | null;
+          /** the answer box is not empty */
+          typing: boolean;
+          /** the student is speaking (the voice layer listens) */
+          speaking: boolean;
+          /** a reply or timeout is on its way: no second one until poll.result */
+          deciding: boolean;
+          /** the card has been written out */
+          written: boolean;
+          pending: string | null;
+        }
+        let asking: Asking | null = null;
+        /** results by poll, kept while the page is open (the card shows its ticks again when replayed) */
+        const resultsBy = new Map<string, PollResult[]>();
+        const finished = new Set<string>();
+        let routeKind: Session['kind'] = 'local';
+        /** FIX6 #4: the voice session's id (its closed polls open the page copy again) and that copy */
+        let sessionId: string | null = null;
+        let opened: Lesson | null = null;
+        const reopened = { fetch: async (): Promise<void> => {} };
+        const pollVoice = (): PollVoice | null => (routeKind === 'session' && hasPollVoice(voiceRef.current) ? voiceRef.current : null);
+        const report = (p: Position = player.position()): void => voiceRef.current?.setPosition(toPlayback(p));
+        const pollById = (pid: string | null | undefined): Poll | null => (pid ? (player.lesson?.polls?.find((x) => x.id === pid) ?? null) : null);
+
+        /** the player waits on this poll (also while paused in it) */
+        const waitingOn = (a: Asking): boolean => player.position().poll === a.poll.id;
+        const show = (): void => {
+          const a = asking;
+          if (!a) return setPollUi(null);
+          const waiting = waitingOn(a) && !a.deciding;
+          setPollUi({ poll: a.poll, waiting, written: a.written, results: [...(resultsBy.get(a.poll.id) ?? [])], pending: a.pending, remark: finished.has(a.poll.id) && !pollVoice() ? OFFLINE_POLL_LINE : null, countdown: waiting ? a.countdown : null });
+        };
+        const clearTimer = (): void => {
+          if (asking?.timer) clearTimeout(asking.timer);
+          if (asking) asking.timer = null;
+        };
+        /** the countdown runs only while the player waits, nothing is typed or said, and no reply is out */
+        const pace = (): void => {
+          const a = asking;
+          if (!a?.countdown) return;
+          const run = player.state === 'polling' && !a.typing && !a.speaking && !a.deciding;
+          a.countdown = run ? thawCountdown(a.countdown, Date.now()) : freezeCountdown(a.countdown, Date.now());
+          clearTimer();
+          if (run) a.timer = setTimeout(() => pollRef.current?.expire(), Math.max(0, remainingOf(a.countdown, Date.now())));
+        };
+        const enter = (poll: Poll): Asking => {
+          if (asking?.poll.id === poll.id) return asking;
+          clearTimer();
+          asking = { poll, countdown: null, timer: null, typing: false, speaking: false, deciding: false, written: false, pending: null };
+          return asking;
+        };
+        /**
+         * FIX6 #5 / #11: a (new) session opens a poll only once it has seen the player reach it. After the session is
+         * (re)greeted while the player waits on a poll (a reconnect, the greet again once a streamed lesson is ready),
+         * tell it where the lesson is: the end of the poll's stanza, then the wait, then open the poll again.
+         */
+        const reopen = (): void => {
+          const a = asking;
+          const v = pollVoice();
+          if (!a || !v || finished.has(a.poll.id) || !waitingOn(a)) return;
+          const st = player.lesson?.stanzas.find((x) => x.id === a.poll.after);
+          const last = st?.utts[st.utts.length - 1];
+          if (st && last) voiceRef.current?.setPosition({ stanza: st.id, utt: last.id, ms: last.dur, state: 'paused' });
+          report();
+          a.deciding = false;
+          v.pollOpen(a.poll.id);
+          pace();
+          show();
+        };
+        const leave = (): void => {
+          if (!asking) return;
+          clearTimer();
+          if (!finished.has(asking.poll.id)) pollVoice()?.pollClose();
+          asking = null;
+          setPollUi(null);
+        };
+        /** this poll is over: colour its stanza, count it */
+        const settle = (poll: Poll, mark: RailMark): void => {
+          if (finished.has(poll.id)) return;
+          finished.add(poll.id);
+          setRailMarks((m) => ({ ...m, [poll.after]: mark }));
+          setTally((t) => ({ ...t, polls: t.polls + 1, right: t.right + (mark === 'right' ? 1 : 0), hinted: t.hinted + (mark === 'hinted' ? 1 : 0) }));
+        };
+        /** no session to judge (offline, §3.4 item 6): the fixed sentence, the lesson goes on, `skipped` */
+        const offline = (a: Asking): void => {
+          clearTimer();
+          const r: PollResult = { t: 'poll.result', poll: a.poll.id, outcome: 'skipped', play: 'none', tries: 0 };
+          resultsBy.set(a.poll.id, [...(resultsBy.get(a.poll.id) ?? []), r]);
+          settle(a.poll, 'skipped');
+          say('sys', OFFLINE_POLL_LINE);
+          a.countdown = null;
+          player.pollResult(r);
+          // the student paused to answer (space, then typing): the lesson goes on now
+          if (voiceRef.current?.phase === 'listening') voiceRef.current.resume();
+          else if (player.state === 'paused') player.play();
+          show();
+        };
+        const onPollResult = (r: PollResult): void => {
+          const poll = pollById(r.poll);
+          if (!poll) return;
+          resultsBy.set(poll.id, [...(resultsBy.get(poll.id) ?? []), r]);
+          const a = asking?.poll.id === poll.id ? asking : enter(poll);
+          clearTimer();
+          a.deciding = r.outcome === 'question'; // the answer turn follows; the player waits on the poll again after it
+          a.pending = null;
+          a.countdown = null;
+          const mark = railMark(r);
+          if (mark) settle(poll, mark);
+          if (r.outcome === 'unclear' && !r.utts?.length) say('sys', UNCLEAR_LINE);
+          player.pollResult(r);
+          // FIX6 #4: the poll is over: what was trimmed for it (figure labels, options) comes back
+          if (r.play === 'right' || r.play === 'reveal' || r.outcome === 'skipped') void reopened.fetch();
+          show();
+        };
+        /** the player waits for the answer (after the question, a hint, a fixed sentence or an answer turn) */
+        const onPolling = (p: Position): void => {
+          const poll = pollById(p.poll);
+          if (!poll) return;
+          const a = enter(poll);
+          a.written = true;
+          a.deciding = false;
+          a.pending = null;
+          a.countdown = startCountdown(poll.wait_ms, Date.now());
+          pollVoice()?.pollOpen(poll.id);
+          pace();
+          report(p);
+          show();
+        };
+
+        pollRef.current = {
+          answer: (text) => {
+            const a = asking;
+            if (!a || a.deciding || !waitingOn(a)) return;
+            say('me', text);
+            const v = pollVoice();
+            if (!v) return offline(a);
+            a.deciding = true;
+            pace();
+            v.reply({ text, via: 'typed' });
+            show();
+          },
+          pick: (letter) => {
+            const a = asking;
+            if (!a || a.deciding || !waitingOn(a)) return;
+            const v = pollVoice();
+            if (!v) return offline(a);
+            a.deciding = true;
+            a.pending = letter;
+            pace();
+            v.reply({ pick: letter, via: 'tap' });
+            show();
+          },
+          typing: (on) => {
+            const a = asking;
+            if (!a || a.typing === on) return;
+            a.typing = on;
+            pace();
+            show();
+          },
+          expire: () => {
+            const a = asking;
+            if (!a || a.deciding || a.typing || player.state !== 'polling') return;
+            const v = pollVoice();
+            if (!v) return offline(a);
+            a.deciding = true;
+            pace();
+            v.pollExpired();
+            show();
+          },
+        };
+        cleanup.push(() => {
+          clearTimer();
+          pollRef.current = null;
+        });
 
         let lastChars = -1;
         let lastUtt: string | null = null;
@@ -229,13 +600,23 @@ export function LessonPage({ id }: { id: string }) {
         cleanup.push(
           player.on('state', (s) => {
             setState(s);
-            voiceRef.current?.setPosition(toPlayback(player.position()));
+            pace();
+            if (asking) show();
+            if (s === 'ended' && streaming) say('sys', CATCH_UP_LINE);
+            report();
           }),
+          player.on('polling', onPolling),
           player.on('utt', (p) => {
             setStanza(p.stanza);
             if (p.stanza) setRailStanza(p.stanza);
             setCapOpen(!!p.utt && openUtts.has(p.utt));
-            voiceRef.current?.setPosition(toPlayback(p));
+            // the card is up from the poll's first sentence until the lesson has moved past the poll
+            const poll = pollById(pollOfUtt(p.utt) ?? p.poll);
+            if (poll) {
+              enter(poll);
+              show();
+            } else if (asking && p.state !== 'answering' && !p.poll) leave();
+            report(p);
           }),
           player.on('frame', (p) => {
             // per-frame updates go straight to the DOM; React only hears about state changes
@@ -246,13 +627,21 @@ export function LessonPage({ id }: { id: string }) {
             }
             if (fillRef.current) fillRef.current.style.width = `${p.duration ? (p.time / p.duration) * 100 : 0}%`;
             if (timeRef.current) timeRef.current.textContent = `${fmtTime(p.time)} / ${fmtTime(p.duration)}`;
+            const a = asking;
+            if (a && !a.written && cardWritten(a.poll, p.utt, p.ms)) {
+              a.written = true;
+              show();
+            }
           }),
         );
-        const tick = setInterval(() => voiceRef.current?.setPosition(toPlayback(player.position())), 1000);
+        const tick = setInterval(() => report(), 1000);
         cleanup.push(() => clearInterval(tick));
 
-        for (const u of [...src.lesson.stanzas, ...src.lesson.qas].flatMap((x) => x.utts)) if (u.vet === 'open') openUtts.add(u.id);
-        await player.load(src.lesson, src.baseUrl, { materialUrl: src.materialUrl });
+        const markOpen = (l: Lesson): void => {
+          for (const u of [...l.stanzas, ...l.qas].flatMap((x) => x.utts)) if (u.vet === 'open') openUtts.add(u.id);
+        };
+        markOpen(src.lesson);
+        await player.load(src.lesson, src.baseUrl, { materialUrl: src.materialUrl, more: streaming });
         if (dead) return;
         setLesson(src.lesson);
         setPage(player.pageSize);
@@ -261,12 +650,97 @@ export function LessonPage({ id }: { id: string }) {
         setCapOpen(!!pos.utt && openUtts.has(pos.utt));
         src.lesson.warnings.forEach((w) => say('sys', warningText(w)));
 
+        // ---- v0.6 §3.5 边备边播: more stanzas (and their polls) arrive while the first ones play
+        const warned = new Set(src.lesson.warnings);
+        const adopt = (next: Lesson): void => {
+          markOpen(next);
+          setLesson(next);
+          for (const w of next.warnings) if (!warned.has(w)) (warned.add(w), say('sys', warningText(w)));
+        };
+        if (streaming) {
+          onStanza = (r) => {
+            const next = withOpened(r.lesson, opened);
+            if (player.extend(next, { more: true })) adopt(next);
+            if (finished.size) void reopened.fetch(); // labels of the new stanzas' figures for the polls already over
+          };
+          void full.then(
+            (done) => {
+              streaming = false;
+              const next = withOpened(done.lesson, opened);
+              if (player.extend(next, { more: false })) adopt(next);
+              if (finished.size) void reopened.fetch();
+              void offerSpeeds(done.lesson);
+              // the session only knows a lesson once it is ready: until then the lesson's own branches answered
+              // (FailoverVoice went local on lesson_not_found); greet the session again now
+              const v = voiceRef.current as (VoiceBridge & { route?: 'session' | 'local' | null }) | null;
+              if (v && 'route' in v && v.route !== 'session' && v.phase !== 'answering' && v.phase !== 'listening')
+                void v.start(id).catch((err) => console.warn('[voice] restart failed', err));
+            },
+            () => {
+              // preparation stopped: what has been played stays (the server says prep_tail as a notice)
+              streaming = false;
+              const l = player.lesson;
+              if (l) player.extend(l, { more: false });
+            },
+          );
+        }
+
+        // ---- v0.6 §5.5 speed packages (hosted lessons only; a speed without a package is not offered)
+        const base: Partial<Record<Speed, Lesson>> = { 1: src.lesson };
+        const offerSpeeds = async (l: Lesson, tries = 4): Promise<void> => {
+          if (!src.hosted) return;
+          base[1] = l;
+          const found = await probeSpeeds(id);
+          if (dead) return;
+          for (const [x, pkg] of found) base[x] = withOpened(pkg, opened);
+          setSpeeds([1, ...([1.25, 1.5] as const).filter((x) => found.has(x))]);
+          const want = prefsRef.current.speed;
+          if (want !== 1 && base[want] && player.setSpeed(base[want]!)) adopt(base[want]!);
+          // the packages are voiced after the lesson is ready: look again a little later while some are missing
+          if (found.size < 2 && tries > 1) {
+            const timer = setTimeout(() => void offerSpeeds(base[1] ?? l, tries - 1), 15_000);
+            cleanup.push(() => clearTimeout(timer));
+          }
+        };
+        speedRef.current = async (x) => {
+          const pkg = base[x];
+          if (!pkg) return false;
+          if (pkg === player.lesson) return true;
+          const ok = player.setSpeed(pkg);
+          if (ok) adopt(pkg);
+          return ok;
+        };
+        cleanup.push(() => (speedRef.current = null));
+        if (!streaming) void offerSpeeds(src.lesson);
+        reopened.fetch = async () => {
+          const sid = sessionId;
+          if (!sid || !src.hosted) return;
+          try {
+            const r = await fetch(`/api/lessons/${encodeURIComponent(id)}?session=${encodeURIComponent(sid)}`);
+            if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return;
+            const state = (await r.json()) as LessonState;
+            if (dead || !state.lesson) return;
+            // a new session (after a reconnect) has closed nothing: its copy is trimmed more, never take it back
+            if (opened && openness(state.lesson) < openness(opened)) return;
+            opened = state.lesson;
+          } catch {
+            return; // the labels stay trimmed; the lesson plays on
+          }
+          const cur = player.lesson;
+          if (!cur) return;
+          const sp = (cur.speed ?? 1) as Speed;
+          const wasBase = base[sp] === cur;
+          for (const x of [1, 1.25, 1.5] as const) if (base[x]) base[x] = withOpened(base[x]!, opened);
+          const next = wasBase ? base[sp]! : withOpened(cur, opened);
+          if (next !== cur && player.extend(next, { more: streaming })) adopt(next);
+        };
+
         // ---- voice: the page only maps bridge events onto the player ----
         // A hosted lesson asks the session service and falls back to the lesson's own branches
         // while that cannot be reached (FailoverVoice); fixtures only have the branches.
         let spoken = false;
         let vadOn = false;
-        const onVoice = (e: VoiceEvent): void => {
+        const onVoice = (e: PageEvent): void => {
           switch (e.type) {
             case 'phase':
               setPhase(e.phase);
@@ -275,12 +749,21 @@ export function LessonPage({ id }: { id: string }) {
               // or a typed question the focus stays off the input, so the space bar still interrupts.)
               else if (!spoken) inputRef.current?.focus();
               if (e.phase !== 'listening' && e.phase !== 'dipped') setHeard('');
+              // the student is giving a spoken answer: the countdown must not run out meanwhile
+              if (asking) {
+                asking.speaking = e.phase === 'listening' || e.phase === 'deciding';
+                pace();
+                show();
+              }
               break;
             case 'ready': {
               const kind = e.session === 'local' ? 'local' : 'session';
+              routeKind = kind;
+              sessionId = kind === 'session' ? e.session : null;
               if (kind === 'local') spoken = vadOn = false;
               setSession({ kind, spoken, vad: vadOn, tts: e.tts, model: e.model });
-              voiceRef.current?.setPosition(toPlayback(player.position()));
+              report();
+              if (kind === 'session') reopen();
               break;
             }
             case 'caps': // the microphone settles after `ready`; it may also be lost later
@@ -295,7 +778,7 @@ export function LessonPage({ id }: { id: string }) {
               if (e.code !== 'mic_unavailable' && e.code !== 'vad_unavailable') say('sys', e.message);
               break;
             case 'dip':
-              player.setVolume(e.volume);
+              setVol(e.volume);
               break;
             case 'pause':
               player.pause();
@@ -308,8 +791,8 @@ export function LessonPage({ id }: { id: string }) {
               player.dropPending();
               break;
             case 'resume':
-              player.setVolume(1);
-              // after the last sentence there is nothing to go on with (play() would start over)
+              setVol(1);
+              // after the last sentence there is nothing to go on with (play() would start over); a poll keeps waiting
               if (player.state !== 'ended') player.play();
               if (e.reason && RESUME_HINT[e.reason]) say('sys', RESUME_HINT[e.reason]!);
               break;
@@ -318,16 +801,33 @@ export function LessonPage({ id }: { id: string }) {
               break;
             case 'commit':
               say('me', e.text);
-              player.setVolume(1);
-              player.beginAnswer({ filler: true });
+              setTally((t) => ({ ...t, asked: t.asked + 1, branches: t.branches + (e.qa ? 1 : 0) }));
+              setVol(1);
+              // asked while a poll waits, the player waits on that poll again after the answer
+              player.beginAnswer({ filler: true, turn: turnOf(e) });
               break;
             case 'live':
               if (e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
-              player.appendUtt(e.utt);
+              // a late sentence of an older turn is dropped by the player (§5.4)
+              player.appendUtt(e.utt, turnOf(e));
               break;
             case 'turn.end':
-              player.endAnswer(e.resume);
+              player.endAnswer(e.resume, turnOf(e));
+              break;
+            // ---- v0.6 (a bridge that speaks it; see voice/machine.ts PageEvent)
+            case 'poll.result':
+              onPollResult(e.result);
+              break;
+            case 'poll.wait':
+              // a reply got no result: wait for an answer again, with a fresh countdown
+              if (asking && asking.poll.id === e.poll && asking.deciding) onPolling({ ...player.position(), poll: e.poll });
+              break;
+            case 'notice':
+              notice(e.code, e.text);
+              break;
+            case 'tutor.state':
+              setThinking(e.state === 'thinking');
               break;
           }
         };
@@ -341,7 +841,7 @@ export function LessonPage({ id }: { id: string }) {
         } else voice = makeLocal();
         if (dead) return;
         voiceRef.current = voice;
-        const off = voice.on(onVoice);
+        const off = voice.on(onVoice as (e: VoiceEvent) => void);
         cleanup.push(() => {
           off();
           voice.stop();
@@ -353,7 +853,7 @@ export function LessonPage({ id }: { id: string }) {
         if (dead) return;
         setLoad({ phase: 'ready' });
         window.__lt.ready = true;
-        if (params.get('autoplay') === '1') player.play();
+        if (params.get('autoplay') === '1' || streaming) player.play();
       } catch (e) {
         if (dead) return;
         const failure = e instanceof LessonFailed ? e : new LessonFailed('load_error', String(e));
@@ -388,18 +888,57 @@ export function LessonPage({ id }: { id: string }) {
     else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth + 8;
   }, [stanza, lesson]);
 
+  // v0.6: a non-empty answer box freezes the poll countdown (page-local, nothing goes up)
+  const polling = !!pollUi?.waiting;
+  useEffect(() => {
+    pollRef.current?.typing(draft.trim() !== '');
+  }, [draft, polling]);
+
+  // v0.6: a finished poll colours its stanza in the scheme rail (the rail's items carry data-stanza)
+  useEffect(() => {
+    for (const li of document.querySelectorAll<HTMLElement>('[data-testid="scheme-rail"] li[data-stanza]')) {
+      const m = railMarks[li.dataset.stanza ?? ''];
+      if (m) {
+        li.dataset.poll = m;
+        li.querySelector<HTMLElement>('.title')?.setAttribute('data-poll-text', RAIL_TEXT[m]);
+      } else delete li.dataset.poll;
+    }
+  });
+
   const ready = load.phase === 'ready';
   const listening = phase === 'listening';
   const playing = state === 'playing' || state === 'answering';
   const track = playerRef.current?.track;
 
-  const togglePlay = (): void => {
-    if (listening) voiceRef.current?.resume();
+  const togglePlay = useCallback((): void => {
+    if (voiceRef.current?.phase === 'listening') voiceRef.current.resume();
     else playerRef.current?.toggle();
-  };
+  }, []);
+
+  // v0.6 shortcuts (§8): P play / pause, T to the answer box; the space bar is the voice layer's
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const k = shortcutOf(e);
+      if (!k || !playerRef.current) return;
+      e.preventDefault();
+      if (k === 'play') togglePlay();
+      else inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [togglePlay]);
+
   const ask = (text: string): void => {
     const voice = voiceRef.current;
     if (!text.trim() || !voice) return;
+    // while the tutor waits for a poll answer the line is the answer (`reply`), not a question
+    if (pollUi && pollRef.current) {
+      if (pollUi.waiting) {
+        pollRef.current.answer(text.trim());
+        setDraft('');
+      }
+      return;
+    }
     // the bridge is not up yet (first moments after loading): it keeps the question and asks it then
     if (voice.phase === 'off') setLog((l) => [...l.slice(-40), { who: 'sys', text: '正在连接，连上后马上回答这个问题。' }]);
     voice.ask(text);
@@ -409,10 +948,30 @@ export function LessonPage({ id }: { id: string }) {
     e.preventDefault();
     ask(draft);
   };
+  // an IME committing its composition with Enter must not send the half-typed line
+  const onInputKey = (e: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (imeEnter({ key: e.key, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) e.preventDefault();
+  };
   const onSeek = (e: MouseEvent<HTMLDivElement>): void => {
     const box = e.currentTarget.getBoundingClientRect();
     const player = playerRef.current;
     if (player) player.seek(((e.clientX - box.left) / box.width) * player.duration);
+  };
+  const onPrefs = {
+    speed: (s: Speed): void => {
+      void speedRef.current?.(s).then((ok) => ok && setPrefs((p) => ({ ...p, speed: writePref('speed', s) })));
+    },
+    volume: (v: number): void => {
+      const vol = writePref('volume', v);
+      prefsRef.current = { ...prefsRef.current, volume: vol };
+      setPrefs((p) => ({ ...p, volume: vol }));
+      volRef.current?.(); // the voice layer's dip stays applied on top
+    },
+    syncMs: (ms: number): void => {
+      const v = writePref('syncMs', ms);
+      setPrefs((p) => ({ ...p, syncMs: v }));
+      if (playerRef.current) applySync(playerRef.current.clock, v);
+    },
   };
   const suggestions = (lesson?.qas ?? []).filter((q) => !q.id.startsWith('_') && q.triggers[0]).slice(0, 3);
   const failure = load.phase === 'failed' ? failureText(load.reason, load.message) : null;
@@ -422,10 +981,15 @@ export function LessonPage({ id }: { id: string }) {
   const toSettings = load.phase === 'failed' && load.reason.startsWith('model_');
   // v0.5: model-written lessons carry a scheme (aim, briefs); replayed hand-written ones do not
   const withRail = hasScheme(lesson);
+  const ended = state === 'ended' && !pollUi;
+  const speedLocked = !ready;
 
   return (
     // a clicked button must not keep the focus, or the next space bar would press it again instead of interrupting
-    <div className="app" data-state={state} data-phase={phase} onClick={(e) => (e.target as HTMLElement).closest('button')?.blur()}>
+    <div className="app" data-state={state} data-phase={phase} data-polling={polling ? '1' : undefined} onClick={(e) => (e.target as HTMLElement).closest('button')?.blur()}>
+      <style href="lt-lesson-v06" precedence="default">
+        {RAIL_CSS + PAGE_CSS}
+      </style>
       <header className="top">
         <a className="brand" href="/">
           讲题导师
@@ -440,10 +1004,12 @@ export function LessonPage({ id }: { id: string }) {
           ))}
         </nav>
         {lesson && <VetLegend lesson={lesson} />}
-        <span className={`pill ${listening ? 'listening' : state}`} data-testid="status">
-          {statusLabel(state, phase)}
+        <span className={`pill ${listening ? 'listening' : polling ? 'polling' : state}`} data-testid="status" role="status">
+          {statusLabel(state, phase, polling, thinking)}
         </span>
+        <Menu prefs={prefs} speeds={speeds} speedLocked={speedLocked} onSpeed={onPrefs.speed} onVolume={onPrefs.volume} onSyncMs={onPrefs.syncMs} />
       </header>
+      <NoticeStack items={notices} onClose={(nid) => setNotices((l) => dropNotice(l, nid))} />
 
       <main className="stage">
         <section className="left">
@@ -453,7 +1019,7 @@ export function LessonPage({ id }: { id: string }) {
             <div className="material" ref={matRef} style={{ aspectRatio: page ? `${page.w} / ${page.h}` : '16 / 9', maxHeight: withRail ? '27vh' : undefined }} />
           </div>
           <div className="card chat">
-            <div className="log" ref={logRef}>
+            <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">
               {log.length === 0 && (
                 <p className="hint">
                   听不懂的地方随时问：按<kbd>空格</kbd>打断，或者直接在下面输入问题。
@@ -466,11 +1032,12 @@ export function LessonPage({ id }: { id: string }) {
               ))}
               {listening && (
                 <p className="msg me heard" data-testid="heard">
-                  {heard || (typeIt ? '没有听到声音。请输入问题，或者按空格接着讲。' : session?.spoken ? '在听，请说…' : '请输入你的问题…')}
+                  {heard || (typeIt ? (pollUi ? '没有听到声音。请输入答案。' : '没有听到声音。请输入问题，或者按空格接着讲。') : session?.spoken ? '在听，请说…' : pollUi ? '请输入你的答案…' : '请输入你的问题…')}
                 </p>
               )}
+              {ended && <LessonTally tally={tally} />}
             </div>
-            {suggestions.length > 0 && (
+            {suggestions.length > 0 && !pollUi && (
               <div className="chips">
                 {suggestions.map((q) => (
                   <button key={q.id} disabled={!ready} onClick={() => ask(q.triggers[0]!)}>
@@ -480,9 +1047,18 @@ export function LessonPage({ id }: { id: string }) {
               </div>
             )}
             <form className="ask" onSubmit={onSubmit}>
-              <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="输入问题，回车发送" disabled={!ready} aria-label="提问" />
-              <button type="submit" disabled={!ready || !draft.trim()}>
-                提问
+              <input
+                ref={inputRef}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={onInputKey}
+                placeholder={polling ? '输入你的答案，回车发送' : '输入问题，回车发送'}
+                disabled={!ready || (!!pollUi && !polling)}
+                aria-label={polling ? '回答' : '提问'}
+                data-testid="ask-input"
+              />
+              <button type="submit" disabled={!ready || !draft.trim() || (!!pollUi && !polling)}>
+                {polling ? '回答' : '提问'}
               </button>
             </form>
           </div>
@@ -490,6 +1066,17 @@ export function LessonPage({ id }: { id: string }) {
 
         <section className="card board-card">
           <div className="board" ref={boardRef} data-testid="board" />
+          {pollUi && (
+            <PollCard
+              poll={pollUi.poll}
+              written={pollUi.written}
+              waiting={pollUi.waiting}
+              results={pollUi.results}
+              pending={pollUi.pending}
+              remark={pollUi.remark}
+              onPick={(letter) => pollRef.current?.pick(letter)}
+            />
+          )}
           {!ready && (
             <div className="veil">
               {load.phase === 'loading' && <p className="spinner">加载课程…</p>}
@@ -531,7 +1118,7 @@ export function LessonPage({ id }: { id: string }) {
       </main>
 
       <footer className="bottom">
-        <button className="play" onClick={togglePlay} disabled={!ready} aria-label={playing ? '暂停' : '播放'} data-testid="play">
+        <button className="play" onClick={togglePlay} disabled={!ready} aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停（P）' : '播放（P）'} data-testid="play">
           {playing ? (
             <svg viewBox="0 0 24 24" width="22" height="22"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
           ) : (
@@ -551,11 +1138,12 @@ export function LessonPage({ id }: { id: string }) {
             {track?.entries.filter((e, i) => i > 0 && e.stanza !== track.entries[i - 1]!.stanza).map((e) => <i key={e.utt.id} style={{ left: `${(e.start / track.dur) * 100}%` }} />)}
           </div>
         </div>
+        {pollUi?.waiting && pollUi.countdown && <PollTimer countdown={pollUi.countdown} text={POLL_PROMPT} />}
         <span className="time" ref={timeRef}>
           0:00 / 0:00
         </span>
         <button className={`interrupt ${listening ? 'on' : ''}`} onClick={() => voiceRef.current?.interrupt()} disabled={!ready || phase === 'off'} data-testid="interrupt">
-          {listening ? '继续讲' : '打断提问'}
+          {listening ? (polling ? '说完了' : '继续讲') : polling ? '说答案' : '打断提问'}
           <kbd>空格</kbd>
         </button>
         {session?.vad && (
@@ -568,5 +1156,24 @@ export function LessonPage({ id }: { id: string }) {
         </span>
       </footer>
     </div>
+  );
+}
+
+const PAGE_CSS = `
+.pill.polling { background: #fff4e6; color: #b45309; }
+.lesson-tally { align-self: stretch; margin: 6px 0 2px; padding: 10px 14px; border-radius: 12px; background: #f6f9ff; border: 1px solid #dbe6ff; }
+.lesson-tally h3 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
+.lesson-tally p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+`;
+
+/** The card after the last sentence (§8): page memory only. */
+function LessonTally({ tally }: { tally: Tally }) {
+  return (
+    <section className="lesson-tally" aria-label="本课小结" data-testid="lesson-tally">
+      <h3>这节课讲完了</h3>
+      {tallyLines(tally).map((l) => (
+        <p key={l}>{l}</p>
+      ))}
+    </section>
   );
 }

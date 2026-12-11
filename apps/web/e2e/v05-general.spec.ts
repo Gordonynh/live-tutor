@@ -271,14 +271,25 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       await recordPrep(page);
       await page.goto('/');
       await page.getByPlaceholder('把题目文字粘贴到这里，或者在下面选一张照片 / PDF').fill(problem);
+      const asked = Date.now();
       await page.getByRole('button', { name: '开始备课' }).click();
       await expect(page).toHaveURL(/\?lesson=l[0-9a-f]{10}/);
       const lessonId = new URL(page.url()).searchParams.get('lesson')!;
       await ready(page, 120_000);
+      // v0.6 acceptance 7: with the mock TTS the lesson can be played (b0, the reading stanza, first) within 10 s
+      const firstPlay = Date.now() - asked;
+      test.info().annotations.push({ type: 'first playable', description: `${firstPlay} ms` });
+      console.log(`[v06] first playable after ${firstPlay} ms`);
+      expect(firstPlay).toBeLessThan(10_000);
+      expect(await page.evaluate(() => (window as unknown as { __lt: { player: { lesson: { stanzas: { id: string }[] } } } }).__lt.player.lesson.stanzas[0]!.id)).toBe('b0');
       const seen = await prepSeen(page);
       expect(seen).toContain('写课纲');
       expect(seen).toContain('核验');
 
+      // v0.6 (§3.5): the page starts playing at the first stanza.ready, while the rest is still prepared
+      await expect
+        .poll(async () => ((await (await request.get(`/api/lessons/${lessonId}`)).json()) as LessonState).status, { timeout: 60_000 })
+        .toBe('ready');
       const state = (await (await request.get(`/api/lessons/${lessonId}`)).json()) as LessonState;
       expect(state.status).toBe('ready');
       const lesson = state.lesson!;
@@ -286,7 +297,8 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       expect(lesson.aim).toBeTruthy();
 
       // ---- play; the rail shows the aim and every brief
-      await page.getByTestId('play').click();
+      // v0.6 (§3.5): a lesson that started at its first stanza.ready is already playing
+      if ((await page.getByTestId('status').textContent()) !== '讲解中') await page.getByTestId('play').click();
       await expect(page.getByTestId('status')).toHaveText('讲解中');
       await expect(page.getByTestId('scheme-aim')).toHaveText(lesson.aim!);
       const rail = page.getByTestId('scheme-rail');

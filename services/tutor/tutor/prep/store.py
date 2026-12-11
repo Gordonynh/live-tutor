@@ -42,6 +42,16 @@ class LessonStore:
         # the progress steps of the current prep run, so a page that subscribes late (a fast model, a
         # reconnect) still sees every step it missed (v0.5: 写课纲 / 核验 are quick with a mock)
         self._trail: dict[str, list[LessonState]] = {}
+        # FIX6 #2: the server copy (poll keys included) of a lesson still being prepared while it plays: everything
+        # pushed so far, so a session can judge its polls before the lesson is ready. Memory only; gone at ready
+        self._partial: dict[str, Lesson] = {}
+
+    def partial(self, lesson_id: str, lesson: Lesson | None) -> None:
+        """The latest server copy of a lesson being prepared (None: the job has ended)."""
+        if lesson is None:
+            self._partial.pop(lesson_id, None)
+        else:
+            self._partial[lesson_id] = lesson
 
     def folder(self, lesson_id: str) -> Path | None:
         return self.dir / lesson_id if LESSON_ID.fullmatch(lesson_id) else None
@@ -90,8 +100,11 @@ class LessonStore:
         return None
 
     def lesson(self, lesson_id: str) -> Lesson | None:
+        """The server copy of a lesson: the ready one, else (FIX6 #2) what a streamed preparation has pushed so far."""
         state = self.get(lesson_id)
-        return state.lesson if state else None
+        if state is not None and state.lesson is not None:
+            return state.lesson
+        return self._partial.get(lesson_id)
 
     def ids(self) -> list[str]:
         on_disk = {p.parent.name for p in self.dir.glob("*/lesson.json")}

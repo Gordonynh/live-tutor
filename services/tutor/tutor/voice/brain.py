@@ -24,6 +24,11 @@ class AskContext:
     ms: int = 0  # audible ms inside the utterance that was playing
     state: str = "playing"  # PlayState reported by the client just before the question
     history: list[tuple[str, str | None]] = field(default_factory=list)  # earlier (question, qa id)
+    # v0.6 (docs/V05-ARCH.md §3.3, docs/handoff/V06-A.md): the student asked while a poll was waiting for an answer
+    poll: str | None = None  # Poll.id of that poll; None = not polling. Never the expected answer
+    tries: int = 0  # poll.result.tries of that poll so far (wrong answers + timeouts)
+    # FIX6 #1: the polls this session has closed (right / reveal / skipped): their answers may be said again
+    closed: tuple[str, ...] = ()
 
 
 @runtime_checkable

@@ -560,7 +560,28 @@ def build_lesson(script: dict, kernel: dict, index: dict) -> dict:
         "figs": {kernel["name"]: kernel["fig"]},
         "stanzas": stanzas, "qas": qas,
     }
-    return c.Lesson.model_validate(lesson).model_dump(mode="json")
+    return v06_timing(c.Lesson.model_validate(lesson).model_dump(mode="json"))
+
+
+def v06_timing(lesson: dict) -> dict:
+    """v0.6 (docs/V05-ARCH.md §5.2, revision 15): the files carry the production bake's ``Op.t`` / ``Op.dur``
+    (reveal costs, one pen); every other byte stays the builder's own, so ``golden_check.py --mask-timing`` still
+    compares them with v0.4. The bake keeps each sentence's ``dur`` and ``times`` (asserted here)."""
+    from boardscript import bake
+
+    baked = bake(c.Lesson.model_validate(lesson)).model_dump(mode="json")
+    timing: dict[str, tuple[int, int]] = {}
+    for key in ("stanzas", "qas"):
+        for new_sec, old_sec in zip(baked[key], lesson[key]):
+            for new_u, old_u in zip(new_sec["utts"], old_sec["utts"]):
+                assert (new_u["id"], new_u["dur"], new_u["times"]) == (old_u["id"], old_u["dur"], old_u["times"]), new_u["id"]
+                timing.update({op["id"]: (op["t"], op["dur"]) for op in new_u["ops"]})
+    for key in ("stanzas", "qas"):
+        for sec in lesson[key]:
+            for u in sec["utts"]:
+                for op in u["ops"]:
+                    op["t"], op["dur"] = timing[op["id"]]
+    return lesson
 
 
 # ---------------------------------------------------------------- output

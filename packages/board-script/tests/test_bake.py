@@ -3,7 +3,7 @@
 import pytest
 
 from boardscript import bake, bake_utt, compile
-from boardscript.bake import BOUNDS, TAIL_MS, align, char_ms, glyphs, interp
+from boardscript.bake import BOUNDS, TAIL_MS, align, char_ms, glyphs, ink_units, interp
 from contracts import Run, TtsResult, TtsWord
 
 SAY = "第二问求二面角 B-PC-D。棱是 PC，过 B 作 PC 的垂线，垂足记为 E，再连接 DE。"
@@ -28,12 +28,18 @@ def test_interp_reference_numbers():
     assert cores[2] == (3, 4, 420, 660)  # "P" starts after two CJK characters; the space takes no time
 
 
-def test_interp_bake_matches_golden_numbers(utt, golden):
-    baked = bake_utt(utt)
+def test_interp_bake_matches_golden_numbers(source, kernel, anchors, golden):
+    lesson = compile(source(), kernel(), anchors())
+    baked = bake(lesson).stanzas[2].utts[0]
     want = golden("p01.lesson.json")["stanzas"][2]["utts"][0]
     assert baked.model_dump(mode="json") == want
     assert (baked.timing, baked.audio, baked.dur) == ("interp", None, 9030)
-    assert [(op.at, op.t, op.dur) for op in baked.ops] == [(15, 2970, 1000), (21, 4130, 900), (21, 4130, 800), (41, 7500, 900)]
+    # v0.6 (§5.2): one pen: the mark on the same cue waits for the show plus 80 ms of flight; the show's strokes
+    # are measured on the figure (400 ms floor)
+    assert [(op.at, op.t, op.dur) for op in baked.ops] == [(15, 2970, 1000), (21, 4130, 400), (21, 4610, 400), (41, 7500, 400)]
+    # without the lesson's figures the strokes are estimated
+    alone = bake_utt(lesson.stanzas[2].utts[0])
+    assert [(op.t, op.dur) for op in alone.ops][1:3] == [(4130, 800), (5010, 400)]
 
 
 def test_times_cover_say_contiguously_and_monotonically(pid, source, kernel, anchors):
@@ -59,9 +65,10 @@ def test_tts_bake_starts_ops_at_the_word_covering_the_cue(utt):
     baked = bake_utt(utt, ws, dur=7000, audio="audio/b3.u1.mp3")
     assert (baked.timing, baked.audio, baked.dur) == ("tts", "audio/b3.u1.mp3", 7000)
     t = {p: w.t0 for p, w in zip(["棱", "过", "再"], [ws[7], ws[10], ws[19]])}
-    assert [(op.at, op.t) for op in baked.ops] == [(15, t["棱"]), (21, t["过"]), (21, t["过"]), (41, t["再"])]
-    # dur = gap to the next later cue, clamped per kind: 900 → pulse 900; 2700 → show 900, mark 800; 1200 → show 900
-    assert [op.dur for op in baked.ops] == [900, 900, 800, 900]
+    # v0.6 (§5.2): the second pen op on the cue starts when the pen is free again (show 800 ms + 80 ms flight)
+    assert [(op.at, op.t) for op in baked.ops] == [(15, t["棱"]), (21, t["过"]), (21, t["过"] + 800 + 80), (41, t["再"])]
+    # the pulse (no pen) keeps the v0.4 rule: gap to the next later cue, clamped (900); pen ops cost by REVEAL_COST
+    assert [op.dur for op in baked.ops] == [900, 800, 400, 400]
     # times: one span per word, contiguous in characters (punctuation rides on the previous word)
     assert len(baked.times) == len(PIECES)
     assert baked.times[0][:2] == (0, 2) and baked.times[-1][1] == len(SAY)
@@ -78,10 +85,12 @@ def test_cue_at_offset_zero_fires_with_the_first_word(source, kernel, anchors):
 
 
 def test_op_durations_are_clamped(utt):
+    # v0.6: only ops without the pen are clamped to BOUNDS; a pen op takes its reveal cost, however long the gap …
     slow = bake_utt(utt, words(PIECES, step=3000, gap=100))
-    assert [op.dur for op in slow.ops] == [BOUNDS["fig.pulse"][1], BOUNDS["fig.show"][1], BOUNDS["fig.mark"][1], BOUNDS["fig.show"][1]]
+    assert [op.dur for op in slow.ops] == [BOUNDS["fig.pulse"][1], 800, 400, 400]
+    # … and is squeezed towards its floor (400 ms for a shape), never under it, when the sentence is short
     fast = bake_utt(utt, words(PIECES, step=20, gap=2, start=0))
-    assert [op.dur for op in fast.ops] == [BOUNDS["fig.pulse"][0], BOUNDS["fig.show"][0], BOUNDS["fig.mark"][0], BOUNDS["fig.show"][0]]
+    assert [op.dur for op in fast.ops] == [BOUNDS["fig.pulse"][0], 400, 400, 400]
 
 
 @pytest.mark.parametrize("kind, src, n", [
@@ -103,10 +112,12 @@ def test_text_op_duration_is_per_written_glyph(source, kernel, anchors):
     jot = u.ops[1]
     n = glyphs(jot.runs)
     assert jot.k == "text" and n == 18 and sum(len(r.s) for r in jot.runs) == 41
-    assert u.dur - jot.t > 120 * n and jot.dur == 120 * n  # the cue gap is longer: the line is done before the sentence
+    # v0.6 (§5.2): 8 text units at 120 ms + 10 formula glyphs at 90 ms; the line is done before the sentence
+    assert ink_units(jot.runs) == (8, 10) and u.dur - jot.t > 1860 and jot.dur == 8 * 120 + 10 * 90
     quick = bake_utt(u.model_copy(update={"ops": [jot]}), words(["由", "对称性", "DE", "垂直于", "PC", "所以", "角", "BED",
                                                                  "就是", "这个", "二面角", "的", "平面角"], step=130, gap=10))
-    assert quick.dur - quick.ops[0].t == 900 and quick.ops[0].dur == 60 * n  # never faster than 60 ms a glyph …
+    # a sentence that is over cuts the line at its tail (350 ms), even under the 1380 ms floor
+    assert quick.dur - quick.ops[0].t == 900 and quick.ops[0].dur == 900 + TAIL_MS
 
 
 def test_board_lines_end_with_their_sentence(source, kernel, anchors):
@@ -135,14 +146,18 @@ def test_alignment_tolerates_merged_split_and_unknown_words(utt):
     assert "嗯" not in spans and spans[3] == "B-PC-D" and spans[-3:] == ["再连接", "D", "E"]
     baked = bake_utt(utt, ws)
     assert baked.timing == "tts" and baked.dur == ws[-1].t1
-    assert [op.t for op in baked.ops] == [ws[5].t0, ws[8].t0, ws[8].t0, ws[11].t0]
+    pen_free = ws[8].t0 + baked.ops[1].dur + 80  # v0.6: the mark on the shared cue waits for the pen
+    assert [op.t for op in baked.ops] == [ws[5].t0, ws[8].t0, pen_free, max(ws[11].t0, pen_free + baked.ops[2].dur + 80)]
 
 
 def test_words_that_do_not_fit_fall_back_to_interp(utt):
     baked = bake_utt(utt, words(["完全", "不相干", "的", "一句话"]), dur=6000)
     assert baked.timing == "interp" and baked.dur == 6000  # stretched to the audio length
     natural = bake_utt(utt)
-    assert [op.t for op in baked.ops] == [round(op.t * 6000 / natural.dur) for op in natural.ops]
+    scaled = [round(op.t * 6000 / natural.dur) for op in natural.ops]
+    t = [op.t for op in baked.ops]
+    # cues are stretched to the audio; v0.6: the mark sharing the show's cue still waits for the pen (+80 ms flight)
+    assert (t[0], t[1], t[3]) == (scaled[0], scaled[1], scaled[3]) and t[2] == t[1] + baked.ops[1].dur + 80
     assert bake_utt(utt, []).model_dump() == natural.model_dump()
 
 

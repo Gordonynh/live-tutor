@@ -54,6 +54,13 @@ def test_every_op_kind_parses():
         "tab": dict(rows=[[[{"t": "text", "s": "n"}], [{"t": "math", "s": "1"}]]], style="table"),
         "line.mark": dict(tag="k1", c0=0, c1=2, style="ring"),
         "pic": dict(material="D1", page=0, quad=quad, src="q1.fig1"),
+        # v0.6 (docs/V05-ARCH.md §3.4, §4.4; more in test_contracts_v06.py)
+        "poll": dict(poll="k2", stem=[{"t": "text", "s": "解集是？"}],
+                     opts=[{"letter": "A", "tex": "(1,3)", "spoken": "一到三的开区间"},
+                           {"letter": "B", "tex": "(-1,4)", "spoken": "负一到四的开区间"}]),
+        "swap": dict(tag="k1", tex="a_{10}=29"),
+        "wipe": dict(tag="k1"),
+        "page": dict(),
     }
     for k, fields in cases.items():
         parsed = op(k=k, **fields)

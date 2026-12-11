@@ -995,7 +995,7 @@ def build(pid: str) -> dict[str, dict]:
     lesson = {"v": c.CONTRACT_VERSION, "id": script["id"], "title": script["title"], "column_w": c.COLUMN_W, "warnings": [],
               "materials": {script["use"]: {"id": index["material"], "kind": "photo", "pages": index["pages"], "text": text}},
               "figs": {kernel["name"]: kernel["fig"]}, "stanzas": stanzas, "qas": qas}
-    lesson = c.Lesson.model_validate(lesson).model_dump(mode="json")
+    lesson = base.v06_timing(c.Lesson.model_validate(lesson).model_dump(mode="json"))  # v0.6 bake (§5.2)
     if not os.environ.get("LT_DRAFT"):  # set while drafting a script whose qa branches are not written yet
         check_used(pid, scene)
     return {"scene": scene, "kernel": kernel, "lesson": lesson}

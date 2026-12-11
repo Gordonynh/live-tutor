@@ -1,0 +1,107 @@
+// Learner preferences (v0.6, docs/V05-ARCH.md §5.3, §5.5, §8; glossary §7): kept in localStorage under
+// `lt.pref.*`, checked on every read. A missing, unreadable or out-of-range value gives the default, so a
+// hand-edited or stale entry can never break the page. Nothing here leaves the browser.
+//
+//   lt.pref.speed   1 | 1.25 | 1.5    playback speed (a lesson package voiced for that speed, §5.5)
+//   lt.pref.volume  0 … 1             tutor volume, step 0.05 (local only, the server never hears of it)
+//   lt.pref.syncMs  −300 … 300        board-vs-sound offset in ms, step 10 (added to board readouts only,
+//                                     never to the `pos` / `halt` reports, §5.3)
+
+export const SPEEDS = [1, 1.25, 1.5] as const;
+export type Speed = (typeof SPEEDS)[number];
+
+export const SYNC_MIN = -300;
+export const SYNC_MAX = 300;
+export const SYNC_STEP = 10;
+export const VOLUME_STEP = 0.05;
+
+export interface Prefs {
+  speed: Speed;
+  volume: number;
+  syncMs: number;
+}
+
+export const PREF_DEFAULTS: Prefs = { speed: 1, volume: 1, syncMs: 0 };
+
+export const PREF_KEYS: Record<keyof Prefs, string> = {
+  speed: 'lt.pref.speed',
+  volume: 'lt.pref.volume',
+  syncMs: 'lt.pref.syncMs',
+};
+
+/** The part of Storage used here (tests pass a Map-backed stub). */
+export type PrefStore = Pick<Storage, 'getItem' | 'setItem'>;
+
+function defaultStore(): PrefStore | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null; // storage blocked (privacy mode, sandboxed frame)
+  }
+}
+
+/** A number written by hand ("1.25", " 1 ") or by us; anything else is NaN. */
+function num(raw: string | null): number {
+  if (raw === null || raw.trim() === '') return NaN;
+  return Number(raw);
+}
+
+/** Only exactly one of SPEEDS; anything else is 1. */
+export function toSpeed(v: unknown): Speed {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? num(v) : NaN;
+  return (SPEEDS as readonly number[]).includes(n) ? (n as Speed) : PREF_DEFAULTS.speed;
+}
+
+/** [0, 1] in steps of 0.05; NaN / Infinity give the default. */
+export function toVolume(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? num(v) : NaN;
+  if (!Number.isFinite(n)) return PREF_DEFAULTS.volume;
+  const c = Math.min(1, Math.max(0, n));
+  return Number((Math.round(c / VOLUME_STEP) * VOLUME_STEP).toFixed(2));
+}
+
+/** [−300, 300] ms in steps of 10; NaN / Infinity give 0. */
+export function toSyncMs(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? num(v) : NaN;
+  if (!Number.isFinite(n)) return PREF_DEFAULTS.syncMs;
+  const r = Math.round(Math.min(SYNC_MAX, Math.max(SYNC_MIN, n)) / SYNC_STEP) * SYNC_STEP;
+  return r === 0 ? 0 : r; // no −0
+}
+
+const CHECK: { [K in keyof Prefs]: (v: unknown) => Prefs[K] } = { speed: toSpeed, volume: toVolume, syncMs: toSyncMs };
+
+export function readPref<K extends keyof Prefs>(name: K, store: PrefStore | null = defaultStore()): Prefs[K] {
+  let raw: string | null = null;
+  try {
+    raw = store?.getItem(PREF_KEYS[name]) ?? null;
+  } catch {
+    raw = null;
+  }
+  return raw === null ? PREF_DEFAULTS[name] : CHECK[name](raw);
+}
+
+export function readPrefs(store: PrefStore | null = defaultStore()): Prefs {
+  return { speed: readPref('speed', store), volume: readPref('volume', store), syncMs: readPref('syncMs', store) };
+}
+
+/** Stores the checked value and returns it (what was actually kept). */
+export function writePref<K extends keyof Prefs>(name: K, value: unknown, store: PrefStore | null = defaultStore()): Prefs[K] {
+  const v = CHECK[name](value);
+  try {
+    store?.setItem(PREF_KEYS[name], String(v));
+  } catch {
+    /* quota or blocked storage: the value still applies to this page */
+  }
+  return v;
+}
+
+/** "+40 ms", "−120 ms", "0 ms" (the menu's readout). */
+export function syncLabel(ms: number): string {
+  const v = toSyncMs(ms);
+  return v > 0 ? `+${v} ms` : v < 0 ? `−${-v} ms` : '0 ms';
+}
+
+/** "1×", "1.25×". */
+export function speedLabel(s: number): string {
+  return `${s}×`;
+}

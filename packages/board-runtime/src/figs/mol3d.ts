@@ -12,7 +12,8 @@ import { project, pulseLevel } from '../fig3d';
 import { BOARD_FONT } from '../font';
 import { mathMarkup, typesetMath } from '../typeset';
 import { clamp, clamp01, easeInOut, easeOut, esc, f2 } from '../util';
-import { INK, PULSE, haloMath, polyD, roughEllipse, strokeReveal, type Pt } from './draw';
+import { INK, PULSE, haloMath, polyD, type Pt } from './draw';
+import { exactStroke, sketchSvg } from './sketch';
 import type { FigBox, FigOps, FigRenderer } from './registry';
 
 export const MOL_H = 300;
@@ -155,17 +156,14 @@ function inkOn(hex: string): string {
   return 0.299 * r! + 0.587 * g! + 0.114 * b! > 150 ? INK : '#ffffff';
 }
 
-/** The hand-drawn outline of a ball of radius `r` px about the origin; cached, so a turning model does not redraw it. */
-const rims = new Map<string, string>();
+/**
+ * The outline of a ball of radius `r` px about the origin. v0.6: exact — a molecule's balls and bonds are
+ * kernel data and never wobble (V05 §4.2); the seed is kept so callers need not change.
+ */
 function rim(seed: string, r: number): string {
-  const key = `${seed}:${f2(r)}`;
-  let d = rims.get(key);
-  if (d == null) {
-    if (rims.size > 4000) rims.clear();
-    d = roughEllipse(0, 0, 2 * r, 2 * r, seed, { roughness: 0.35 });
-    rims.set(key, d);
-  }
-  return d;
+  void seed;
+  const R = f2(r);
+  return `M${R} 0A${R} ${R} 0 1 1 -${R} 0A${R} ${R} 0 1 1 ${R} 0Z`;
 }
 
 /** The two bonds of the angle and the direction the arc bulges to (for a straight angle: upwards). */
@@ -354,8 +352,10 @@ export function molSvg(fig: MolFig, ops: FigOps, box: FigBox): string {
     if (fr && (sh.ang > 0 || va > 0 || sh.meas)) {
       const pt = (t: number, r: number): Vec3 => add(add(fr.v, fr.u, r * Math.cos(t)), fr.perp, r * Math.sin(t));
       const N = 24;
-      const arc = polyD(Array.from({ length: N + 1 }, (_, i) => P(pt((fr.ang * i) / N, ARC_R))));
-      if (sh.ang > 0) body.push(`<g data-ent="ang(${mol.id})">${strokeReveal(arc, easeOut(sh.ang), C.arc, 1.9)}</g>`);
+      const arcPts = Array.from({ length: N + 1 }, (_, i) => P(pt((fr.ang * i) / N, ARC_R)));
+      const arc = polyD(arcPts);
+      // the angle is kernel data: an exact arc (no wobble), drawn from one bond to the other
+      if (sh.ang > 0) body.push(`<g data-ent="ang(${mol.id})">${sketchSvg(exactStroke(arcPts, 1.9), easeOut(sh.ang), C.arc)}</g>`);
       if (va > 0)
         body.push(`<path d="${arc}" fill="none" stroke="${PULSE}" stroke-width="${f2(6 + 5 * va)}" stroke-opacity="${f2(0.28 * va)}" stroke-linecap="round"/>` +
           `<path d="${arc}" fill="none" stroke="${PULSE}" stroke-width="${f2(2 + 1.6 * va)}" stroke-opacity="${f2(va)}" stroke-linecap="round"/>`);

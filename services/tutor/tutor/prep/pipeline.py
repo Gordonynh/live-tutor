@@ -21,27 +21,52 @@ batch, and if any is still missing the lesson is written fully silent (``timing:
 in ``lesson.warnings``) instead of mixing voiced and silent sentences. It stays ``ready``: a silent
 lesson is the documented offline path (§9.3), and the voiced sentences stay in the TTS cache, so
 preparing the lesson again only asks the engine for the missing ones.
+
+v0.6 (docs/V05-ARCH.md §3.2, §3.4, §3.5, §5.5):
+
+* **Preparing while playing** (``PrepDeps.stream``, turned on by the REST routes): for a model-written lesson
+  the reading stanza ``b0`` (``reading.py``) is compiled, voiced and pushed right after the material is
+  resolved (``on_stanza(StanzaReady)``), while the model writes; ``script@v2`` is streamed and every stanza
+  (with the polls written right after it) is pushed as soon as it passes compile and vet (``stream.py``). A stanza
+  that cannot be repaired stops the lesson there: a fixed closing stanza is pushed, the lesson is ``ready`` with
+  ``prep_tail`` in its warnings and ``on_notice(Notice{code: "prep_tail"})``. Pushed stanzas never change. Their
+  audio goes straight into ``<folder>/audio/`` under names tagged with the run (``<tag>-<utt id>.mp3``), so an
+  earlier package in the folder keeps its own files until the new ``lesson.json`` replaces it.
+* **Polls**: their sentences are voiced like the others. The audio of the ``right`` and ``reveal`` sentences (they
+  state the answer and never go to a page before the judge decides) is named
+  ``sha256(lesson id + utt id + a random salt of this run)[:24]``: nothing a page has leads to them.
+  ``lesson.json`` on disk is the server copy (the session reads the answers from it); every exit towards a page
+  trims it (``api/routes.py``).
+* **Speeds** (``PrepDeps.speeds``, e.g. ``(1.25, 1.5)``): the lesson is voiced again through the engine's own speed
+  parameter (``tts.at_speed``) and baked per speed into ``lesson@<x>.json`` with ``Lesson.speed``; same ids, other
+  audio and times. All or nothing per speed: a speed with a missing sentence is not written (the page then hides
+  it). A silent lesson gets silent speed packages.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
+import secrets
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Awaitable, Callable, Iterator
 
-from contracts import Lesson, LessonState, MaterialDetail, PrepProgress, TtsPort, TtsResult, Utt, VetCount
+from contracts import (Lesson, LessonState, MaterialDetail, Notice, Poll, PrepProgress, Qa, Stanza, StanzaReady, TtsPort,
+                       TtsResult, Utt, VetCount)
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
 from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
-from . import generate
+from . import generate, reading, stream
 from .config import repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
 from .toolchain import Compiled, ScriptError, Toolchain
+from .tts import at_speed, is_silent
 
 log = logging.getLogger("tutor.prep")
 
@@ -84,6 +109,9 @@ class PrepDeps:
     # (who wrote and voiced the lesson). ``default_deps`` turns it on; the v0.3 tests keep the old layout.
     package_meta: bool = False
     examples_dir: Path | None = None  # hand-written lessons shown to the model (default fixtures/scripts)
+    # v0.6: write a model's lesson while it plays (b0 first, then stanza by stanza; the REST routes turn it on)
+    stream: bool = False
+    speeds: tuple[float, ...] = ()  # v0.6: playback speeds besides 1 to voice and bake (lesson@<x>.json)
 
 
 def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
@@ -112,10 +140,68 @@ def repair_request(first: ModelRequest, script: str, diagnostics: list[str]) -> 
 
 
 def all_utts(lesson: Lesson) -> Iterator[Utt]:
+    """Every sentence: stanzas, qa branches and (v0.6) every group of every poll."""
     for stanza in lesson.stanzas:
         yield from stanza.utts
     for qa in lesson.qas:
         yield from qa.utts
+    for poll in lesson.polls:
+        for group in POLL_GROUPS:
+            yield from getattr(poll, group)
+
+
+POLL_GROUPS = ("ask", "hint", "right", "reveal")
+SECRET_GROUPS = (".right.", ".reveal.")  # poll sentences that state the answer: salted audio names
+
+
+def secret(utt_id: str) -> bool:
+    return utt_id.startswith("poll.") and any(g in utt_id for g in SECRET_GROUPS)
+
+
+def speed_file(speed: float) -> str:
+    """The package of one playback speed, next to ``lesson.json``."""
+    return f"lesson@{speed:g}.json"
+
+
+@dataclass
+class AudioNames:
+    """Where the audio of a sentence goes (relative to the lesson folder). ``tag`` (streamed lessons): a prefix
+    unique to the prep run; ``salt``: the secret of the salted names of right / reveal sentences."""
+
+    lesson_id: str
+    salt: str = field(default_factory=lambda: secrets.token_hex(16))
+    tag: str | None = None
+
+    def name(self, utt_id: str, mime: str, speed: float = 1.0) -> str:
+        ext = EXT.get(mime, "mp3")
+        at = "" if speed == 1 else f"@{speed:g}x"
+        if secret(utt_id):
+            key = hashlib.sha256(f"{self.lesson_id}\n{utt_id}{at}\n{self.salt}".encode()).hexdigest()[:24]
+            return f"audio/{key}.{ext}"
+        head = f"{self.tag}-" if self.tag else ""
+        return f"audio/{head}{utt_id}{at}.{ext}"
+
+    def names(self, voiced: dict[str, TtsResult], speed: float = 1.0) -> dict[str, str]:
+        return {uid: self.name(uid, res.mime, speed) for uid, res in voiced.items() if res.audio}
+
+
+def with_audio(lesson: Lesson, names: dict[str, str]) -> Lesson:
+    """``lesson`` with every ``Utt.audio`` set from ``names`` (None for a sentence without audio)."""
+    for utt in all_utts(lesson):
+        utt.audio = names.get(utt.id)
+    return lesson
+
+
+def bake_at(toolchain: Toolchain, lesson: Lesson, voiced: dict[str, TtsResult], speed: float = 1.0) -> Lesson:
+    """``Toolchain.bake``; another speed goes to ``boardscript.bake(…, speed=)`` when the toolchain does not take
+    the keyword (WP6-I's bake has it; ``prep/toolchain.py`` does not pass it yet)."""
+    if speed == 1:
+        return toolchain.bake(lesson, voiced)
+    if stream._accepts(toolchain.bake, "speed"):
+        return toolchain.bake(lesson, voiced, speed=speed)  # type: ignore[call-arg]
+    import boardscript
+
+    return boardscript.bake(lesson, voiced, speed=speed)
 
 
 async def write_script(model: ModelPort, toolchain: Toolchain, req: ModelRequest, bundle: MaterialBundle,
@@ -145,6 +231,10 @@ async def write_script(model: ModelPort, toolchain: Toolchain, req: ModelRequest
 
 
 async def voice(lesson: Lesson, tts: TtsPort) -> tuple[dict[str, TtsResult], list[str]]:
+    return await voice_utts(list(all_utts(lesson)), tts)
+
+
+async def voice_utts(utts: list[Utt], tts: TtsPort) -> tuple[dict[str, TtsResult], list[str]]:
     """Synthesize every utterance (stanzas, qa branches, fallback, fillers), 4 at a time.
 
     A sentence the engine failed on (an exception, or a result without audio) is tried again in up
@@ -153,8 +243,8 @@ async def voice(lesson: Lesson, tts: TtsPort) -> tuple[dict[str, TtsResult], lis
     or nothing: if a sentence is still missing after the retries, *no* audio is returned and the
     whole lesson is baked silent, with the reason in the returned warnings. It never fails the
     lesson. Sentences with nothing to speak (``TtsError`` that is not ``TtsUnavailable``) are left
-    silent without counting as a failure."""
-    utts = list(all_utts(lesson))
+    silent without counting as a failure. (v0.6: ``voice_utts`` voices any list of sentences the same way, a
+    streamed stanza at a time.)"""
     voiced: dict[str, TtsResult] = {}
     unspeakable: list[str] = []
     errors: list[str] = []
@@ -221,17 +311,23 @@ async def voice(lesson: Lesson, tts: TtsPort) -> tuple[dict[str, TtsResult], lis
 
 
 def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled, voiced: dict[str, TtsResult],
-                  extra: dict[str, str] | None = None) -> None:
+                  extra: dict[str, str] | None = None, *, names: AudioNames | None = None,
+                  speeds: dict[float, tuple[Lesson, dict[str, TtsResult]]] | None = None) -> None:
     """Write the package next to its final place, then swap it in. ``extra``: more files (v0.4
-    ``material.json``, ``meta.json``) by name."""
+    ``material.json``, ``meta.json``) by name. v0.6: ``names`` decides the audio file names (default: plain
+    ``audio/<utt id>.mp3``; right / reveal sentences of polls are always salted); ``speeds``: the baked lesson and
+    the voiced sentences of every other playback speed (``lesson@<x>.json``)."""
+    names = names or AudioNames(lesson.id)
     tmp = folder.with_name(folder.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     (tmp / "audio").mkdir(parents=True)
-    for utt in all_utts(lesson):
-        res = voiced.get(utt.id)
-        utt.audio = f"audio/{utt.id}.{EXT.get(res.mime, 'mp3')}" if res else None
-        if res:
-            (tmp / utt.audio).write_bytes(res.audio)
+    for speed, (pkg, said) in sorted({1.0: (lesson, voiced), **(speeds or {})}.items()):
+        paths = names.names(said, speed)
+        with_audio(pkg, paths)
+        for uid, path in paths.items():
+            (tmp / path).write_bytes(said[uid].audio)
+        if speed != 1:
+            (tmp / speed_file(speed)).write_text(pkg.model_dump_json(), encoding="utf-8")
     (tmp / "lesson.json").write_text(lesson.model_dump_json(), encoding="utf-8")
     (tmp / "script.bs").write_text(script, encoding="utf-8")
     kernel = {name: r.model_dump(mode="json") for name, r in compiled.kernel.items()}
@@ -250,8 +346,16 @@ async def prepare(
     material_id: str | None = None,
     hint: str | None = None,
     on_state: Callable[[LessonState], None] = lambda s: None,
+    on_stanza: Callable[[StanzaReady], None] = lambda r: None,
+    on_notice: Callable[[Notice], None] = lambda n: None,
+    on_lesson: Callable[[Lesson], None] = lambda lesson: None,
 ) -> LessonState:
-    """Build one lesson package. Never raises: failures come back as ``status="failed"``."""
+    """Build one lesson package. Never raises: failures come back as ``status="failed"``.
+
+    v0.6: ``on_stanza`` gets every ``stanza.ready`` of a lesson written while it plays (``deps.stream``; the
+    lesson in it is the page copy, poll answers trimmed), ``on_notice`` the ``prep_tail`` notice. FIX6 #2:
+    ``on_lesson`` gets the server copy (poll keys and right / reveal sentences included) of everything pushed so far,
+    just before each ``stanza.ready``, for the session; it never goes to a page."""
 
     who: str | None = None  # LessonState.model, once the writer is known
     tier: str | None = None  # LessonState.tier, once the writing has decided (v0.5)
@@ -264,6 +368,7 @@ async def prepare(
         return state
 
     folder = deps.lessons_dir / lesson_id
+    publisher: _Publisher | None = None
     try:
         emit("ocr")
         bundle = await deps.materials.resolve(material_id, text)
@@ -271,6 +376,11 @@ async def prepare(
 
         writer = writer_of(deps.model, problem, hint)
         who = label_of(writer)
+        if deps.stream and getattr(writer, "two_step", False):
+            publisher = _Publisher(lesson_id, deps, bundle, problem, folder, on_stanza, on_lesson)
+            state = await _prepare_streamed(publisher, writer, material_id, emit, on_notice)
+            tier = state.tier
+            return state
         prompts: dict[str, str] = {}
         written: generate.Written | None = None
         if getattr(writer, "two_step", False):
@@ -288,13 +398,19 @@ async def prepare(
             vet, dual = written.vet, written.dual
 
         emit("tts", PrepProgress(step="tts") if prompts else None)
+        raw = lesson
         voiced, warnings = await voice(lesson, deps.tts)
         lesson = await asyncio.to_thread(deps.toolchain.bake, lesson, voiced)
         lesson.warnings = [*lesson.warnings, *(written.warnings if written else []), *warnings]
         extra = _meta_files(deps, bundle, who, prompts, written) if deps.package_meta else None
-        await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced, extra)
+        names = AudioNames(lesson_id)
+        await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced, extra, names=names)
         tier = lesson.tier
-        return emit("ready", lesson=lesson, vet=vet, dual=dual)
+        ready = emit("ready", lesson=lesson, vet=vet, dual=dual)
+        # v0.6 integration: the speed packages are voiced after `ready`, so they never delay the first playback
+        # (an online engine voices the lesson twice more); LessonState.speeds names them once they are there
+        await _add_speeds(deps, folder, names, raw, lesson, bool(voiced))
+        return ready
     except ProviderError as e:  # docs/V04-ARCH.md §2.7: public text only, never the upstream body
         log.info("prep %s: model failed (%s)", lesson_id, e.code)
         state = emit("failed", reason=PROVIDER_REASON.get(e.code, "model_error"), message=e.public)
@@ -305,10 +421,342 @@ async def prepare(
     except Exception as e:  # a bug in a sibling package must not take the service down
         log.exception("prep %s crashed", lesson_id)
         state = emit("failed", reason="internal_error", message=f"{type(e).__name__}: {e}")
+    finally:
+        if publisher is not None:
+            await publisher.close()
+    # a streamed run that failed leaves its tagged audio (a page may still be playing the stanzas it pushed); they
+    # never collide with an earlier package's files, and the next good run of this lesson removes them
     if not (folder / "lesson.json").is_file():  # keep an earlier good package
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
     return state
+
+
+async def _speeds(deps: PrepDeps, raw: Lesson, baked: Lesson, voiced: bool,
+                  utts: list[Utt] | None = None) -> dict[float, tuple[Lesson, dict[str, TtsResult]]]:
+    """The other playback speeds of a lesson (``deps.speeds``): ``raw`` (unbaked) voiced through ``at_speed`` and
+    baked at that speed, warnings as the 1x lesson's. A voiced lesson gets a speed only when every sentence was
+    voiced again; a silent one gets silent packages."""
+    out: dict[float, tuple[Lesson, dict[str, TtsResult]]] = {}
+    for speed in deps.speeds:
+        said: dict[str, TtsResult] = {}
+        if voiced and not is_silent(deps.tts):
+            engine = at_speed(deps.tts, speed)
+            if engine is None:
+                log.info("tts: the engine has no speed %g", speed)
+                continue
+            said, missing = await _voice_all(list(utts or all_utts(raw)), engine)
+            if missing:
+                log.warning("tts: speed %g left out (%d sentences missing)", speed, missing)
+                continue
+        pkg = await asyncio.to_thread(bake_at, deps.toolchain, raw, said, speed)
+        pkg.warnings = list(baked.warnings)
+        out[speed] = (pkg, said)
+    return out
+
+
+async def _add_speeds(deps: PrepDeps, folder: Path, names: AudioNames, raw: Lesson, baked: Lesson, voiced: bool) -> None:
+    """The speed packages of a lesson that is already ``ready``: voiced, baked and written next to ``lesson.json``
+    (audio first, each ``lesson@<x>.json`` last and atomically). Never fails the lesson: a problem only leaves
+    that speed out."""
+    if not deps.speeds:
+        return
+    try:
+        speeds = await _speeds(deps, raw, baked, voiced)
+        await asyncio.to_thread(write_speeds, folder, names, speeds)
+    except Exception:  # noqa: BLE001 - the lesson is ready and stays so
+        log.exception("speed packages of %s failed", baked.id)
+
+
+def write_speeds(folder: Path, names: AudioNames, speeds: dict[float, tuple[Lesson, dict[str, TtsResult]]]) -> None:
+    """Write speed packages into a finished lesson folder."""
+    (folder / "audio").mkdir(parents=True, exist_ok=True)
+    for speed, (pkg, said) in sorted(speeds.items()):
+        paths = names.names(said, speed)
+        with_audio(pkg, paths)
+        for uid, path in paths.items():
+            (folder / path).write_bytes(said[uid].audio)
+        _replace(folder / speed_file(speed), pkg.model_dump_json())
+
+
+async def _voice_all(utts: list[Utt], tts: TtsPort) -> tuple[dict[str, TtsResult], int]:
+    """``voice_utts`` and how many sentences that have something to say are still missing."""
+    voiced, _ = await voice_utts(utts, tts)  # all or nothing: {} when a sentence is still missing
+    return voiced, sum(1 for u in utts if any(ch.isalnum() for ch in u.say) and u.id not in voiced)
+
+
+# ---------------------------------------------------------------- v0.6: preparing while playing
+
+
+class _Publisher:
+    """The pipeline side of a streamed lesson: voices, bakes and pushes each stanza (``stanza.ready``), keeps what
+    was pushed exactly as it was, writes the audio into the lesson folder as it comes and the package at the end.
+    Pushes are made one after the other, in order, by a chain of tasks: the next stanza is compiled while the one
+    before it is being voiced."""
+
+    def __init__(self, lesson_id: str, deps: PrepDeps, bundle: MaterialBundle, problem: str, folder: Path,
+                 on_stanza: Callable[[StanzaReady], None],
+                 on_lesson: Callable[[Lesson], None] = lambda lesson: None) -> None:
+        self.lesson_id, self.deps, self.bundle, self.problem, self.folder = lesson_id, deps, bundle, problem, folder
+        self.on_stanza = on_stanza
+        self.on_lesson = on_lesson  # FIX6 #2: the server copy, for the session (never a page)
+        self.names = AudioNames(lesson_id, tag=secrets.token_hex(3))
+        self.raw: list[Stanza] = []  # unbaked, as compiled (speed packages are baked from these)
+        self.stanzas: list[Stanza] = []  # baked, as pushed
+        self.raw_polls: list[Poll] = []
+        self.polls: list[Poll] = []
+        self.raw_qas: list[Qa] = []
+        self.qas: list[Qa] = []
+        self.voiced: dict[str, TtsResult] = {}
+        self.said: dict[str, str] = {}  # utt id -> the text its audio says (a final qa may reuse a temporary id)
+        self.written: list[str] = []  # audio files of this run
+        self.base: Lesson | None = None  # materials, figs, title, tier, aim of the latest compile
+        self.warnings: list[str] = []
+        self.silent = is_silent(deps.tts)  # the engine failed once: the rest of the lesson is silent
+        self.pushed: list[str] = []
+        self._chain: asyncio.Future | None = None
+        self.first_push_at: float | None = None  # loop time of the first push (measured by the tests)
+
+    # ------------------------------------------------------------ ordering
+
+    def enqueue(self, job: Callable[[], Awaitable[None]]) -> None:
+        prev = self._chain
+
+        async def run() -> None:
+            if prev is not None:
+                await prev
+            await job()
+
+        self._chain = asyncio.ensure_future(run())
+
+    async def drain(self) -> None:
+        """Wait for every push enqueued so far (raises what a push raised)."""
+        if self._chain is not None:
+            await self._chain
+
+    async def close(self) -> None:
+        if self._chain is not None and not self._chain.done():
+            self._chain.cancel()
+            await asyncio.gather(self._chain, return_exceptions=True)
+
+    # ------------------------------------------------------------ units
+
+    def reading(self) -> None:
+        """Compile, voice and push b0 (in the background: the model is asked meanwhile)."""
+        src = reading.reading_script(self.bundle)
+        if src is None:
+            return
+
+        async def push() -> None:
+            try:
+                compiled = await asyncio.to_thread(self.deps.toolchain.compile, src, {ALIAS: self.bundle},
+                                                   problem_text=self.problem, strict=True)
+            except Exception as e:  # noqa: BLE001 - no reading stanza: the lesson starts with b1
+                log.info("b0 left out (%s)", type(e).__name__)
+                return
+            await self._push(compiled.lesson, reading.STANZA, base=False)
+
+        self.enqueue(push)
+
+    async def unit(self, lesson: Lesson, sid: str) -> None:
+        """``stream.OnUnit``: a stanza (and its polls) passed; voice and push it after the ones before it."""
+        self.enqueue(lambda: self._push(lesson, sid))
+
+    def closing(self) -> None:
+        """prep_tail: the fixed closing stanza (no model text in it, nothing to check)."""
+        utt = Utt(id=f"{stream.CLOSING_ID}.u1", say=stream.CLOSING, audio=None, dur=0, timing="interp", times=[], ops=[])
+        stanza = Stanza(id=stream.CLOSING_ID, title="收尾", utts=[utt])
+        base = (self.base or Lesson(v=1, id=self.lesson_id, title="讲题", column_w=560, warnings=[], materials={},
+                                    figs={}, stanzas=[], qas=[]))
+        lesson = base.model_copy(update={"stanzas": [stanza], "polls": [], "qas": []})
+        self.enqueue(lambda: self._push(lesson, stream.CLOSING_ID, base=False))
+
+    async def _say(self, utts: list[Utt]) -> None:
+        """Voice ``utts`` into the folder. The first stanza the engine fails on (after its retries) and every one
+        after it stay silent: a stanza already played keeps its sound, so this is the one place a lesson may mix
+        voiced and silent stanzas."""
+        todo = [u for u in utts if self.said.get(u.id) != u.say]
+        if self.silent or not todo:
+            return
+        said, missing = await _voice_all(todo, self.deps.tts)
+        if missing:
+            self.silent = True
+            self.warnings.append(f"配音中途失败：从这里起 {missing} 句以后的句子无声，按字数插值时间轴")
+            return
+        paths = self.names.names(said)
+        (self.folder / "audio").mkdir(parents=True, exist_ok=True)
+
+        def write() -> None:
+            for uid, path in paths.items():
+                (self.folder / path).write_bytes(said[uid].audio)
+
+        await asyncio.to_thread(write)
+        self.written += list(paths.values())
+        self.voiced.update(said)
+        self.said.update({u.id: u.say for u in todo if u.id in said})
+
+    def _bake(self, lesson: Lesson) -> Lesson:
+        baked = self.deps.toolchain.bake(lesson, {u.id: self.voiced[u.id] for u in all_utts(lesson) if u.id in self.voiced})
+        return with_audio(baked, self.names.names(self.voiced))
+
+    async def _push(self, compiled: Lesson, sid: str, base: bool = True) -> None:
+        stanza = next(st for st in compiled.stanzas if st.id == sid)
+        polls = [p for p in compiled.polls if p.after == sid]
+        if base:
+            self.base = compiled
+        temp = not self.raw_qas
+        qas = list(compiled.qas) if temp else []
+        utts = [*stanza.utts, *(u for p in polls for g in POLL_GROUPS for u in getattr(p, g)),
+                *(u for q in qas for u in q.utts)]
+        await self._say(utts)
+        one = compiled.model_copy(update={"stanzas": [stanza], "polls": polls, "qas": qas})
+        baked = await asyncio.to_thread(self._bake, one)
+        self.raw.append(stanza)
+        self.stanzas.append(baked.stanzas[0])
+        self.raw_polls += polls
+        self.polls += baked.polls
+        if temp:
+            self.raw_qas, self.qas = qas, list(baked.qas)
+        self.pushed.append(sid)
+        if self.first_push_at is None:
+            self.first_push_at = asyncio.get_running_loop().time()
+        server = self.lesson()
+        try:
+            self.on_lesson(server)
+        except Exception:  # noqa: BLE001 - the session's copy is a convenience; the push goes on
+            log.exception("on_lesson failed")
+        self.on_stanza(StanzaReady(stanza=sid, lesson=_page(server)))
+
+    def lesson(self, qas: list[Qa] | None = None, warnings: list[str] | None = None) -> Lesson:
+        """Everything pushed so far as one lesson (server copy)."""
+        base = self.base
+        head = dict(title=base.title, figs=base.figs, tier=base.tier, aim=base.aim) if base else dict(title="讲题", figs={})
+        return Lesson(v=1, id=self.lesson_id, column_w=560, materials={ALIAS: self.bundle.material}
+                      if base is None else base.materials, stanzas=self.stanzas, polls=self.polls,
+                      qas=self.qas if qas is None else qas, warnings=list(self.warnings if warnings is None else warnings),
+                      **head)
+
+    def raw_lesson(self, qas: list[Qa], warnings: list[str]) -> Lesson:
+        return self.lesson(qas, warnings).model_copy(update={"stanzas": self.raw, "polls": self.raw_polls})
+
+
+def _page(lesson: Lesson) -> Lesson:
+    """The copy a page may see: no poll answers, no right / reveal sentences (``boardscript.poll.trim_answers``)."""
+    if not lesson.polls:
+        return lesson
+    from boardscript.poll import trim_answers
+
+    return trim_answers(lesson)
+
+
+async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str | None,
+                            emit: Callable[..., LessonState], on_notice: Callable[[Notice], None]) -> LessonState:
+    """A model-written lesson, prepared while it plays (see the module docstring)."""
+    deps, bundle, problem = pub.deps, pub.bundle, pub.problem
+    pub.reading()
+    photo = await _photo_reading(writer, deps, bundle, material_id, emit)
+    examples = deps.examples_dir or repo_root() / "fixtures" / "scripts"
+    try:
+        outcome = await stream.write_streamed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
+                                              emit=lambda status, progress, **kw: emit(status, progress, **kw),
+                                              on_unit=pub.unit, reading=photo)
+    except generate.StepFailed as e:
+        what = {"fig": "模型层（fig 块）", "script": "讲稿（stanza 和 qa）"}.get(e.step, e.step)
+        safe = [d for d in e.diagnostics if not ("poll" in d or "[规则P" in d)]
+        raise PrepFailed("script_error", f"{what}修复 {generate.MAX_FIXES} 次后仍未通过编译：\n"
+                                         + "\n".join(safe[:20])) from e
+    except asyncio.TimeoutError as e:
+        raise PrepFailed("model_timeout", "模型响应超时") from e
+    written = outcome.written
+    final = written.compiled.lesson
+    if not outcome.streamed:  # written in one piece: push all its stanzas now (after b0)
+        for st in final.stanzas:
+            await pub.unit(final, st.id)
+    if outcome.stopped is not None:
+        pub.closing()
+        on_notice(Notice(t="notice", code="prep_tail", text="这节课只备到这里：后面的步骤没能通过检查，先讲到这里"))
+    emit("tts", PrepProgress(step="tts"), tier=written.tier)
+    await pub.drain()
+
+    # the qa branches of the whole-lesson compile (voiced and baked now), around the stanzas and polls as pushed
+    qas = list(final.qas)
+    await pub._say([u for q in qas for u in q.utts])
+    pub.base = final if pub.base is None else pub.base.model_copy(update={"figs": final.figs, "title": final.title,
+                                                                          "tier": final.tier, "aim": final.aim})
+    raw_qa_lesson = final.model_copy(update={"stanzas": [], "polls": []})
+    baked_qas = list((await asyncio.to_thread(pub._bake, raw_qa_lesson)).qas)
+    warnings = [*final.warnings, *written.warnings, *pub.warnings]
+    lesson = pub.lesson(baked_qas, warnings)
+    lesson.tier = written.tier  # type: ignore[assignment]
+    raw = pub.raw_lesson(qas, warnings)
+    raw.tier = written.tier  # type: ignore[assignment]
+
+    vet = generate.vet_count(Compiled(lesson), written.cut) if written.tier == "general" else None
+    extra = _meta_files(deps, bundle, label_of(writer), written.prompts, written) if deps.package_meta else {}
+    if vet is not None and extra:  # the counts of the lesson as played
+        meta = json.loads(extra["meta.json"])
+        meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
+        meta["stream"] = {"stanzas": pub.pushed, "stopped": outcome.stopped, "polls_dropped": outcome.dropped}
+        extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
+    await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
+    ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)
+    # a lesson that went silent half way gets no speed package (it would not sound like the lesson); the packages
+    # come after `ready` (see `_add_speeds`)
+    if not (pub.voiced and pub.silent):
+        await _add_speeds(deps, pub.folder, pub.names, raw, lesson, bool(pub.voiced))
+    return ready
+
+
+def _write_streamed(pub: _Publisher, lesson: Lesson, script: str, compiled: Compiled, extra: dict[str, str],
+                    speeds: dict[float, tuple[Lesson, dict[str, TtsResult]]]) -> None:
+    """The package of a streamed lesson, in place (its audio is already there): the speed packages and their audio,
+    then ``lesson.json`` last and atomically; audio files no package refers to any more are removed."""
+    folder = pub.folder
+    (folder / "audio").mkdir(parents=True, exist_ok=True)
+    keep = {u.audio for u in all_utts(lesson) if u.audio}
+    for speed, (pkg, said) in speeds.items():
+        paths = pub.names.names(said, speed)
+        with_audio(pkg, paths)
+        for uid, path in paths.items():
+            (folder / path).write_bytes(said[uid].audio)
+        keep |= set(paths.values())
+        _replace(folder / speed_file(speed), pkg.model_dump_json())
+    for stale in folder.glob("lesson@*.json"):
+        if stale.name not in {speed_file(s) for s in speeds}:
+            stale.unlink(missing_ok=True)
+    _replace(folder / "script.bs", script)
+    kernel = {name: r.model_dump(mode="json") for name, r in compiled.kernel.items()}
+    _replace(folder / "kernel.json", json.dumps(kernel, ensure_ascii=False))
+    for name, body in extra.items():
+        _replace(folder / name, body)
+    _replace(folder / "lesson.json", lesson.model_dump_json())
+    (folder / "state.json").unlink(missing_ok=True)
+    for f in (folder / "audio").iterdir():
+        if f"audio/{f.name}" not in keep:
+            f.unlink(missing_ok=True)
+    pub.written.clear()  # the package owns them now
+
+
+def _replace(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+async def _photo_reading(writer: ModelPort, deps: PrepDeps, bundle: MaterialBundle, material_id: str | None,
+                         emit: Callable[..., LessonState]) -> str | None:
+    """The optional photo reading (``vision`` role) before the writing."""
+    resolve = getattr(writer, "resolve", None)
+    if not (material_id and bundle.material.pages and callable(resolve) and resolve("vision") is not None):
+        return None
+    emit("model", PrepProgress(step="vision"))
+    images = []
+    for page in bundle.material.pages[:2]:
+        try:
+            images.append(await deps.materials.file(material_id, page.img))
+        except MaterialError:
+            continue
+    return await generate.read_photo(writer, images, bundle.material.text) if images else None
 
 
 async def _write_unknown(writer: ModelPort, deps: PrepDeps, bundle: MaterialBundle, problem: str,

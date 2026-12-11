@@ -17,6 +17,15 @@ scheme as strict JSON), ``dual@v1`` (the second, independent reading of what the
 gains the calc / line1d / diagram statements and the v0.5 presentation verbs; ``cheatsheet("calc")`` is the
 calc part alone (for ``dual@v1``). Every prompt carries one fixed phrase that the scripted mock models key
 on (``MARKERS``); keep them when writing a new version.
+
+v0.6 (docs/V05-ARCH.md §3.3, §9.2; this registry belongs to WP6-K): ``live@v2`` (role ``answerer``) replaces
+``live@v1`` as the newest ``live``: the tier of the lesson (``LIVE_MODE``: exact = every number a slot, general = literal
+formulas in ``jot $…$`` that the vet layer checks), ``% <calc statement>`` lines the kernel evaluates on the spot (block
+``Z``, ``% let t = F.x`` imports a fact), a first sentence of at most twenty characters, and the user message's
+``<brief>`` / ``<poll>`` / ``<last>`` parts (the interrupted stanza's brief, the poll the student is answering, the
+reason code of the last dropped answer). ``cheatsheet("live")`` is the qa part of the presentation layer plus the calc
+statements. ``script@v2`` gains polls and ``swap`` / ``wipe`` / ``page`` in its own file (WP6-B); its id stays.
+``live`` joins ``MARKERS`` with the phrase ``live@v1`` already had (「讲到一半」).
 """
 
 from __future__ import annotations
@@ -41,6 +50,7 @@ MARKERS = {
     "dual": "第二次独立读题",
     "script": "这一步写**呈现层**",
     "repair": "没有通过编译",
+    "live": "讲到一半",  # live@v1 and live@v2 (v0.6)
 }
 # Guessing the kind of figure from the problem text, before the model has written a fig line.
 _KIND_WORDS = (
@@ -157,6 +167,20 @@ def cheatsheet(layer: str = "all") -> str:
     ]
     if layer == "calc":
         return "\n".join(calc)
+    if layer == "live":
+        return "\n".join([
+            "【临场回答】先写可选的 % 行，再写一到三句讲稿，每句下面可以跟动作行：",
+            "  > 讲稿，@n 写在要触发动作的那个字前面（@0 指句首），可含槽位",
+            "  @n <动词> <对象…> [键=值…] [:= 文本或 LaTeX]；动词只许：" + j(QA_VERBS),
+            "  jot 的角色：" + j(p.ROLES - {"quote"}) + "（quote 由系统写，你不要写）；材料标注样式：" + j(p.STYLES),
+            "  行内强调（只在 jot 正文里，$…$ 里面不认）：**关键** 着重、==条件== 底色、__结论__ 下划线",
+            "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
+            "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body；"
+            "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
+            "【当场演算】% 行，语句与 calc 块相同，块名固定 Z：% let t = F.be（导入事实的精确值）；"
+            "% ask u = sqrt(t)；% 行里只能写 0、1 和题目原文里的数；讲稿和板书用 {=Z.u}",
+            *calc,
+        ])
     model = [
         "【模型层】fig <名> <种类>，种类：" + j(p.FIG_KINDS) + "；每种图可用的语句（按顺序）：",
         *[f"  {kind}：{' / '.join(heads)}（必需：{p.REQUIRED[kind]}）" for kind, heads in p.KIND_HEADS.items()],
@@ -220,6 +244,21 @@ RULES_GENERAL = """1. 引用的图、事实、断言、材料锚点、#标签必
 4. 材料引文 ~"…" 必须和锚点那一行的原文一字不差（去空格、统一全半角后）。
 5. $…$ 和 eq 的公式里不能有中文（单位、文字放在公式外面）。
 6. 每个 ask 至少被引用一次。"""
+
+# live@v2's two modes (``{{mode}}``, v0.6): what the tier of the lesson lets a live answer write.
+LIVE_MODE = {
+    "exact": """## 这节课的档位：精确档（数从哪里来）
+- 讲稿和板书里的每一个算出来的数都必须写成下面「内核事实」里的槽位，比如 `{=F.be}`、`{=F.phi:deg}`，或者用 `%` 行当场算出的 `{=Z.u}`；关系结论写 `{?F.c1}`（只能用「已证」的）。
+- 不许自己写任何数：阿拉伯数字、汉字数词（「三分之二」「七」「叁」「廿」）、罗马数字、英文数词都不行，题目原文里的数也要用槽位或者不说。写了，整段回答会被丢掉。
+- 说「垂直」「平行」「直角」「相等」「全等」这类关系时，句子里必须有对应的「已证」槽位 `{?F.c1}`；「等于」后面必须紧跟槽位。不许说选哪个选项。
+- 只能指着下面「实体」里列出的对象，不能新增点、线、面或事实。""",
+    "general": """## 这节课的档位：通用档（式子要能核验）
+- 板上可以直接写式子：`@1 jot derive := $a_{10}=3\\times10-1=29$`。每条式子都会被符号计算当场核验：核验不成立的，整段回答会被换掉；核对不了的标「未核验」。一个 `$…$` 只写一步，写标准 LaTeX。
+- 能用槽位就用槽位（`{=W.a10}` 天然已核验）；课里没有的新数优先用 `%` 行让内核算。
+- 讲稿说出来的数必须在题目原文里、是槽位，或者就写在这一句、上一句板上的式子里；不要说板上和题目里都没有的数。
+- 只靠文字推理的结论（「所以数列递增」）会标「未核验」，讲稿里要留余地（「我们验证一下」）。不许说选哪个选项。
+- 只能指着「实体」里列出的对象，不能新增实体或事实；课里各段的 #标签在回答里引用不到。""",
+}
 
 # script@v2's two modes (``{{mode}}``): what changes between the exact and the general tier.
 SCRIPT_MODE = {

@@ -270,4 +270,23 @@ describe('FailoverVoice', () => {
     expect(h.take()).toEqual([]);
     expect(FakeSocket.all).toHaveLength(1); // no reconnecting either
   });
+
+  it('v0.6: forwards poll replies to the session only while it answers', async () => {
+    const h = harness();
+    void h.voice.start('p01');
+    await vi.advanceTimersByTimeAsync(0);
+    h.ws.up();
+    h.ws.take();
+    h.voice.pollOpen('k1');
+    h.voice.reply({ text: '负一', via: 'typed' });
+    expect(h.ws.take()).toEqual(['reply']);
+    h.ws.down({ t: 'poll.result', poll: 'k1', outcome: 'right', play: 'right', tries: 1, utts: [] } as unknown as DownMsg);
+    expect(h.take()).toContain('poll.result');
+    h.ws.close();
+    h.take();
+    h.voice.pollOpen('k2');
+    h.voice.reply({ pick: 'B', via: 'tap' });
+    expect(h.voice.route).toBe('local');
+    expect(FakeSocket.all.flatMap((s) => s.take())).not.toContain('reply');
+  });
 });

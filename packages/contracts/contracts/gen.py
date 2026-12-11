@@ -46,6 +46,8 @@ ROOTS: dict[str, Any] = {
     "timing-preview": c.TimingPreview,
     # v0.5 prep scheme (docs/V05-ARCH.md §3.2): strict JSON written by the model
     "lesson-scheme": c.LessonScheme,
+    # v0.6 named SSE event of the prep stream (docs/V05-ARCH.md §3.5)
+    "stanza-ready": c.StanzaReady,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -66,7 +68,11 @@ ALIASES: dict[str, Any] = {
     "LabelSide": c.LabelSide,
     "SchemeKind": c.SchemeKind,
     "ClaimKind": c.ClaimKind,
+    "PollKind": c.PollKind,
     "PlayState": c.PlayState,
+    "PollOutcome": c.PollOutcome,
+    "PollPlay": c.PollPlay,
+    "NoticeCode": c.NoticeCode,
     "LessonStatus": c.LessonStatus,
     "ConnKind": c.ConnKind,
     "Capability": c.Capability,

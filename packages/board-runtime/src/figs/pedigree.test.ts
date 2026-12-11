@@ -157,10 +157,14 @@ describe('pedigree symbols and states', () => {
     expect(norm).not.toContain('fill-opacity="0.92"');
     expect(unk).toContain('>?</text>');
     expect(norm).not.toContain('>?</text>');
-    // a square and a diamond are four strokes between corners, a circle is curves all the way round
-    const strokeD = (g: string): string => g.match(/<path d="([^"]*)" fill="none"/)![1]!;
-    expect(strokeD(norm).match(/L/g)!.length).toBeGreaterThanOrEqual(3);
-    expect(strokeD(groupOf(s, 'data-ent', 'I2'))).not.toContain('L');
+    // a square reaches its corners (√2 × the half side from the centre), a circle stays round
+    const spread = (g: string): number => {
+      const [cx, cy] = [Number(/data-x="([\d.-]+)"/.exec(g)![1]), Number(/data-y="([\d.-]+)"/.exec(g)![1])];
+      const pts = [...g.matchAll(/<path d="([^"]*)" fill="none"/g)].flatMap((m) => [...m[1]!.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((q) => Math.hypot(Number(q[1]) - cx, Number(q[2]) - cy)));
+      return Math.max(...pts) / Math.min(...pts);
+    };
+    expect(spread(norm)).toBeGreaterThan(1.3);
+    expect(spread(groupOf(s, 'data-ent', 'I2'))).toBeLessThan(1.25);
     expect(groupOf(s, 'data-num', 'II3')).toContain('>3</text>');
   });
 

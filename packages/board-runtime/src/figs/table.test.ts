@@ -8,12 +8,24 @@ const table = goldenPlot().tables.trend!;
 const all = (t: FigTable, p = 1): Map<string, number> => new Map(t.rows.flatMap((r, i) => r.cells.map((_, j) => [`${i},${j}`, p] as [string, number])));
 
 describe('table renderer', () => {
-  it('rules the whole table as soon as one cell is there', () => {
+  it('rules the table as soon as one cell is there, one hand-drawn rule after another', () => {
     const one = tableSvg(table, new Map([['1,3', 0.5]]), 560);
-    expect(one.match(/pathLength="1"/g)).toHaveLength(4 + 7); // 4 horizontal and 7 vertical rules
+    expect(one).toContain('data-rule');
+    expect(one).toContain('data-tip'); // still ruling: the pen is on a rule
     expect(one.match(/data-cell=/g)).toHaveLength(1);
     expect(one).toContain('<g data-cell="1,3" opacity="0.5">');
     expect(tableSvg(table, new Map([['1,3', 0]]), 560)).toBe('');
+    // all ruled: 4 horizontal and 7 vertical rules, each one stroke (its width bands join end to start)
+    const full = tableSvg(table, new Map([['1,3', 1]]), 560);
+    expect(full).not.toContain('data-tip');
+    const paths = [...full.matchAll(/<path d="M([\d.-]+) ([\d.-]+)[^"]*?L([\d.-]+) ([\d.-]+)"[^>]*data-rule/g)];
+    let rules = 0;
+    let end = '';
+    for (const m of paths) {
+      if (`${m[1]} ${m[2]}` !== end) rules++;
+      end = `${m[3]} ${m[4]}`;
+    }
+    expect(rules).toBe(4 + 7);
   });
 
   it('centres every cell inside its column and row', () => {

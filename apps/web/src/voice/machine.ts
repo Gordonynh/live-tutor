@@ -10,7 +10,17 @@
 //              is told to ask for typing (`listen`) and the lesson goes on after typeMs
 //   deciding   question sent, waiting for the server's ruling
 //   answering  ruling.commit received, live utterances arrive until turn.end
-import type { ResumeAt, Utt } from '@lt/contracts';
+//
+// v0.6 polling branch (docs/V05-ARCH.md §3.4, §5.4, §7; docs/handoff/V06-A.md §3): while the tutor waits
+// for the answer to a poll (`State.poll.open`) nothing is playing, so nothing is interrupted: the
+// button or a voice opens the microphone straight away (no dip, no halt, no barge.onset), and what the
+// student says, types or taps goes up as `reply{poll, text?, pick?, via}` instead of `ask`. A countdown
+// that runs out (the page's PollTimer) goes up as `poll.timeout{poll, n}`. The server's `poll.result` is
+// handed to the page unchanged (`{do: 'poll'}` effect); the page plays what it says and calls
+// `poll.open` again when it waits once more (after a hint, a fixed sentence, or the answer to a question
+// asked instead of an answer). Listening that ends without a reply goes back to waiting quietly: the
+// lesson is not resumed, it was never paused by us.
+import type { NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TutorState, Utt } from '@lt/contracts';
 import type { VoiceEvent, VoicePhase } from '../voiceBridge';
 
 export interface Tunables {
@@ -43,6 +53,18 @@ export interface State {
   by: 'vad' | 'button' | null;
   /** recognition restarts used up in the current listening; asrRetries + 1 = given up */
   tries: number;
+  /** v0.6: the poll being asked, from `poll.open` until its last result (absent = no poll) */
+  poll?: PollWait;
+}
+
+/** The poll the tutor is asking. */
+export interface PollWait {
+  /** Poll.id */
+  id: string;
+  /** `poll.timeout` messages sent for this poll so far */
+  n: number;
+  /** waiting for an answer right now: the question (or hint) has been played and no reply is in flight */
+  open: boolean;
 }
 
 export const INITIAL: State = { phase: 'off', base: 'idle', by: null, tries: 0 };
@@ -62,19 +84,75 @@ export type Input =
   | { type: 'asr.final'; text: string }
   /** recognition is over (after a final result, an error, or silence); `fatal`: it cannot be started again */
   | { type: 'asr.end'; fatal?: boolean }
-  | { type: 'ruling'; verdict: 'commit' | 'resume'; text: string | null; reason: string | null; qa: string | null }
-  | { type: 'live'; seq: number; utt: Utt }
-  | { type: 'turn.end'; resume: ResumeAt | null };
+  /** v0.6: `turn` numbers the answer (§5.4); passed on to the page with commit / live / turn.end */
+  | { type: 'ruling'; verdict: 'commit' | 'resume'; text: string | null; reason: string | null; qa: string | null; turn?: number }
+  | { type: 'live'; seq: number; utt: Utt; turn?: number }
+  | { type: 'turn.end'; resume: ResumeAt | null; turn?: number }
+  // ---- v0.6 polling (see the header)
+  /** the page waits for the answer to `poll` now (question or hint played; also after a question turn) */
+  | { type: 'poll.open'; poll: string }
+  /** the page stopped asking (moved on, sought away, the lesson was reloaded) */
+  | { type: 'poll.close' }
+  /** the page's countdown ran out with nothing typed */
+  | { type: 'poll.expired' }
+  /** an option of the choice card was tapped */
+  | { type: 'pick'; letter: string }
+  /** `poll.result` from the server */
+  | { type: 'poll.result'; result: PollResult };
 
 /** Upstream messages; VoiceClient adds the playback position. */
 export type Outgoing =
   | { t: 'barge.onset' }
   | { t: 'halt'; by: 'vad' | 'button' }
   | { t: 'ask'; text: string; via: 'speech' | 'typed' }
-  | { t: 'resume' };
+  | { t: 'resume' }
+  | Reply
+  | PollTimeout;
+
+/** What the page hears about polls (from the `{do: 'poll'}` effect). */
+export type PollEvent =
+  /** the server's judgement, unchanged: the page plays `utts` (or the lesson's hint / ask as `play` says) */
+  | { type: 'poll.result'; result: PollResult }
+  /** a reply or timeout got no result in time: the page waits for an answer again (countdown restarts) */
+  | { type: 'poll.wait'; poll: string };
+
+/** Session messages the page shows but the machine has no part in (VoiceClient emits them as they come). */
+export type SessionRemark =
+  | { type: 'notice'; code: NoticeCode; text: string }
+  | { type: 'tutor.state'; state: TutorState['state'] };
+
+/** Everything a page listener may receive from a bridge that speaks v0.6. */
+export type PageEvent = VoiceEvent | PollEvent | SessionRemark;
+
+/**
+ * What a bridge offers on top of VoiceBridge when the session can judge poll answers. The page checks
+ * with `hasPollVoice` and otherwise treats polls as unjudgeable (offline: fixed sentence, `skipped`).
+ * VoiceClient implements each method as one `dispatch` of the input of the same meaning.
+ */
+export interface PollVoice {
+  pollOpen(poll: string): void;
+  pollClose(): void;
+  /** typed answer (`text`) or tapped option (`pick`); spoken answers are routed by the machine itself */
+  reply(r: { text?: string; pick?: string; via: 'typed' | 'tap' }): void;
+  pollExpired(): void;
+}
+
+export function hasPollVoice(v: unknown): v is PollVoice {
+  const o = v as Partial<PollVoice> | null;
+  return !!o && typeof o.reply === 'function' && typeof o.pollOpen === 'function' && typeof o.pollClose === 'function' && typeof o.pollExpired === 'function';
+}
+
+/** The input a PollVoice method stands for (for VoiceClient). */
+export function pollInput(r: Parameters<PollVoice['reply']>[0]): Input | null {
+  if (r.via === 'tap') return r.pick ? { type: 'pick', letter: r.pick } : null;
+  const text = r.text?.trim();
+  return text ? { type: 'typed', text } : null;
+}
 
 export type Effect =
   | { do: 'emit'; event: VoiceEvent }
+  /** v0.6: tell the page about a poll (VoiceClient emits the event to its listeners as it is) */
+  | { do: 'poll'; event: PollEvent }
   | { do: 'send'; msg: Outgoing }
   | { do: 'asr'; op: 'start' | 'abort' }
   /** (re)start a timer; ms = null cancels it */
@@ -109,10 +187,32 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
     send({ t: 'resume' });
     to('idle', { by: null });
   };
+  /** v0.6: the input's answer number, when the server sent one */
+  const turnOf = (): { turn?: number } => ('turn' in i && typeof i.turn === 'number' ? { turn: i.turn } : {});
   const commit = (text: string | null, qa: string | null) => {
-    emit({ type: 'commit', text: text ?? '', qa });
+    emit({ type: 'commit', text: text ?? '', qa, ...turnOf() });
     to('answering', { by: null });
   };
+  // ---- v0.6 polling helpers
+  const poll = s.poll;
+  const waiting = !!poll?.open;
+  const setPoll = (p: PollWait | undefined) => (n = { ...n, poll: p });
+  /** stop any listening of our own without resuming the lesson (polling never paused it) */
+  const quiet = () => {
+    if (s.phase === 'listening') {
+      asr('abort');
+      timer('silence', null);
+    }
+  };
+  /** a reply or timeout is on its way: wait for poll.result */
+  const sent = (msg: Reply | PollTimeout, more: Partial<PollWait> = {}) => {
+    quiet();
+    send(msg);
+    timer('ruling', k.rulingMs);
+    setPoll({ ...poll!, ...more, open: false });
+    to('deciding', { by: null });
+  };
+  const reply = (r: Omit<Reply, 't' | 'poll'>) => sent({ t: 'reply', poll: poll!.id, ...r });
 
   if (s.phase === 'off') {
     if (i.type === 'start') to('idle', { base: 'idle', by: null });
@@ -123,9 +223,104 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
     if (s.phase === 'listening' || s.phase === 'deciding') emit({ type: 'resume', reason: 'closed' });
     // an answer was under way: its turn.end will never arrive, and the player would wait for it for ever
     if (s.phase === 'answering' || s.base === 'answering') emit({ type: 'turn.end', resume: null });
-    to('off', { base: 'idle', by: null });
+    to('off', { base: 'idle', by: null, poll: undefined });
+  } else if (i.type === 'poll.open') {
+    // a new poll starts counting timeouts from 0; the same poll keeps its count
+    if (s.phase === 'deciding' && poll) timer('ruling', null);
+    quiet();
+    setPoll({ id: i.poll, n: poll?.id === i.poll ? poll.n : 0, open: true });
+    if (s.phase === 'listening' || (s.phase === 'deciding' && poll)) to('idle', { by: null });
+  } else if (i.type === 'poll.close') {
+    if (poll) {
+      if (s.phase === 'deciding') timer('ruling', null);
+      quiet();
+      setPoll(undefined);
+      if (s.phase === 'listening' || s.phase === 'deciding') to('idle', { by: null });
+    }
+  } else if (i.type === 'poll.result') {
+    effects.push({ do: 'poll', event: { type: 'poll.result', result: i.result } });
+    if (poll && i.result.poll === poll.id && s.phase !== 'answering') {
+      timer('ruling', null);
+      quiet();
+      const r = i.result;
+      if (r.outcome === 'question') {
+        // the answer was a question: the ruling and the answer turn follow, then the page reopens the poll
+        timer('ruling', k.rulingMs);
+        setPoll({ ...poll, open: false });
+        to('deciding', { by: null });
+      } else {
+        // right / reveal / skipped end the poll; a hint or the fixed sentence plays, then poll.open again
+        const over = r.play === 'right' || r.play === 'reveal' || r.outcome === 'skipped';
+        setPoll(over ? undefined : { ...poll, open: false });
+        if (s.phase === 'listening' || s.phase === 'deciding') to('idle', { by: null });
+      }
+    }
+  } else if (i.type === 'poll.expired') {
+    if (waiting) sent({ t: 'poll.timeout', poll: poll!.id, n: poll!.n + 1 }, { n: poll!.n + 1 });
+  } else if (i.type === 'pick') {
+    if (waiting && (s.phase === 'idle' || s.phase === 'listening')) reply({ pick: i.letter, via: 'tap' });
+  } else if (waiting && (s.phase === 'idle' || s.phase === 'listening') && i.type === 'typed') {
+    reply({ text: i.text, via: 'typed' });
+  } else if (waiting && s.phase === 'idle' && (i.type === 'button' || i.type === 'vad.onset')) {
+    // nothing is playing: open the microphone at once, the words are the answer
+    asr('start');
+    if (i.type === 'vad.onset') timer('silence', k.maxListenMs);
+    to('listening', { by: i.type === 'button' ? 'button' : 'vad', tries: 0 });
+  } else if (waiting && s.phase === 'listening') {
+    switch (i.type) {
+      case 'asr.interim':
+        emit({ type: 'caption', text: i.text, final: false });
+        break;
+      case 'asr.final': {
+        const text = i.text.trim();
+        if (!text) break;
+        emit({ type: 'caption', text, final: true });
+        reply({ text, via: 'speech' });
+        break;
+      }
+      case 'asr.end':
+        if (s.by === 'button' && s.tries < k.asrRetries && !i.fatal) {
+          asr('start');
+          n = { ...n, tries: s.tries + 1 };
+        } else {
+          // nothing heard: keep waiting (the countdown goes on); a button press is asked to type
+          if (s.by === 'button') emit({ type: 'listen', mode: 'type' });
+          quiet();
+          to('idle', { by: null });
+        }
+        break;
+      case 'timer':
+        if (i.name === 'silence') {
+          quiet();
+          to('idle', { by: null });
+        }
+        break;
+      case 'vad.onset':
+        if (s.by === 'vad') timer('silence', k.maxListenMs);
+        break;
+      case 'vad.end':
+        if (s.by === 'vad') timer('silence', k.silenceMs);
+        break;
+      case 'button':
+      case 'user.resume':
+        quiet();
+        to('idle', { by: null });
+        break;
+    }
+  } else if (
+    poll && !poll.open && s.phase === 'deciding' &&
+    ((i.type === 'timer' && i.name === 'ruling') || (i.type === 'ruling' && i.verdict === 'resume'))
+  ) {
+    // no poll.result in time, or the question asked instead of an answer was not taken up: wait for an
+    // answer again (never `resume`: the lesson is not to go on while the poll waits)
+    timer('ruling', null);
+    effects.push({ do: 'poll', event: { type: 'poll.wait', poll: poll.id } });
+    setPoll({ ...poll, open: true });
+    to('idle', { by: null });
+  } else if (poll && !poll.open && s.phase === 'deciding' && i.type === 'typed') {
+    // a reply is on its way: a second one would race the first; the page keeps its input meanwhile
   } else if (i.type === 'turn.end') {
-    emit({ type: 'turn.end', resume: i.resume });
+    emit({ type: 'turn.end', resume: i.resume, ...turnOf() });
     if (s.phase === 'answering') to('idle');
     else n = { ...n, base: 'idle' };
   } else if (s.phase === 'idle' || s.phase === 'answering') {
@@ -147,7 +342,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         askTyped(i.text);
         break;
       case 'live':
-        if (s.phase === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt });
+        if (s.phase === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf() });
         break;
       case 'ruling': // a second typed question was ruled after the first one
         if (i.verdict === 'commit') {
@@ -192,7 +387,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         emit({ type: 'caption', text: i.text, final: false });
         break;
       case 'live':
-        if (s.base === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt });
+        if (s.base === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf() });
         break;
     }
   } else if (s.phase === 'listening') {

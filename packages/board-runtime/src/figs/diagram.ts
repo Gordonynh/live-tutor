@@ -10,7 +10,8 @@ import type { DiagramFig, DiagramItem, LabelSide, Run } from '@lt/contracts';
 import { pulseLevel } from '../fig3d';
 import { typesetMath, type MathSvg } from '../typeset';
 import { clamp01, easeOut, f2 } from '../util';
-import { HALO, INK, PULSE, boardText, haloMath, measureRuns, nameLabel, polyD, roughEllipse, roughLine, strokeReveal, type Pt } from './draw';
+import { HALO, INK, PULSE, boardText, haloMath, measureRuns, nameLabel, type Pt } from './draw';
+import { ROUGH, exactStroke, sketchArrow, sketchD, sketchEllipse, sketchLine, sketchPolygon, sketchRect, sketchSvg, type Stroke } from './sketch';
 import type { FigOps, FigRenderer } from './registry';
 
 /** room above and below the drawing (labels, the 示意 tag) */
@@ -84,42 +85,39 @@ const unit = (a: Pt, b: Pt): Pt => {
   return [(b[0] - a[0]) / n, (b[1] - a[1]) / n];
 };
 
-/** The stroke of an item as one path (block coordinates), or null for a label. `seed` keeps its wobble. */
-export function itemPath(item: DiagramItem, fr: DiagramFrame, seed: string): string | null {
+/**
+ * The strokes of an item (block coordinates), or null for a label. `seed` keeps its wobble. v0.6: hand-drawn
+ * through sketch.ts — two passes, width bands, the arrow in one stroke; angle marks are exact.
+ */
+export function itemStrokes(item: DiagramItem, fr: DiagramFrame, seed: string): Stroke[] | null {
   const P = item.pts.map((p) => fr.map(p));
+  const width = item.kind === 'angle' ? 1.4 : 1.8;
   switch (item.kind) {
     case 'box': {
       const [a, b] = [P[0]!, P[1] ?? P[0]!];
       const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
-      return roughLine([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], seed, { roughness: Math.min(x1 - x0, y1 - y0) <= 40 ? 0.5 : 0.8, bowing: 0.4 });
+      return sketchRect(x0, y0, x1 - x0, y1 - y0, seed, { roughness: ROUGH.arc, bowing: 0.4, width });
     }
     case 'oval': {
       const [a, b] = [P[0]!, P[1] ?? P[0]!];
-      return roughEllipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), seed, { roughness: 0.6, bowing: 0.5 });
+      return sketchEllipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), seed, { roughness: ROUGH.axis, bowing: 0.5, width });
     }
     case 'line':
-      return roughLine([P[0]!, P[1] ?? P[0]!], seed, { roughness: 0.6, bowing: 0.4 });
-    case 'arrow': {
+      return sketchLine([P[0]!, P[1] ?? P[0]!], seed, { roughness: ROUGH.axis, bowing: 0.4, width });
+    case 'arrow':
       // one stroke: shaft, first wing, back to the tip, second wing (OPS §4.5)
-      const [a, b] = [P[0]!, P[1] ?? P[0]!];
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const wing = Math.max(8, Math.min(16, len * 0.25));
-      const [ux, uy] = unit(a, b);
-      const rot = (c: number, s: number): Pt => [b[0] - wing * (ux * c - uy * s), b[1] - wing * (uy * c + ux * s)];
-      const k = Math.PI / 6;
-      return roughLine([a, b, rot(Math.cos(k), Math.sin(k)), b, rot(Math.cos(k), -Math.sin(k))], seed, { roughness: 0.5, bowing: 0.3 });
-    }
+      return sketchArrow([P[0]!, P[1] ?? P[0]!], seed, { roughness: 0.5, bowing: 0.3, width });
     case 'poly':
-      return P.length ? roughLine([...P, P[0]!], seed, { roughness: 0.7, bowing: 0.4 }) : null;
+      return P.length ? sketchPolygon(P, seed, { roughness: 0.7, bowing: 0.4, width }) : null;
     case 'arc':
-      return P.length >= 2 ? roughLine(P, seed, { roughness: 0.3, bowing: 0.1 }) : null;
+      return P.length >= 2 ? sketchLine(P, seed, { roughness: 0.3, bowing: 0.1, width }) : null;
     case 'angle': {
       const [p, v, q] = [P[0]!, P[1]!, P[2]!];
       const [u1, u2] = [unit(v, p), unit(v, q)];
       const reach = Math.min(Math.hypot(p[0] - v[0], p[1] - v[1]), Math.hypot(q[0] - v[0], q[1] - v[1]));
       if (item.right) {
         const s = Math.max(4, Math.min(10, reach * 0.35));
-        return polyD([[v[0] + u1[0] * s, v[1] + u1[1] * s], [v[0] + (u1[0] + u2[0]) * s, v[1] + (u1[1] + u2[1]) * s], [v[0] + u2[0] * s, v[1] + u2[1] * s]]);
+        return exactStroke([[v[0] + u1[0] * s, v[1] + u1[1] * s], [v[0] + (u1[0] + u2[0]) * s, v[1] + (u1[1] + u2[1]) * s], [v[0] + u2[0] * s, v[1] + u2[1] * s]], width);
       }
       const r = Math.max(6, Math.min(16, reach * 0.4));
       const [a1, a2] = [Math.atan2(u1[1], u1[0]), Math.atan2(u2[1], u2[0])];
@@ -128,11 +126,17 @@ export function itemPath(item: DiagramItem, fr: DiagramFrame, seed: string): str
       while (d < -Math.PI) d += 2 * Math.PI;
       const pts: Pt[] = [];
       for (let i = 0; i <= 12; i++) pts.push([v[0] + r * Math.cos(a1 + (d * i) / 12), v[1] + r * Math.sin(a1 + (d * i) / 12)]);
-      return polyD(pts);
+      return exactStroke(pts, width);
     }
     case 'label':
       return null;
   }
+}
+
+/** The first pass of an item's strokes as path data (flashes, halos), or null for a label. */
+export function itemPath(item: DiagramItem, fr: DiagramFrame, seed: string): string | null {
+  const ss = itemStrokes(item, fr, seed);
+  return ss ? sketchD(ss) : null;
 }
 
 /** Where a point's name goes: 14 px from the dot, away from the centre of the drawing (NE at the centre). */
@@ -187,10 +191,10 @@ export function diagramSvg(fig: DiagramFig, ops: FigOps, box: { w: number; h: nu
     const { ent, p } = s;
     if (ent.t === 'item') {
       const item = fig.items[ent.name]!;
-      const path = itemPath(item, fr, `dia-${ent.name}`);
+      const path = itemStrokes(item, fr, `dia-${ent.name}`);
       const hasLabel = !!item.label?.length && path !== null;
       const ps = hasLabel ? clamp01(p / 0.7) : p;
-      if (path) shapes.push(`<g data-ent="${ent.name}">${strokeReveal(path, easeOut(ps), SHAPE, item.kind === 'angle' ? 1.4 : 1.8)}</g>`);
+      if (path) shapes.push(`<g data-ent="${ent.name}">${sketchSvg(path, easeOut(ps), SHAPE)}</g>`);
       if (item.label?.length) {
         const pl = path === null ? p : clamp01((p - 0.7) / 0.3);
         if (pl > 0) {

@@ -25,6 +25,8 @@ export { CHEM_COLORS, chemLayout, chemSvg, partMath, type ChemLayout } from './c
 export { PLOT_COLORS, curvePolylines, cutPolylines, parsePlotEnt, plotFrame, plotSvg, type PlotEnt, type PlotFrame } from './plot2d';
 export { FLASH_DRAW, figPlaced, figRenderer, flashBasis, registerFigRenderer, type FigBox, type FigKind, type FigOf, type FigOp, type FigOps, type FigRenderer } from './registry';
 export { cellProgress, tableHeight, tableSvg, type GridOp } from './table';
-export { PAIR_COL, PAIR_GAP, TAB_CELL, TAB_MIN_ROW, TAB_PAD, TAB_W, cellWindows, tabColumnWidths, tabGeom, tabHeight, tabSvg, type CellGeom, type TabGeom, type TabLike } from './tab';
+export { PAIR_COL, PAIR_GAP, POLL_CARD, TAB_CELL, TAB_MIN_ROW, TAB_PAD, TAB_W, cellWindows, pollCardGeom, pollCardHeight, pollCardSvg, tabColumnWidths, tabGeom, tabHeight, tabSvg, type CellGeom, type PollCardGeom, type TabGeom, type TabLike } from './tab';
 export { LINE_H, LINE_X0, LINE_X1, SET_COLORS, SET_STEP, lineFrame, lineHeight, lineSvg, parseLineEnt, tickLabels, type LineEnt, type LineFrame } from './line1d';
-export { DIAGRAM_MIN_H, DIAGRAM_PAD, LABEL_GAP, LABEL_SIZE, diagramFrame, diagramHeight, diagramSvg, itemPath, labelBox, parseDiagramEnts, type DiagramEnt, type DiagramFrame } from './diagram';
+export { DIAGRAM_MIN_H, DIAGRAM_PAD, LABEL_GAP, LABEL_SIZE, diagramFrame, diagramHeight, diagramSvg, itemPath, itemStrokes, labelBox, parseDiagramEnts, type DiagramEnt, type DiagramFrame } from './diagram';
+// v0.6 (WP6-G): hand-drawn strokes shared by the renderers
+export { BOWING, ROUGH, SKETCH, exactStroke, sketchArc, sketchArrow, sketchEllipse, sketchLine, sketchPolygon, sketchRect, sketchSvg, sketchTip, strokes, strokesLength, type SketchPen, type Stroke } from './sketch';

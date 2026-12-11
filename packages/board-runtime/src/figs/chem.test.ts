@@ -118,18 +118,21 @@ describe('chem bridges', () => {
     expect(gain.lx + w).toBeLessThan(gain.xd);
   });
 
-  it('draws the line first, then the head, then the label', () => {
+  it('draws the wire and its head in one stroke first, then the label', () => {
     const early = svg([[show('bridge(Mn)'), 0.35]]);
-    expect(early).toContain('stroke-dashoffset="0.5"');
+    expect(early).toMatch(/data-wire data-tip=/); // half drawn: the pen is on it
     expect(early).not.toContain('得到');
     const late = svg([[show('bridge(Mn)'), 0.85]]);
-    expect(late).toContain('stroke-dashoffset="0"');
+    expect(late).not.toMatch(/data-wire data-tip=/);
     expect(late).toContain('<g opacity="0.5">');
     expect(late).toContain('得到');
-    expect(late.match(/<path/g)!.length).toBeGreaterThan(early.match(/<path/g)!.length); // the arrow head
-    // one continuous stroke: a dash pattern would restart on every sub-path
-    const d = / d="([^"]+)" fill="none" stroke="[^"]+" stroke-width="1.6"/.exec(late)![1]!;
-    expect(d.match(/M/g)).toHaveLength(1);
+    // one continuous stroke: every width band starts where the one before it ended
+    const bands = [...late.matchAll(/<path d="([^"]+)"[^>]*data-wire/g)].map((m) => m[1]!);
+    expect(bands.length).toBeGreaterThan(0);
+    for (let i = 1; i < bands.length; i++) {
+      const prevEnd = bands[i - 1]!.match(/[ML]([\d.-]+ [\d.-]+)$/)![1];
+      expect(bands[i]!.startsWith(`M${prevEnd}`)).toBe(true);
+    }
   });
 });
 
@@ -157,7 +160,10 @@ describe('chem reveal', () => {
     const eq = svg([[show('eqn'), 1], [show('eqsign'), 1]]);
     expect(arrow).not.toContain('data-ent="eqsign"');
     expect(eq).toContain('data-ent="eqsign"');
-    expect(eq.match(/stroke-dashoffset="0"/g)).toHaveLength(2); // two strokes
+    // two bars, drawn one after the other: at a third, the first is being drawn and the second not yet
+    const third = svg([[show('eqn'), 1], [show('eqsign'), 0.45]]);
+    expect(third).toContain('data-tip');
+    expect(eq.slice(eq.indexOf('data-ent="eqsign"'))).not.toContain('data-tip');
     expect(eq.length).not.toBe(arrow.length);
     // a reaction written with = from the start has no arrow at all
     expect(svg([[show('eqn'), 1]], { ...fig, arrow: '=' })).toContain('data-ent="eqsign"');

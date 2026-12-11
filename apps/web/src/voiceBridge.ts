@@ -45,12 +45,13 @@ export type VoiceEvent =
    *  student to type. The lesson goes on by itself (`resume`, reason "no-question") a while later. */
   | { type: 'listen'; mode: 'type' }
   /** the question was accepted: play one cached `_filler` utterance now */
-  | { type: 'commit'; text: string; qa: string | null }
-  /** one sentence of the answer: Player.appendUtt(utt) */
-  | { type: 'live'; seq: number; utt: Utt }
+  | { type: 'commit'; text: string; qa: string | null; turn?: number }
+  /** one sentence of the answer: Player.appendUtt(utt). v0.6: commit / live / turn.end carry the server's
+   *  answer number `turn` (§5.4); the player drops sentences of an older turn */
+  | { type: 'live'; seq: number; utt: Utt; turn?: number }
   /** no more sentences in this answer. When the queued ones have played: clear live marks, wait
    *  600 ms, replay the lesson from the start of `resume.utt` */
-  | { type: 'turn.end'; resume: ResumeAt | null };
+  | { type: 'turn.end'; resume: ResumeAt | null; turn?: number };
 
 export interface VoiceBridge {
   readonly phase: VoicePhase;

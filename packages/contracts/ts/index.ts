@@ -133,6 +133,13 @@ picture by the kernel; the client maps the box, flips y and draws, it never resc
 The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
 
 Nothing is visible until an op shows it, for every kind.
+
+v0.6 (docs/V05-ARCH.md §3.4, §4.4; handoff docs/handoff/V06-A.md): ``Lesson.polls`` (the tutor asks and waits),
+the choice card ``OpPoll`` and the board rewrites ``OpSwap`` / ``OpWipe`` / ``OpPage``. The board stays a pure
+function of the clock: the state at time t is every op with ``t`` ≤ now applied in time order. A poll's expected
+answer, the right option and the ``right`` / ``reveal`` sentences live only in the server's lesson package:
+the ``lesson.json`` a page receives has ``Poll.key``, ``Poll.right`` and ``Poll.reveal`` removed (they are
+left out of the JSON when empty, so the trimmed lesson still validates).
 */
 
 /*
@@ -169,12 +176,22 @@ contracts.session
 
 Session messages on the FastAPI WebSocket ``/ws/session`` (MVP-ARCH §5 as amended by §9.3).
 Every frame is one JSON object ``{t, …}``.
+
+v0.6 (docs/V05-ARCH.md §3.4, §5.4, §7; handoff docs/handoff/V06-A.md): up ``reply`` and ``poll.timeout``,
+``pos.state = "polling"``; down ``poll.result``, ``tutor.state``, ``notice``, and ``turn`` on ``ruling`` /
+``live.utt`` / ``turn.end``. New fields are left out of the JSON when absent, and either side ignores a ``t`` it
+does not know, so v0.5 pages and servers keep working. No message carries a poll's expected answer.
 */
 
 /*
 contracts.rest
 
 REST payloads of the tutor service (MVP-ARCH §5, §9.1).
+
+v0.6 (docs/V05-ARCH.md §3.5, §7.3; handoff docs/handoff/V06-A.md): the prep event stream gains the named SSE event
+``stanza.ready`` (``StanzaReady``), sent while the lesson is still being prepared; ``GET /api/lessons/{id}`` and
+every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`` / ``Poll.reveal`` removed;
+``GET /api/lessons/{id}/speed/{x}`` returns the ``Lesson`` voiced for speed x (404 when there is none).
 */
 
 /*
@@ -224,7 +241,15 @@ export type SchemeKind = "read" | "idea" | "solve" | "verify" | "recap";
 
 export type ClaimKind = "rel" | "set" | "func";
 
-export type PlayState = "playing" | "paused" | "answering";
+export type PollKind = "open" | "choice";
+
+export type PlayState = "playing" | "paused" | "answering" | "polling";
+
+export type PollOutcome = "right" | "wrong" | "unclear" | "question" | "skipped" | "timeout";
+
+export type PollPlay = "right" | "hint" | "reveal" | "ask" | "none";
+
+export type NoticeCode = "model_fallback" | "vet_cut" | "tts_silent" | "stt_degraded" | "prep_tail";
 
 export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "failed";
 
@@ -248,11 +273,11 @@ export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig | CalcFig | LineF
 
 export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene;
 
-export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic;
+export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic | OpPoll | OpSwap | OpWipe | OpPage;
 
-export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter;
+export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout;
 
-export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg;
+export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice;
 
 export interface AnchorBlock {
   /** "q<n>" for a question, "q<n>.fig<m>" for its figures */
@@ -788,6 +813,10 @@ export interface Lesson {
   tier?: "exact" | "general";
   /** v0.5 the core question of the lesson, one sentence (script header `aim …`) */
   aim?: string | null;
+  /** v0.6 the questions the tutor asks, in the order of their `after` stanzas; absent = none. A page's copy has no key / right / reveal */
+  polls?: Poll[];
+  /** v0.6 playback speed this package was voiced and baked for: 1.25 or 1.5 (GET /api/lessons/{id}/speed/{x}); absent = 1. Utterance and op ids are the same in every speed package */
+  speed?: number | null;
 }
 
 export interface LessonCreate {
@@ -833,6 +862,8 @@ export interface LessonState {
   vet?: VetCount | null;
   /** v0.5 general tier: result of the second reading of the problem (CalcFig.dual); absent = not compared */
   dual?: "agree" | "differ" | "skipped" | null;
+  /** v0.6 (V05-ARCH §5.5): the playback speeds besides 1 that have a package (GET /api/lessons/{id}/speed/{x}); absent = none, the page offers 1× only */
+  speeds?: number[] | null;
 }
 
 export interface LetDecl {
@@ -933,6 +964,8 @@ export interface LiveUtt {
   /** 0-based index within this answer */
   seq: number;
   utt: Utt;
+  /** v0.6: the turn this sentence answers (ruling.turn); the page drops a sentence whose turn is lower than the current one */
+  turn?: number | null;
 }
 
 /** ``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``). */
@@ -1076,6 +1109,16 @@ export interface MolScene {
   asks: AskDecl[];
   proves: ProveDecl[];
   checks: CheckDecl[];
+}
+
+/**
+ * A short message for the notice stack (v0.6). ``text`` is Chinese, at most 80 characters, and never quotes
+ * the student's question or answer or a model's reply.
+ */
+export interface Notice {
+  t: "notice";
+  code: NoticeCode;
+  text: string;
 }
 
 /**
@@ -1305,6 +1348,27 @@ export interface OpMath {
 }
 
 /**
+ * ``page`` (v0.6, §4.4): a new board page starts at ``t``; the old page slides away (dragging the clock back
+ * before ``t`` brings it back). Blocks after it are laid out on the new page. Figures the new page uses are
+ * pinned again at its top.
+ */
+export interface OpPage {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "page";
+}
+
+/**
  * ``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a
  * question). The client crops ``quad`` out of the page image and fits it into the column.
  */
@@ -1329,6 +1393,64 @@ export interface OpPic {
   quad: Quad;
   /** the anchor block it comes from, relative form: "q1.fig1" */
   src: string;
+}
+
+/**
+ * The card of a choice poll on the board (v0.6, §3.4): the stem, then one box per option. Written in the
+ * first sentence of ``Poll.ask``; the stem takes the first half of ``dur``, the boxes appear one by one in the
+ * second half, and the options become clickable only when the card is fully written. The result (tick on the
+ * picked letter if right, cross if wrong) is session state from ``poll.result``, not an op: wiping or
+ * rewinding never changes it.
+ */
+export interface OpPoll {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "poll";
+  /** id of the poll (Poll.id), e.g. "k2" */
+  poll: string;
+  /** the question written above the boxes */
+  stem: Run[];
+  /** 2–4 options, letters A, B, … in order */
+  opts: PollOpt[];
+}
+
+/**
+ * ``swap #tag := …`` (v0.6, §4.4): rewrite a block already written by ``jot`` or ``eq``. The block keeps
+ * its place, its role and its tag; its height is reserved as max(old, new) when the column is laid out, so
+ * nothing below it moves. At ``t`` the old content fades out in 120 ms and the new content is written in
+ * ``dur``. Exactly one of ``runs`` (the block is a text line) and ``tex`` (the block is a formula) is set.
+ * ``vet`` / ``vet_why`` (general tier) are the marks of the new content.
+ */
+export interface OpSwap {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "swap";
+  /** the `#tag` of the block it rewrites (without #) */
+  tag: string;
+  /** new content of a text block */
+  runs?: Run[] | null;
+  /** new content of a formula block */
+  tex?: string | null;
 }
 
 /**
@@ -1380,6 +1502,28 @@ export interface OpText {
   tag?: string | null;
   /** v0.5, role term only: the explanation under the term */
   gloss?: Run[] | null;
+}
+
+/**
+ * ``wipe #tag`` (v0.6, §4.4): the block fades out at ``t`` (``dur`` is the fade); its room stays empty
+ * until the end of the page, so nothing below it moves.
+ */
+export interface OpWipe {
+  /** <utt id>.<n>, n counts from 1 within the utterance */
+  id: string;
+  /** character offset of the cue in Utt.say */
+  at: number;
+  /** start, ms from the start of the utterance */
+  t: number;
+  /** reveal duration in ms */
+  dur: number;
+  /** v0.5 general tier: vet mark of the block this op writes (text, math, tab), or of the figure block for the first op that places a figure; absent = no mark (exact tier, or a block with nothing to check) */
+  vet?: BoardVet | null;
+  /** v0.5: why the block is open; only with vet = open */
+  vet_why?: VetWhy | null;
+  k: "wipe";
+  /** the `#tag` of the block it removes (without #) */
+  tag: string;
 }
 
 export interface Page {
@@ -1544,12 +1688,124 @@ export interface PlotWindow {
   y1: number;
 }
 
-/** Playback position; sent on change and once a second. */
+/**
+ * The tutor asks and waits (script ``poll k1 after=b4 open expect={=W.a10} wait=30``; docs/V05-ARCH.md §3.4).
+ * After the last sentence of stanza ``after`` the player plays ``ask`` and waits ``wait_ms`` for a ``reply``.
+ * The server judges and answers ``poll.result``: ``hint`` is played from this lesson, ``right`` / ``reveal``
+ * arrive inside ``poll.result.utts`` because the page never has them. Sentence ids: ``poll.<id>.<group>.u<n>``.
+ *
+ * In the server's lesson package every field is filled; the page's ``lesson.json`` has ``key``, ``right`` and
+ * ``reveal`` removed (empty → left out of the JSON). ``ask`` and ``hint`` never contain the answer (rule P2).
+ */
+export interface Poll {
+  /** "k1"; unique in the lesson */
+  id: string;
+  /** id of the stanza the poll follows, "b4" */
+  after: string;
+  /** open: the student says or types a value; choice: the student picks an option (the card OpPoll is in the first ask sentence) */
+  kind: PollKind;
+  /** how long the page waits for an answer (script `wait=30` is seconds; 30 s when absent) */
+  wait_ms: number;
+  /** the question (script `>` lines) */
+  ask: Utt[];
+  /** played after the first wrong answer or timeout (script `-` lines) */
+  hint: Utt[];
+  /** choice only: the options */
+  opts?: PollOpt[];
+  /** server only: played when the answer is right (script `+` lines) */
+  right?: Utt[];
+  /** server only: the answer, after the second wrong answer or timeout (script `=` lines; contains the expected value) */
+  reveal?: Utt[];
+  /** server only: the answer */
+  key?: PollKey | null;
+}
+
+/**
+ * The answer of a poll (§3.4). **Server only**: removed from the ``lesson.json`` a page receives, and never
+ * sent in any message, log line or file name.
+ */
+export interface PollKey {
+  /** the expected answer (choice: the value of the right option) */
+  expect: PollValue;
+  /** "W.a10" when the expectation is a slot; absent for a literal value (general tier) */
+  slot?: string | null;
+  /** choice: the letter of the right option */
+  letter?: string | null;
+  /** choice: the value of every option, by letter */
+  opts?: Record<string, PollValue>;
+  /** choice: why each wrong option is wrong (script `why=`), by letter; no numbers */
+  why?: Record<string, string>;
+}
+
+/**
+ * One option of a choice poll as the page sees it (script ``opt B {=W.s2} why=…``). Which option is right
+ * is not here: it is in ``Poll.key``, which never leaves the server.
+ */
+export interface PollOpt {
+  /** "A", "B", "C" or "D", in script order */
+  letter: string;
+  /** LaTeX of the option's value, no CJK (a slot expanded, or the literal $…$ of the script) */
+  tex: string;
+  /** Chinese reading of the value (the kernel's reading for a slot); the judge and the screen reader use it */
+  spoken: string;
+}
+
+/**
+ * The server's judgement of a ``reply`` or ``poll.timeout`` (v0.6, §3.4). ``utts`` carries the sentences the
+ * page's lesson does not have (``Poll.right`` for play = right, ``Poll.reveal`` for play = reveal) as complete,
+ * baked utterances (ops, times, audio URL with a salted file name); also the one fixed sentence of an
+ * ``unclear`` outcome (「你能说一下算出来的数吗？」), when the server voiced it.
+ */
+export interface PollResult {
+  t: "poll.result";
+  /** Poll.id */
+  poll: string;
+  outcome: PollOutcome;
+  play: PollPlay;
+  /** wrong answers plus timeouts of this poll so far, this one included (unclear and question do not count) */
+  tries: number;
+  /** choice: the letter the server judged (tap, or read from speech / typing); the card draws a tick (right) or a cross on it */
+  pick?: string | null;
+  /** sentences to play now, in order; absent = play from the lesson as play says */
+  utts?: Utt[] | null;
+}
+
+/**
+ * The page's countdown for a poll ran out with no answer (v0.6). The page freezes the countdown while the
+ * input box is not empty and does not send this then. The server answers ``poll.result{outcome: "timeout"}``.
+ */
+export interface PollTimeout {
+  t: "poll.timeout";
+  /** Poll.id */
+  poll: string;
+  /** 1 for the first timeout of this poll, 2 for the second */
+  n: number;
+}
+
+/** An exact value the judge compares an answer with. Server only (inside ``PollKey``). */
+export interface PollValue {
+  /** the kernel fact kind of the value: "scalar", "length", "angle", "set", "interval", "points", "count", … (a literal value of the general tier: "scalar", "set" or "interval") */
+  kind: string;
+  /** SymPy str() of the exact value: "29", "2*sqrt(6)/3", "{1, 3}", "Interval.open(1, 3)" */
+  exact: string;
+  /** board form, no CJK */
+  latex: string;
+  /** Chinese reading */
+  spoken: string;
+  /** the value is in degrees (the slot was written {=F.x:deg}); the student may say 度 */
+  deg?: boolean;
+}
+
+/**
+ * Playback position; sent on change and once a second. While a poll plays or waits (v0.6) ``utt`` is the poll
+ * sentence (``poll.k1.ask.u1``) and ``stanza`` is the poll's ``after`` stanza; ``state`` is ``polling`` once the
+ * question has been played.
+ */
 export interface Pos {
   t: "pos";
   stanza: string | null;
   utt: string | null;
-  /** audible ms inside utt */
+  /** audible ms inside utt; v0.6: never includes the user's sync offset (syncMs) */
   ms: number;
   state: PlayState;
 }
@@ -1630,6 +1886,22 @@ export interface Ready {
   tier?: "exact" | "general" | null;
 }
 
+/**
+ * The student's answer to a poll (v0.6, §3.4): spoken (final transcript), typed, or a tapped option. While
+ * ``polling`` the page sends this instead of ``ask`` / ``typed``. The server judges it and answers
+ * ``poll.result``; the text is kept only in session memory, never logged.
+ */
+export interface Reply {
+  t: "reply";
+  /** Poll.id */
+  poll: string;
+  /** what was said or typed */
+  text?: string | null;
+  /** letter of the tapped option, "B" */
+  pick?: string | null;
+  via: "speech" | "typed" | "tap";
+}
+
 export interface Resume {
   t: "resume";
 }
@@ -1684,6 +1956,8 @@ export interface Ruling {
   reason?: string | null;
   /** commit: id of the matched qa branch */
   qa?: string | null;
+  /** v0.6: number of the answer turn, +1 at every commit (first commit = 1); absent from v0.5 servers */
+  turn?: number | null;
 }
 
 export interface Run {
@@ -1734,7 +2008,7 @@ export interface SchemePart {
 export interface SchemePoll {
   /** slot of the expected answer, "W.a10" */
   expect: string;
-  kind: "open" | "choice";
+  kind: PollKind;
 }
 
 /**
@@ -1777,6 +2051,20 @@ export interface Stanza {
   brief?: string | null;
 }
 
+/**
+ * Data of the named SSE event ``stanza.ready`` on ``/api/lessons/{id}/events`` (v0.6, preparing while
+ * playing). The ordinary unnamed events (``LessonState``) go on as before. ``lesson`` is the page's copy (no poll
+ * answers) of everything playable so far: materials, figures, every ready stanza in order (``b0`` first) with
+ * the polls that follow them, and the qa branches written so far (at least ``_fallback``). A stanza once sent
+ * never changes; the page appends the new ones to its timeline.
+ */
+export interface StanzaReady {
+  /** id of the stanza that just became playable, "b0", "b1", … */
+  stanza: string;
+  /** the playable part of the lesson, without poll answers */
+  lesson: Lesson;
+}
+
 export interface TableRow {
   /** row name used by `grid … row=<key>`: "x", "d", "f" in a trend table; "g", "r1", "r2" in a cross table */
   key: string;
@@ -1816,6 +2104,17 @@ export interface TurnEnd {
   t: "turn.end";
   /** replay from the start of this utterance */
   resume: ResumeAt | null;
+  /** v0.6: the turn that ended (ruling.turn) */
+  turn?: number | null;
+}
+
+/**
+ * What the server is doing that the page cannot know (v0.6): thinking = a model is writing an answer or TTS
+ * is voicing it; speaking = the server is streaming sentences; idle = nothing in flight.
+ */
+export interface TutorState {
+  t: "tutor.state";
+  state: "thinking" | "speaking" | "idle";
 }
 
 /** §5 name for a typed question; servers treat it as ``ask`` with via=typed. */
@@ -1825,7 +2124,7 @@ export interface Typed {
 }
 
 export interface Utt {
-  /** "<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches */
+  /** "<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches, "poll.<poll id>.<group>.u<n>" in polls (group: ask / right / hint / reveal; v0.6) */
   id: string;
   /** final spoken text: slots expanded, cues removed */
   say: string;

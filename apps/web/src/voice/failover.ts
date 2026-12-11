@@ -11,6 +11,7 @@
 // kept and asked as soon as one is. A question the primary had not ruled on when its socket
 // closed is asked again locally.
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from '../voiceBridge';
+import { hasPollVoice, type PollVoice } from './machine';
 
 type ReadyEvent = Extract<VoiceEvent, { type: 'ready' }>;
 type CapsEvent = Extract<VoiceEvent, { type: 'caps' }>;
@@ -23,7 +24,7 @@ export interface FailoverOptions {
 /** primary errors that mean it will not become ready on this connection */
 const HOPELESS = /^(lesson_not_found|brain_failed)$/;
 
-export class FailoverVoice implements VoiceBridge {
+export class FailoverVoice implements VoiceBridge, PollVoice {
   private readonly listeners = new Set<(e: VoiceEvent) => void>();
   private readonly connectWaitMs: number;
   private started = false;
@@ -98,6 +99,29 @@ export class FailoverVoice implements VoiceBridge {
 
   resume(): void {
     this.current()?.resume();
+  }
+
+  // v0.6 polls: only the session can judge an answer (the page has no expected answers). While the local side
+  // answers these do nothing; the page checks `route` and treats the poll as unjudgeable (V05-ARCH §3.4 step 6).
+
+  pollOpen(poll: string): void {
+    this.pollTarget()?.pollOpen(poll);
+  }
+
+  pollClose(): void {
+    this.pollTarget()?.pollClose();
+  }
+
+  reply(r: Parameters<PollVoice['reply']>[0]): void {
+    this.pollTarget()?.reply(r);
+  }
+
+  pollExpired(): void {
+    this.pollTarget()?.pollExpired();
+  }
+
+  private pollTarget(): PollVoice | null {
+    return this.active === 'primary' && hasPollVoice(this.primary) ? this.primary : null;
   }
 
   ask(text: string): void {

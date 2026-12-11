@@ -10,7 +10,8 @@ import type { LineFig, LineSeg } from '@lt/contracts';
 import { pulseLevel } from '../fig3d';
 import { typesetMath } from '../typeset';
 import { clamp01, easeOut, f2 } from '../util';
-import { HALO, PULSE, arrowHead, haloMath, nameLabel, polyD, roughLine, strokeReveal, type Pt } from './draw';
+import { HALO, PULSE, arrowHead, haloMath, nameLabel, polyD, type Pt } from './draw';
+import { ROUGH, sketchArrow, sketchLine, sketchSvg } from './sketch';
 import type { FigOps, FigRenderer } from './registry';
 
 export const LINE_H = 96;
@@ -149,8 +150,8 @@ export function lineSvg(fig: LineFig, ops: FigOps, box: { w: number; h: number }
     if (e.t === 'axis') {
       const pa = easeOut(clamp01(p / 0.6));
       const pl = clamp01((p - 0.5) / 0.5);
-      let body = strokeReveal(roughLine([axisL, axisR], 'line-axis', { roughness: 0.5, bowing: 0.3 }), pa, AXIS, 1.8);
-      if (pa >= 1) body += `<path d="${arrowHead(axisR, 1, 0, 8)}" fill="none" stroke="${AXIS}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+      // v0.6: the axis and its arrow head in one hand-drawn stroke (OPS §4.5)
+      let body = sketchSvg(sketchArrow([axisL, axisR], 'line-axis', { roughness: ROUGH.axis, bowing: 0.3, width: 1.8 }, 8), pa, AXIS, { extra: ' data-axis' });
       for (const t of fig.ticks) body += `<line x1="${f2(fr.sx(t.v))}" y1="${f2(fr.axisY - 5)}" x2="${f2(fr.sx(t.v))}" y2="${f2(fr.axisY + 5)}" stroke="${AXIS}" stroke-width="1.4" opacity="${f2(pl)}"/>`;
       for (const i of shown) {
         const t = fig.ticks[i]!;
@@ -167,7 +168,7 @@ export function lineSvg(fig: LineFig, ops: FigOps, box: { w: number; h: number }
       let body = '';
       fig.sets[e.s]!.forEach((seg, k) => {
         const [xa, xb] = segX(fr, seg, box.w);
-        if (xb - xa > 0.5) body += strokeReveal(roughLine([[xa, y], [xb, y]], `line-${e.s}-${k}`, { roughness: 0.35, bowing: 0.2 }), ps, color, 3.6, ' stroke-opacity="0.9"');
+        if (xb - xa > 0.5) body += sketchSvg(sketchLine([[xa, y], [xb, y]], `line-${e.s}-${k}`, { roughness: 0.35, bowing: 0.2, width: 3.6, opacity: 0.9, single: true }), ps, color);
         if (seg.lo == null && ps >= 1) body += `<path d="${arrowHead([xa, y], -1, 0, 7)}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
         if (seg.hi == null && ps >= 1) body += `<path d="${arrowHead([xb, y], 1, 0, 7)}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
         // a single value (lo == hi) is one dot

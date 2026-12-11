@@ -60,7 +60,7 @@ def test_examples_of_the_specification(source, kernel, anchors):
     assert (frame.k, frame.src, frame.style, frame.coarse) == ("mat.mark", "q1.fig1", "frame", False)
     quote = utts["b1.u2"].ops[1]  # Ⅱ folds into two characters, the range still counts characters of the line
     assert (quote.src, quote.style) == ("q1.L1[25:32]", "ring")
-    assert all(700 <= o.dur <= 1600 for o in utts["b2.u1"].ops[:1])  # `show G.gen(1)` is drawn stroke by stroke
+    assert all(o.dur > 400 for o in utts["b2.u1"].ops[:1])  # `show G.gen(1)` is drawn stroke by stroke (v0.6: above the shape floor)
 
     p06 = bake(compile(source("p06"), kernel("p06"), anchors("p06")))
     utts = {u.id: u for sec in [*p06.stanzas, *p06.qas] for u in sec.utts}
@@ -76,7 +76,7 @@ def test_examples_of_the_specification(source, kernel, anchors):
     assert [r.model_dump() for r in u.ops[0].runs] == [
         {"t": "text", "s": "价层电子对数都是 "}, {"t": "math", "s": "4"}, {"t": "text", "s": "，中心原子都是 "},
         {"t": "math", "s": "sp^{3}"}, {"t": "text", "s": " 杂化"}]
-    assert all(700 <= o.dur <= 1600 for o in utts["b2.u2"].ops)  # `show M.mol(CH4)`
+    assert all(o.dur >= 400 for o in utts["b2.u2"].ops)  # `show M.mol(CH4)`: v0.6 shape cost, never under the floor
 
 
 def errors(src, kernel, anchors, pid, patch=None) -> list[tuple[int, int | None]]:

@@ -9,6 +9,7 @@
 | `script` | lesson_writer | 题目 + 锚点摘要 + 内核事实表 + 实体清单 → 全部 `stanza` 和 `qa`（含 `_fallback`、`_filler`） |
 | `repair` | lesson_writer | 带行号的编译 / 内核诊断 → 改好的完整脚本 |
 | `live` | answerer | 内核事实、当前段的脚本、板面已有的东西、最近三轮、学生的话 → 1–3 句呈现层脚本 |
+| `live@v2`（v0.6） | answerer | 在 v1 上加：精确 / 通用两种模式、被打断那段的 `brief`、正在等的提问（问题、提示、选项、已答次数，**没有答案**）、上一轮的降级原因码；可在第一句前写几行 `% calc 语句` 让内核现算；第一句 ≤ 20 字。见 `docs/V05-ARCH.md` §3.3、`docs/handoff/V06-K.md` |
 | `vision` | vision | 题目照片 → 文字转写的校对和题图的文字描述 |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的

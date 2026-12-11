@@ -1,0 +1,14 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`layoutDigest > matches the snapshot of every golden lesson (exact tier p01–p06, general tier p08 / p09) 1`] = `
+{
+  "p01": "a1e1d923",
+  "p02": "287040e1",
+  "p03": "e8e502a7",
+  "p04": "df80c4bb",
+  "p05": "92d64a0a",
+  "p06": "d8d4d2f4",
+  "p08": "6312583c",
+  "p09": "7537a564",
+}
+`;

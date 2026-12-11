@@ -174,6 +174,10 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     const speechBefore = await mockCalls(request, '/audio/speech');
     const lessonId = await paste(page, PROBLEM);
     await page.waitForFunction(() => (window as unknown as { __lt?: { ready: boolean } }).__lt?.ready === true, null, { timeout: 90_000 });
+    // v0.6 (§3.5): the page starts playing at the first stanza.ready, while the rest is still prepared
+    await expect
+      .poll(async () => ((await (await request.get(`/api/lessons/${lessonId}`)).json()) as { status: string }).status, { timeout: 60_000 })
+      .toBe('ready');
     const state = (await (await request.get(`/api/lessons/${lessonId}`)).json()) as {
       status: string;
       model: string | null;
@@ -187,7 +191,8 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     expect(await mockCalls(request, '/v1/messages')).toBe(messagesBefore + 5); // fig, repair, scheme, script, repair
     expect(await mockCalls(request, '/audio/speech')).toBeGreaterThanOrEqual(speechBefore + utts.length);
 
-    await page.getByTestId('play').click();
+    // v0.6 (§3.5): a lesson that started at its first stanza.ready is already playing
+    if ((await page.getByTestId('status').textContent()) !== '讲解中') await page.getByTestId('play').click();
     await expect(page.getByTestId('status')).toHaveText('讲解中');
     await expect(page.getByTestId('caption')).toContainText('先看题目', { timeout: 15_000 });
 

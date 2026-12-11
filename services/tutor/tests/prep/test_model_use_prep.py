@@ -80,7 +80,7 @@ async def run(deps, lesson_id: str, **kw) -> tuple[LessonState, list[LessonState
 
 def test_the_prompt_files_load_and_check_their_placeholders():
     # v0.5: fig, script and repair are at v2; scheme@v1 and dual@v1 are new; the v1 files stay readable
-    latest = {"fig": 2, "script": 2, "repair": 2, "scheme": 1, "dual": 1, "live": 1, "vision": 1}
+    latest = {"fig": 2, "script": 2, "repair": 2, "scheme": 1, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()

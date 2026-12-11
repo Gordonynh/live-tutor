@@ -612,7 +612,7 @@ class GeneralTier:
         if not self.recs:
             return True
         basis = VetBasis(problem=problem, numbers=sorted(c.numbers),
-                         scenes=[fb.scene for fb in c.script.figs],
+                         scenes=[c.folded.get(fb.scene.name, fb.scene) for fb in c.script.figs],  # v0.6: imports folded
                          facts={f"{n}.{k}": fact for n, f in c.figs.items() for k, fact in f.result.facts.items()})
         try:
             got = c.kernel.vet(basis, [r.claim for r in self.recs], c.vet_budget_ms)

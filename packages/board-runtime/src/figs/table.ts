@@ -3,7 +3,8 @@
 // appears with the first cell.
 import type { FigTable, Op } from '@lt/contracts';
 import { easeOut, f2 } from '../util';
-import { INK, measureRuns, roughLine, runsMarkup, strokeReveal } from './draw';
+import { INK, measureRuns, runsMarkup } from './draw';
+import { ROUGH, sketchLine, sketchSvg } from './sketch';
 
 export const TABLE_ROW_H = 40;
 const PAD_X = 16;
@@ -55,10 +56,14 @@ export function tableSvg(table: FigTable, cells: Map<string, number>, w: number)
   const { xs, ys } = geometry(table, w);
   const [x0, x1, y0, y1] = [xs[0]!, xs[xs.length - 1]!, ys[0]!, ys[ys.length - 1]!];
   const out: string[] = [];
-  // ruling: horizontals first, then verticals, each stroke from its start
+  // ruling (v0.6): horizontals, then verticals, one hand-drawn rule after another
   const e = easeOut(any);
-  ys.forEach((y, i) => out.push(strokeReveal(roughLine([[x0, y], [x1, y]], `tab-h${i}`, { roughness: 0.45, bowing: 0.25 }), e, RULE, i === 0 || i === ys.length - 1 ? 1.5 : 1.1)));
-  xs.forEach((x, i) => out.push(strokeReveal(roughLine([[x, y0], [x, y1]], `tab-v${i}`, { roughness: 0.45, bowing: 0.25 }), e, RULE, i === 0 || i === xs.length - 1 ? 1.5 : i === 1 ? 1.4 : 1.1)));
+  const pen = (width: number) => ({ roughness: ROUGH.grid, bowing: 0.25, width, single: true });
+  const rules = [
+    ...ys.flatMap((y, i) => sketchLine([[x0, y], [x1, y]], `tab-h${i}`, pen(i === 0 || i === ys.length - 1 ? 1.5 : 1.1))),
+    ...xs.flatMap((x, i) => sketchLine([[x, y0], [x, y1]], `tab-v${i}`, pen(i === 0 || i === xs.length - 1 ? 1.5 : i === 1 ? 1.4 : 1.1))),
+  ];
+  out.push(sketchSvg(rules, e, RULE, { extra: ' data-rule' }));
   table.rows.forEach((row, r) =>
     row.cells.forEach((runs, c) => {
       const p = cells.get(`${r},${c}`) ?? 0;

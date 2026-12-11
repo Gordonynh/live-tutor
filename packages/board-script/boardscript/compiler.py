@@ -26,13 +26,21 @@ the quote must match the block exactly), inline emphasis (``Run.mark``), ``jot t
 A ``tier general`` script relaxes rule 2 into rules G1–G8: the board may carry literal numbers and
 formulas, and every checkable claim goes through ``KernelPort.vet`` (``general.py``). The exact tier is
 unchanged: p01–p06 compile to the same bytes as in v0.4.
+
+v0.6 (docs/V05-ARCH.md §3.4, §4.4; docs/handoff/V06-A.md, V06-B.md): ``poll`` blocks (rules P1–P4 and the page copy
+are in ``poll.py``; their sentences are compiled here as sections of kind ``poll``), the ops ``swap #tag`` /
+``wipe #tag`` / ``page`` (the tag must be on the board at that moment: defined before, not wiped, not left on an
+earlier page; ``swap`` rewrites a ``jot`` or ``eq`` block, never a table), the imported names of a live answer's
+``% `` calc block (``FigBlock.imports``, folded into ``let`` lines with ``parser.fold_imports``), and
+``partial=True`` for a streamed lesson compiled stanza by stanza (no rule 6, no qa structure, no G5, the scheme cut
+to the stanzas written so far).
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Mapping, Sequence
 
 from contracts import (
@@ -67,16 +75,23 @@ from .parser import (
     PED_SIG,
     SCALAR_FNS,
     SHAPES,
+    emphasis,
+    fold_imports,
     formula_elements,
     parse,
     species_id,
     split_points,
 )
 from . import arith
+from . import claims as cl
 from . import general as gen
+from . import poll as polls
 from .quote import find_quote, normalize, span_quad
 
 QA_VERBS = {"pulse", "mark", "show", "jot", "meas", "grid"}  # §9.2, V02-ARCH §2.3
+# v0.6: a poll's sentences write like a qa answer, plus formulas and tables (no swap / wipe / page: the main
+# board stays a function of the clock whatever the student answers)
+POLL_VERBS = QA_VERBS | {"eq", "tab"}
 LINE_ENTS = "axis、set(集合名)、点名"
 DIAGRAM_ENTS = "图形名、点名、all"
 SET_FACT_KINDS = ("interval", "set", "points")  # what `from W.s` of a line1d may take
@@ -280,6 +295,11 @@ class _Tag:
     say: int
     at: int
     line: int
+    history: list[tuple[tuple[int, int, int], str]] = field(default_factory=list)  # v0.6 swap: (when, new src)
+
+    def src_at(self, here: tuple[int, int, int]) -> str:
+        """The block's source at a moment of the main track (after the swaps up to it)."""
+        return next((src for when, src in reversed(self.history) if when <= here), self.src)
 
 
 @dataclass
@@ -293,8 +313,14 @@ class Compiled:
 class _Compiler:
     def __init__(self, script: Script, kernel: KernelPort, anchors, problem_text: str | None,
                  materials: Mapping[str, Material] | None, strict_checks: bool, strict_quotes: bool = False,
-                 scheme: LessonScheme | None = None, open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS):
+                 scheme: LessonScheme | None = None, open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS,
+                 partial: bool = False):
         self.script, self.kernel = script, kernel
+        self.partial = partial
+        self.poll_scope: dict[int, tuple[int, int]] = {}  # poll section index -> (its after stanza, its ask section)
+        self.poll_literals: list = []  # (Value, poll id, line): general-tier literal answers, checked after vetting
+        self._wipes: dict[str, list[tuple[tuple[int, int, int], int]]] = {}  # tag -> [(when, line)]
+        self._pages: list[tuple[tuple[int, int, int], int]] = []  # [(when, line)] of every `page`
         self.problem_text, self.strict_checks = problem_text, strict_checks
         self.strict_quotes = strict_quotes
         if open_rule not in OPEN_RULES:
@@ -309,6 +335,7 @@ class _Compiler:
         self.diags: list[Diag] = []
         self.figs: dict[str, _Fig] = {}
         self.broken: set[str] = set()  # figures already reported; do not cascade "unknown figure"
+        self.folded: dict[str, object] = {}  # v0.6: live calc blocks as the kernel saw them (imports folded in)
         self.kernel_warnings: list[str] = []
         self.numbers: set[str] = set()
         self._running: arith.Number | None = None  # what the last board line left for a line that begins with "="
@@ -350,6 +377,7 @@ class _Compiler:
                    for i, sec in enumerate(s.stanzas)]
         qas = [{"id": sec.id, "triggers": sec.triggers, "utts": self._utts(sec, f"qa.{sec.id}", len(s.stanzas) + i)}
                for i, sec in enumerate(s.qas)]
+        poll_list = polls.compile_polls(self, stanzas)
         for sec in sections:
             if sec.brief is not None:
                 self._head_text(sec.brief, sec.brief_line or sec.line, "brief ")
@@ -358,22 +386,30 @@ class _Compiler:
                 if sec.title:
                     self._head_text(sec.title, sec.line, "stanza 标题")
         self._structure()
-        self._rule6()
+        if not self.partial:  # a streamed lesson: the asks of later stanzas are not written yet
+            self._rule6()
         if self.scheme is not None:
-            gen.check_scheme(self, self.scheme)
+            scheme = polls.scheme_prefix(self.scheme, [st.id for st in s.stanzas]) if self.partial else self.scheme
+            gen.check_scheme(self, scheme)
         if self.gen is not None:
             self.vet_log = self.gen.finish()
+            if self.partial:  # rule G5 reads the recap, which a streamed lesson writes last
+                self.diags = [d for d in self.diags if "[规则G5]" not in d.msg]
+        polls.finish(self)
         errors = [d for d in self.diags if d.severity == "error"]
         if errors:
             raise ScriptError(errors)
         warnings = [f"第{line}行 !unsupported：{why}（本课不带图）" for why, line in s.unsupported]
         warnings += self.kernel_warnings + [str(d) for d in self.diags]
-        return Lesson.model_validate({
+        lesson = {
             "v": CONTRACT_VERSION, "id": s.id or "lesson", "title": s.title, "column_w": COLUMN_W,
             "warnings": warnings, "materials": self.materials,
             "figs": {name: f.result.fig for name, f in self.figs.items()},
             "stanzas": stanzas, "qas": qas, "tier": s.tier, "aim": s.aim,
-        })
+        }
+        if poll_list:
+            lesson["polls"] = poll_list
+        return Lesson.model_validate(lesson)
 
     def problem_string(self) -> str:
         """The problem text as the lesson knows it (rule 2's text; the vet basis)."""
@@ -399,6 +435,8 @@ class _Compiler:
         for sec in s.stanzas + s.qas:
             if not sec.says:
                 self.err(sec.line, None, f"{sec.kind} {sec.id} 下面没有讲稿（>）")
+        if self.partial:  # V05-ARCH §3.5: the qa branches are written last; a streamed stanza has a temporary _fallback
+            return
         for qa in s.qas:
             if qa.id.startswith("_"):
                 if qa.id not in RESERVED_QA or qa.triggers:
@@ -417,6 +455,18 @@ class _Compiler:
         if not self._model_ok(fb):
             self.broken.add(sc.name)
             return
+        if fb.imports:  # v0.6 live calc block: `% let t = W.a10` becomes `let t = <exact value>` for the kernel
+            facts = {f"{name}.{k}": fact for name, fig in self.figs.items() for k, fact in fig.result.facts.items()}
+            try:
+                sc = fold_imports(fb, facts)
+            except ScriptError as e:
+                self.diags += e.diags
+                self.broken.add(fb.scene.name)
+                return
+            for imp in fb.imports:
+                head, _, name = imp.src.partition(".")
+                self.figs[head].used.add(name)  # rule 6: an imported fact is used
+            self.folded[sc.name] = sc
         try:
             res = self.kernel.evaluate(sc)
         except Exception as e:  # KernelError lives in the kernel package; only its .line is used
@@ -459,7 +509,7 @@ class _Compiler:
         may bind a variable of its own (``sum(a(k), k, 1, 10)``). The parser has checked the namespace and the
         calls; the meaning is the kernel's."""
         sc = fb.scene
-        scalars: set[str] = set()  # vars, lets, asks
+        scalars: set[str] = {imp.name for imp in fb.imports}  # vars, lets, asks; v0.6: names a live block imports
         funcs: set[str] = set()
         proves: set[str] = set()
         leaves = {"pi", "e", "inf"} | CALC_FNS | CALC_RELS
@@ -964,6 +1014,9 @@ class _Compiler:
                     self.err(act.line, 1, f"提示点 @{act.cue} 没有出现在上面那句讲稿里")
                 elif sec.kind == "qa" and act.verb not in QA_VERBS:
                     self.err(act.line, None, f"qa 分支里不能用 {act.verb}，只能用 {' / '.join(sorted(QA_VERBS))}")
+                elif sec.kind == "poll" and act.verb not in POLL_VERBS:
+                    self.err(act.line, None, f"poll 的句子里不能用 {act.verb}，只能用 {' / '.join(sorted(POLL_VERBS))}"
+                                             "（改写、擦除、换页只写在 stanza 里）")
                 else:
                     self._pos = (index, i, cues[act.cue])
                     if (body := self._op(act)) is not None:
@@ -995,6 +1048,8 @@ class _Compiler:
             self.gen.tab(act, op)
         elif op["k"] == "line.mark":
             self.gen.mark(act, op)
+        elif op["k"] == "swap":
+            self._vet_swap(act, op)
         elif op["k"].startswith("fig."):
             self.gen.fig_op(op["fig"], op)
 
@@ -1102,6 +1157,13 @@ class _Compiler:
     # ------------------------------------------------------------ actions
 
     def _op(self, act: Action) -> dict | None:
+        if act.verb == "swap":
+            return self._swap(act)
+        if act.verb == "wipe":
+            return self._wipe(act)
+        if act.verb == "page":
+            self._pages.append((self._here(), act.line))
+            return {"k": "page"}
         if act.verb == "jot":
             return self._jot(act)
         if act.verb == "eq":
@@ -1310,28 +1372,18 @@ class _Compiler:
         before (rule 1: same lesson order, not later in the same sentence; a qa branch only marks its own
         blocks) and the quote must be in it exactly (rule 4; white space does not count). ``[c0, c1)`` index
         the block's source: a text block's runs joined, a formula's tex."""
-        tag = self.tags.get(act.tag)
-        sec, say, at = self._pos
+        tag = self._tag_ref(act, "mark")
         if tag is None:
-            self.err(act.line, 1, f"标签 #{act.tag} 还没有定义：mark 只能指向前面已经写出的、带 #{act.tag} 的 jot 或 eq")
             return None
-        if tag.kind == "tab":
-            self.err(act.line, 1, f"#{act.tag} 是表格；mark 只能标 jot 或 eq 写出的块")
-            return None
-        if self._sec is not None and self._sec.kind == "qa" and tag.sec != sec:
-            self.err(act.line, 1, f"qa 分支里的 mark 只能指向本分支写出的块，#{act.tag} 写在第{tag.line}行")
-            return None
-        if (tag.sec, tag.say) == (sec, say) and tag.at > at:
-            self.err(act.line, 1, f"mark #{act.tag} 的提示点在这个块写出之前；把 mark 的提示点放到块的后面")
-            return None
+        src = tag.src_at(self._here())
         if act.quote is None:
-            c0, c1 = 0, len(tag.src)
+            c0, c1 = 0, len(src)
         else:
-            hit = _find_exact(tag.src, act.quote)
+            hit = _find_exact(src, act.quote)
             if hit is None:
                 where = "公式（按 LaTeX 源码）" if tag.kind == "math" else "这一行"
                 self.err(act.line, 4, f"引文「{act.quote}」在 #{act.tag} 的{where}里没有精确匹配；"
-                                      f"mark 的引文必须和块里写的一字不差（块的内容：{tag.src[:40]}）")
+                                      f"mark 的引文必须和块里写的一字不差（块的内容：{src[:40]}）")
                 return None
             c0, c1 = hit
         op = {"k": "line.mark", "tag": act.tag, "c0": c0, "c1": c1, "style": act.style or "shade"}
@@ -1340,6 +1392,118 @@ class _Compiler:
             if gloss:
                 op["gloss"] = gloss
         return op
+
+    # ------------------------------------------------------------ v0.6: rewrite, wipe, page
+
+    def _here(self) -> tuple[int, int, int]:
+        """The moment of the action being compiled on the main track: (stanza, sentence, cue offset); a poll's
+        sentences come after the last sentence of its ``after`` stanza."""
+        sec, say, at = self._pos
+        if self._sec is not None and self._sec.kind == "poll":
+            return self.poll_scope[sec][0], polls._FAR, 0
+        return sec, say, at
+
+    _TAG_VERB = {"mark": "mark 只能指向前面已经写出的、带 #{t} 的 jot 或 eq",
+                 "swap": "swap 只能改写前面已经写出的、带 #{t} 的 jot 或 eq",
+                 "wipe": "wipe 只能擦掉前面已经写出的、带 #{t} 的块"}
+
+    def _tag_ref(self, act: Action, verb: str) -> _Tag | None:
+        """The block ``#tag`` names, if ``verb`` may use it here (rule 1): defined before (same lesson order, not
+        later in the same sentence); a qa branch only uses its own blocks; a poll uses the blocks of its stanza and
+        the ones before, and its own question's; on the main track the block must still be on the board (not wiped,
+        not on an earlier page)."""
+        tag = self.tags.get(act.tag)
+        sec, say, at = self._pos
+        if tag is None:
+            self.err(act.line, 1, f"标签 #{act.tag} 还没有定义：" + self._TAG_VERB[verb].format(t=act.tag))
+            return None
+        if tag.kind == "tab" and verb != "wipe":
+            self.err(act.line, 1, f"#{act.tag} 是表格；{verb} 只能{'标' if verb == 'mark' else '改写'} jot 或 eq 写出的块")
+            return None
+        kind = self._sec.kind if self._sec is not None else "stanza"
+        n_stanzas = len(self.script.stanzas)
+        if kind == "qa" and tag.sec != sec:
+            self.err(act.line, 1, f"qa 分支里的 {verb} 只能指向本分支写出的块，#{act.tag} 写在第{tag.line}行")
+            return None
+        if kind == "poll":
+            upto, ask = self.poll_scope[sec]
+            if not (tag.sec <= upto or tag.sec in (ask, sec)):
+                self.err(act.line, 1, f"poll 的句子里的 {verb} 只能指向它跟着的那一段及以前写出的块、或这个 poll 的问题句写出的块，"
+                                      f"#{act.tag} 写在第{tag.line}行")
+                return None
+        if (tag.sec, tag.say) == (sec, say) and tag.at > at:
+            self.err(act.line, 1, f"{verb} #{act.tag} 的提示点在这个块写出之前；把 {verb} 的提示点放到块的后面")
+            return None
+        if kind == "qa" or tag.sec >= n_stanzas:
+            return tag
+        here, born = self._here(), (tag.sec, tag.say, tag.at)
+        for when, line in self._wipes.get(act.tag, []):
+            if born <= when <= here:
+                self.err(act.line, 1, f"#{act.tag} 在第{line}行已经擦掉了（wipe），{verb} 不能再用它")
+                return None
+        for when, line in self._pages:
+            if born < when <= here:
+                self.err(act.line, 1, f"#{act.tag} 写在第{line}行换页（page）之前，那一页已经翻过去了，{verb} 不能再用它")
+                return None
+        return tag
+
+    def _swap(self, act: Action) -> dict | None:
+        """``swap #tag := …``: new content for a ``jot`` block (read as text, with inline emphasis) or an ``eq``
+        block (read as LaTeX); exact tier: rule 2 as on the line it replaces."""
+        tag = self._tag_ref(act, "swap")
+        if tag is None:
+            return None
+        saved, self._running = self._running, None  # a rewrite is no continuation of the line above
+        try:
+            if tag.kind == "math":
+                if not self.general:
+                    self._check_eq(act)
+                    self._check_arith(act)
+                tex = self._tex(act)
+                if cl.continues(tex):
+                    self.err(act.line, None, f"swap 的新内容要写完整的式子，不能以「=」等关系符开头（它替换的是 #{act.tag} 整块）")
+                    return None
+                op = {"k": "swap", "tag": act.tag, "tex": tex}
+                src = tex
+            else:
+                try:
+                    pieces = emphasis(act.text or [])
+                except ValueError as e:
+                    self.err(act.line, None, str(e))
+                    return None
+                runs = self._runs(self._as_jot(act, pieces))
+                if not self.general:
+                    self._check_arith(self._as_jot(act, pieces))
+                if not runs:
+                    return None
+                op = {"k": "swap", "tag": act.tag, "runs": runs}
+                src = "".join(r["s"] for r in runs)
+        finally:
+            self._running = saved
+        tag.history.append((self._here(), src))
+        return op
+
+    @staticmethod
+    def _as_jot(act: Action, pieces) -> Action:
+        return replace(act, verb="jot", role="derive", tag=None, text=[p for pc in pieces for p in pc.parts], pieces=pieces)
+
+    def _wipe(self, act: Action) -> dict | None:
+        tag = self._tag_ref(act, "wipe")
+        if tag is None:
+            return None
+        self._wipes.setdefault(act.tag, []).append((self._here(), act.line))
+        return {"k": "wipe", "tag": act.tag}
+
+    def _vet_swap(self, act: Action, op: dict) -> None:
+        """General tier: the new content of a ``swap`` is vetted as the block it stands for (a formula on its own,
+        outside the derivation chain around it)."""
+        g = self.gen
+        g._break_chain()
+        if "tex" in op:
+            g.eq(replace(act, verb="eq", tag=None, chain=None), op)
+        else:
+            g.jot(self._as_jot(act, emphasis(act.text or [])), op)
+        g._break_chain()
 
     # ------------------------------------------------------------ figure references
 
@@ -1747,21 +1911,21 @@ def _find_exact(src: str, quote: str) -> tuple[int, int] | None:
 
 def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks,
               strict_quotes: bool = False, scheme: LessonScheme | None = None, open_rule: str = "warn",
-              vet_budget_ms: int = gen.PREP_BUDGET_MS) -> _Compiler:
+              vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> _Compiler:
     script = parse(source) if isinstance(source, str) else source
     return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                     scheme, open_rule, vet_budget_ms)
+                     scheme, open_rule, vet_budget_ms, partial)
 
 
 def compile_detailed(source: str | Script, kernel: KernelPort,
                      anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
                      problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
                      strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-                     open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> Compiled:
+                     open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> Compiled:
     """Like ``compile`` but also returns the kernel results, the warning diagnostics and (general tier)
     every claim with its verdict."""
     c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                  scheme, open_rule, vet_budget_ms)
+                  scheme, open_rule, vet_budget_ms, partial)
     lesson = c.run()
     return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags, c.vet_log)
 
@@ -1770,7 +1934,7 @@ def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the docume
             anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
             problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
             strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-            open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> Lesson:
+            open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> Lesson:
     """Compile a ``.bs`` source (or a parsed ``Script``) into an unbaked ``Lesson``.
 
     ``anchors``: the anchor index of the lesson's material(s), in ``use`` order; without it,
@@ -1786,22 +1950,27 @@ def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the docume
     repair rounds and ``"warn"`` (default) in the last one and for hand-written lessons;
     ``vet_budget_ms`` bounds the one ``KernelPort.vet`` call (prep 20000, a live answer 800 per
     sentence). The kernel must satisfy ``contracts.VetPort`` for a ``tier general`` script.
+
+    v0.6: ``partial=True`` compiles a streamed lesson stanza by stanza (V05-ARCH §3.5): the model layer, the
+    stanzas written so far (each with the polls that follow it) and a temporary ``qa _fallback``. Rule 6, the qa
+    structure, rule G5, the "1–4 polls" bound and the scheme's polls of unwritten parts are not checked, and the
+    scheme rules only look at the parts written so far; everything else (P1–P4 included) is.
     Raises ``ScriptError`` listing every violation with its line.
     """
     return compile_detailed(source, kernel, anchors, problem_text=problem_text, materials=materials,
                             strict_checks=strict_checks, strict_quotes=strict_quotes, scheme=scheme,
-                            open_rule=open_rule, vet_budget_ms=vet_budget_ms).lesson
+                            open_rule=open_rule, vet_budget_ms=vet_budget_ms, partial=partial).lesson
 
 
 def lint(source: str | Script, kernel: KernelPort,
          anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
          problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
          strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-         open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS) -> list[Diag]:
+         open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> list[Diag]:
     """Every error and warning of a script, without raising."""
     try:
         c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                      scheme, open_rule, vet_budget_ms)
+                      scheme, open_rule, vet_budget_ms, partial)
     except ScriptError as e:  # syntax errors
         return e.diags
     try:

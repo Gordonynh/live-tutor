@@ -12,7 +12,7 @@ import importlib
 import pytest
 
 from boardscript import FIG_KINDS, ScriptError, bake, bake_utt, compile, compile_detailed, lint, parse
-from boardscript.bake import SLOW_ENT
+from boardscript.bake import BOUNDS, SHAPE_MS, SLOW_ENT
 from boardscript.compiler import genotypes
 from boardscript.parser import KIND_HEADS, MOL_SIG, PED_SIG, REQUIRED
 from contracts import KernelResult, MolScene, PedScene, Utt
@@ -649,7 +649,7 @@ def test_one_lesson_both_kinds(golden):
                        "再看氨，氨分子是三角锥形，键角是一百零七度。")
     assert [(op.k, op.fig) for op in utt.ops] == [
         ("fig.show", "G"), ("fig.meas", "G"), ("fig.grid", "G"), ("fig.show", "M"), ("fig.meas", "M"), ("fig.view", "M")]
-    assert utt.ops[0].dur > 900 and utt.ops[3].dur > 900  # chart and mol(…) are drawn stroke by stroke
+    assert utt.ops[0].dur > SHAPE_MS and utt.ops[3].dur >= SHAPE_MS  # chart and mol(…) are drawn stroke by stroke (v0.6 costs)
     assert utt.ops[4].tex == "107^\\circ"
     for bad, rule in (("G.mol(NH3)", 1), ("M.chart", 1), ("M.II2", 1), ("G.chart M.mol(NH3)", None)):  # each figure has its own entities
         errs = lint(src.replace("@1 show G.chart", f"@1 show {bad}"), stub)
@@ -703,10 +703,13 @@ def test_slow_entities_get_more_time():
     long = bake_utt(utt([{"k": "fig.show", "fig": "G", "ents": ["I1", "chart"]}, {"k": "fig.show", "fig": "G", "ents": ["legend", "II2"]},
                          {"k": "fig.show", "fig": "M", "ents": ["mol(CH4)", "lp(NH3)"]}, {"k": "fig.pulse", "fig": "M", "ents": ["mol(CH4)"]},
                          {"k": "fig.meas", "fig": "M", "ents": ["ang(CH4)"], "tex": "109^\\circ28'"}]))
-    assert [op.dur for op in long.ops] == [1600, 900, 1600, 1000, 900]  # the upper bounds; a pulse is not a slow show
+    # v0.6 (§5.2): pen shows cost by stroke length (the chart is longer than a symbol), one pen at a time; the pulse
+    # and the measure (no pen) keep their BOUNDS
+    assert [op.dur for op in long.ops] == [576, 800, 400, BOUNDS["fig.pulse"][1], BOUNDS["fig.meas"][1]]
+    assert [op.t for op in long.ops] == [0, 576 + 80, 576 + 80 + 800 + 80, 0, 0]
     short = bake_utt(utt([{"k": "fig.show", "fig": "G", "ents": ["gen(2)"]}, {"k": "fig.show", "fig": "M", "ents": ["cage(CH4)"]},
                           {"k": "fig.show", "fig": "M", "ents": ["shape(CH4)"]}], say="嗯"))
-    assert [op.dur for op in short.ops] == [700, 700, 400]  # the lower bounds
+    assert [op.dur for op in short.ops] == [400, 400, 400]  # the shape floor
 
 
 # ---------------------------------------------------------------- with the real kernels

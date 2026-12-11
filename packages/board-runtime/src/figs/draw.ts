@@ -1,75 +1,19 @@
-// Shared drawing helpers of the figure renderers (v0.2, v0.3): seeded rough.js strokes as one continuous
-// path (so a stroke can be revealed from its start to its end), and mixed text / math runs.
-import rough from 'roughjs';
+// Shared drawing helpers of the figure renderers (v0.2, v0.3): colours, plain paths, text / math runs and
+// halos. v0.6: every hand-drawn stroke goes through sketch.ts (two passes, width bands, one-stroke arrows,
+// reveal by arc length with the pen tip on its front); the v0.2 single-path rough.js helpers that lived
+// here (`roughLine`, `roughEllipse`, `strokeReveal`) are gone.
 import type { Run } from '@lt/contracts';
 import { BOARD_FONT } from '../font';
 import { estimateMeasurer } from '../layout';
+import { LIGHT_THEME } from '../theme';
 import { mathMarkup, typesetMath, type MathSvg } from '../typeset';
-import { clamp01, esc, f2, hashSeed } from '../util';
+import { esc, f2 } from '../util';
 
-export const INK = '#1f2a44';
-export const HALO = '#fffefb';
+export const INK = LIGHT_THEME.ink;
+export const HALO = LIGHT_THEME.paper;
 export const PULSE = '#f76707';
 
 export type Pt = readonly [number, number];
-
-const gen = rough.generator();
-
-export interface StrokeOpts {
-  roughness?: number;
-  bowing?: number;
-}
-
-/**
- * A hand-drawn polyline through `pts` as ONE sub-path: rough.js draws every leg as its own
- * sub-path, and a dash pattern restarts on each sub-path, so legs would all grow at once. Joining
- * them lets `stroke-dashoffset` draw the stroke from the first point to the last.
- * `seed` keeps the wobble identical on every frame.
- */
-export function roughLine(pts: readonly Pt[], seed: string, o: StrokeOpts = {}): string {
-  const d = gen.linearPath(pts.map(([x, y]) => [x, y] as [number, number]), {
-    seed: hashSeed(seed),
-    roughness: o.roughness ?? 0.6,
-    bowing: o.bowing ?? 0.5,
-    disableMultiStroke: true,
-    preserveVertices: true,
-  });
-  let out = '';
-  for (const set of d.sets) {
-    if (set.type !== 'path') continue;
-    for (const op of set.ops) {
-      const n = op.data.map((v) => f2(v));
-      if (op.op === 'move') out += `${out ? 'L' : 'M'}${n[0]} ${n[1]}`;
-      else if (op.op === 'bcurveTo') out += `C${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5]}`;
-      else out += `L${n[0]} ${n[1]}`;
-    }
-  }
-  return out;
-}
-
-/**
- * A hand-drawn ellipse of `w × h` centred on (cx, cy) as ONE sub-path that starts at the top and
- * runs once around (the end overshoots the start a little, as a pen does). Same seed, same wobble.
- */
-export function roughEllipse(cx: number, cy: number, w: number, h: number, seed: string, o: StrokeOpts = {}): string {
-  const d = gen.ellipse(cx, cy, w, h, { seed: hashSeed(seed), roughness: o.roughness ?? 0.6, bowing: o.bowing ?? 0.5, disableMultiStroke: true });
-  let out = '';
-  for (const set of d.sets) {
-    if (set.type !== 'path') continue;
-    for (const op of set.ops) {
-      const n = op.data.map((v) => f2(v));
-      if (op.op === 'move') out += `${out ? 'L' : 'M'}${n[0]} ${n[1]}`;
-      else if (op.op === 'bcurveTo') out += `C${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5]}`;
-      else out += `L${n[0]} ${n[1]}`;
-    }
-  }
-  return out;
-}
-
-/** A stroke revealed from its start: `p` = 0 draws nothing, 1 the whole path. */
-export function strokeReveal(d: string, p: number, color: string, width: number, extra = ''): string {
-  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f2(width)}" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${f2(1 - clamp01(p))}"${extra}/>`;
-}
 
 /** Plain (not wobbly) path data through `pts`. */
 export const polyD = (pts: readonly Pt[]): string => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${f2(x)} ${f2(y)}`).join('');

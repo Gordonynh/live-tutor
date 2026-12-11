@@ -7,7 +7,10 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-const fixturesDir = resolve(repoRoot, 'fixtures');
+const webRoot = fileURLToPath(new URL('.', import.meta.url));
+// FIX6 #3: only the golden lessons (exact tier, no polls) and their pictures are served from fixtures/;
+// scripts (`.bs`, they hold the poll answers) and everything else under fixtures/ stay off the dev server
+const fixturesDir = resolve(repoRoot, 'fixtures', 'golden');
 
 // @mathjax/mathjax-newcm-font is installed next to @mathjax/src (its dependency); the board
 // runtime imports a few of its dynamic font ranges statically (packages/board-runtime/src/typeset.ts).
@@ -22,11 +25,9 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.mp3': 'audio/mpeg',
-  '.md': 'text/markdown; charset=utf-8',
-  '.bs': 'text/plain; charset=utf-8',
 };
 
-/** Serves the repo's fixtures/ read-only under /fixtures (golden lessons for `?lesson=golden-p01`). */
+/** Serves the repo's fixtures/golden read-only under /fixtures/golden (golden lessons for `?lesson=golden-p01`). */
 function fixtures(): Plugin {
   const handler: Connect.NextHandleFunction = (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
@@ -36,7 +37,8 @@ function fixtures(): Plugin {
     } catch {
       return next();
     }
-    const file = resolve(fixturesDir, '.' + rel);
+    if (!rel.startsWith('/golden/')) return next();
+    const file = resolve(fixturesDir, '.' + rel.slice('/golden'.length));
     const type = MIME[extname(file)];
     if (!type || !file.startsWith(fixturesDir + sep)) return next();
     try {
@@ -64,7 +66,12 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5273,
     strictPort: true,
-    fs: { allow: [repoRoot] },
+    // FIX6 #3: the dev server may read the web app, the workspace packages and node_modules only: never data/
+    // (server lessons with poll keys, salted audio names), never a lesson script (`.bs`), never secrets
+    fs: {
+      allow: [webRoot, resolve(repoRoot, 'packages'), resolve(repoRoot, 'node_modules')],
+      deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/*.bs', '**/fixtures/scripts/**'],
+    },
     proxy: {
       '/api': { target: 'http://127.0.0.1:7860', changeOrigin: true },
       '/ws': { target: 'ws://127.0.0.1:7860', ws: true },

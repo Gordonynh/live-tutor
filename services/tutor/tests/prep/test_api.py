@@ -167,7 +167,7 @@ def test_voice_session_answers_from_qa_branches(client, p01_text):
         ruling, *utts, end = ask("为什么角 BED 是平面角？")
         assert (ruling["verdict"], ruling["qa"]) == ("commit", "q1")
         assert [m["t"] for m in utts] == ["live.utt"] and utts[0]["utt"] == json.loads(lesson.qas[0].utts[0].model_dump_json())
-        assert end == {"t": "turn.end", "resume": {"stanza": "b3", "utt": "b3.u2"}}
+        assert end == {"t": "turn.end", "resume": {"stanza": "b3", "utt": "b3.u2"}, "turn": 1}  # v0.6: turns are numbered
 
         ruling, *utts, end = ask("今天天气怎么样")
         assert ruling["qa"] == "_fallback" and [m["utt"]["id"] for m in utts] == ["qa._fallback.u1"]

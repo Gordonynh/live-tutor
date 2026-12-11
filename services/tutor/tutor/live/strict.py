@@ -17,6 +17,17 @@ student hears it, so it may not state any quantity or relation except through a 
 ``problems(line)`` takes a model line as written (``> …`` or an action payload) and returns the
 reasons it breaks a rule (short Chinese, no text of the line). An empty list lets it go on to the
 compiler, which checks everything else.
+
+v0.6 (docs/V05-ARCH.md §3.3, WP6-K):
+
+* ``problems(line, tier="general")``: a general-tier lesson's live answer may write literal formulas and say
+  their numbers; rule 2G and the vet layer check those in the compiler (a ``bad`` claim, a number neither on the
+  board nor in the problem). Only the multiple-choice rule stays here.
+* ``calc_problems(line, given)``: a ``% <calc statement>`` line (the kernel computes a new number on the spot) may
+  write no number except 0, 1 and the numbers of the problem text (``given``): the compiler checks that for a
+  ``let`` only, and a constant the model makes up inside an ``ask`` changes what the kernel computes.
+* ``number_free(text)``: True when a text states no quantity in any spelling (the student's question is quoted on
+  the board only then in the exact tier, where rule 2 checks every jot).
 """
 
 from __future__ import annotations
@@ -45,6 +56,7 @@ _VERB = r"等于|等於|约为|大约|约|(?<![因作认成称视以])为|共|�
 COUNT_VERB = re.compile(rf"(?:{_VERB})\s*$")
 # 「一」 after these is the number one (「等于一」「一加一」), not 「一下」 or 「看一看」.
 ONE_VERB = re.compile(rf"(?:{_VERB}|加上?|减去?|比|是)\s*$")
+SIGNED = re.compile(r"(?:负|正)\s*$")
 AFTER_COUNT = re.compile(r"\s*(?:半|倍|打|成|分之|折)")
 RELATION = re.compile(r"垂直|平行|直角|相等|全等|相似|共线|共面|相切|相交于|中点|重合|互补|互余|异面|正交|⊥|∥|≅|∽")
 EQUALS = re.compile(r"(?:等于|等於|[=＝])(?!\s*" + HOLE + ")")
@@ -68,6 +80,9 @@ def chinese_problems(text: str) -> list[str]:
             continue
         if value is None:  # 三四个: an estimate, not a value
             continue
+        if SIGNED.search(before):  # FIX6 #10: 负一, 正三 are numbers whatever follows (「较小的根是负一」)
+            out.append("数")
+            continue
         count = "." not in value and int(value) < 10 and rest[:1] != "" and rest[0] in ZH_MEASURE \
             and not rest.startswith("根号")
         if count and (value == "1" or not COUNT_VERB.search(before)):
@@ -78,10 +93,20 @@ def chinese_problems(text: str) -> list[str]:
     return out
 
 
-def problems(line: str) -> list[str]:
-    """Why a model-written line (``> …`` sentence or an action payload) may not be spoken."""
+NUMBER_REASONS = ("数字", "数字符号", "英文数词", "汉字数词")
+_CALC_HEAD = re.compile(r"^\s*%\s*")
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)?")  # a name or a fact (W.a10): its digits are no number
+_CALC_NUM = re.compile(r"(?<![\d.])\d+(?:\.\d+)?")
+CALC_FREE = frozenset({"0", "1"})
+
+
+def problems(line: str, tier: str = "exact") -> list[str]:
+    """Why a model-written line (``> …`` sentence or an action payload) may not be spoken. ``tier="general"``
+    (v0.6): only the multiple-choice rule; the compiler's rules 2G and the vet layer check the rest."""
     body = line.lstrip()
     body = body[1:] if body.startswith(">") else body
+    if tier == "general":
+        return ["选项答案"] if ANSWER.search(SLOT.sub(HOLE, CUE.sub("", body)).replace(HOLE, " ")) else []
     holes = SLOT.sub(HOLE, CUE.sub("", body))
     has_relation_slot = any(s.startswith("{?") for s in SLOT.findall(body))
     plain = holes.replace(HOLE, " ")
@@ -104,4 +129,23 @@ def problems(line: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-__all__ = ["problems", "chinese_problems"]
+def number_free(text: str) -> bool:
+    """No quantity in any spelling (Arabic digits outside names, number symbols, English number words, Chinese
+    numerals that state a value)."""
+    return not [w for w in problems(text) if w in NUMBER_REASONS]
+
+
+def given_numbers(problem: str) -> frozenset[str]:
+    """The numbers of the problem text (NFKC, as the compiler's rule 2 reads them)."""
+    return frozenset(re.findall(r"\d+(?:\.\d+)?", unicodedata.normalize("NFKC", problem or "")))
+
+
+def calc_problems(line: str, given: frozenset[str] | set[str]) -> list[str]:
+    """Why a ``% <calc statement>`` line may not go to the kernel: a number other than 0, 1 and the numbers of the
+    problem text. The names (``t``, ``W.a10``, ``x_1``) are skipped; the reasons never quote the line."""
+    body = _IDENT.sub(" ", _CALC_HEAD.sub("", unicodedata.normalize("NFKC", line)))
+    bad = [n for n in _CALC_NUM.findall(body) if n not in CALC_FREE and n not in given]
+    return ["演算里的数不在题目原文里"] if bad else []
+
+
+__all__ = ["NUMBER_REASONS", "calc_problems", "chinese_problems", "given_numbers", "number_free", "problems"]

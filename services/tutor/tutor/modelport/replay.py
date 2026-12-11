@@ -117,8 +117,17 @@ class ReplayModel:
         (``problem_key``). None when unknown; a near-duplicate is unknown."""
         if hint and fixture_id(hint) in self.problems:
             return fixture_id(hint)
+        if hint and self.variant(hint):
+            return fixture_id(hint)
         text = problem_body(text)
         return next((fid for fid, body in self.problems.items() if same_problem(text, body)), None)
+
+    def variant(self, name: str) -> bool:
+        """v0.6: a hand-written variant of a fixture, ``<id>-<tag>.bs`` (``p03-poll``: p03 plus two polls). It is
+        only chosen by id (the problem text is the base fixture's, which keeps replaying ``<id>.bs``)."""
+        fid = fixture_id(name)
+        base, sep, _ = fid.partition("-")
+        return bool(sep) and base in self.problems and (self.scripts_dir / f"{fid}.bs").is_file()
 
     def nearest(self, text: str) -> tuple[str, float] | None:
         """The fixture a problem text resembles most and how much, for the refusal message."""

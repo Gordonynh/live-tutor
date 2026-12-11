@@ -27,12 +27,17 @@ from .wiring import default_deps
 def _problem(arg: str, root: Path) -> tuple[str, str] | None:
     """``(name, text)`` of a problem given as a file path or a fixture id."""
     path = Path(arg)
+    name = None
     if not path.is_file():
         found = sorted((root / "fixtures" / "problems").glob(f"{arg}_*.md"))
+        base, sep, _ = arg.partition("-")
+        if not found and sep and (root / "fixtures" / "scripts" / f"{arg}.bs").is_file():
+            # v0.6: a hand-written variant of a fixture (``p03-poll``): the base problem, the variant's script
+            found, name = sorted((root / "fixtures" / "problems").glob(f"{base}_*.md")), arg
         if not found:
             return None
         path = found[0]
-    return fixture_id(path.stem), problem_body(path.read_text(encoding="utf-8"))
+    return name or fixture_id(path.stem), problem_body(path.read_text(encoding="utf-8"))
 
 
 def _report(state: LessonState, folder: Path) -> None:

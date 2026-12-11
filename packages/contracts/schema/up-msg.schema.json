@@ -173,12 +173,40 @@
       "title": "Halt",
       "type": "object"
     },
+    "PollTimeout": {
+      "additionalProperties": false,
+      "description": "The page's countdown for a poll ran out with no answer (v0.6). The page freezes the countdown while the\ninput box is not empty and does not send this then. The server answers ``poll.result{outcome: \"timeout\"}``.",
+      "properties": {
+        "n": {
+          "description": "1 for the first timeout of this poll, 2 for the second",
+          "title": "N",
+          "type": "integer"
+        },
+        "poll": {
+          "description": "Poll.id",
+          "title": "Poll",
+          "type": "string"
+        },
+        "t": {
+          "const": "poll.timeout",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "poll",
+        "n"
+      ],
+      "title": "PollTimeout",
+      "type": "object"
+    },
     "Pos": {
       "additionalProperties": false,
-      "description": "Playback position; sent on change and once a second.",
+      "description": "Playback position; sent on change and once a second. While a poll plays or waits (v0.6) ``utt`` is the poll\nsentence (``poll.k1.ask.u1``) and ``stanza`` is the poll's ``after`` stanza; ``state`` is ``polling`` once the\nquestion has been played.",
       "properties": {
         "ms": {
-          "description": "audible ms inside utt",
+          "description": "audible ms inside utt; v0.6: never includes the user's sync offset (syncMs)",
           "title": "Ms",
           "type": "integer"
         },
@@ -197,7 +225,8 @@
           "enum": [
             "playing",
             "paused",
-            "answering"
+            "answering",
+            "polling"
           ],
           "title": "State",
           "type": "string"
@@ -227,6 +256,64 @@
         "state"
       ],
       "title": "Pos",
+      "type": "object"
+    },
+    "Reply": {
+      "additionalProperties": false,
+      "description": "The student's answer to a poll (v0.6, §3.4): spoken (final transcript), typed, or a tapped option. While\n``polling`` the page sends this instead of ``ask`` / ``typed``. The server judges it and answers\n``poll.result``; the text is kept only in session memory, never logged.",
+      "properties": {
+        "pick": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "letter of the tapped option, \"B\"",
+          "title": "Pick"
+        },
+        "poll": {
+          "description": "Poll.id",
+          "title": "Poll",
+          "type": "string"
+        },
+        "t": {
+          "const": "reply",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "what was said or typed",
+          "title": "Text"
+        },
+        "via": {
+          "enum": [
+            "speech",
+            "typed",
+            "tap"
+          ],
+          "title": "Via",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "poll",
+        "via"
+      ],
+      "title": "Reply",
       "type": "object"
     },
     "Resume": {
@@ -319,7 +406,9 @@
       "barge.onset": "#/$defs/BargeOnset",
       "greet": "#/$defs/Greet",
       "halt": "#/$defs/Halt",
+      "poll.timeout": "#/$defs/PollTimeout",
       "pos": "#/$defs/Pos",
+      "reply": "#/$defs/Reply",
       "resume": "#/$defs/Resume",
       "typed": "#/$defs/Typed",
       "utter": "#/$defs/Utter"
@@ -350,6 +439,12 @@
     },
     {
       "$ref": "#/$defs/Utter"
+    },
+    {
+      "$ref": "#/$defs/Reply"
+    },
+    {
+      "$ref": "#/$defs/PollTimeout"
     }
   ]
 }

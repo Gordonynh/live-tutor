@@ -18,17 +18,26 @@ models go to the native WebSocket recogniser (``tutor.tts.vendor_dashscope``).
 
 Rules: the audio is never written to disk or logged; transcripts are not logged (length only);
 failures raise ``tutor.providers.ProviderError``.
+
+v0.6 hotwords (docs/V05-ARCH.md §9.2 WP6-D; TEACH §13.5): ``hotwords(lesson)`` lists the subject terms of a
+lesson (a fixed vocabulary found in its text, plus its term cards); the OpenAI-compatible recogniser sends them
+as the ``prompt`` form field, which steers the spelling of what it hears. ``term_fixes`` / ``fix_terms`` then
+correct the few common mishearings (倒数 → 导数) of terms the lesson has, only where the misheard word is
+not itself a word of the lesson. Built from the lesson only, never from what a student said; a poll's answer
+(``Poll.key``, ``right`` / ``reveal``) is never read, so it cannot reach the recogniser.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 
-from contracts import RoleBinding, SttPort
+from contracts import Lesson, RoleBinding, SttPort
 from contracts.ports import SttResult, TtsWord
 
 from ..providers.base import ProviderError, ResolvedConnection
@@ -85,7 +94,8 @@ class OpenAICompatStt:
         self.name = f"{conn.id}:{model}"
 
     async def transcribe(self, audio: bytes, mime: str, *, language: str | None = "zh",
-                         words: bool = False) -> SttResult:
+                         words: bool = False, hotwords: Sequence[str] = ()) -> SttResult:
+        """``hotwords`` (v0.6): terms of the lesson, sent as ``prompt``."""
         if not audio:
             raise speech_error("bad_request", public="没有录到声音")
         if len(audio) > MAX_AUDIO_BYTES * 25:  # the API's own 25 MB ceiling; utter frames are far smaller
@@ -100,6 +110,9 @@ class OpenAICompatStt:
             data["language"] = lang
         if words:
             data["timestamp_granularities[]"] = "word"
+        prompt = hotword_prompt(hotwords)
+        if prompt:
+            data["prompt"] = prompt
         files = {"file": (f"utterance.{_EXT.get(media, 'wav')}", audio, media)}
         url = join_audio_path(self.conn.base_url, "audio/transcriptions")
         headers = auth_headers(self.conn)
@@ -145,4 +158,129 @@ def make_stt(conn: ResolvedConnection, binding: RoleBinding) -> SttPort:
     return OpenAICompatStt(conn, binding.model, language=language)
 
 
-__all__ = ["MAX_AUDIO_BYTES", "MAX_AUDIO_MS", "OpenAICompatStt", "ProviderError", "make_stt"]
+# ---------------------------------------------------------------- hotwords (v0.6)
+
+HOTWORD_LIMIT = 40
+PROMPT_CHARS = 180  # the prompt field is short (about 224 tokens); Chinese terms are 1–2 tokens a character
+# Subject terms a recogniser tends to spell wrong. Only those that occur in the lesson's text become hotwords.
+SUBJECT_TERMS: tuple[str, ...] = (
+    # functions and sequences
+    "导数", "导函数", "单调递增", "单调递减", "单调区间", "单调性", "极大值", "极小值", "极值点", "极值", "最大值",
+    "最小值", "最值", "定义域", "值域", "零点", "切线", "斜率", "对称轴", "开口方向", "判别式", "不等式", "解集",
+    "通项公式", "通项", "等差数列", "等比数列", "公差", "公比", "前n项和", "数列",
+    # geometry
+    "二面角", "线面角", "异面直线", "平面角", "法向量", "方向向量", "垂线", "垂足", "中点", "棱锥", "棱柱", "四棱锥",
+    "三棱柱", "直三棱柱", "余弦值", "正弦值", "正切值", "勾股定理", "余弦定理", "正弦定理", "向量",
+    # chemistry
+    "化合价", "氧化剂", "还原剂", "氧化产物", "还原产物", "得失电子", "电子守恒", "配平", "双线桥", "单线桥",
+    "孤电子对", "价层电子对", "成键电子对", "杂化", "键角", "空间结构", "三角锥形", "正四面体", "平面三角形", "V形",
+    # biology
+    "系谱图", "遗传病", "显性", "隐性", "常染色体", "伴X染色体", "杂合子", "纯合子", "基因型", "表现型", "携带者",
+    "棋盘格", "患病概率",
+)
+# (misheard, meant): applied only when the lesson has ``meant`` and never says ``misheard`` itself
+CONFUSIONS: tuple[tuple[str, str], ...] = (
+    ("倒函数", "导函数"), ("倒数", "导数"), ("单掉", "单调"), ("极直", "极值"), ("定义于", "定义域"),
+    ("二面脚", "二面角"), ("线面脚", "线面角"), ("法象量", "法向量"), ("等差数例", "等差数列"),
+    ("等比数例", "等比数列"), ("化和价", "化合价"), ("配瓶", "配平"), ("杂和子", "杂合子"), ("纯和子", "纯合子"),
+    ("健角", "键角"), ("孤点子对", "孤电子对"),
+)
+_CJK_TERM = re.compile(r"^[\u4e00-\u9fff]{2,8}$")
+
+
+def lesson_text(lesson: Lesson) -> str:
+    """What the lesson says and shows, for finding its terms: title, aim, stanza titles, briefs and sentences,
+    qa answers, the materials, and the polls' questions and hints. Never ``Poll.right`` / ``reveal`` / ``key``
+    (they contain the answer, which must not leave the server)."""
+    parts: list[str] = [lesson.title, lesson.aim or ""]
+    parts += [m.text for m in lesson.materials.values()]
+    for st in lesson.stanzas:
+        parts += [st.title, st.brief or ""]
+        parts += [u.say for u in st.utts]
+    for qa in lesson.qas:
+        parts += [u.say for u in qa.utts]
+    for poll in lesson.polls:
+        parts += [u.say for u in poll.ask + poll.hint]
+    return "\n".join(p for p in parts if p)
+
+
+def _term_cards(lesson: Lesson) -> list[str]:
+    out: list[str] = []
+    for st in lesson.stanzas:
+        for u in st.utts:
+            for op in u.ops:
+                if getattr(op, "k", None) == "text" and getattr(op, "role", None) == "term":
+                    word = "".join(r.s for r in op.runs if r.t == "text").strip()
+                    if _CJK_TERM.match(word):
+                        out.append(word)
+    return out
+
+
+def _answers(lesson: Lesson) -> list[str]:
+    """Every spelling of every poll answer: no hotword may contain one."""
+    out: list[str] = []
+    for poll in lesson.polls:
+        if poll.key is None:
+            continue
+        values = [poll.key.expect, *poll.key.opts.values()]
+        out += [s for v in values for s in (v.spoken, v.latex, v.exact) if s]
+    return out
+
+
+def hotwords(lesson: Lesson, limit: int = HOTWORD_LIMIT) -> list[str]:
+    """The lesson's subject terms, in the order they first occur, then its term cards; at most ``limit``."""
+    text = lesson_text(lesson)
+    found = sorted((t for t in SUBJECT_TERMS if t in text), key=text.index)
+    banned = _answers(lesson)
+    out: list[str] = []
+    for word in found + _term_cards(lesson):
+        if word in out or any(a in word for a in banned):
+            continue
+        out.append(word)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def hotword_prompt(words: Sequence[str], limit: int = PROMPT_CHARS) -> str:
+    """``术语：导数、单调区间、…`` cut at a whole word so it stays under ``limit`` characters; "" for none."""
+    out = "术语："
+    taken = 0
+    for word in words:
+        piece = word if not taken else "、" + word
+        if len(out) + len(piece) > limit:
+            break
+        out += piece
+        taken += 1
+    return out if taken else ""
+
+
+def term_fixes(lesson: Lesson, words: Sequence[str] | None = None) -> list[tuple[str, str]]:
+    """The ``(misheard, meant)`` pairs that apply to this lesson: ``meant`` is one of its terms (``words``,
+    default ``hotwords(lesson)``) or part of one, and ``misheard`` occurs nowhere in the lesson."""
+    words = hotwords(lesson) if words is None else words
+    text = lesson_text(lesson)
+    return [(bad, good) for bad, good in CONFUSIONS
+            if any(good in w for w in words) and bad not in text]
+
+
+def fix_terms(text: str, fixes: Sequence[tuple[str, str]]) -> str:
+    """Correct the misheard terms of a transcript (pairs from ``term_fixes``; longer ones are listed first)."""
+    for bad, good in fixes:
+        if bad in text:
+            text = text.replace(bad, good)
+    return text
+
+
+def takes_hotwords(engine: object) -> bool:
+    """Does ``engine.transcribe`` accept ``hotwords=``? (``SttPort`` does not require it.)"""
+    try:
+        params = inspect.signature(engine.transcribe).parameters  # type: ignore[attr-defined]
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return "hotwords" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+__all__ = ["CONFUSIONS", "HOTWORD_LIMIT", "MAX_AUDIO_BYTES", "MAX_AUDIO_MS", "OpenAICompatStt", "ProviderError",
+           "SUBJECT_TERMS", "fix_terms", "hotword_prompt", "hotwords", "lesson_text", "make_stt", "takes_hotwords",
+           "term_fixes"]

@@ -8,7 +8,8 @@ import { pulseLevel } from '../fig3d';
 import { estimateMeasurer } from '../layout';
 import { mathMarkup, typesetMath, type MathSvg } from '../typeset';
 import { clamp, clamp01, easeOut, f2 } from '../util';
-import { INK, PULSE, arrowHead, boardText, measureRuns, roughLine, runsMarkup, strokeReveal, type Pt } from './draw';
+import { INK, PULSE, arrowHead, boardText, measureRuns, runsMarkup, type Pt } from './draw';
+import { ROUGH, sketchArrow, sketchD, sketchLine, sketchSvg } from './sketch';
 import type { FigBox, FigOps, FigRenderer } from './registry';
 
 export const CHEM_COLORS = {
@@ -552,29 +553,32 @@ export function chemSvg(fig: ChemFig, ops: FigOps, box: FigBox): string {
     const [x0, x1] = [L.arrow.x, L.arrow.x + L.arrow.w];
     const o = swept(L.arrow.unit) * (1 - clamp01(st.eqsign * 2.5));
     if (o > 0 && fig.arrow !== '=') {
+      // v0.6: the reaction arrow in one stroke (shaft and head)
       out.push(fade(o,
-        `<path d="${roughLine([[x0, axis], [x1 - 1, axis]], 'chem-arrow', { roughness: 0.4, bowing: 0.2 })}" fill="none" stroke="${C.ink}" stroke-width="1.5" stroke-linecap="round"/>` +
-          `<path d="${arrowHead([x1, axis], 1, 0, 7)}" fill="none" stroke="${C.ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>` +
+        sketchSvg(sketchArrow([[x0, axis], [x1, axis]], 'chem-arrow', { roughness: ROUGH.curve, bowing: 0.2, width: 1.5 }, 7), 1, C.ink) +
           (fig.arrow === '<=>' ? `<path d="${arrowHead([x0, axis], -1, 0, 7)}" fill="none" stroke="${C.ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>` : '')));
     }
     const eq = fig.arrow === '=' ? swept(L.arrow.unit) : clamp01((st.eqsign - 0.25) / 0.75);
     if (eq > 0) {
       const gap = 0.13 * size;
-      out.push(`<g data-ent="eqsign">` + [-gap, gap].map((dy, i) => strokeReveal(roughLine([[x0, axis + dy], [x1, axis + dy]], `chem-eq${i}`, { roughness: 0.4, bowing: 0.2 }), easeOut(eq), C.ink, 1.6)).join('') + '</g>');
+      // the two bars one after the other, like a pen
+      const bars = [-gap, gap].flatMap((dy, i) => sketchLine([[x0, axis + dy], [x1, axis + dy]], `chem-eq${i}`, { roughness: ROUGH.curve, bowing: 0.2, width: 1.6, single: true }));
+      out.push(`<g data-ent="eqsign">${sketchSvg(bars, easeOut(eq), C.ink)}</g>`);
     }
   }
 
   // electron-transfer bridges: out of the source atom, across, and an arrow into the destination.
   // One that the block keeps no room for is drawn outside it; the board has grown the block (`chemExtra`).
   const bridgePath = (bx: BridgeBox): Pt[] => [[bx.xs, bx.y0], [bx.xs, bx.y1], [bx.xd, bx.y1], [bx.xd, bx.yd]];
+  const bridgeStrokes = (bx: BridgeBox) => sketchArrow(bridgePath(bx), `chem-${bx.b.id}`, { roughness: 0.55, bowing: 0.3, width: 1.6, single: true }, 7);
   for (const bx of L.bridges) {
     const p = st.bridge.get(bx.b.id) ?? 0;
     if (p <= 0) continue;
     const line = clamp01(p / 0.7);
     out.push(
       `<g data-bridge="${bx.b.id}">` +
-        strokeReveal(roughLine(bridgePath(bx), `chem-${bx.b.id}`, { roughness: 0.55, bowing: 0.3 }), line, bx.color, 1.6) +
-        (line >= 1 ? `<path d="${arrowHead([bx.xd, bx.yd + bx.head], 0, bx.head, 7)}" fill="none" stroke="${bx.color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>` : '') +
+        // v0.6: out of the source, across and down into the destination with the head: one stroke
+        sketchSvg(bridgeStrokes(bx), line, bx.color, { extra: ' data-wire' }) +
         (p > 0.7 ? `<g opacity="${f2(clamp01((p - 0.7) / 0.3))}">${runsMarkup(bx.b.label, bx.lx, bx.ly, LABEL_SIZE, bx.color)}</g>` : '') +
         '</g>',
     );
@@ -595,7 +599,7 @@ export function chemSvg(fig: ChemFig, ops: FigOps, box: FigBox): string {
       if (bx.over > 0 && (st.bridge.get(s) ?? 0) <= 0) continue;
       // a bridge that is still being drawn flashes as far as it has got
       const drawn = st.bridge.has(s) ? ` pathLength="1" stroke-dasharray="1" stroke-dashoffset="${f2(1 - clamp01(st.bridge.get(s)! / 0.7))}"` : '';
-      const d = roughLine(bridgePath(bx), `chem-${bx.b.id}`, { roughness: 0.55, bowing: 0.3 });
+      const d = sketchD(bridgeStrokes(bx));
       out.push(`<path d="${d}" fill="none" stroke="${PULSE}" stroke-width="${f2(6 + 5 * v)}" stroke-opacity="${f2(0.26 * v)}" stroke-linecap="round" stroke-linejoin="round"${drawn}/>`,
         `<path d="${d}" fill="none" stroke="${PULSE}" stroke-width="${f2(1.6 + 1.4 * v)}" stroke-opacity="${f2(v)}" stroke-linecap="round" stroke-linejoin="round"${drawn}/>`);
     } else if (s === 'eqn') fig.terms.forEach((_, ti) => termFlash(ti));

@@ -135,6 +135,16 @@ def _add_v05() -> None:
 _add_v05()
 
 
+def _add_v06() -> None:
+    """v0.6 scenarios (``tutor.testing.scenarios_v06``: polls, rewrites), added the same way."""
+    from . import scenarios_v06 as v06
+
+    v06.register(SCENARIOS, SPOKEN_QUESTION)
+
+
+_add_v06()
+
+
 def _squash(text: str) -> str:
     return "".join(text.split())
 

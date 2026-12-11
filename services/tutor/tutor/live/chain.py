@@ -9,6 +9,14 @@
 
 Without an ``answerer`` model it is exactly v0.3's QaBrain. ``match`` is called by the session for
 ``ruling.qa`` and ``answer`` decides again with the same matcher, so both always agree.
+
+v0.6 (WP6-K; docs/V05-ARCH.md §3.3, docs/handoff/V06-D.md §3): the answerer gets the question and the context
+(its ``jot quote`` and the poll guard), asks the model once more with diagnostics before the first sentence, and
+keeps the reason code of a dropped answer for the next prompt. A dropped answer still plays the ``_fallback``
+branch (ids ``qa._fallback.u<n>``), which is how the session knows to send ``notice model_fallback``; ``answer``
+yields only ``Utt``. ``voice(utt, session)`` voices the session's fixed poll sentence (``unclear``) with the same
+engine and clips as a model answer; ``tts_degraded`` tells the session that engine has gone silent.
+``brain_factory`` turns the question quote on (``quote=True``); a ``LiveBrain`` built directly has it off.
 """
 
 from __future__ import annotations
@@ -25,7 +33,8 @@ from contracts import Lesson, TtsPort, Utt
 from ..providers.base import ProviderError, ResolvedRole
 from ..voice.clips import SessionClips
 from .answerer import Fallback, LiveAnswerer
-from .brain import FALLBACK, QaBrain
+from .brain import FALLBACK, QaBrain, lexicon
+from .vetlive import pending_polls, poll_leak
 
 log = logging.getLogger("tutor.live")
 
@@ -43,20 +52,48 @@ class LiveBrain(QaBrain):
 
     def __init__(self, lesson: Lesson, hub: Any = None, package_dir: Path | None = None,
                  clips: SessionClips | None = None, *, tts: TtsPort | Callable[[], TtsPort | None] | None = None,
-                 answerer: LiveAnswerer | None = None) -> None:
+                 answerer: LiveAnswerer | None = None, quote: bool = False,
+                 source: Callable[[], Lesson | None] | None = None) -> None:
         super().__init__(lesson)
+        # FIX6 #2: where the lesson comes from (the store); a lesson still being prepared grows while it plays, and
+        # ``refresh`` picks up what has been pushed since (and the ready lesson at the end)
+        self._source = source
+        self._own_live = answerer is None
+        self._quote = quote
         self.hub = hub
         self.package_dir = package_dir  # data/lessons/<id>/: script.bs, kernel.json, material.json, meta.json
         self.clips = clips  # where the audio of model answers goes (Utt.audio = clips.put(...))
         self.tts = tts
         self.turn = 0
-        self.live = answerer or LiveAnswerer(lesson, package_dir)
+        self.live = answerer or LiveAnswerer(lesson, package_dir, quote=quote)
         self._neutral: list[Utt] | None = None  # the voiced neutral fallback of this session
         if self._answerer() is not None:
             try:  # compile the lesson once in the background, so the first answer is not the slow one
                 asyncio.get_running_loop().run_in_executor(None, self.live.warm)
             except RuntimeError:  # no loop (built outside the server): the first answer warms it
                 pass
+
+    def refresh(self) -> Lesson:
+        """The latest server copy of the lesson (FIX6 #2). A streamed lesson gets more stanzas and polls as they are
+        prepared, then its final qa branches and package at ``ready``: the lexicon and the model answerer follow."""
+        if self._source is None:
+            return self.lesson
+        try:
+            latest = self._source()
+        except Exception:  # noqa: BLE001 - keep the lesson we have
+            log.exception("live: reading the lesson again failed")
+            return self.lesson
+        if latest is None or latest is self.lesson:
+            return self.lesson
+        self.lesson = latest
+        self.lexicon = lexicon(latest)
+        if self._own_live:
+            old = self.live
+            self.live = LiveAnswerer(latest, self.package_dir, quote=self._quote)
+            self.live.said, self.live.last_reason = old.said, old.last_reason
+        else:
+            self.live.lesson = latest
+        return latest
 
     # ---------------------------------------------------------------- which model
 
@@ -92,35 +129,60 @@ class LiveBrain(QaBrain):
 
     # ---------------------------------------------------------------- Brain
 
-    def match(self, text: str, ctx: object = None) -> str:
+    def _route(self, text: str, ctx: object) -> tuple[str, list[Utt] | None]:
+        """Who answers: ``(qa id, sentences)`` for a prepared branch (or ``_fallback``), ``(LIVE_QA, None)`` for the
+        model. FIX6 #1: a prepared branch that states the answer of a poll the student has not finished (the one
+        being answered, any poll at or after the stanza being played, unless the session closed it) is never played
+        whole: with a model the model answers (its sentences pass the same poll guard); without one only the
+        branch's sentences before the first that gives the answer away are played (the way in, not the answer),
+        and when that leaves nothing, ``_fallback``."""
         m = self.lexicon.match(text, self.threshold)
-        if m.hit or self._answerer() is None:
-            return m.qa
-        return LIVE_QA
+        r = self._answerer()
+        if not m.hit:
+            return (LIVE_QA, None) if r is not None else (m.qa, self._branch(m.qa))
+        utts = self._branch(m.qa)
+        safe = self._before_leak(utts, ctx)
+        if len(safe) == len(utts):
+            return m.qa, utts
+        log.info("live: branch %s states a pending poll's answer (%d of %d sentences safe)", m.qa, len(safe), len(utts))
+        if r is not None:
+            return LIVE_QA, None
+        return (m.qa, safe) if safe else (FALLBACK, self._branch(FALLBACK))
+
+    def _before_leak(self, utts: list[Utt], ctx: object) -> list[Utt]:
+        if not self.lesson.polls or not utts:
+            return utts
+        polls = pending_polls(self.lesson, getattr(ctx, "stanza", None), getattr(ctx, "poll", None),
+                              tuple(getattr(ctx, "closed", None) or ()))
+        if not polls:
+            return utts
+        out: list[Utt] = []
+        for utt in utts:
+            if poll_leak(utt, polls):
+                break
+            out.append(utt)
+        return out
+
+    def match(self, text: str, ctx: object = None) -> str:
+        return self._route(text, ctx)[0]
 
     def _branch(self, qa_id: str) -> list[Utt]:
         return next((list(qa.utts) for qa in self.lesson.qas if qa.id == qa_id), [])
 
     async def answer(self, text: str, ctx: object = None) -> AsyncIterator[Utt]:
-        m = self.lexicon.match(text, self.threshold)
-        r = None if m.hit else self._answerer()
+        qa_id, utts = self._route(text, ctx)
+        r = self._answerer() if utts is None else None
         if r is None:
-            for utt in self._branch(m.qa):
+            if utts is None:  # the model went away between match and answer
+                utts = self._branch(FALLBACK)
+            for utt in utts:
                 yield utt
             return
         self.turn += 1
         turn = self.turn
         sent: list[str] = []
         reason = "ok"
-        sid = getattr(ctx, "session", None)
-
-        def put(utt_id: str, audio: bytes, mime: str) -> str | None:
-            if self.clips is None or not sid:
-                return None
-            try:
-                return self.clips.put(sid, utt_id, audio, mime)
-            except ValueError:
-                return None
+        put = self._put_for(getattr(ctx, "session", None))
 
         try:
             if await asyncio.to_thread(self.live.package) is None:
@@ -129,7 +191,8 @@ class LiveBrain(QaBrain):
             req = self.live.request(r, text, ctx, history, LIVE_QA)
             chat = self.hub.chat_client(r.connection)
 
-            async with contextlib.aclosing(self.live.answer(chat, req, turn, self._tts(), put)) as utts:
+            async with contextlib.aclosing(self.live.answer(chat, req, turn, self._tts(), put, question=text,
+                                                            ctx=ctx)) as utts:
                 async for utt in utts:
                     sent.append(utt.say)
                     yield utt
@@ -146,7 +209,37 @@ class LiveBrain(QaBrain):
             for utt in fallback:
                 yield utt
         self.live.said.append("".join(sent))
+        self.live.close_turn(reason)
         log.info("live turn %d: model %s, %d sentences, %s", turn, r.label, len(sent), reason)
+
+    # ---------------------------------------------------------------- session hooks (v0.6, V06-D §3)
+
+    def _put_for(self, sid: str | None) -> Callable[[str, bytes, str], str | None]:
+        def put(utt_id: str, audio: bytes, mime: str) -> str | None:
+            if self.clips is None or not sid:
+                return None
+            try:
+                return self.clips.put(sid, utt_id, audio, mime)
+            except ValueError:
+                return None
+
+        return put
+
+    async def voice(self, utt: Utt, session: str | None = None) -> Utt:
+        """The session's fixed poll sentence (``poll.<id>.unclear.u1``), voiced like a model answer: audio in the
+        session's clips, word timing baked in; silent (interpolated) without an engine."""
+        return await self.live.voice(utt, self._tts(), self._put_for(session))
+
+    @property
+    def tts_degraded(self) -> bool:
+        """The engine of model answers has fallen back to silence (``FallbackTts.degraded``). Without an answerer
+        model no sentence is synthesized here, so nothing can be degraded (and no engine is built to ask)."""
+        if self._answerer() is None:
+            return False
+        try:
+            return bool(getattr(self._tts(), "degraded", False))
+        except Exception:  # noqa: BLE001 - a broken engine reads as not degraded; the next sentence will tell
+            return False
 
 
     async def _model_fallback(self, put: Callable[[str, bytes, str], str | None]) -> list[Utt]:
@@ -167,9 +260,11 @@ class LiveBrain(QaBrain):
 
 def brain_factory(lessons: Callable[[str], Lesson | None], hub: Any = None, lessons_dir: Path | None = None,
                   clips: SessionClips | None = None, *,
-                  tts: TtsPort | Callable[[], TtsPort | None] | None | str = "auto") -> Callable[[str], LiveBrain]:
+                  tts: TtsPort | Callable[[], TtsPort | None] | None | str = "auto",
+                  quote: bool = True) -> Callable[[str], LiveBrain]:
     """``tts``: the engine for model answers when the hub has no tts role. ``"auto"`` (default) builds
-    v0.3's engine from the environment (``LT_TTS``: edge-tts or silent) the first time it is needed."""
+    v0.3's engine from the environment (``LT_TTS``: edge-tts or silent) the first time it is needed.
+    ``quote`` (v0.6): model answers start with the student's question on the board (``jot quote``)."""
     if tts == "auto":
         tts = _settings_tts
 
@@ -177,7 +272,8 @@ def brain_factory(lessons: Callable[[str], Lesson | None], hub: Any = None, less
         lesson = lessons(lesson_id)
         if lesson is None:
             raise LookupError(lesson_id)
-        return LiveBrain(lesson, hub, lessons_dir / lesson_id if lessons_dir else None, clips, tts=tts)  # type: ignore[arg-type]
+        return LiveBrain(lesson, hub, lessons_dir / lesson_id if lessons_dir else None, clips, tts=tts,  # type: ignore[arg-type]
+                         quote=quote, source=lambda: lessons(lesson_id))
 
     return make
 

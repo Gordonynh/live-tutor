@@ -110,6 +110,13 @@ picture by the kernel; the client maps the box, flips y and draws, it never resc
 The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
 
 Nothing is visible until an op shows it, for every kind.
+
+v0.6 (docs/V05-ARCH.md §3.4, §4.4; handoff docs/handoff/V06-A.md): ``Lesson.polls`` (the tutor asks and waits),
+the choice card ``OpPoll`` and the board rewrites ``OpSwap`` / ``OpWipe`` / ``OpPage``. The board stays a pure
+function of the clock: the state at time t is every op with ``t`` ≤ now applied in time order. A poll's expected
+answer, the right option and the ``right`` / ``reveal`` sentences live only in the server's lesson package:
+the ``lesson.json`` a page receives has ``Poll.key``, ``Poll.right`` and ``Poll.reveal`` removed (they are
+left out of the JSON when empty, so the trimmed lesson still validates).
 """
 
 from __future__ import annotations
@@ -563,6 +570,58 @@ class OpPic(OpBase):
     src: str = Field(description='the anchor block it comes from, relative form: "q1.fig1"')
 
 
+class PollOpt(Model):
+    """One option of a choice poll as the page sees it (script ``opt B {=W.s2} why=…``). Which option is right
+    is not here: it is in ``Poll.key``, which never leaves the server."""
+
+    letter: str = Field(description='"A", "B", "C" or "D", in script order')
+    tex: str = Field(description="LaTeX of the option's value, no CJK (a slot expanded, or the literal $…$ of the script)")
+    spoken: str = Field(description="Chinese reading of the value (the kernel's reading for a slot); the judge "
+                                    "and the screen reader use it")
+
+
+class OpPoll(OpBase):
+    """The card of a choice poll on the board (v0.6, §3.4): the stem, then one box per option. Written in the
+    first sentence of ``Poll.ask``; the stem takes the first half of ``dur``, the boxes appear one by one in the
+    second half, and the options become clickable only when the card is fully written. The result (tick on the
+    picked letter if right, cross if wrong) is session state from ``poll.result``, not an op: wiping or
+    rewinding never changes it."""
+
+    k: Literal["poll"]
+    poll: str = Field(description='id of the poll (Poll.id), e.g. "k2"')
+    stem: list[Run] = Field(description="the question written above the boxes")
+    opts: list[PollOpt] = Field(description="2–4 options, letters A, B, … in order")
+
+
+class OpSwap(OpBase):
+    """``swap #tag := …`` (v0.6, §4.4): rewrite a block already written by ``jot`` or ``eq``. The block keeps
+    its place, its role and its tag; its height is reserved as max(old, new) when the column is laid out, so
+    nothing below it moves. At ``t`` the old content fades out in 120 ms and the new content is written in
+    ``dur``. Exactly one of ``runs`` (the block is a text line) and ``tex`` (the block is a formula) is set.
+    ``vet`` / ``vet_why`` (general tier) are the marks of the new content."""
+
+    k: Literal["swap"]
+    tag: str = Field(description="the `#tag` of the block it rewrites (without #)")
+    runs: list[Run] | None = Field(default=None, exclude_if=_absent, description="new content of a text block")
+    tex: str | None = Field(default=None, exclude_if=_absent, description="new content of a formula block")
+
+
+class OpWipe(OpBase):
+    """``wipe #tag`` (v0.6, §4.4): the block fades out at ``t`` (``dur`` is the fade); its room stays empty
+    until the end of the page, so nothing below it moves."""
+
+    k: Literal["wipe"]
+    tag: str = Field(description="the `#tag` of the block it removes (without #)")
+
+
+class OpPage(OpBase):
+    """``page`` (v0.6, §4.4): a new board page starts at ``t``; the old page slides away (dragging the clock back
+    before ``t`` brings it back). Blocks after it are laid out on the new page. Figures the new page uses are
+    pinned again at its top."""
+
+    k: Literal["page"]
+
+
 class OpFigShow(OpBase):
     k: Literal["fig.show"]
     fig: str
@@ -636,7 +695,7 @@ class OpMatView(OpBase):
 
 Op = Annotated[
     Union[OpText, OpMath, OpFigShow, OpFigPulse, OpFigMark, OpFigMeas, OpFigGrid, OpFigView, OpMatMark, OpMatView,
-          OpTab, OpLineMark, OpPic],
+          OpTab, OpLineMark, OpPic, OpPoll, OpSwap, OpWipe, OpPage],
     Field(discriminator="k"),
 ]
 
@@ -649,7 +708,8 @@ TimeSpan = Annotated[
 
 
 class Utt(Model):
-    id: str = Field(description='"<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches')
+    id: str = Field(description='"<stanza>.u<n>" in stanzas, "qa.<qa id>.u<n>" in qa branches, '
+                                '"poll.<poll id>.<group>.u<n>" in polls (group: ask / right / hint / reveal; v0.6)')
     say: str = Field(description="final spoken text: slots expanded, cues removed")
     audio: str | None = Field(description="audio URL relative to the lesson base URL; null = silent")
     dur: int = Field(description="ms; audio length, or the interpolated length when silent")
@@ -680,6 +740,67 @@ class Qa(Model):
     utts: list[Utt]
 
 
+# ---------------------------------------------------------------- polls (v0.6)
+
+PollKind = Literal["open", "choice"]
+
+
+def _empty(v: object) -> bool:
+    return v is None or v == [] or v == {}
+
+
+class PollValue(Model):
+    """An exact value the judge compares an answer with. Server only (inside ``PollKey``)."""
+
+    kind: str = Field(description='the kernel fact kind of the value: "scalar", "length", "angle", "set", "interval", '
+                                  '"points", "count", … (a literal value of the general tier: "scalar", "set" or '
+                                  '"interval")')
+    exact: str = Field(description='SymPy str() of the exact value: "29", "2*sqrt(6)/3", "{1, 3}", "Interval.open(1, 3)"')
+    latex: str = Field(description="board form, no CJK")
+    spoken: str = Field(description="Chinese reading")
+    deg: bool = Field(default=False, exclude_if=lambda v: not v,
+                      description="the value is in degrees (the slot was written {=F.x:deg}); the student may say 度")
+
+
+class PollKey(Model):
+    """The answer of a poll (§3.4). **Server only**: removed from the ``lesson.json`` a page receives, and never
+    sent in any message, log line or file name."""
+
+    expect: PollValue = Field(description="the expected answer (choice: the value of the right option)")
+    slot: str | None = Field(default=None, exclude_if=_absent,
+                             description='"W.a10" when the expectation is a slot; absent for a literal value (general tier)')
+    letter: str | None = Field(default=None, exclude_if=_absent, description="choice: the letter of the right option")
+    opts: dict[str, PollValue] = Field(default_factory=dict, exclude_if=_empty,
+                                       description="choice: the value of every option, by letter")
+    why: dict[str, str] = Field(default_factory=dict, exclude_if=_empty,
+                                description="choice: why each wrong option is wrong (script `why=`), by letter; no numbers")
+
+
+class Poll(Model):
+    """The tutor asks and waits (script ``poll k1 after=b4 open expect={=W.a10} wait=30``; docs/V05-ARCH.md §3.4).
+    After the last sentence of stanza ``after`` the player plays ``ask`` and waits ``wait_ms`` for a ``reply``.
+    The server judges and answers ``poll.result``: ``hint`` is played from this lesson, ``right`` / ``reveal``
+    arrive inside ``poll.result.utts`` because the page never has them. Sentence ids: ``poll.<id>.<group>.u<n>``.
+
+    In the server's lesson package every field is filled; the page's ``lesson.json`` has ``key``, ``right`` and
+    ``reveal`` removed (empty → left out of the JSON). ``ask`` and ``hint`` never contain the answer (rule P2)."""
+
+    id: str = Field(description='"k1"; unique in the lesson')
+    after: str = Field(description='id of the stanza the poll follows, "b4"')
+    kind: PollKind = Field(description="open: the student says or types a value; choice: the student picks an option "
+                                       "(the card OpPoll is in the first ask sentence)")
+    wait_ms: int = Field(description="how long the page waits for an answer (script `wait=30` is seconds; 30 s when absent)")
+    ask: list[Utt] = Field(description="the question (script `>` lines)")
+    hint: list[Utt] = Field(description="played after the first wrong answer or timeout (script `-` lines)")
+    opts: list[PollOpt] = Field(default_factory=list, exclude_if=_empty, description="choice only: the options")
+    right: list[Utt] = Field(default_factory=list, exclude_if=_empty,
+                             description="server only: played when the answer is right (script `+` lines)")
+    reveal: list[Utt] = Field(default_factory=list, exclude_if=_empty,
+                              description="server only: the answer, after the second wrong answer or timeout "
+                                          "(script `=` lines; contains the expected value)")
+    key: PollKey | None = Field(default=None, exclude_if=_absent, description="server only: the answer")
+
+
 class Lesson(Model):
     v: int = Field(description="contract version, currently 1")
     id: str
@@ -697,6 +818,13 @@ class Lesson(Model):
                     "and marked ok / open. Absent = exact")
     aim: str | None = Field(default=None, exclude_if=_absent,
                             description="v0.5 the core question of the lesson, one sentence (script header `aim …`)")
+    polls: list[Poll] = Field(default_factory=list, exclude_if=_empty,
+                              description="v0.6 the questions the tutor asks, in the order of their `after` stanzas; "
+                                          "absent = none. A page's copy has no key / right / reveal")
+    speed: float | None = Field(default=None, exclude_if=_absent,
+                                description="v0.6 playback speed this package was voiced and baked for: 1.25 or 1.5 "
+                                            "(GET /api/lessons/{id}/speed/{x}); absent = 1. Utterance and op ids are "
+                                            "the same in every speed package")
 
 
 # ---------------------------------------------------------------- prep scheme (v0.5, not part of lesson.json)
