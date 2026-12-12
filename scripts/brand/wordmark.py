@@ -262,8 +262,14 @@ def outline(pts, wh, wv, taper=None, cap0=None, cap1=None):
     return "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in ring) + " Z"
 
 
-def centre_d(pts):
-    keep = simplify(pts, 0.15)
+def run_on(pts, e):
+    """the pen's path runs on past both ends of the stroke, so a straight-cut (butt) reveal clears the whole end"""
+    a = norm(sub(pts[1], pts[0])); b = norm(sub(pts[-1], pts[-2]))
+    return [sub(pts[0], mul(a, e))] + list(pts) + [add(pts[-1], mul(b, e))]
+
+
+def centre_d(pts, e=15.0):
+    keep = run_on(simplify(pts, 0.15), e)
     return "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in keep)
 
 
@@ -359,7 +365,7 @@ def hook(x, y_end, tip, y_top):
 
 def S(parts, centre):
     """a stroke: outline pieces (drawn together) and the pen's centre line in writing direction"""
-    return {"outline": " ".join(parts), "centre": "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in centre)}
+    return {"outline": " ".join(parts), "centre": "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in run_on(centre, ZV))}
 
 
 def C(spec):  # centre points of a curve spec
@@ -523,7 +529,7 @@ window.layWord = function layWord(g, set, { x = 0, y = 0, scale = 1, write = fal
       if (write) {
         const id = `${uid}-${n++}`;
         const m = mk('mask', { id, maskUnits: 'userSpaceOnUse', x: -40, y: -40, width: 400, height: 200 }, defs);
-        pen = mk('path', { d: s.centre, fill: 'none', stroke: '#fff', 'stroke-width': set.pen * 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, m);
+        pen = mk('path', { d: s.centre, fill: 'none', stroke: '#fff', 'stroke-width': set.pen * 2.6, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round' }, m);
         fill.setAttribute('mask', `url(#${id})`);
         len = pen.getTotalLength();
         pen.style.strokeDasharray = `${len} ${len}`;

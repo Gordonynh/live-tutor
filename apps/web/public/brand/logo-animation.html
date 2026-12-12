@@ -57,7 +57,6 @@ const NS = 'http://www.w3.org/2000/svg';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let speed = 1;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const wait = (ms) => new Promise((r) => setTimeout(r, ms * speed));
 let uid = 0;
 
 function el(tag, attrs = {}, parent) {
@@ -92,9 +91,10 @@ function wordmark(host, h) {
   const svg = el('svg', { class: 'wm', viewBox: `-8 -8 ${zhW + 16} ${total + 16}`, height: h, width: (h * (zhW + 16)) / (total + 16), role: 'img', 'aria-label': '巧课利 Chalkwise' }, host);
   const zh = el('g', {}, svg);
   const en = el('g', { class: 'en' }, svg);
-  const pens = (r) => r.strokes.map((s) => { s.pen.dataset.len = s.len; return s.pen; });
-  const a = pens(layWord(zh, ZH, { write: true, uid: 'z' + uid }));
-  const b = pens(layWord(en, EN, { y: 100 + gap, scale: k, write: true, uid: 'e' + uid++ }));
+  // per pen: its length and which glyph it belongs to (the timing pauses between characters)
+  const pens = (r, set) => { let i = 0; const out = []; set.glyphs.forEach((g, gi) => g.strokes.forEach(() => { const s = r.strokes[i++]; s.pen.dataset.len = s.len; s.pen.dataset.g = gi; out.push(s.pen); })); return out; };
+  const a = pens(layWord(zh, ZH, { write: true, uid: 'z' + uid }), ZH);
+  const b = pens(layWord(en, EN, { y: 100 + gap, scale: k, write: true, uid: 'e' + uid++ }), EN);
   return { svg, zh: a, en: b };
 }
 
@@ -122,12 +122,28 @@ function writeMark(m, ms) {
   });
 }
 
-/** strokes written one after another (each starts `every` ms after the last), in the writing order */
-function writeStrokes(paths, every, dur) {
-  return Promise.all(paths.map((p, i) => {
-    const L = +p.dataset.len;
-    return p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }], { duration: Math.max(60, dur * Math.min(1, L / 60)) * speed, delay: i * every * speed, easing: 'cubic-bezier(.45,.1,.3,1)', fill: 'both' }).finished;
-  }));
+/** Writing like a hand: one stroke at a time, at a steady pen speed (a long stroke takes longer than a dot),
+ *  a short lift between strokes and a longer one between characters. Each stroke eases in and out.
+ *  `t0` = when the first stroke starts; returns when the last one ends. */
+const PEN = {
+  zh: { base: 30, perUnit: 0.85, lift: 22, nextChar: 100, overlap: 0 },
+  en: { base: 30, perUnit: 0.42, lift: 10, nextChar: 34, overlap: 0.35 }, // a quicker, lighter hand for the Latin line
+};
+function schedule(paths, pen, t0 = 0) {
+  let t = t0, prevG = null, prevDur = 0;
+  const plan = paths.map((p) => {
+    const L = +p.dataset.len, g = p.dataset.g;
+    if (prevG !== null) t += g === prevG ? pen.lift : pen.nextChar - prevDur * pen.overlap;
+    const dur = pen.base + L * pen.perUnit;
+    const item = { p, L, delay: t, dur };
+    t += dur; prevG = g; prevDur = dur;
+    return item;
+  });
+  return { plan, end: t };
+}
+function run(plan) {
+  return Promise.all(plan.map(({ p, L, delay, dur }) => p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }],
+    { duration: dur * speed, delay: delay * speed, easing: 'cubic-bezier(.42,0,.36,1)', fill: 'both' }).finished));
 }
 
 const lockups = [...document.querySelectorAll('[data-anim]')].map((host) => {
@@ -151,11 +167,11 @@ async function play() {
   lockups.forEach(reset);
   if (reduced) return lockups.forEach(finish);
   await Promise.all(lockups.map(async (l) => {
+    const zh = schedule(l.w.zh, PEN.zh, 180);            // 巧课利 begins as the mark settles
+    const en = schedule(l.w.en, PEN.en, zh.end - 420);    // CHALKWISE follows under the last strokes of 利
     await writeMark(l.m, 1150);
     l.m.body.classList.add('settle');
-    await wait(80);
-    await writeStrokes(l.w.zh, 52, 170); // 巧课利 stroke by stroke
-    await writeStrokes(l.w.en, 26, 150); // CHALKWISE quickly after
+    await run([...zh.plan, ...en.plan]);
   }));
 }
 
