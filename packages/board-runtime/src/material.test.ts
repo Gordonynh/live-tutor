@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MatStyle, Quad } from '@lt/contracts';
-import { fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage } from './material';
+import { fitPage, focusPage, lerpTransform, markPaths, markSvg, quadsBox, textPage } from './material';
 
 const quad: Quad = [0.58562, 0.13889, 0.79688, 0.13556, 0.79688, 0.19667, 0.58562, 0.2];
 const nums = (d: string) => d.match(/-?\d+(\.\d+)?/g)!.map(Number);
@@ -80,5 +80,45 @@ describe('typed problem as a virtual page', () => {
     expect(page.svg).toContain('<text x="20" y="30">P</text>');
     expect(page.svg).toContain('<text x="660" y="90">。</text>');
     expect(textPage('').svg).toContain('空');
+  });
+
+  describe('a long typed line wraps', () => {
+    const text = '某常染色体隐性遗传病，I-1与I-2表现正常，生有患病女儿II-1和正常儿子II-2。II-2与一个基因型为aa的患病女性结婚，求他们生一个患病孩子的概率。';
+    const n = [...text].length;
+    // the service's quad for characters j0..j1 of the single unwrapped line
+    const span = (j0: number, j1: number): Quad => [j0 / n, 0, (j1 + 1) / n, 0, (j1 + 1) / n, 1, j0 / n, 1];
+    const cell = (svg: string, c: string) => svg.match(new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)">${c}</text>`))!.slice(1).map(Number);
+
+    it('onto rows about 2.4 : 1 instead of one strip', () => {
+      const page = textPage(text, 36, 66);
+      expect(page.w / page.h).toBeGreaterThan(1.5);
+      expect(page.w / page.h).toBeLessThan(4);
+      expect(page.svg.match(/<text /g)).toHaveLength(n); // every character drawn once
+    });
+
+    it('never starts a row with closing punctuation, nor splits a short token', () => {
+      const page = textPage('一二三四五，六七', 36, 66, 5);
+      expect(cell(page.svg, '，')).toEqual([5.5 * 36, 33]); // pulled onto the first row (one cell over)
+      const tok = textPage('一二三四II-1五', 36, 66, 6);
+      expect(cell(tok.svg, 'I')[1]).toBe(99); // II-1 moved whole to the second row
+    });
+
+    it('maps a quoted span onto each row it runs over', () => {
+      const page = textPage(text, 36, 66, 20);
+      const one = page.remap(span(0, 4)); // 某常染色体: inside row 1
+      expect(one).toHaveLength(1);
+      expect(one[0].map((v) => Math.round(v * 1000) / 1000)).toEqual([0, 0, (5 * 36) / page.w, 0, (5 * 36) / page.w, 66 / page.h, 0, 66 / page.h].map((v) => Math.round(v * 1000) / 1000));
+      const across = page.remap(span(15, 24)); // runs from row 1 into row 2
+      expect(across).toHaveLength(2);
+      expect(across[1][1]).toBeCloseTo(66 / page.h);
+      expect(quadsBox(across)![0]).toBe(0); // the box round both rows starts at the left edge
+      expect(page.remap(span(0, n - 1)).length).toBe(page.h / 66); // the whole line: one quad per row
+    });
+
+    it('leaves short lines as written', () => {
+      const page = textPage('PA ⊥ 底面\n(2)求二面角B-PC-D的大小。', 40, 60);
+      expect([page.w, page.h]).toEqual([17 * 40, 2 * 60]);
+      expect(page.remap([0, 0.5, 1, 0.5, 1, 1, 0, 1])).toHaveLength(1);
+    });
   });
 });

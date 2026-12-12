@@ -1,5 +1,6 @@
 import type { Material, Op, Page } from '@lt/contracts';
-import { fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage, type MarkPath, type PageTransform } from './material';
+import type { Quad } from '@lt/contracts';
+import { fitPage, focusPage, lerpTransform, markPaths, markSvg, quadsBox, textPage, type MarkPath, type PageTransform } from './material';
 import { f2, hashSeed } from './util';
 
 export type MatOp = Extract<Op, { mat: string }>;
@@ -11,6 +12,8 @@ export class MaterialView {
   private readonly svg: SVGSVGElement;
   private readonly textSvg: SVGSVGElement;
   private page: Page | null = null;
+  /** a typed problem wraps its long lines: the service's quads (unwrapped layout) are mapped onto the wrapped page */
+  private remap: ((q: Quad) => Quad[]) | null = null;
   private paths = new Map<string, MarkPath[]>();
   private lastOps: (readonly [MatOp, number])[] = [];
   private lastSvg = '';
@@ -55,6 +58,7 @@ export class MaterialView {
   setMaterial(mat: Material | null, urlOf: (page: Page) => string): Promise<void> {
     const typed = mat && !mat.pages.length && mat.text ? textPage(mat.text) : null;
     this.page = mat?.pages[0] ?? (typed ? { n: 0, w: typed.w, h: typed.h, img: '' } : null);
+    this.remap = typed ? typed.remap : null;
     this.paths.clear();
     this.lastSvg = this.lastTransform = '';
     this.svg.innerHTML = '';
@@ -86,11 +90,16 @@ export class MaterialView {
     let svg = '';
     for (const [op, p] of ops) {
       if (p <= 0 || op.page !== page.n) continue;
-      if (op.k === 'mat.view') t = lerpTransform(t, focusPage(op.quad, page.w, page.h, cw, ch), p);
-      else {
+      if (op.k === 'mat.view') {
+        const quad = this.remap ? (quadsBox(this.remap(op.quad)) ?? op.quad) : op.quad;
+        t = lerpTransform(t, focusPage(quad, page.w, page.h, cw, ch), p);
+      } else {
         let paths = this.paths.get(op.id);
         if (!paths) {
-          paths = op.quads.flatMap((q, i) => markPaths(op.style, q, page.w, page.h, hashSeed(`${op.id}/${i}`)));
+          const remap = this.remap;
+          // a frame stays one frame round what it encloses; underlines and rings follow each wrapped row
+          const quads = !remap ? op.quads : op.style === 'frame' ? [quadsBox(op.quads.flatMap(remap))].filter((q): q is Quad => !!q) : op.quads.flatMap(remap);
+          paths = quads.flatMap((q, i) => markPaths(op.style, q, page.w, page.h, hashSeed(`${op.id}/${i}`)));
           this.paths.set(op.id, paths);
         }
         svg += markSvg(paths, p);

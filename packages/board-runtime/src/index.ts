@@ -22,7 +22,7 @@ export { isPicGen, picGenRenderer, picRenderer, registerPicRenderer, type PicGen
 export { MOL_COLORS, PED_COLORS, molCells, molSvg, parseMolEnt, parsePedEnt, pedLayout, pedigreeSvg, type MolCell, type MolEnt, type PedEnt, type PedLayout } from './figs';
 export { DIAGRAM_MIN_H, DIAGRAM_PAD, LABEL_GAP, LABEL_SIZE, LINE_H, PAIR_COL, PAIR_GAP, SET_COLORS, TAB_CELL, TAB_PAD, TAB_W, calcRenderer, cellWindows, diagramFrame, diagramHeight, diagramRenderer, diagramSvg, labelBox, line1dRenderer, lineFrame, lineHeight, lineSvg, parseDiagramEnts, parseLineEnt, tabColumnWidths, tabGeom, tabHeight, tabSvg, tickLabels, type DiagramEnt, type LineEnt, type TabGeom, type TabLike } from './figs';
 export { FLASH_DRAW, MOL_H, PED_PAD, PED_ROW, cellProgress, chemRenderer, figPlaced, figRenderer, flashBasis, mol3dRenderer, pedigreeHeight, pedigreeRenderer, plot2dRenderer, registerFigRenderer, solid3dRenderer, tableHeight, tableSvg, type FigBox, type FigKind, type FigOf, type FigOps, type FigRenderer, type GridOp } from './figs';
-export { MARK_COLORS, fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage, type MarkPath, type PageTransform } from './material';
+export { MARK_COLORS, fitPage, focusPage, lerpTransform, markPaths, markSvg, quadsBox, textPage, wrapCols, type MarkPath, type PageTransform, type TextPage } from './material';
 export { BOARD_FONT, BoardView, FOLLOW, ROLE_COLOR, sizeItems, type BoardPen, type BoardViewOptions, type PicUrl } from './board';
 // v0.8 canvas (docs/handoff/CANVAS.md): the board as a movable canvas with a camera
 export { MAT_CARD, type BoardCamera, type PicGenUrl } from './board';

@@ -93,19 +93,109 @@ export function lerpTransform(a: PageTransform, b: PageTransform, p: number): Pa
   return { s: a.s + (b.s - a.s) * e, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
 }
 
+/** Closing punctuation never starts a row; it stays on the row before (that row may run one cell over). */
+const NO_ROW_START = new Set([...'，。、；：？！）》」』”’,.;:?!)]}%']);
+/** Letters, digits and signs that read as one token (II-1, aa, 2√3): a row does not break inside a short run. */
+const TOKEN = /[A-Za-z0-9\-+=^_.′'√]/;
+
+/** Fewest cells a row gets before a line wraps: shorter lines keep their own row, as written. */
+const MIN_COLS = 20;
+
+/** Wrap width for `n` characters: about 2.4 : 1 on the board (cells are cellW × rowH), at least MIN_COLS. */
+export function wrapCols(n: number, cellW: number, rowH: number): number {
+  return Math.max(MIN_COLS, Math.round(Math.sqrt((2.4 * rowH * n) / cellW)));
+}
+
+/** Where each character of each source line sits once long lines are wrapped: [row, col]. */
+function flow(rows: string[][], cols: number): { at: [number, number][][]; nRows: number; width: number } {
+  let r = 0;
+  let width = 0;
+  const at = rows.map((chars) => {
+    const pos: [number, number][] = [];
+    let start = 0; // index of the first character on the current row
+    while (start < chars.length) {
+      let end = Math.min(chars.length, start + cols);
+      if (end < chars.length && NO_ROW_START.has(chars[end])) end += 1;
+      else if (end < chars.length && TOKEN.test(chars[end]) && TOKEN.test(chars[end - 1])) {
+        let k = end - 1;
+        while (k > start && TOKEN.test(chars[k - 1])) k -= 1;
+        if (k > start && end - k <= 6) end = k; // move the whole short token to the next row
+      }
+      for (let j = start; j < end; j++) pos.push([r, j - start]);
+      width = Math.max(width, end - start);
+      start = end;
+      r += 1;
+    }
+    return pos;
+  });
+  return { at, nRows: r, width };
+}
+
+const bounds = (q: Quad): [number, number, number, number] => {
+  const xs = [q[0], q[2], q[4], q[6]];
+  const ys = [q[1], q[3], q[5], q[7]];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+};
+const rectQuad = (x0: number, y0: number, x1: number, y1: number): Quad => [x0, y0, x1, y0, x1, y1, x0, y1];
+
+/** One quad round all of `quads` (a focus view, or a frame round a whole block), or null for none. */
+export function quadsBox(quads: readonly Quad[]): Quad | null {
+  if (!quads.length) return null;
+  const b = quads.map(bounds);
+  return rectQuad(Math.min(...b.map((v) => v[0])), Math.min(...b.map((v) => v[1])), Math.max(...b.map((v) => v[2])), Math.max(...b.map((v) => v[3])));
+}
+
+export interface TextPage {
+  w: number;
+  h: number;
+  svg: string;
+  /**
+   * The tutor service places a typed problem unwrapped (line i of n in the i-th band, character j of the longest
+   * line's W at x = j / W). Maps one of its quads to quads on this page: one per wrapped row the quoted characters
+   * run over.
+   */
+  remap(q: Quad): Quad[];
+}
+
 /**
- * A typed problem as a virtual page: line i of n in the i-th horizontal band, characters evenly
- * spaced across the longest line. This is the layout the tutor service assumes when it resolves
- * quotes for `kind: "text"` materials, so marks land on the right characters.
+ * A typed problem as a virtual page. A line longer than the wrap width (`cols`, by default from the text's length)
+ * wraps onto further rows, so a one-line problem is not drawn as a long strip; characters sit in even cells.
  */
-export function textPage(text: string, cellW = 36, rowH = 66): { w: number; h: number; svg: string } {
-  let rows = text.split('\n').map((ln) => ln.replace(/\s+/g, '')).filter(Boolean);
-  if (!rows.length) rows = ['（空）'];
-  const width = Math.max(...rows.map((r) => [...r].length));
-  const [w, h] = [width * cellW, rows.length * rowH];
+export function textPage(text: string, cellW = 36, rowH = 66, cols?: number): TextPage {
+  let lines = text.split('\n').map((ln) => ln.replace(/\s+/g, '')).filter(Boolean);
+  if (!lines.length) lines = ['（空）'];
+  const rows = lines.map((ln) => [...ln]);
+  const longest = Math.max(...rows.map((r) => r.length));
+  const total = rows.reduce((n, r) => n + r.length, 0);
+  const { at, nRows, width } = flow(rows, cols ?? wrapCols(total, cellW, rowH));
+  const [w, h] = [width * cellW, nRows * rowH];
   const esc = (c: string): string => (c === '<' ? '&lt;' : c === '&' ? '&amp;' : c);
   const glyphs = rows
-    .flatMap((row, i) => [...row].map((c, j) => `<text x="${f2((j + 0.5) * cellW)}" y="${f2((i + 0.5) * rowH)}">${esc(c)}</text>`))
+    .flatMap((chars, i) => chars.map((c, j) => `<text x="${f2((at[i][j][1] + 0.5) * cellW)}" y="${f2((at[i][j][0] + 0.5) * rowH)}">${esc(c)}</text>`))
     .join('');
-  return { w, h, svg: `<g font-size="${f2(cellW * 0.86)}" text-anchor="middle" dominant-baseline="central" fill="#1f2a44">${glyphs}</g>` };
+  const remap = (q: Quad): Quad[] => {
+    const [x0, y0, x1, y1] = bounds(q);
+    const out: Quad[] = [];
+    const i0 = Math.max(0, Math.floor(y0 * rows.length + 1e-6));
+    const i1 = Math.min(rows.length - 1, Math.ceil(y1 * rows.length - 1e-6) - 1);
+    for (let i = i0; i <= i1; i++) {
+      const j0 = Math.max(0, Math.round(x0 * longest));
+      const j1 = Math.min(rows[i].length, Math.round(x1 * longest)) - 1;
+      let seg: [number, number, number] | null = null; // row, first col, last col
+      const flush = (): void => {
+        if (seg) out.push(rectQuad((seg[1] * cellW) / w, (seg[0] * rowH) / h, ((seg[2] + 1) * cellW) / w, ((seg[0] + 1) * rowH) / h));
+      };
+      for (let j = j0; j <= j1; j++) {
+        const [r, c] = at[i][j];
+        if (seg && seg[0] === r) seg[2] = c;
+        else {
+          flush();
+          seg = [r, c, c];
+        }
+      }
+      flush();
+    }
+    return out;
+  };
+  return { w, h, svg: `<g font-size="${f2(cellW * 0.86)}" text-anchor="middle" dominant-baseline="central" fill="#1f2a44">${glyphs}</g>`, remap };
 }
