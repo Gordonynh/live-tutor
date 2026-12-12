@@ -6,6 +6,7 @@ import { SettingsError, settingsApi, type SettingsApi } from './api';
 import { ConnectionCard } from './ConnectionCard';
 import { ConnectionForm } from './ConnectionForm';
 import { PicturePanel, picsApi, type PicsApi } from './PicturePanel';
+import { Logo } from '../Logo';
 import { RolesPanel } from './RolesPanel';
 import type { RecordOnce } from './VoicePanels';
 import './settings.css';
@@ -45,6 +46,7 @@ export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { ap
     <div className="st-page">
       <header className="st-top">
         <a className="brand" href="/">
+          <Logo size={22} />
           巧课利
         </a>
         <h1>模型设置</h1>

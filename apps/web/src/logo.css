@@ -1,0 +1,3 @@
+/* the Chalkwise mark beside the product name */
+.logo { display: block; flex: none; color: var(--ink); }
+.brand:has(> .logo) { display: inline-flex; align-items: center; gap: 8px; }
