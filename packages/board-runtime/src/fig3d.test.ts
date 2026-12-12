@@ -121,6 +121,44 @@ describe('figState / figSvg', () => {
     expect(figState(p01, [[op({ k: 'fig.view', yaw: 40, pitch: 30, spin: null }), 1]]).cam).toEqual({ yaw: 40, pitch: 30 });
   });
 
+  it('writes a measurement at the middle of its projected segment and keeps it there as the view turns', () => {
+    const meas = op({ k: 'fig.meas', ents: ['BD'], tex: '2\\sqrt{2}' });
+    const at = (svg: string): { x: number; y: number } => {
+      const m = svg.match(/data-meas="BD" data-x="([-\d.]+)" data-y="([-\d.]+)"/);
+      expect(m).not.toBeNull();
+      return { x: Number(m![1]), y: Number(m![2]) };
+    };
+    for (const view of [{}, { dyaw: 40 }, { dyaw: -70 }, { dyaw: 120, dpitch: 15 }]) {
+      for (const turn of [null, 35]) {
+        const ops: [FigOp, number][] = [[body, 1], [op({ k: 'fig.show', ents: ['BD'] }), 1], [meas, 1]];
+        if (turn != null) ops.push([op({ k: 'fig.view', spin: turn, yaw: null, pitch: null }), 1]);
+        const st = figState(p01, ops);
+        const box = { w: 560, h: 316, ...view };
+        const svg = figSvg(p01, st, box);
+        // B and D on screen for this camera
+        const cam = { yaw: st.cam.yaw + (box.dyaw ?? 0), pitch: st.cam.pitch + ((box as { dpitch?: number }).dpitch ?? 0) };
+        const { scale, center, ox, oy } = figFit(p01, box.w, box.h);
+        const c0 = project(center, cam);
+        const S = (n: string) => {
+          const q = project(p01.pts[n]!, cam);
+          return { x: box.w / 2 + (q.x - c0.x + ox) * scale, y: box.h / 2 - (q.y - c0.y + oy) * scale };
+        };
+        const [b, d] = [S('B'), S('D')];
+        const L = Math.hypot(d.x - b.x, d.y - b.y);
+        const [ux, uy] = [(d.x - b.x) / L, (d.y - b.y) / L];
+        const c = at(svg);
+        const along = ((c.x - b.x) * ux + (c.y - b.y) * uy) / L;
+        const across = Math.abs((c.x - b.x) * -uy + (c.y - b.y) * ux);
+        expect(along, JSON.stringify(box)).toBeCloseTo(0.5, 2); // at the middle of BD as drawn now
+        expect(across).toBeGreaterThan(5); // beside the line, not on it
+        expect(across).toBeLessThan(40);
+      }
+    }
+    // turning the camera moves the value with its segment
+    const base: [FigOp, number][] = [[body, 1], [op({ k: 'fig.show', ents: ['BD'] }), 1], [meas, 1]];
+    expect(at(figSvg(p01, figState(p01, base), { w: 560, h: 316, dyaw: 60 }))).not.toEqual(at(figSvg(p01, figState(p01, base), { w: 560, h: 316 })));
+  });
+
   it('fits the figure inside its block for the default view, centred', () => {
     for (const fig of [p01, p02]) {
       const { scale, center, ox, oy } = figFit(fig, 560, 316);

@@ -44,13 +44,34 @@ def test_rule1_unknown_or_mistyped_reference(source, kernel, anchors, mutate, ol
     ("而且 @3PA 等于 2。", "而且 @3PA 等于 3。", "3"),  # say
     ("都等于@2{=F.be}", "都等于@2 1.63", "1.63"),  # a computed value typed by hand
     ("$\\angle BED$ 是二面角", "$\\angle BED=120^\\circ$ 是二面角", "120"),  # jot
-    ("@2 meas F.BD = {=F.bd}", "@2 meas F.BD = 2.83", "2.83"),  # meas
     ("side=2) over=A height=2", "side=2) over=A height=5", "5"),  # template numbers too
 ])
 def test_rule2_number_not_in_problem_text(source, kernel, anchors, mutate, old, new, bad):
     src, line = mutate(source(), old, new)
     found, text = errors(src, kernel(), anchors())
     assert found == [(line, 2)] and f"数字 {bad} " in text.replace("的数 ", "的数字 ")
+
+
+@pytest.mark.parametrize("new, rules", [
+    ("@2 meas F.BD = 2.83", [1, 2]),  # by hand: bound to nothing, and not a number of the problem
+    ("@2 meas F.BD = {=F.be}", [1]),  # BE's length beside BD
+    ("@2 meas F.BD = {=F.pc}", [1]),  # PC = 2√3, BD = 2√2
+    ("@2 meas F.BD = {=F.phi}", [1]),  # an angle beside a segment
+    ("@2 meas F.E = {=F.be}", [1]),  # a point is not a segment
+    ("@2 meas F.face(P,B,C) = {=F.be}", [1]),
+])
+def test_meas_on_a_solid_is_the_length_of_that_segment(source, kernel, anchors, mutate, new, rules):
+    """FIX3 §5 for solids: beside a segment only a length slot equal to that segment's."""
+    src, line = mutate(source(), "@2 meas F.BD = {=F.bd}", new)
+    found, _ = errors(src, kernel(), anchors())
+    assert sorted(found) == [(line, r) for r in rules]
+
+
+def test_meas_on_a_solid_may_use_an_equal_length(source, kernel, anchors, mutate):
+    """p01 writes BE's value beside DE too (DE = BE by symmetry); PB = BD = 2√2 is as good."""
+    assert "meas F.BE F.DE = {=F.be}" in source()
+    src, _ = mutate(source(), "@2 meas F.BD = {=F.bd}", "@2 meas F.BD = {=F.pb}")
+    compile(src, kernel(), anchors())
 
 
 def test_rule2_allows_problem_numbers_point_names_slots_and_eq(source, kernel, anchors, mutate):

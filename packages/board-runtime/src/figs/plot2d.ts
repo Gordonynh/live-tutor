@@ -472,7 +472,8 @@ function plotSvgAt(base: PlotFig, fig: PlotFig, ops: FigOps, box: FigBox): strin
     if (o > 0) layer.labels.push(`<g opacity="${f2(o)}">${haloMath(m, x, y, size, C.curve)}</g>`);
   }
 
-  // measurements: the value beside the point's name, on the side the name is on
+  // measurements: the value beside the point's name, on the side the name is on (`data-meas` names
+  // the point; the compiler has checked the value is one of its coordinates)
   for (const [name, m] of st.meas) {
     const spot = spots.get(name)!;
     const t = typesetMath(m.tex);
@@ -482,7 +483,7 @@ function plotSvgAt(base: PlotFig, fig: PlotFig, ops: FigOps, box: FigBox): strin
     x = clamp(x, 4, box.w - w - 4);
     const y = clamp(spot.y - h / 2, 2, box.h - h - 2) - (1 - easeOut(m.p)) * 4;
     layer.labels.push(
-      `<g data-meas="${name}" opacity="${f2(clamp01(m.p * 1.5))}"><rect x="${f2(x - 3)}" y="${f2(y - 2)}" width="${f2(w + 6)}" height="${f2(h + 4)}" rx="4" fill="${HALO}" fill-opacity="0.88"/>` +
+      `<g data-meas="${name}" data-x="${f2(x + w / 2)}" data-y="${f2(y + h / 2)}" opacity="${f2(clamp01(m.p * 1.5))}"><rect x="${f2(x - 3)}" y="${f2(y - 2)}" width="${f2(w + 6)}" height="${f2(h + 4)}" rx="4" fill="${HALO}" fill-opacity="0.88"/>` +
         mathMarkup(t, x, y + t.h * size, size, C.meas) + '</g>',
     );
   }

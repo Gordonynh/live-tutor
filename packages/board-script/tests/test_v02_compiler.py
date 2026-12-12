@@ -371,10 +371,17 @@ def test_meas_labels_a_point_of_a_graph(source, kernel, anchors, mutate):
     stub = kernel("p03")
     ops = ents_of(source("p03"), "@1 show G.level(A)\n", "@1 meas G.A G.D = y={=G.fmax}\n", stub, anchors("p03"), "b5.u5")
     assert ops[1].model_dump(include={"k", "fig", "ents", "tex"}) == {"k": "fig.meas", "fig": "G", "ents": ["A", "D"], "tex": "y=3"}
-    for bad, rule in [("@1 meas G.f = {=G.fmax}", 1), ("@1 meas G.drop(A) = {=G.fmax}", 1), ("@1 meas G.A = 7", 2),
-                      ("@1 meas G.A = 最大", 5)]:
+    for bad, rules in [("@1 meas G.f = {=G.fmax}", [1]), ("@1 meas G.drop(A) = {=G.fmax}", [1]),
+                       ("@1 meas G.A = 7", [1, 2]),  # by hand (bound to nothing), and not a number of the problem
+                       ("@1 meas G.A = 最大", [1, 5]),
+                       # FIX3 §5: the value is a coordinate of that point (A = (−1, 3), B = (1, −1))
+                       ("@1 meas G.B = y={=G.fmax}", [1]), ("@1 meas G.A G.B = y={=G.fmax}", [1]),
+                       ("@1 meas G.A = {=G.dom}", [1])]:  # an interval is nobody's coordinate
         src, line = mutate(source("p03"), "@1 show G.level(A)", bad)
-        assert found(src, kernel, anchors, "p03") == [(line, rule)], bad
+        assert sorted(found(src, kernel, anchors, "p03")) == [(line, r) for r in rules], bad
+    for good in ("@1 meas G.A = x={=G.x1}", "@1 meas G.A = ({=G.x1}, {=G.ya})", "@1 meas G.B = y={=G.fmin}"):
+        src, line = mutate(source("p03"), "@1 show G.level(A)", good)
+        assert found(src, kernel, anchors, "p03") == [], good
 
 
 def test_meas_on_an_equation_is_refused_once(source, kernel, anchors, mutate):

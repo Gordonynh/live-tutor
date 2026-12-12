@@ -407,7 +407,9 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   }
 
   // measurements beside their segment: try both sides and three places along it, keep clear of
-  // points, labels and other lines; ties go to the middle, on the side away from the centre
+  // points, labels and other lines; ties go to the middle, on the side away from the centre. The
+  // place is worked out from the projected segment on every frame, so the value turns with the
+  // camera (`fig.view`, a drag) and stays with its segment (`data-meas` names it)
   for (const [key, m] of st.meas) {
     const [pa, pb] = [S(m.a), S(m.b)];
     const L = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
@@ -429,7 +431,7 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
     busy.push({ x: best.x, y: best.y, r: rad });
     const [cx, cy] = [best.x, best.y - (1 - easeOut(m.p)) * 4];
     out.push(
-      `<g opacity="${f2(clamp01(m.p * 1.5))}"><rect x="${f2(cx - bw / 2 - 3)}" y="${f2(cy - bh / 2 - 2)}" width="${f2(bw + 6)}" height="${f2(bh + 4)}" rx="4" fill="${C.halo}" fill-opacity="0.88"/>` +
+      `<g data-meas="${m.a}${m.b}" data-x="${f2(best.x)}" data-y="${f2(best.y)}" opacity="${f2(clamp01(m.p * 1.5))}"><rect x="${f2(cx - bw / 2 - 3)}" y="${f2(cy - bh / 2 - 2)}" width="${f2(bw + 6)}" height="${f2(bh + 4)}" rx="4" fill="${C.halo}" fill-opacity="0.88"/>` +
         mathMarkup(t, cx - bw / 2, cy - bh / 2 + t.h * size, size, C.meas) + '</g>',
     );
   }

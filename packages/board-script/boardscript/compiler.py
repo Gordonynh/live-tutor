@@ -1144,35 +1144,52 @@ class _Compiler:
             self.err(act.line, 2, f"{act.verb} 这一行的算式不成立：{msg}；每个数都是内核给的，但凑不成这个式子")
 
     def _check_meas(self, fig: _Fig, act: Action, ents: list[str | None]) -> None:
-        """FIX3 §5: what is written under an individual or beside a bond angle must be a fact about
-        that individual (``geno`` / ``prob`` / ``cond``) or the bond angle of that molecule, from a
-        slot: a value by hand, or the value of somebody else, is refused."""
-        ped = fig.kind == "pedigree"
-        what = "个体" if ped else "键角"
+        """FIX3 §5: what ``meas`` writes at an entity must be a fact about that entity, from a slot: a
+        value by hand, or the value of something else, is refused. Under an individual: ``geno`` /
+        ``prob`` / ``cond`` of that individual; beside a bond angle: the angle of that molecule; beside
+        a segment of a solid: a length equal to that segment's (so ``meas F.DE = {=F.be}`` passes when
+        DE = BE); at a point of a graph: one of its coordinates (``y={=G.fmax}`` at a maximum)."""
+        kind = fig.kind
+        what = {"pedigree": "个体", "mol3d": "键角", "solid3d": "线段", "plot2d": "点"}[kind]
         slots = [p for p in act.text or [] if isinstance(p, Slot)]
         if any(s.kind != "=" for s in slots):
             return  # {?…} in a value is already an error
-        literal = "".join(p for p in act.text or [] if isinstance(p, str))
-        if not slots or re.search(r"\d", _nfkc(literal)):
+        literal = _nfkc("".join(p for p in act.text or [] if isinstance(p, str)))
+        by_hand = re.search(r"\d", literal) if kind in ("pedigree", "mol3d") else EXPR_NUM_RE.search(literal)
+        if not slots or by_hand:
             self.err(act.line, 1, f"meas 标在{what}上的值必须整个来自内核槽位（{{={act.refs[0].head}.…}}），不能手写")
             return
+        res = fig.result
+        close = lambda a, b: abs(a - b) <= 1e-5 * max(1.0, abs(a), abs(b))  # noqa: E731 (pts are rounded to 6 places)
         for ent in ents:
             if ent is None:
                 continue
-            target = ent if ped else ent[4:-1]  # ang(NH3) → NH3
+            if kind == "solid3d":
+                a, b = (res.fig.pts[p] for p in split_points(ent))
+                length = sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+                want = f"长度等于 {ent} 的 length 槽位（如 len({','.join(split_points(ent))})）"
+                ok = lambda f: f.kind == "length" and f.float is not None and close(f.float, length)  # noqa: E731
+            elif kind == "plot2d":
+                pt = res.fig.pts[ent]
+                want = f"{ent} 的横坐标或纵坐标的槽位"
+                ok = lambda f: f.kind in NUMERIC_KINDS and f.float is not None and (close(f.float, pt.x) or close(f.float, pt.y))  # noqa: E731
+            else:
+                target = ent if kind == "pedigree" else ent[4:-1]  # ang(NH3) → NH3
+                want = f"geno({target})、prob({target}, …) 或 cond({target}, …)" if kind == "pedigree" else f"angle({target})"
+
+                def ok(f, target=target):
+                    m = FACT_CALL_RE.match(f.expr)
+                    fn, arg = (m.group(1), m.group(2)) if m else ("", "")
+                    return (fn in PED_MEAS_FNS if kind == "pedigree" else f.kind == "bondangle" and fn == "angle") and arg == target
             for s in slots:
-                fact = fig.result.facts.get(s.name) if s.fig == act.refs[0].head else None
+                fact = res.facts.get(s.name) if s.fig == act.refs[0].head else None
                 if fact is None:
                     if s.fig != act.refs[0].head:
                         self.err(act.line, 1, f"meas {act.refs[0].head}.{ent} 的值 {s} 来自另一张图")
                     continue  # an unknown fact is reported by the slot itself
-                m = FACT_CALL_RE.match(fact.expr)
-                fn, arg = (m.group(1), m.group(2)) if m else ("", "")
-                ok = (fn in PED_MEAS_FNS if ped else fact.kind == "bondangle" and fn == "angle") and arg == target
-                if not ok:
-                    want = f"geno({target})、prob({target}, …) 或 cond({target}, …)" if ped else f"angle({target})"
+                if not ok(fact):
                     self.err(act.line, 1, f"meas {act.refs[0].head}.{ent} 的值 {s} 是 {fact.expr}，不是这个{what}的；"
-                                          f"这里只能写 {want} 的槽位")
+                                          f"这里只能写 {want}")
 
     def _slot(self, slot: Slot, mode: str, line: int) -> str:
         """Expand a slot. mode: "say" (Chinese reading), "tex" (LaTeX), "board" (jot source)."""
@@ -1253,10 +1270,17 @@ class _Compiler:
             op = {"k": f"fig.{act.verb}", "fig": act.refs[0].head, "ents": ents}
             if act.verb == "meas":
                 if fig.kind == "plot2d":
-                    for ent in ents:
+                    for k, ent in enumerate(ents):
                         if ent is not None and ent not in fig.result.fig.pts:
                             self.err(act.line, 1, f"函数图像上 meas 只能标点，{act.refs[0].head}.{ent} 不是点")
-                            ents[ents.index(ent)] = None
+                            ents[k] = None
+                    self._check_meas(fig, act, ents)
+                elif fig.kind == "solid3d":  # beside a segment (the client writes it at the segment's middle)
+                    for k, ent in enumerate(ents):
+                        if ent is not None and len(split_points(ent) or []) != 2:
+                            self.err(act.line, 1, f"立体图上 meas 只能标在线段旁边，{act.refs[0].head}.{ent} 不是线段")
+                            ents[k] = None
+                    self._check_meas(fig, act, ents)
                 elif fig.kind in ("pedigree", "mol3d"):  # V03-ARCH §2.3: under an individual, beside an angle arc
                     people = {i.id for i in fig.result.fig.inds} if fig.kind == "pedigree" else set()
                     for k, ent in enumerate(ents):

@@ -207,6 +207,26 @@ describe('plot2d guides and labels', () => {
     expect(ay!).toBeLessThan(fr.sy(3));
   });
 
+  it('writes a measurement at the point it names, beside its name, wherever the point is', () => {
+    const at = (s: string, n: string): [number, number] => {
+      const m = new RegExp(`data-meas="${n}" data-x="([-\\d.]+)" data-y="([-\\d.]+)"`).exec(s);
+      expect(m, n).not.toBeNull();
+      return [Number(m![1]), Number(m![2])];
+    };
+    const pts = fig.pts as Record<string, { x: number; y: number }>;
+    for (const n of ['A', 'B', 'C', 'D']) {
+      const s = svg([[show('axes', 'f', n), 1], [op({ k: 'fig.meas', ents: [n], tex: `y=${pts[n]!.y}` }), 1]]);
+      const [mx, my] = at(s, n);
+      const [px, py] = [fr.sx(pts[n]!.x), fr.sy(pts[n]!.y)];
+      expect(Math.abs(my - py), n).toBeLessThan(26); // level with the point's name
+      expect(Math.abs(mx - px), n).toBeLessThan(70); // next to it, not somewhere else on the curve
+      expect(Math.abs(mx - px), n).toBeGreaterThan(8); // and not on the dot
+    }
+    // one value for two points is written at each of them
+    const both = svg([[show('A', 'D'), 1], [op({ k: 'fig.meas', ents: ['A', 'D'], tex: 'y=3' }), 1]]);
+    expect(at(both, 'A')[0]).toBeLessThan(at(both, 'D')[0]);
+  });
+
   it('writes a measurement beside the point and flashes every kind of entity', () => {
     const s = svg([[show('A'), 1], [op({ k: 'fig.meas', ents: ['A', 'Z'], tex: '(-1,3)' }), 1]]);
     expect(s.match(/data-meas=/g)).toHaveLength(1);
