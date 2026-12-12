@@ -1,9 +1,10 @@
 // Menu (v0.6, docs/V05-ARCH.md §5.3, §5.5, §8; glossary §7): the lesson page's top-right menu. Playback speed
 // (1 / 1.25 / 1.5, only the speeds this lesson was voiced for), tutor volume, and the board-vs-sound offset
 // for Bluetooth headphones; every value is stored as `lt.pref.*` (prefs.ts) by the page. It also lists the
-// keyboard shortcuts. Closes on Esc (focus back to the button), on a click outside, or when the focus leaves.
+// keyboard shortcuts. v0.8: the colour theme (follow the system / light / dark, `lt.pref.theme`). Closes on Esc (focus back to the button), on a click outside, or when the focus leaves.
 // Arrow keys inside the sliders change the value and are not passed on to the page.
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import type { ThemeMode } from '@lt/board-runtime';
 import { SPEEDS, SYNC_MAX, SYNC_MIN, SYNC_STEP, VOLUME_STEP, speedLabel, syncLabel, type Prefs, type Speed } from './prefs';
 
 export interface MenuProps {
@@ -15,7 +16,17 @@ export interface MenuProps {
   onSpeed: (s: Speed) => void;
   onVolume: (v: number) => void;
   onSyncMs: (ms: number) => void;
+  /** v0.8: the colour theme the learner chose (`lt.pref.theme`); omitted = no theme section */
+  theme?: ThemeMode;
+  onTheme?: (m: ThemeMode) => void;
 }
+
+/** v0.8 (WP8-I): the three theme choices of the menu, in order */
+export const THEME_CHOICES: { mode: ThemeMode; label: string }[] = [
+  { mode: 'auto', label: '跟随系统' },
+  { mode: 'light', label: '浅色' },
+  { mode: 'dark', label: '深色' },
+];
 
 /** Keys of the lesson page (§8; UI §19): none acts inside an input box or while an IME is composing. */
 export const SHORTCUTS: { key: string; what: string }[] = [
@@ -53,7 +64,7 @@ const keepKeys = (e: KeyboardEvent): void => {
   if (SLIDER_KEYS.has(e.key) || e.key.length === 1) e.stopPropagation();
 };
 
-export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs }: MenuProps) {
+export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs, theme, onTheme }: MenuProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -169,6 +180,18 @@ export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs }
             </div>
             <p className="help">戴蓝牙耳机时板书可能比声音早：板书早就往右调。</p>
           </section>
+          {theme && onTheme && (
+            <section>
+              <h4 id={`${id}-theme`}>颜色</h4>
+              <div className="speeds" role="radiogroup" aria-labelledby={`${id}-theme`}>
+                {THEME_CHOICES.map((c) => (
+                  <button key={c.mode} type="button" role="radio" aria-checked={theme === c.mode} onClick={() => theme !== c.mode && onTheme(c.mode)} data-theme-mode={c.mode}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <section>
             <h4>快捷键</h4>
             <dl>

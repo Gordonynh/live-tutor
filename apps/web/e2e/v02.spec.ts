@@ -22,6 +22,21 @@ const seekUtt = (page: Page, utt: string, ms = 0): Promise<void> =>
     p.seek(p.track.entries.find((e) => e.utt.id === id)!.start + (d as number));
   }, [utt, ms] as const);
 const seekEnd = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.seek(1e9));
+/** v0.8 pages: the last moment (going back sentence by sentence from the end) at which the page shown has the figure
+ *  `sel` on it, as the original or as the copy pinned at its top; the player is left there. */
+const seekFigShown = (page: Page, sel: string): Promise<boolean> =>
+  page.evaluate(async (s) => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player;
+    const shown = () => [...document.querySelectorAll<HTMLElement>(s)].some((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+    p.seek(1e9);
+    await new Promise((r) => requestAnimationFrame(r));
+    for (const e of [...p.track.entries].reverse()) {
+      if (shown()) return true;
+      p.seek(e.end - 1);
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return shown();
+  }, sel);
 const step = (page: Page, ms: number): Promise<void> =>
   page.evaluate((d) => {
     const lt = (window as unknown as { __lt: Hook }).__lt;
@@ -249,8 +264,9 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
           return on.left >= nav.left - 1 && on.right <= nav.right + 1;
         });
         expect(inside).toBe(true);
-        // the whole figure is inside the board card
-        const fig = await page.locator('.lt-fig').boundingBox();
+        // the whole figure is inside the board card (v0.8: the last page with the figure, or its pinned copy, on it)
+        expect(await seekFigShown(page, ':is(.lt-fig, .lt-pin)')).toBe(true);
+        const fig = await page.locator(':is(.lt-fig, .lt-pin):visible').first().boundingBox();
         const card = await page.locator('.board-card').boundingBox();
         expect(fig!.x).toBeGreaterThanOrEqual(card!.x);
         expect(fig!.x + fig!.width).toBeLessThanOrEqual(card!.x + card!.width + 0.5);
@@ -261,7 +277,7 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
 
 test('the home page offers the two v0.2 lessons', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.demo')).toHaveCount(8); // four of v0.1 and v0.2, two of v0.3, two of v0.5
+  await expect(page.locator('.demo')).toHaveCount(10); // four of v0.1 and v0.2, two of v0.3, two of v0.5, two of v0.8
   await expect(page.locator('.demo', { hasText: '函数的单调性与最值' })).toHaveAttribute('href', /lesson=(golden-)?p03$/);
   await expect(page.locator('.demo', { hasText: '氧化还原配平' })).toHaveAttribute('href', /lesson=(golden-)?p04$/);
 });

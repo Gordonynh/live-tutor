@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "vet layer vectors (docs/V05-ARCH.md §2.4, WP5-C). expect: ok | bad | open:<why>. should_parse: the formula is a form the reader must take (coverage gate: >= 95%). kind chain: steps are claims linked by prev, expect is per step. A chain step that starts with = is a continued eq: the test puts the last side of the step before in front, as the compiler does.",
+ "about": "vet layer vectors (docs/V05-ARCH.md §2.4, WP5-C). expect: ok | bad | open:<why>. should_parse: the formula is a form the reader must take (coverage gate: >= 95%). kind chain: steps are claims linked by prev, expect is per step. A chain step that starts with = is a continued eq: the test puts the last side of the step before in front, as the compiler does. v0.8 (WP8-H): units are read and checked for dimension (basis kin = the p11 calc block with units); unit-01..12 updated, unit-15..48 added.",
  "bases": {
   "none": {
    "problem": "",
@@ -629,6 +629,154 @@
      "spoken": "",
      "float": null,
      "deg": null
+    }
+   },
+   "binds": {}
+  },
+  "kin": {
+   "problem": "将一小球从地面以 v_0=20 m/s 的初速度竖直向上抛出，不计空气阻力，重力加速度 g 取 10 m/s²。\n(1) 求小球上升的最大高度 h_m；\n(2) 求小球从抛出到落回地面所用的时间 t_1；\n(3) 小球离地面高 h=15 m 时，求抛出后经过的时间 t。",
+   "numbers": [
+    "0",
+    "1",
+    "10",
+    "15",
+    "2",
+    "20",
+    "3"
+   ],
+   "scenes": [
+    {
+     "name": "W",
+     "kind": "calc",
+     "vars": [
+      {
+       "name": "t",
+       "domain": "pos",
+       "cond": null,
+       "line": 17,
+       "unit": "s"
+      }
+     ],
+     "funcs": [
+      {
+       "name": "v",
+       "var": "t",
+       "expr": "v0-g*t",
+       "line": 21
+      },
+      {
+       "name": "y",
+       "var": "t",
+       "expr": "v0*t-g*t**2/2",
+       "line": 22
+      }
+     ],
+     "lets": [
+      {
+       "name": "v0",
+       "expr": "20",
+       "line": 18,
+       "unit": "m/s"
+      },
+      {
+       "name": "g",
+       "expr": "10",
+       "line": 19,
+       "unit": "m/s^2"
+      },
+      {
+       "name": "h",
+       "expr": "15",
+       "line": 20,
+       "unit": "m"
+      },
+      {
+       "name": "u",
+       "expr": "72",
+       "line": 27,
+       "unit": "km/h"
+      }
+     ],
+     "asks": [
+      {
+       "name": "hm",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "v0**2/(2*g)"
+        ],
+        "kw": {}
+       },
+       "line": 23
+      },
+      {
+       "name": "t1",
+       "expr": {
+        "fn": "value",
+        "args": [
+         "2*v0/g"
+        ],
+        "kw": {}
+       },
+       "line": 24
+      },
+      {
+       "name": "ts",
+       "expr": {
+        "fn": "solve",
+        "args": [
+         "eq(y(t),h)",
+         "t"
+        ],
+        "kw": {}
+       },
+       "line": 25
+      }
+     ],
+     "proves": [],
+     "checks": [
+      {
+       "name": "hm",
+       "expr": "20",
+       "line": 26,
+       "unit": "m"
+      }
+     ]
+    }
+   ],
+   "facts": {
+    "W.hm": {
+     "exact": "20",
+     "latex": "20",
+     "spoken": "二十",
+     "float": 20.0,
+     "name": "hm",
+     "kind": "scalar",
+     "expr": "value(v0**2/(2*g))",
+     "deg": null,
+     "unit": "m"
+    },
+    "W.t1": {
+     "exact": "4",
+     "latex": "4",
+     "spoken": "四",
+     "float": 4.0,
+     "name": "t1",
+     "kind": "scalar",
+     "expr": "value(2*v0/g)",
+     "deg": null,
+     "unit": "s"
+    },
+    "W.ts": {
+     "exact": "{1, 3}",
+     "latex": "\\{1,3\\}",
+     "spoken": "t 等于一或三",
+     "float": null,
+     "name": "ts",
+     "kind": "set",
+     "expr": "solve(eq(y(t),h), t)",
+     "deg": null,
+     "unit": "s"
     }
    },
    "binds": {}
@@ -2716,9 +2864,9 @@
    "parts": [
     "20\\,\\text{m/s}"
    ],
-   "expect": "open:unit",
+   "expect": "ok",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-02",
@@ -2727,9 +2875,9 @@
    "parts": [
     "v=20\\,\\text{m/s}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-03",
@@ -2749,9 +2897,9 @@
    "parts": [
     "F=ma=2\\times 5=10\\,\\mathrm{N}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-05",
@@ -2760,9 +2908,9 @@
    "parts": [
     "t=3\\,\\text{s}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-06",
@@ -2771,9 +2919,9 @@
    "parts": [
     "v=\\frac{20\\,\\text{m}}{4\\,\\text{s}}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-07",
@@ -2782,9 +2930,9 @@
    "parts": [
     "s=20\\text{ 米}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-08",
@@ -2793,9 +2941,9 @@
    "parts": [
     "n=2\\,\\mathrm{mol}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-09",
@@ -2804,9 +2952,9 @@
    "parts": [
     "m=0.5\\,\\text{kg}"
    ],
-   "expect": "open:unit",
+   "expect": "bad",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-10",
@@ -2815,9 +2963,9 @@
    "parts": [
     "v=1\\,\\text{km/h}"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-11",
@@ -2826,9 +2974,9 @@
    "parts": [
     "10\\mathrm{m}=10"
    ],
-   "expect": "open:unit",
+   "expect": "ok",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-12",
@@ -2837,9 +2985,9 @@
    "parts": [
     "a=2\\,\\text{m/s}^2"
    ],
-   "expect": "open:unit",
+   "expect": "open:unbound",
    "topic": "单位",
-   "should_parse": false
+   "should_parse": true
   },
   {
    "id": "unit-13",
@@ -2860,6 +3008,382 @@
     "m\\times 5=10"
    ],
    "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-15",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0=20\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-16",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0=72\\,\\text{km/h}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-17",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "u=20\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-18",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0=20\\,\\text{km/h}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-19",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h_m=v_0"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-20",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "20\\,\\text{m}+5\\,\\text{s}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-21",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h=1500\\,\\text{cm}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-22",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h=0.015\\,\\mathrm{km}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-23",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h_m=\\frac{v_0^2}{2g}=\\frac{(20\\,\\text{m/s})^2}{2\\times10\\,\\text{m/s}^2}=20\\,\\text{m}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-24",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h_m=\\frac{v_0^2}{2g}=20\\,\\text{s}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-25",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "t_1=\\frac{2v_0}{g}=\\frac{2\\times20}{10}=4\\,\\text{s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-26",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "t_1=\\frac{2\\times20}{10}=5\\,\\text{s}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-27",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0t-\\frac{1}{2}gt^2=h"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-28",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0t-5t^2=h"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-29",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "20t-5t^2=15"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-30",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "t=1\\,\\text{s}",
+    "t=3\\,\\text{s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true,
+   "join": "any"
+  },
+  {
+   "id": "unit-31",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "t=2\\,\\text{s}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-32",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v(1)=10\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-33",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v(t_1)=-20\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-34",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "y(2)=20\\,\\text{m}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-35",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{2gh}\\approx 17.3\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-36",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "\\sqrt{2gh}\\approx 17.4\\,\\text{m/s}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-37",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "v_0\\approx 72.0\\,\\text{km/h}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-38",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "h=15 m"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-39",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "2g=20\\,\\text{m/s}^2"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-40",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "2 g=20"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-41",
+   "basis": "kin",
+   "kind": "rel",
+   "parts": [
+    "x=5\\,\\text{元}"
+   ],
+   "expect": "open:unit",
+   "topic": "单位",
+   "should_parse": false
+  },
+  {
+   "id": "unit-42",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "72\\,\\text{km/h}=20\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-43",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1\\,\\text{kg}=1000\\,\\text{g}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-44",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "1\\,\\text{km}=100\\,\\text{m}"
+   ],
+   "expect": "bad",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-45",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "\\frac{20\\,\\text{m}}{4\\,\\text{s}}=5\\,\\text{m/s}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-46",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "10\\,\\text{N}=1\\,\\text{kg}\\times10\\,\\text{m/s}^2"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-47",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "36\\,\\text{千米/时}=10\\,\\text{米/秒}"
+   ],
+   "expect": "ok",
+   "topic": "单位",
+   "should_parse": true
+  },
+  {
+   "id": "unit-48",
+   "basis": "none",
+   "kind": "rel",
+   "parts": [
+    "5\\,\\text{m/s}=5\\,\\text{m}"
+   ],
+   "expect": "bad",
    "topic": "单位",
    "should_parse": true
   },

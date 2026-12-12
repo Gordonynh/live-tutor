@@ -8,6 +8,13 @@ extrema). Specification: docs/V02-ARCH.md §2.1, §4.1; handoff: docs/handoff/V0
     func_plot.py   window, ticks and curve sampling (floats only)
     func.py        this file: statements in source order, facts, proofs, checks, the figure
 
+v0.8 slider (``param a in [lo, hi] step s [= v]``, docs/handoff/V08-0.md §2.2, §3.3; OPS §13.2): a function body
+may use the figure's one parameter. Everything the kernel states (facts, points, pieces, tables, checks, proofs) is
+computed at the default value only, as if the script had written that number into the body, so the narration's
+slots stay default-value slots; besides that, every curve that uses the parameter is sampled once per value
+``lo, lo+step, …, hi`` (at most ``SLIDER_MAX``) into ``PlotCurve.family``, all in one window that is chosen with
+every value's curve in view (the page switches paths locally, the window never jumps).
+
 Contract of both public functions:
 
 * bad input raises ``kernel.errors.KernelError`` with the 1-based source ``line``;
@@ -35,7 +42,7 @@ from . import func_read as fr
 from . import geom
 from . import reader_zh as rd
 from .errors import KernelError, KernelTimeout
-from .func_expr import RESERVED, X, parse_body, parse_number
+from .func_expr import RESERVED, X, parse, parse_body, parse_number
 from .guard import call_with_timeout
 
 FN_NAME = re.compile(r"[a-z]\d*")
@@ -51,6 +58,7 @@ MEASURES = {
 }
 RELATIONS = ("pos", "neg", "rising", "falling", "localmax", "localmin", "eq")
 STATUS = {True: "proved", False: "refuted", None: "unknown"}
+SLIDER_MAX = 41  # values of one slider, lo and hi included; more is an error that asks for a larger step
 ARROW = {"up": r"\nearrow", "down": r"\searrow", "flat": r"\rightarrow"}
 MARK = {"up": "+", "down": "-", "flat": "0"}
 
@@ -71,6 +79,91 @@ class Fn:
     base: str
     order: int
     line: int
+    family: list[sp.Expr] | None = None  # v0.8: the function at every slider value (None: it does not use it)
+
+
+@dataclass
+class Slider:
+    """The figure's ``param`` line, checked: exact values ascending and the index of the default."""
+
+    name: str
+    values: list[sp.Expr]
+    at: int
+    line: int
+
+    @property
+    def default(self) -> sp.Expr:
+        return self.values[self.at]
+
+
+def _integer(e: sp.Expr) -> int | None:
+    """The exact value as an int when it is a whole number (``(pi - (-pi)) / (pi/4)`` is 8), else None."""
+    e = e if e.is_Rational else sp.simplify(e)
+    return int(e) if e.is_Integer else None
+
+
+def slider_of(scene: PlotScene) -> Slider | None:
+    """The slider of a plot2d scene, checked (docs/handoff/V08-0.md §2.2): one per figure, ``lo < hi``,
+    ``step > 0``, ``[lo, hi]`` a whole number of steps, at most ``SLIDER_MAX`` values, the default one of them.
+    None when the figure has no ``param`` line. Raises ``KernelError`` with the line of the ``param``."""
+    if not scene.sliders:
+        return None
+    if len(scene.sliders) > 1:
+        raise KernelError("a plot2d figure has at most one param (one slider)", scene.sliders[1].line)
+    d = scene.sliders[0]
+    if not FN_NAME.fullmatch(d.name) or d.name in RESERVED:
+        raise KernelError(f"bad param name '{d.name}' (one lower-case letter, optional digits; x and e are taken)", d.line)
+    if any(f.name == d.name for f in scene.funcs):
+        raise KernelError(f"param {d.name}: {d.name} is already a function name", d.line)
+    lo, hi, step = (geom.canon(parse_number(t, {}, d.line)) for t in (d.lo, d.hi, d.step))
+    if not _f(lo) < _f(hi):
+        raise KernelError(f"param {d.name}: the smallest value {lo} is not smaller than the largest {hi}", d.line)
+    if not _f(step) > 0:
+        raise KernelError(f"param {d.name}: the step {step} must be positive", d.line)
+    n = _integer((hi - lo) / step)
+    if n is None:
+        raise KernelError(f"param {d.name}: from {lo} to {hi} is not a whole number of steps of {step}; "
+                          "choose a step that divides hi - lo", d.line)
+    if n + 1 > SLIDER_MAX:
+        raise KernelError(f"param {d.name}: {n + 1} values, at most {SLIDER_MAX}; use a larger step", d.line)
+    k = 0
+    if d.default is not None:
+        want = geom.canon(parse_number(d.default, {}, d.line))
+        k = _integer((want - lo) / step)
+        if k is None or not 0 <= k <= n:
+            raise KernelError(f"param {d.name}: the default {want} is not one of the values {lo}, {lo + step}, …, {hi}",
+                              d.line)
+    return Slider(d.name, [geom.canon(lo + i * step) for i in range(n + 1)], k, d.line)
+
+
+def body_at(text: str, slider: Slider | None, value: sp.Expr | None, line: int | None = None) -> tuple[sp.Expr, bool]:
+    """A function body in ``x`` with the slider's name read as ``value`` (exact), expanded; and whether the
+    body uses the name. Same whitelist as ``parse_body``: with no slider it is ``parse_body``."""
+    if slider is None:
+        return parse_body(text, line), False
+    used: list[bool] = []
+
+    def resolve(name: str) -> sp.Expr | None:
+        if name == "x":
+            return X
+        if name == slider.name:
+            used.append(True)
+            return value
+        return None
+
+    return sp.expand(parse(text, resolve, line)), bool(used)
+
+
+def family_of(text: str, slider: Slider, name: str, line: int | None = None) -> list[sp.Expr]:
+    """The body at every slider value; a value at which it is not a real function of x is an error that names it."""
+    out = []
+    for v in slider.values:
+        try:
+            out.append(body_at(text, slider, v, line)[0])
+        except KernelError as e:
+            raise KernelError(f"func {name}: at {slider.name} = {v}: {e.msg}; change the range of param {slider.name}",
+                              line) from None
+    return out
 
 
 @dataclass
@@ -210,6 +303,7 @@ class Solved:
     """One evaluated plot2d scene: exact functions, points and the value of every ask."""
 
     scene: PlotScene
+    slider: Slider | None = None
     fns: dict[str, Fn] = field(default_factory=dict)
     span: sp.Interval | None = None
     names: dict[str, sp.Expr] = field(default_factory=dict)  # scalars usable in expressions: lo, hi, scalar asks
@@ -234,7 +328,14 @@ class Solved:
 
     def number(self, t) -> sp.Expr:
         """A scalar expression: numbers, ``lo`` / ``hi``, earlier scalar asks."""
-        return geom.canon(parse_number(_show(t), self.names))
+        try:
+            return geom.canon(parse_number(_show(t), self.names))
+        except KernelError as e:
+            p = self.slider.name if self.slider else None
+            if p and e.msg == f"unknown name '{p}' in expression":
+                raise KernelError(f"the slider parameter {p} can only be used in func bodies; everything else is "
+                                  f"stated at its default value {self.slider.default}, write that number") from None
+            raise
 
     def operand(self, t) -> sp.Expr:
         """One side of ``eq``: a scalar ask or a scalar expression."""
@@ -485,13 +586,15 @@ def _run(fn: Callable, seconds: float | None, label: str, line: int | None):
 def _fresh(st: Solved, name: str, line: int) -> None:
     if not IDENT.fullmatch(name) or name in RESERVED:
         raise KernelError(f"bad name '{name}'", line)
-    if name in st.fns or name in st.pts or name in st.values or name in st.verdicts:
+    if name in st.fns or name in st.pts or name in st.values or name in st.verdicts \
+            or (st.slider is not None and name == st.slider.name):
         raise KernelError(f"name {name} is defined twice", line)
 
 
 def _solve(scene: PlotScene, seconds: float | None) -> tuple[Solved, KernelResult]:
     t0 = time.perf_counter()
-    st = Solved(scene)
+    slider = _run(lambda: slider_of(scene), seconds, "param", scene.sliders[0].line if scene.sliders else None)
+    st = Solved(scene, slider)
     facts: dict[str, Fact] = {}
     proofs: dict[str, Proof] = {}
     steps = [("func", d) for d in scene.funcs] + ([("span", scene.span)] if scene.span else []) \
@@ -507,16 +610,19 @@ def _solve(scene: PlotScene, seconds: float | None) -> tuple[Solved, KernelResul
             if d.var != "x":
                 raise KernelError(f"the variable of {d.name} must be x", d.line)
             if isinstance(d.expr, str):
-                body = run(f"func {d.name}", lambda d=d: parse_body(d.expr))
-                st.fns[d.name] = Fn(d.name, body, *fr.fn_names(d.name, 0), base=d.name, order=0, line=d.line)
+                body, uses = run(f"func {d.name}", lambda d=d: body_at(d.expr, slider, slider and slider.default))
+                fam = run(f"func {d.name}", lambda d=d: family_of(d.expr, slider, d.name)) if uses else None
+                st.fns[d.name] = Fn(d.name, body, *fr.fn_names(d.name, 0), base=d.name, order=0, line=d.line, family=fam)
             else:
                 if d.expr.fn != "deriv" or len(d.expr.args) != 1:
                     raise KernelError(f"let {d.name}: a function is defined by deriv(<function>), "
                                       f"got {rd.show_term(d.expr)}", d.line)
                 src = run(f"let {d.name}", lambda d=d: st.fn(d.expr.args[0]))
                 body = run(f"let {d.name}", lambda src=src: sp.expand(sp.diff(src.expr, X)))
+                fam = None if src.family is None else \
+                    run(f"let {d.name}", lambda src=src: [sp.expand(sp.diff(e, X)) for e in src.family])
                 st.fns[d.name] = Fn(d.name, body, *fr.fn_names(src.base, src.order + 1), base=src.base,
-                                    order=src.order + 1, line=d.line)
+                                    order=src.order + 1, line=d.line, family=fam)
         elif what == "span":
             lo, hi = run("span", lambda d=d: (st.number(d.lo), st.number(d.hi)))
             if not _f(lo) < _f(hi):
@@ -603,6 +709,32 @@ def _trend(st: Solved, f: Fn, lay: Layout) -> dict:
     return {"rows": [{"key": "x", "cells": row_x}, {"key": "d", "cells": row_d}, {"key": "f", "cells": row_f}]}
 
 
+def family_paths(exprs: list[sp.Expr], at: int, default_paths: list, ends: list[sp.Expr], win: dict) -> list:
+    """Sampled polylines of the function at every slider value, in the figure's window: the span ends are
+    samples where the function is defined there; ``paths[at]`` is the default curve's ``paths`` itself."""
+    out = []
+    for i, e in enumerate(exprs):
+        if i == at:
+            out.append(default_paths)
+            continue
+        val = fp.numeric(e)
+        keys = {_f(x): y for x in ends if (y := val(_f(x))) is not None}
+        out.append(fp.sample_curve(val, win, keys))
+    return out
+
+
+def family_dict(slider: Slider, paths: list) -> dict:
+    """``PlotFamily`` of one curve (docs/handoff/V08-0.md §3.3)."""
+    name = slider.name
+    tex = name[0] + (f"_{{{name[1:]}}}" if len(name) > 1 else "")
+    return {"param": name, "tex": tex, "values": [_f(v) for v in slider.values],
+            "labels": [re.sub(r"^- ", "-", sp.latex(v)) for v in slider.values], "at": slider.at, "paths": paths}
+
+
+def _family(slider: Slider, exprs: list[sp.Expr], default_paths: list, ends: list[sp.Expr], win: dict) -> dict:
+    return family_dict(slider, family_paths(exprs, slider.at, default_paths, ends, win))
+
+
 def _figure(st: Solved, seconds: float | None) -> PlotFig:
     span = st.span
     ends = [span.start, span.end] if span is not None else []
@@ -627,7 +759,9 @@ def _figure(st: Solved, seconds: float | None) -> PlotFig:
             marks = (layouts[f.name].stationary() if f.name in layouts else []) + ends
             xs += [_f(x) for x in marks]
             ys += [y for x in marks if (y := value(f, x)) is not None]
-        win = fp.window(xs, ys, [fp.numeric(f.expr) for f in declared], guided=bool(st.pts or ends))
+        looks = [fp.numeric(f.expr) for f in declared]
+        looks += [fp.numeric(e) for f in declared if f.family for e in f.family]  # v0.8: every slider value in view
+        win = fp.window(xs, ys, looks, guided=bool(st.pts or ends))
 
         curves = {}
         for f in st.fns.values():
@@ -635,6 +769,8 @@ def _figure(st: Solved, seconds: float | None) -> PlotFig:
             marks += [c[0] for c in layouts[f.name].cuts if c is not None] if f.name in layouts else []
             keys = {_f(x): y for x in marks if (y := value(f, x)) is not None}
             curves[f.name] = {"tex": f.tex, "paths": fp.sample_curve(fp.numeric(f.expr), win, keys)}
+            if f.family is not None:
+                curves[f.name]["family"] = _family(st.slider, f.family, curves[f.name]["paths"], ends, win)
 
         pts = {}
         for name, (on, x, y) in st.pts.items():

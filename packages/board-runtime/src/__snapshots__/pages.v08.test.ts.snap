@@ -1,0 +1,693 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden lessons in pages (snapshots) > pages p01 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "41b7e739",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        471,
+      ],
+      [
+        1,
+        null,
+        "b4.u2.1",
+        "F",
+        551.1758,
+      ],
+    ],
+  },
+  "none": "a1e1d923",
+  "short": {
+    "cols": 1,
+    "digest": "41b7e739",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        471,
+      ],
+      [
+        1,
+        null,
+        "b4.u2.1",
+        "F",
+        551.1758,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "a1e1d923",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        678.1758,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p02 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "82a555bc",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        471,
+      ],
+      [
+        1,
+        null,
+        "b4.u2.1",
+        "F",
+        496.40099999999995,
+      ],
+      [
+        2,
+        null,
+        "b4.u3.1",
+        "F",
+        434,
+      ],
+    ],
+  },
+  "none": "287040e1",
+  "short": {
+    "cols": 1,
+    "digest": "82a555bc",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        471,
+      ],
+      [
+        1,
+        null,
+        "b4.u2.1",
+        "F",
+        496.40099999999995,
+      ],
+      [
+        2,
+        null,
+        "b4.u3.1",
+        "F",
+        434,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "aa27866d",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "fig:F",
+        "",
+        623.401,
+      ],
+      [
+        1,
+        null,
+        "b4.u3.1",
+        "F",
+        434,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p03 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "e50e6b3a",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        543.3825999999999,
+      ],
+      [
+        1,
+        null,
+        "b3.u6.1",
+        "",
+        527.5,
+      ],
+      [
+        2,
+        null,
+        "b5.u3.4",
+        "G",
+        553.25,
+      ],
+      [
+        3,
+        null,
+        "b5.u6.1",
+        "G",
+        410.25,
+      ],
+    ],
+  },
+  "none": "7da1052e",
+  "short": {
+    "cols": 1,
+    "digest": "e50e6b3a",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        543.3825999999999,
+      ],
+      [
+        1,
+        null,
+        "b3.u6.1",
+        "",
+        527.5,
+      ],
+      [
+        2,
+        null,
+        "b5.u3.4",
+        "G",
+        553.25,
+      ],
+      [
+        3,
+        null,
+        "b5.u6.1",
+        "G",
+        410.25,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "1def7b78",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        675.8825999999999,
+      ],
+      [
+        1,
+        null,
+        "fig:G",
+        "",
+        666.5,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p04 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "6ce8474a",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        541.1107290782178,
+      ],
+      [
+        1,
+        null,
+        "b5.u6.2",
+        "",
+        159.25,
+      ],
+    ],
+  },
+  "none": "54ad6c46",
+  "short": {
+    "cols": 1,
+    "digest": "6ce8474a",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        541.1107290782178,
+      ],
+      [
+        1,
+        null,
+        "b5.u6.2",
+        "",
+        159.25,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "54ad6c46",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u3.1",
+        "",
+        686.3607290782178,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p05 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "f23c1ca4",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.2",
+        "",
+        554.75,
+      ],
+      [
+        1,
+        null,
+        "b2.u6.1",
+        "G",
+        434.25,
+      ],
+      [
+        2,
+        null,
+        "tab:G.t",
+        "G",
+        516,
+      ],
+      [
+        3,
+        null,
+        "b4.u5.1",
+        "G",
+        496,
+      ],
+      [
+        4,
+        null,
+        "b5.u3.1",
+        "G",
+        496,
+      ],
+      [
+        5,
+        null,
+        "b5.u4.1",
+        "G",
+        492.75,
+      ],
+    ],
+  },
+  "none": "ac6c2325",
+  "short": {
+    "cols": 1,
+    "digest": "f23c1ca4",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.2",
+        "",
+        554.75,
+      ],
+      [
+        1,
+        null,
+        "b2.u6.1",
+        "G",
+        434.25,
+      ],
+      [
+        2,
+        null,
+        "tab:G.t",
+        "G",
+        516,
+      ],
+      [
+        3,
+        null,
+        "b4.u5.1",
+        "G",
+        496,
+      ],
+      [
+        4,
+        null,
+        "b5.u3.1",
+        "G",
+        496,
+      ],
+      [
+        5,
+        null,
+        "b5.u4.1",
+        "G",
+        492.75,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "e44a2529",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.2",
+        "",
+        621,
+      ],
+      [
+        1,
+        null,
+        "tab:G.t",
+        "G",
+        644,
+      ],
+      [
+        2,
+        null,
+        "b5.u3.1",
+        "G",
+        620.75,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p06 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "ce564158",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.1",
+        "",
+        539,
+      ],
+      [
+        1,
+        null,
+        "b2.u4.1",
+        "M",
+        549,
+      ],
+      [
+        2,
+        null,
+        "b2.u6.1",
+        "M",
+        552.75,
+      ],
+      [
+        3,
+        null,
+        "b4.u5.1",
+        "M",
+        536,
+      ],
+      [
+        4,
+        null,
+        "b5.u4.1",
+        "",
+        121.75,
+      ],
+    ],
+  },
+  "none": "268b39f8",
+  "short": {
+    "cols": 1,
+    "digest": "ce564158",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.1",
+        "",
+        539,
+      ],
+      [
+        1,
+        null,
+        "b2.u4.1",
+        "M",
+        549,
+      ],
+      [
+        2,
+        null,
+        "b2.u6.1",
+        "M",
+        552.75,
+      ],
+      [
+        3,
+        null,
+        "b4.u5.1",
+        "M",
+        536,
+      ],
+      [
+        4,
+        null,
+        "b5.u4.1",
+        "",
+        121.75,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "3564a087",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u4.1",
+        "",
+        648.5,
+      ],
+      [
+        1,
+        null,
+        "b2.u5.1",
+        "M",
+        662.25,
+      ],
+      [
+        2,
+        null,
+        "b4.u5.1",
+        "M",
+        643.75,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p08 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "371540b7",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u2.3",
+        "",
+        491.41720000000004,
+      ],
+      [
+        1,
+        null,
+        "b4.u1.1",
+        "",
+        330.80845953545014,
+      ],
+    ],
+  },
+  "none": "3421dd4f",
+  "short": {
+    "cols": 1,
+    "digest": "371540b7",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u2.3",
+        "",
+        491.41720000000004,
+      ],
+      [
+        1,
+        null,
+        "b4.u1.1",
+        "",
+        330.80845953545014,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "59a8d7b9",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u2.3",
+        "",
+        633.6652,
+      ],
+      [
+        1,
+        null,
+        "b4.u3.1",
+        "",
+        186.56045953545015,
+      ],
+    ],
+  },
+}
+`;
+
+exports[`golden lessons in pages (snapshots) > pages p09 for a narrow, a wide and a short board 1`] = `
+{
+  "narrow": {
+    "cols": 1,
+    "digest": "8f929967",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u1.4",
+        "",
+        538.9338,
+      ],
+      [
+        1,
+        null,
+        "b4.u3.1",
+        "",
+        216.5436,
+      ],
+    ],
+  },
+  "none": "0032270b",
+  "short": {
+    "cols": 1,
+    "digest": "8f929967",
+    "pageH": 560,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u1.4",
+        "",
+        538.9338,
+      ],
+      [
+        1,
+        null,
+        "b4.u3.1",
+        "",
+        216.5436,
+      ],
+    ],
+  },
+  "wide": {
+    "cols": 2,
+    "digest": "9e61f99b",
+    "pageH": 696,
+    "pages": [
+      [
+        0,
+        null,
+        "b1.u1.4",
+        "",
+        673.2274,
+      ],
+      [
+        1,
+        null,
+        "b6.u1.1",
+        "",
+        80.25,
+      ],
+    ],
+  },
+}
+`;

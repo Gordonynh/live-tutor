@@ -287,17 +287,26 @@ def cover(win: dict[str, float], pts: list[tuple[float, float]], max_widen: floa
 
 def cover_keys(scene, result, seconds: float | None = KEY_TIMEOUT) -> Cover:
     """Key points of every ``func`` of a solved plot2d scene and the figure widened to show them
-    (curves resampled, ticks redone; points, pieces, span and tables unchanged)."""
-    from .func_expr import parse_body, parse_number
+    (curves resampled, ticks redone; points, pieces, span and tables unchanged). v0.8: with a slider the key
+    points are those of the default value (what the lesson says), and every curve family is resampled in the
+    widened window too."""
+    from .func import body_at, family_of, family_paths, slider_of
+    from .func_expr import parse_number
 
     fig = result.fig
     win = fig.window.model_dump()
+    slider = slider_of(scene)
     exprs: dict[str, sp.Expr] = {}
+    fams: dict[str, list[sp.Expr]] = {}
     for d in scene.funcs:
         if isinstance(d.expr, str):
-            exprs[d.name] = parse_body(d.expr, d.line)
+            exprs[d.name], uses = body_at(d.expr, slider, slider and slider.default, d.line)
+            if uses:
+                fams[d.name] = family_of(d.expr, slider, d.name, d.line)
         elif d.expr.fn == "deriv" and d.expr.args and d.expr.args[0] in exprs:
             exprs[d.name] = sp.expand(sp.diff(exprs[d.expr.args[0]], X))
+            if d.expr.args[0] in fams:
+                fams[d.name] = [sp.expand(sp.diff(e, X)) for e in fams[d.expr.args[0]]]
     declared = [d.name for d in scene.funcs if isinstance(d.expr, str)]
     warnings: list[str] = []
     keys: dict[str, list[tuple[float, float]]] = {}
@@ -334,6 +343,10 @@ def cover_keys(scene, result, seconds: float | None = KEY_TIMEOUT) -> Cover:
             if val(_fx(x)) is not None:
                 marks.append((_fx(x), on_curve.get(_fx(x), _fx(e.subs(X, x)))))
         curves[name] = {"tex": curve.tex, "paths": sample_curve(val, new, dict(marks))}
+        if curve.family is not None and name in fams:
+            fam = curve.family.model_dump()
+            fam["paths"] = family_paths(fams[name], fam["at"], curves[name]["paths"], ends, new)
+            curves[name]["family"] = fam
     data = out.fig.model_dump()
     data.update(window=new, xticks=int_ticks(new["x0"], new["x1"]), yticks=int_ticks(new["y0"], new["y1"]),
                 curves={k: (v if isinstance(v, dict) else v.model_dump()) for k, v in curves.items()})

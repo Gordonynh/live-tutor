@@ -19,12 +19,27 @@
 //   follow          the active block is kept between 15 % and 85 % of the view (minus what `[data-lt-cover]`
 //                   elements hide); the user's own scrolling stops that until new content appears and they
 //                   have let go for 300 ms; a 「回到当前」 button brings it back at once
+//
+// v0.8 (V05-ARCH §4.2 「列流、翻页、两列并排」, §9.4 WP8-F; RENDER §7, §8.4, §8.6; UI §18):
+//   pages           the column is laid out in pages as tall as the board (`pageGeom`: clamp(view − 48, 560, 1600)
+//                   column px); each page is its own element (`.lt-page`) and starts with the figures it refers to
+//                   pinned on top (the layout's `pin` blocks, sticky like every figure)
+//   two pages       a board at least 2 × 560 + 48 px wide shows pages n − 1 and n side by side; when the lesson turns
+//                   to page n + 1 the left page slides out, the right one moves left and the new one comes in
+//   one page        a narrower board shows page n alone and turns it sideways (the old page slides out to the left,
+//                   the new one comes in from the right); a page break without a `page` op turns in 400 ms of the
+//                   writing of its first block, so it stays a pure function of op progress
+//   turning back    ← / → (and a sideways swipe or wheel) show earlier pages; like scrolling, that stops following
+//                   until new content appears and the student has let go for 300 ms, or 「回到当前」
+//   resize          a change of the arrangement or of the page height lays the lesson out again and redraws the
+//                   last frame
+//   pic gen         a generated picture's card is drawn by `picRenderer()` (`figs/registry.ts`) at its reserved height
 import type { AnyFig, FigTable, Lesson, Material, Op, OpLineMark, Page, Run, TabStyle, TextRole } from '@lt/contracts';
-import { cellProgress, figPlaced, figRenderer, tabHeight, tabSvg, tableHeight, tableSvg, type FigOp, type FigRenderer, type GridOp } from './figs';
+import { cellProgress, figPlaced, figRenderer, picRenderer, tabHeight, tabSvg, tableHeight, tableSvg, type FigOp, type FigRenderer, type GridOp, type PicGenOp, type PicRenderer } from './figs';
 import { ROUGH, readTip, sketchLine, sketchRect, sketchSvg, type Stroke } from './figs/sketch';
 import { pollCardHeight, pollCardSvg } from './figs/tab';
 import { BOARD_FONT } from './font';
-import { COLUMN_W, DEFAULT_LAYOUT, TERM, VET_ROW, estimateMeasurer, layoutColumn, lineMetrics, glossSpot, picBox, tableItemId, vetSpot, type Block, type BoardItem, type Line, type Measurer } from './layout';
+import { COLUMN_W, DEFAULT_LAYOUT, PAGE_GAP, PAGE_MAX_W, TERM, VET_ROW, estimateMeasurer, layoutColumn, lineMetrics, glossSpot, pageGeom, pageWindow, picBox, tableItemId, vetSpot, type Block, type BoardItem, type Line, type Measurer, type PageGeom } from './layout';
 import { emphasisColor, inlineAnnots, lineMarkGeom, markPathsSvg, vetMarkSvg, type Annot, type LineMarkGeom } from './marks';
 import { PEN, penAt, penPath, penSprite, type PenPath, type PenSeg, type PenTip } from './pen';
 import { sweepD, sweepFront, sweepRow, textUnits, type Sweep, type SweepRow, type SweepUnit } from './sweep';
@@ -54,6 +69,12 @@ function blockSvg(h: number): SVGSVGElement {
 const SNAP_MAX = 140;
 /** follow band (share of the view) and the user's grace period (RENDER §8.4, §8.6) */
 export const FOLLOW = { top: 0.15, bottom: 0.85, idleMs: 300, coverPollMs: 250 } as const;
+/**
+ * v0.8 page turns: ms a turn takes when no `page` op times it (a page that starts because the last one is full turns
+ * in this much of the writing of its first block); px of sideways swipe / wheel that turns one page; ms before the
+ * next sideways gesture turns another
+ */
+export const PAGE_TURN = { ms: 400, swipePx: 48, wheelPx: 60, gestureMs: 400 } as const;
 
 /** What a written block needs to draw itself: a layout block, or a swap's content over it. */
 type LineSpec = Pick<Block, 'id' | 'kind' | 'role' | 'size' | 'lines' | 'scale' | 'right' | 'h' | 'vet' | 'vet_why' | 'card' | 'tag' | 'marks' | 'glosses' | 'units'>;
@@ -631,7 +652,9 @@ class FigBlock {
 
   constructor(readonly block: Block, readonly fig: AnyFig, private readonly renderer: FigRenderer, onChange: () => void, private readonly used: ReadonlySet<string> | undefined, private readonly opts: BoardOpts) {
     this.el = document.createElement('div');
-    this.el.className = `lt-block lt-fig lt-fig-${fig.kind}`;
+    // v0.8: a figure pinned again at the top of a later page is a copy: `lt-pin`, so `.lt-fig` / `.lt-fig-<kind>` still
+    // name the one figure of the lesson
+    this.el.className = block.pin ? `lt-block lt-pin lt-pin-${fig.kind}` : `lt-block lt-fig lt-fig-${fig.kind}`;
     this.el.dataset.id = block.id;
     this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none;position:sticky;top:0;z-index:2;background:var(--lt-board-bg,${opts.theme.paper});user-select:none`;
     this.svg = blockSvg(block.h);
@@ -885,8 +908,53 @@ class PicBlock {
   }
 }
 
+/**
+ * v0.8 `pic gen`: the card of a generated picture (`OpPic.gen`), drawn by the registered `PicRenderer` at the height the
+ * layout reserved (the same before and after the image arrives, so nothing below moves).
+ */
+class PicGenBlock {
+  readonly el: HTMLDivElement;
+  private readonly svg: SVGSVGElement;
+  private last = '';
+  private lastP = -1;
+  private path: PenPath | null | undefined;
+
+  constructor(readonly block: Block, readonly op: PicGenOp, private readonly renderer: PicRenderer, private readonly url: string | null, private readonly opts: BoardOpts) {
+    this.el = document.createElement('div');
+    this.el.className = 'lt-block lt-pic lt-pic-gen';
+    this.el.dataset.id = block.id;
+    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${f2(block.h)};display:none`;
+    this.svg = blockSvg(block.h);
+    this.el.append(this.svg);
+  }
+
+  private box(): { w: number; h: number; url: string | null } {
+    return { w: COLUMN_W, h: this.block.h, url: this.url };
+  }
+
+  set(p: number): boolean {
+    if (this.opts.reduced && p > 0) p = 1;
+    if (p === this.lastP) return p > 0;
+    this.lastP = p;
+    if (p <= 0) return false;
+    const html = this.renderer.svg(this.op, p, this.box());
+    if (html !== this.last) {
+      this.last = html;
+      this.svg.innerHTML = html;
+    }
+    return true;
+  }
+
+  penPath(): PenPath | null {
+    if (this.path === undefined) this.path = sampledPath((s) => this.renderer.svg(this.op, s, this.box()));
+    return this.path;
+  }
+}
+
 /** Material page URL of a picture card; default: the page's `img` as it is. */
 export type PicUrl = (alias: string, material: Material, page: Page) => string;
+/** v0.8: URL of a generated picture from its `gen.img` (relative to the lesson); default: `gen.img` as it is. */
+export type PicGenUrl = (img: string) => string;
 
 /**
  * Block heights of the items of a lesson: figures by their renderer (a figure the lesson does not
@@ -906,7 +974,11 @@ export function sizeItems(lesson: Lesson, items: BoardItem[], used: Map<string, 
       const table = f && 'tables' in f ? f.tables[it.table] : undefined;
       if (table) out.push({ ...it, h: tableHeight(table) });
     } else if (it.kind === 'tab') out.push({ ...it, h: tabHeight(it) });
-    else if (it.kind === 'pic') {
+    else if (it.kind === 'pic' && it.genOp) {
+      // v0.8: a generated picture keeps the room its renderer asks for; without a renderer it is not drawn
+      const r = picRenderer();
+      if (r) out.push({ ...it, h: r.height(it.genOp, COLUMN_W) });
+    } else if (it.kind === 'pic') {
       const page = lesson.materials[it.material]?.pages.find((pg) => pg.n === it.page);
       if (page) out.push({ ...it, h: picBox(page.w, page.h, it.quad).blockH });
     } else out.push(it);
@@ -969,10 +1041,28 @@ export interface BoardViewOptions {
   theme?: Partial<BoardTheme>;
   /** v0.6: no mask, no pen, a block shows whole as soon as it starts (default: `prefers-reduced-motion`) */
   reducedMotion?: boolean;
+  /** v0.8: URL of a generated picture from its `gen.img` (default: `gen.img` as it is); takes effect at the next `setLesson` */
+  picGenUrl?: PicGenUrl;
+}
+
+/** v0.8: where the board is in its pages (for a page indicator; changes only with `render`). */
+export interface BoardPages {
+  /** pages side by side */
+  cols: 1 | 2;
+  /** number of pages of the lesson */
+  count: number;
+  /** page the lesson is on */
+  n: number;
+  /** first and last page on screen */
+  from: number;
+  to: number;
+  /** page the student turned back to; null while the board shows the current one */
+  browse: number | null;
 }
 
 type LiveBlock = LineBlock | TabBlock | PollBlock;
-type AnyView = LineBlock | FigBlock | TableBlock | TabBlock | PicBlock | PollBlock;
+type AnyView = LineBlock | FigBlock | TableBlock | TabBlock | PicBlock | PicGenBlock | PollBlock;
+type CardView = TabBlock | PicBlock | PicGenBlock | PollBlock;
 
 /** The pen as last drawn, in column coordinates (560 wide), with the block it is on. */
 export interface BoardPen extends PenTip {
@@ -1012,7 +1102,7 @@ export class BoardView {
   private figs = new Map<string, FigBlock[]>();
   private tables = new Map<string, TableBlock>();
   /** v0.5 script tables, picture cards and v0.6 choice cards, by block id */
-  private cards = new Map<string, TabBlock | PicBlock | PollBlock>();
+  private cards = new Map<string, CardView>();
   /** v0.5: `#tag` -> its text / formula block (main track) */
   private tagged = new Map<string, LineBlock>();
   /** v0.6: swap op id → the layer with the new content, and the block it rewrites */
@@ -1041,6 +1131,22 @@ export class BoardView {
   private cover = 0;
   private coverAt = -Infinity;
   private readonly now: () => number;
+  /** v0.8: one element per page of the layout, in order; how the board shows them */
+  private pageEls: HTMLDivElement[] = [];
+  private geom: PageGeom = pageGeom(0, 0);
+  /** v0.8: page the lesson is on (as last drawn); page the student turned back to (null: the current one) */
+  private curPage = 0;
+  private browseAt: number | null = null;
+  private pageState: BoardPages = { cols: 1, count: 1, n: 0, from: 0, to: 0, browse: null };
+  private picGenUrl: PicGenUrl | undefined;
+  /** v0.8: what `setLesson` was given (laid out again on resize) and the arguments of the last `render` (redrawn) */
+  private given: { lesson: Lesson; items: BoardItem[] } | null = null;
+  private lastFrame: Parameters<BoardView['render']> | null = null;
+  /** v0.8 sideways gestures: when the last one turned a page, the wheel's sideways sum, where a touch began */
+  private gestureAt = -Infinity;
+  private wheelX = 0;
+  private touch: { x: number; y: number } | null = null;
+  private resizeObs: { disconnect(): void } | null = null;
 
   constructor(readonly root: HTMLElement, private readonly opts: BoardViewOptions) {
     root.classList.add('lt-board');
@@ -1050,7 +1156,9 @@ export class BoardView {
     this.now = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
     this.col = document.createElement('div');
     this.col.className = 'lt-col';
-    this.col.style.position = 'relative';
+    // v0.8: the pages are flex items side by side; what slides out sideways is clipped, without making the column a
+    // scroll container (a pinned figure stays sticky to the board)
+    this.col.style.cssText = 'position:relative;display:flex;align-items:flex-start;overflow-x:clip';
     this.liveBox = document.createElement('div');
     this.liveBox.className = 'lt-live';
     this.liveBox.style.cssText = 'position:sticky;bottom:0;z-index:3;display:none';
@@ -1081,11 +1189,123 @@ export class BoardView {
       this.userAt = this.now();
       if (this.trackingOn) this.setTracking(false);
     };
-    root.addEventListener('wheel', user, { passive: true });
+    root.addEventListener('wheel', (e) => {
+      user();
+      // v0.8: a sideways wheel (two-finger swipe on a trackpad) turns pages
+      const w = e as WheelEvent;
+      if (!(Math.abs(w.deltaX ?? 0) > Math.abs(w.deltaY ?? 0))) return;
+      this.wheelX += w.deltaX;
+      if (Math.abs(this.wheelX) >= PAGE_TURN.wheelPx) this.gesture(this.wheelX > 0 ? 1 : -1);
+    }, { passive: true });
     root.addEventListener('touchmove', user, { passive: true });
+    root.addEventListener('touchstart', (e) => {
+      const t = (e as TouchEvent).touches?.[0];
+      this.touch = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    root.addEventListener('touchend', (e) => {
+      const t = (e as TouchEvent).changedTouches?.[0];
+      const from = this.touch;
+      this.touch = null;
+      if (!t || !from) return;
+      const [dx, dy] = [t.clientX - from.x, t.clientY - from.y];
+      // a sideways swipe: to the left shows the next page, to the right the one before
+      if (Math.abs(dx) >= PAGE_TURN.swipePx && Math.abs(dx) > 1.5 * Math.abs(dy)) this.gesture(dx < 0 ? 1 : -1);
+    }, { passive: true });
     root.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes((e as KeyboardEvent).key)) user();
+      const key = (e as KeyboardEvent).key;
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(key)) user();
+      else if (key === 'ArrowLeft' || key === 'ArrowRight') this.browse(key === 'ArrowLeft' ? -1 : 1);
     });
+    this.picGenUrl = opts.picGenUrl;
+    // v0.8: a new size may change the arrangement or the page height
+    const RO = (globalThis as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } }).ResizeObserver;
+    if (typeof RO === 'function') {
+      const obs = new RO(() => this.resize());
+      obs.observe(root);
+      this.resizeObs = obs;
+    }
+  }
+
+  /** v0.8: one sideways gesture turns at most one page per `PAGE_TURN.gestureMs`. */
+  private gesture(dir: 1 | -1): void {
+    this.wheelX = 0;
+    const now = this.now();
+    if (now - this.gestureAt < PAGE_TURN.gestureMs) return;
+    this.gestureAt = now;
+    this.browse(dir);
+  }
+
+  /**
+   * v0.8: show the page before (−1) or after (+1) the ones on screen, never past the page the lesson is on. Turning
+   * back stops following like scrolling does; coming back to the current page follows again.
+   */
+  browse(delta: number): void {
+    const n = this.curPage;
+    const lo = Math.min(n, this.geom.cols - 1);
+    const at = this.browseAt ?? n;
+    const to = Math.max(lo, Math.min(n, at + (delta < 0 ? -1 : delta > 0 ? 1 : 0)));
+    this.userAt = this.now();
+    if (to >= n) {
+      if (this.browseAt !== null) this.setTracking(true);
+      return;
+    }
+    if (to === this.browseAt) return;
+    this.browseAt = to;
+    if (this.trackingOn) this.setTracking(false, false, false);
+    this.root.scrollTop = 0;
+    this.redraw();
+  }
+
+  /** v0.8: draw the last frame again (after a resize, a page turned back, or a figure that changed outside the clock). */
+  redraw(): void {
+    if (this.lastFrame) this.render(...this.lastFrame);
+  }
+
+  /** v0.8: measure the board again; a new arrangement or page height lays the lesson out again and redraws it. */
+  resize(): void {
+    const g = this.measure();
+    if (g.cols === this.geom.cols && g.pageH === this.geom.pageH) {
+      this.geom = g;
+      return;
+    }
+    if (!this.given) {
+      this.geom = g;
+      this.applyGeom();
+      return;
+    }
+    const frame = this.lastFrame;
+    this.setLesson(this.given.lesson, this.given.items);
+    this.lastFrame = frame;
+    this.redraw();
+  }
+
+  /** v0.8: stop watching the board's size. */
+  dispose(): void {
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
+  }
+
+  /** v0.8: where the board is in its pages. */
+  pageInfo(): BoardPages {
+    return this.pageState;
+  }
+
+  /** v0.8: generated pictures' URLs; takes effect at the next `setLesson`. */
+  setPicGenUrl(url: PicGenUrl | undefined): void {
+    this.picGenUrl = url;
+  }
+
+  private measure(): PageGeom {
+    return pageGeom(this.root.clientWidth, this.root.clientHeight);
+  }
+
+  /** v0.8: the column as one page or two side by side. */
+  private applyGeom(): void {
+    const two = this.geom.cols === 2;
+    this.root.dataset.ltCols = String(this.geom.cols);
+    this.col.style.maxWidth = two ? `${2 * PAGE_MAX_W + PAGE_GAP}px` : '';
+    this.col.style.gap = two ? `${PAGE_GAP}px` : '';
+    for (const el of this.pageEls) el.style.width = two ? `calc((100% - ${PAGE_GAP}px) / 2)` : '100%';
   }
 
   /** v0.5: where picture cards load material pages from; takes effect at the next `setLesson`. */
@@ -1131,7 +1351,9 @@ export class BoardView {
     const used = figUse(lesson);
     const sized = sizeItems(lesson, items, used);
     const byId = new Map(sized.map((it) => [it.id, it]));
-    const layout = layoutColumn(sized, this.opts.measurer);
+    this.given = { lesson, items };
+    this.geom = this.measure();
+    const layout = layoutColumn(sized, this.opts.measurer, { pageH: this.geom.pageH });
     const bo = this.bopts;
     const roles = roleColors(this.theme);
     this.lines.clear();
@@ -1148,7 +1370,16 @@ export class BoardView {
     this.order = [];
     this.lastPen = null;
     this.srKey = '';
-    const els: HTMLElement[] = [];
+    // v0.8: one element per page; a block goes into its page's
+    const pages = layout.pages?.length ? layout.pages : [{ n: 0 }];
+    this.pageEls = pages.map((pg) => {
+      const el = document.createElement('div');
+      el.className = 'lt-page';
+      el.dataset.page = String(pg.n);
+      el.style.cssText = 'flex:none;min-width:0;display:none';
+      return el;
+    });
+    const els = (b: Block): HTMLDivElement => this.pageEls[Math.min(this.pageEls.length - 1, b.page ?? 0)]!;
     let i = 0;
     for (const b of layout.blocks) {
       const fig = b.kind === 'fig' ? lesson.figs[b.fig!] : null;
@@ -1160,7 +1391,12 @@ export class BoardView {
         if (!t) continue;
         view = new TableBlock(b, t, bo);
       } else if (it?.kind === 'tab') view = new TabBlock(b, { id: it.id, rows: it.rows, style: it.style }, bo);
-      else if (it?.kind === 'pic') {
+      else if (it?.kind === 'pic' && it.genOp) {
+        const r = picRenderer();
+        if (!r) continue;
+        const g = it.genOp.gen;
+        view = new PicGenBlock(b, it.genOp, r, g.state === 'ready' && g.img ? (this.picGenUrl ? this.picGenUrl(g.img) : g.img) : null, bo);
+      } else if (it?.kind === 'pic') {
         const [alias, mat] = [it.material, lesson.materials[it.material]!];
         const page = mat.pages.find((pg) => pg.n === it.page)!;
         view = new PicBlock(b, page, it.quad, this.picUrl ? this.picUrl(alias, mat, page) : page.img, bo);
@@ -1172,7 +1408,7 @@ export class BoardView {
         list.push(view);
         this.figs.set(b.fig!, list);
       } else if (view instanceof TableBlock) this.tables.set(b.id, view);
-      else if (view instanceof TabBlock || view instanceof PicBlock || view instanceof PollBlock) this.cards.set(b.id, view);
+      else if (view instanceof TabBlock || view instanceof PicBlock || view instanceof PicGenBlock || view instanceof PollBlock) this.cards.set(b.id, view);
       else {
         this.lines.set(b.id, view);
         if (b.tag) this.tagged.set(b.tag, view);
@@ -1205,7 +1441,7 @@ export class BoardView {
           wrap.dataset.row = b.row;
           wrap.style.cssText = `position:relative;aspect-ratio:${COLUMN_W}/${f2(b.h)};display:none`;
           wrap.style.marginTop = margin;
-          els.push(wrap);
+          els(b).append(wrap);
           i++;
         }
         view.el.style.position = 'absolute';
@@ -1215,7 +1451,7 @@ export class BoardView {
         continue;
       }
       view.el.style.marginTop = margin;
-      els.push(view.el);
+      els(b).append(view.el);
       i++;
     }
     this.pages = (layout.pages ?? []).map((pg) => ({ op: pg.op, first: pg.first }));
@@ -1236,7 +1472,10 @@ export class BoardView {
             figBefore.set(op.fig, prior);
           } else this.penOps.push({ op, utt: utt.id });
         }
-    this.col.replaceChildren(...els, this.penLayer);
+    this.col.replaceChildren(...this.pageEls, this.penLayer);
+    this.applyGeom();
+    if (this.browseAt !== null) this.browseAt = Math.min(this.browseAt, this.pageEls.length - 1);
+    this.lastFrame = null;
     this.root.scrollTop = 0;
     this.live = { key: '', blocks: [], ops: [] };
     this.liveBox.replaceChildren();
@@ -1252,10 +1491,20 @@ export class BoardView {
       const p = pg.op ? progress(pg.op) : pg.first && shown(pg.first) ? 1 : 0;
       if (p > 0) {
         n = k;
-        slide = this.reduced ? 1 : p;
+        slide = this.reduced ? 1 : pg.op ? p : this.firstTurn(pg.first!, progress);
       }
     });
     return { n, slide };
+  }
+
+  /**
+   * v0.8: how far a page opened because the last one was full has turned: `PAGE_TURN.ms` of the writing of its first
+   * block (whole at once when that block is not written by an op of its own, e.g. a figure).
+   */
+  private firstTurn(first: string, progress: (opId: string) => number): number {
+    const op = this.opById(first);
+    if (!op || !(op.dur > 0)) return 1;
+    return clamp01((progress(first) * op.dur) / PAGE_TURN.ms);
   }
 
   /**
@@ -1264,6 +1513,7 @@ export class BoardView {
    * @param live     text / math ops of the live answer with their progress
    */
   render(progress: (opId: string) => number, figOps: Map<string, (readonly [FigOp, number])[]>, live: (readonly [Op, number])[]): void {
+    this.lastFrame = [progress, figOps, live];
     const shown = new Map<string, boolean>();
     const done = new Map<string, boolean>();
     // v0.5: live marks on main-track blocks
@@ -1322,20 +1572,48 @@ export class BoardView {
     // a row of term cards is on the board as soon as one of its cards is
     const visible = (id: string): boolean => shown.get(id) ?? false;
     const page = this.currentPage(progress, visible);
+    this.curPage = page.n;
+    // the lowest block of the current page that is on the board is the one being worked on (whatever is on screen)
+    let active = '';
+    for (const { id } of this.order) if (visible(id) && (this.pageOf.get(id) ?? 0) === page.n && (wiped.get(id) ?? 0) < 1) active = id;
+    // new content after the student has let go for a while: follow again (this also comes back to the current page)
+    if (active !== this.active && !this.trackingOn && this.now() - this.userAt >= FOLLOW.idleMs) this.setTracking(true, false, false);
+    if (this.browseAt !== null && this.browseAt >= page.n) this.browseAt = null;
+    // v0.8: the pages on screen; while a turn runs, the page that leaves slides out to the left and the others move
+    // one place after it (the new one comes in from the right)
+    const win = pageWindow(page.n, page.slide, this.geom.cols, this.browseAt);
+    const e = easeOut(win.turn);
+    const leaving = win.shift ? win.from : -1;
+    const gap = this.geom.cols === 2 ? PAGE_GAP : 0;
+    this.pageEls.forEach((el, k) => {
+      const inWin = k >= win.from && k <= win.to;
+      const disp = inWin ? 'block' : 'none';
+      const pos = k === leaving ? 'absolute' : '';
+      // one place = a page and the gap after it
+      const transform = inWin && win.shift && k !== leaving && e < 1 ? `translateX(calc(${f2(100 * (1 - e))}% + ${f2(gap * (1 - e))}px))` : '';
+      if (el.style.display !== disp) el.style.display = disp;
+      if (el.style.position !== pos) {
+        el.style.position = pos;
+        el.style.left = pos ? '0' : '';
+        el.style.top = pos ? '0' : '';
+      }
+      if (el.dataset.turn !== transform) {
+        el.dataset.turn = transform;
+        el.style.transform = transform;
+      }
+    });
     const on = new Map<string, HTMLElement>();
     for (const { id, view } of this.order) {
       const k = this.pageOf.get(id) ?? 0;
       let show = visible(id);
       let transform = '';
       let opacity = '';
-      if (k < page.n) {
-        // an old page slides out while the page op runs
-        if (k === page.n - 1 && page.slide < 1 && show) {
-          const e = easeOut(page.slide);
-          transform = `translateX(${f2(-100 * e)}%)`;
-          opacity = f2(1 - e);
-        } else show = false;
-      } else if (k > page.n) show = false;
+      if (k < win.from || k > win.to) show = false;
+      else if (k === leaving && show) {
+        // the old page slides out while the turn runs
+        transform = `translateX(${f2(-100 * e)}%)`;
+        opacity = f2(1 - e);
+      }
       const w = wiped.get(id) ?? 0;
       if (w > 0) opacity = f2(Math.min(opacity === '' ? 1 : Number(opacity), 1 - clamp01(w)));
       const el = view.el;
@@ -1355,14 +1633,16 @@ export class BoardView {
     this.renderLive(live, liveMarks);
     this.renderPen(progress, live, figOps);
     this.renderSr(done, on);
-    // the lowest block that is on the board is the one being worked on
-    let active = '';
-    for (const { id } of this.order) if (on.has(id)) active = id;
+    this.pageState = { cols: this.geom.cols, count: this.pageEls.length, n: page.n, from: win.from, to: win.to, browse: this.browseAt };
     if (active !== this.active) {
       this.active = active;
-      if (!this.trackingOn && this.now() - this.userAt >= FOLLOW.idleMs) this.setTracking(true, false);
-      if (this.trackingOn) this.follow(active ? on.get(active)! : null);
+      if (this.trackingOn) this.follow(active ? this.elOf(active) : null);
     }
+  }
+
+  /** The element that stands for a block in the column: its row of term cards, or its own. */
+  private elOf(id: string): HTMLElement | null {
+    return this.rows.get(id) ?? this.order.find((o) => o.id === id)?.view.el ?? null;
   }
 
   private opById(id: string): Op | null {
@@ -1423,12 +1703,21 @@ export class BoardView {
     });
   }
 
-  /** Offset of an element in the column, in column units (560 wide), and the scale to CSS px. */
-  private offsetOf(el: HTMLElement): { x: number; y: number; k: number } {
-    const k = this.col.clientWidth > 0 ? this.col.clientWidth / COLUMN_W : 1;
+  /** v0.8: CSS px per column px: a page's width on screen / 560 (1 before the board is measured). */
+  private scale(): number {
+    for (const el of this.pageEls) if (el.style.display !== 'none' && !el.style.position && el.clientWidth > 0) return el.clientWidth / COLUMN_W;
+    return this.col.clientWidth > 0 ? this.col.clientWidth / COLUMN_W : 1;
+  }
+
+  /**
+   * Where an element is in the column, in column units at the board's scale `k`: its offset, and `ke`, its own
+   * scale (a page and the answer box below the pages may be drawn at different widths).
+   */
+  private offsetOf(el: HTMLElement): { x: number; y: number; k: number; ke: number } {
+    const k = this.scale();
     const a = el.getBoundingClientRect();
     const c = this.col.getBoundingClientRect();
-    return { x: (a.left - c.left) / k, y: (a.top - c.top) / k, k };
+    return { x: (a.left - c.left) / k, y: (a.top - c.top) / k, k, ke: a.width > 0 ? a.width / COLUMN_W / k : 1 };
   }
 
   /** The path of a pen op in column units, and the element it is drawn in; null when it draws no stroke. */
@@ -1460,13 +1749,15 @@ export class BoardView {
       const v = this.tables.get(tableItemId(op.fig, op.table));
       if (v) [local, el, block] = [v.penPath(op), v.el, v.block.id];
     } else if ('fig' in op) {
+      // a figure pinned again on a later page: the pen draws on the one of the newest page on screen
       const list = this.figs.get(op.fig) ?? [];
-      const v = list.find((f) => f.el.style.display !== 'none') ?? list[0];
+      const on = list.filter((f) => f.el.style.display !== 'none');
+      const v = on[on.length - 1] ?? list[0];
       if (v) [local, el, block] = [v.penPath(op as FigOp, p.before ?? []), v.el, v.block.id];
     }
     if (!local || !el || local.xy.length < 4) return null;
     const o = this.offsetOf(el);
-    const xy = local.xy.map((v, i) => v + (i % 2 ? o.y : o.x));
+    const xy = local.xy.map((v, i) => v * o.ke + (i % 2 ? o.y : o.x));
     return { path: { ...local, xy }, el, block, size };
   }
 
@@ -1489,7 +1780,7 @@ export class BoardView {
       if (this.penEl.style.display !== 'none') this.penEl.style.display = 'none';
       return;
     }
-    const k = this.col.clientWidth > 0 ? this.col.clientWidth / COLUMN_W : 1;
+    const k = this.scale();
     this.penEl.style.display = 'block';
     this.penEl.style.opacity = tip.alpha >= 1 ? '' : f2(tip.alpha);
     this.penEl.style.transform = `translate(${f2(tip.x * k - PEN.tipX)}px,${f2(tip.y * k - PEN.tipY)}px)`;
@@ -1555,16 +1846,24 @@ export class BoardView {
     if (view instanceof TableBlock) return '表格';
     if (view instanceof TabBlock) return '表格';
     if (view instanceof PicBlock) return '题图';
+    if (view instanceof PicGenBlock) return `示意插图：${view.op.gen.caption}`;
     return '选择题';
   }
 
-  /** Follow on / off; on: bring the active block into view now. */
-  setTracking(on: boolean, follow = true): void {
+  /**
+   * Follow on / off; on: back to the current page (v0.8) and bring the active block into view now. `redraw`: draw the
+   * last frame again when that changes the pages on screen (false from inside `render`).
+   */
+  setTracking(on: boolean, follow = true, redraw = true): void {
     this.trackingOn = on;
     this.followBtn.style.display = on ? 'none' : 'block';
+    if (on && this.browseAt !== null) {
+      this.browseAt = null;
+      if (redraw) this.redraw();
+    }
     if (on && follow && this.active) {
-      const v = this.order.find((o) => o.id === this.active);
-      if (v) this.follow(this.rows.get(this.active) ?? v.view.el);
+      const el = this.elOf(this.active);
+      if (el) this.follow(el);
     }
   }
 
@@ -1592,8 +1891,10 @@ export class BoardView {
     }
     this.col.style.paddingBottom = '';
     const view = Math.max(1, root.clientHeight - this.coverBottom());
-    const top = el.offsetTop;
-    const bottom = top + el.offsetHeight;
+    // v0.8: from the boxes, not offsetTop (a page that moves sideways, two pages side by side)
+    const r = el.getBoundingClientRect();
+    const top = r.top - root.getBoundingClientRect().top + root.scrollTop;
+    const bottom = top + r.height;
     if (bottom > root.scrollTop + view * FOLLOW.bottom) root.scrollTop = Math.max(0, Math.min(top - view * FOLLOW.top, bottom - view * FOLLOW.bottom));
     else if (top < root.scrollTop) root.scrollTop = Math.max(0, top - view * FOLLOW.top);
     this.snap(el);
@@ -1608,17 +1909,19 @@ export class BoardView {
   private snap(active: HTMLElement): void {
     const root = this.root;
     const top = root.getBoundingClientRect().top;
+    // v0.8: only the figures and lines of the active block's own page (two pages may stand side by side)
+    const scope: HTMLElement = (active.closest('.lt-page') as HTMLElement | null) ?? this.col;
     let cut = 0;
     for (const list of this.figs.values())
       for (const fig of list) {
-        if (fig.el === active || fig.el.style.display === 'none') continue;
+        if (fig.el === active || fig.el.style.display === 'none' || !scope.contains(fig.el)) continue;
         const r = fig.el.getBoundingClientRect();
         if (r.height > 0 && r.top - top < 1 && r.bottom - top > cut) cut = r.bottom - top;
       }
     if (cut <= 0) return;
     const at = active.getBoundingClientRect().top - top;
-    for (const child of Array.from(this.col.children) as HTMLElement[]) {
-      if (child === active || child.classList.contains('lt-fig') || child === this.penLayer) continue;
+    for (const child of Array.from(scope.children) as HTMLElement[]) {
+      if (child === active || child.classList.contains('lt-fig') || child.classList.contains('lt-pin') || child === this.penLayer) continue;
       const r = child.getBoundingClientRect();
       const [a, b] = [r.top - top, r.bottom - top];
       if (r.height <= 0 || a >= cut - 1 || b <= cut + 1) continue;

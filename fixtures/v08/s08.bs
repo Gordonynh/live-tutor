@@ -1,0 +1,23 @@
+# s08 —— v0.8 联调样例（不是示范课，不在首页）：一张带参数滑块的函数图（param）和一张生成插图卡（pic gen）。
+# 题目：fixtures/v08/s08.md。fixtures/tools/build_golden_v08.py 按「生成插图开启」编译它，再把插图状态写成 failed
+# （超时），得到 fixtures/golden/s08.lesson.json：浏览器测试用它检查滑块切换不发请求、失败卡的样子。
+lesson s08 二次函数的开口
+use D1
+
+fig G plot2d
+  func f(x) = a*x^2 + 1
+  param a in [-2, 2] step 1/2 = 1
+  span [-2, 2]
+  ask fx = expr(f)
+  ask m = value(f, 0)
+
+stanza b1 看图
+> 先看题目，函数 f(x) 等于{=G.fx}。@1先画坐标轴，@2再画出它的图像。
+@1 show G.axes
+@2 show G.f
+> 拖动图下面的滑块改变 a，看开口怎么变。不管 a 取多少，x 等于零时函数值都是{=G.m}。
+> 开口向下的抛物线，就像抛出去的小球划过的弧线@1。
+@1 pic gen := 一个小球在空中划出一道弧线
+
+qa _fallback
+> 好，我们接着看图。

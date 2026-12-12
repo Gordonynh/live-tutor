@@ -25,6 +25,13 @@ and a transformer that builds SymPy nodes from a fixed table; nothing is ever ``
 disagreement), every ``prove holds(…)`` over one unknown, and every relation written in the problem text
 (``$x^2-4x+3=0$``; these only anchor the head of a chain that is not a conclusion, they never make a
 claim ``bad``; relations inside choice options and conditional clauses 若 / 当 … 时 are skipped).
+
+v0.8 (WP8-H): units. A calc ``let`` with a unit and a fact with ``Fact.unit`` are quantities (SI magnitude ×
+``calc_units.MARK`` markers), so a side that names them is dimensional; a calc unknown with a unit stays its
+magnitude in its own unit (``Env.unit_syms`` keeps the unit for ``units.DimView``). Function bodies and the
+basis relations are read with the unknowns' units and kept as SI magnitudes (``exprs``, ``plot_funcs``, the
+``rels`` of a ``Ref``); a solution set is in its unknown's own unit, as the calc fact shows it.
+``Env.ref_units`` is the first unit the basis writes for each dimension (a bare side is read in it).
 """
 
 from __future__ import annotations
@@ -39,9 +46,12 @@ from lark.exceptions import LarkError, VisitError
 
 from contracts import CalcScene, VetBasis
 
+from .. import calc_units as cu
+from ..errors import KernelError
 from ..guard import call_with_timeout
 from . import chain
 from .latex_in import Group, NoNames, Piece, VetOpen, read
+from .units import apply_fn
 
 CALC = r"""
 ?start: expr
@@ -236,6 +246,9 @@ class Env:
     exprs: list = field(default_factory=list)  # function bodies and expression facts: what a_n / S_n stand for
     fp: str = ""
     multi: frozenset = frozenset()
+    units_on: bool = False  # v0.8: the basis writes a unit somewhere
+    unit_syms: dict = field(default_factory=dict)  # v0.8: unknown Symbol -> calc_units.Unit of its calc var
+    ref_units: dict = field(default_factory=dict)  # v0.8: Dim -> the first calc_units.Unit the basis writes for it
 
     # -- what the LaTeX parser asks (latex_in.Names)
     def explicit(self, key: str):
@@ -345,8 +358,44 @@ def _crel_truth(r, sym, dom):
     return None
 
 
+def _unit(text) -> cu.Unit | None:
+    if not text:
+        return None
+    try:
+        return cu.parse_unit(text)
+    except KernelError:
+        return None
+
+
+def _mag(v):
+    """SI magnitude of a marked value (the value itself when it has no unit, or when it is inconsistent)."""
+    if not isinstance(v, sp.Expr) or not cu.has_marks(v):
+        return v
+    try:
+        return cu.split(v).mag
+    except cu.DimError:
+        return v.subs({m: 1 for m in v.free_symbols & cu.ALL_MARKS})
+
+
+def _mag_rel(r):
+    """A calc relation read with units → the same relation over SI magnitudes; None when its dimensions
+    disagree (it then anchors nothing)."""
+    if isinstance(r, CRel):
+        try:
+            a, b = cu.split(r.lhs), cu.split(r.rhs)
+            cu.check_same(a.dim, b.dim, a.mag, b.mag)
+        except cu.DimError:
+            return None
+        return CRel(r.op, a.mag, b.mag)
+    if isinstance(r, CJoin):
+        items = tuple(_mag_rel(it) for it in r.items)
+        return None if any(it is None for it in items) else CJoin(r.join, items)
+    return r
+
+
 def _value_of_fact(fact):
-    """Fact → SymPy value (Expr, Set or bool) from its ``exact`` string, or None."""
+    """Fact → SymPy value (Expr, Set or bool) from its ``exact`` string, or None. v0.8: a scalar / expr fact with
+    ``unit`` is a quantity; a set keeps the magnitudes (in its unknown's own unit)."""
     try:
         v = parse_calc(fact.exact, lambda name: sp.Symbol(name, real=True) if name not in _CONST else None)
     except (ValueError, TypeError):
@@ -355,7 +404,10 @@ def _value_of_fact(fact):
         return v if isinstance(v, sp.Set) else None
     if fact.kind == "truth":
         return v if v in (sp.true, sp.false) else None
-    return v if isinstance(v, sp.Expr) else None
+    if not isinstance(v, sp.Expr):
+        return None
+    unit = _unit(getattr(fact, "unit", None))
+    return cu.quantity(v, unit) if unit is not None else v
 
 
 def _scene_env(env: Env, scene: CalcScene, basis: VetBasis) -> None:
@@ -370,38 +422,46 @@ def _scene_env(env: Env, scene: CalcScene, basis: VetBasis) -> None:
     def call(name, args):
         fn = env.funcs.get(name) if name in local.get("__funcs__", set()) else None
         if fn is not None and len(args) == 1:
-            return fn[1].subs(fn[0], args[0])
+            return apply_fn(env, fn, args[0], 0, dimensional=True)
         return None
 
     local["__funcs__"] = set()
     for v in scene.vars:
         sym = sp.Symbol(v.name, real=True)
-        local[v.name] = sym
+        unit = _unit(getattr(v, "unit", None))
+        local[v.name] = cu.quantity(sym, unit, cu.UMARK) if unit is not None else sym  # how calc text reads it
         env.names[v.name] = sym
         env.declared.add(v.name)
         env.domains[sym] = _domain(v.domain, v.cond, sym)
+        if unit is not None:
+            env.unit_syms[sym] = unit
     stmts = sorted([(f.line, "func", f) for f in scene.funcs] + [(c.line, "let", c) for c in scene.lets]
                    + [(a.line, "ask", a) for a in scene.asks] + [(p.line, "prove", p) for p in scene.proves],
                    key=lambda x: x[0])
     for _, kind, st in stmts:
         try:
             if kind == "func":
-                var = local.get(st.var) if isinstance(local.get(st.var), sp.Symbol) else sp.Symbol(st.var, real=True)
+                declared = st.var in env.declared and isinstance(env.names.get(st.var), sp.Symbol)
+                var = env.names[st.var] if declared else sp.Symbol(st.var, real=True)
                 if not isinstance(st.expr, str):
                     continue  # function-valued let (plot2d deriv form): not used in calc
                 saved = local.get(st.var)
-                local[st.var] = var
+                unit = env.unit_syms.get(var)
+                local[st.var] = cu.quantity(var, unit, cu.UMARK) if unit is not None else var
                 body = parse_calc(st.expr, resolve, call)
                 if saved is None:
                     local.pop(st.var, None)
                 else:
                     local[st.var] = saved
                 env.funcs[st.name] = (var, body)
-                env.exprs.append(body)
-                env.plot_funcs[f"{w}.{st.name}"] = (var, body)
+                env.exprs.append(_mag(body))
+                env.plot_funcs[f"{w}.{st.name}"] = (var, _mag(body))
                 local["__funcs__"].add(st.name)
             elif kind == "let":
                 v = parse_calc(st.expr, resolve, call)
+                unit = _unit(getattr(st, "unit", None))
+                if unit is not None:
+                    v = cu.quantity(v, unit)
                 local[st.name] = v
                 env.names[st.name] = v
             elif kind == "ask":
@@ -418,16 +478,19 @@ def _scene_env(env: Env, scene: CalcScene, basis: VetBasis) -> None:
                 if isinstance(val, sp.Expr):
                     local[st.name] = val
                     env.names[st.name] = val
-                    if val.free_symbols:
-                        env.exprs.append(val)
+                    if getattr(_mag(val), "free_symbols", None):
+                        env.exprs.append(_mag(val))
                 if val is not None:
                     env.facts[f"{w}.{st.name}"] = (val, model)
-                if c.fn in ("solve", "roots", "interval") and len(c.args) == 2 and isinstance(local.get(c.args[1]),
-                                                                                              sp.Symbol):
-                    sym = local[c.args[1]]
+                if c.fn in ("solve", "roots", "interval") and len(c.args) == 2 and c.args[1] in env.declared \
+                        and isinstance(env.names.get(c.args[1]), sp.Symbol):
+                    sym = env.names[c.args[1]]
                     r = parse_calc(c.args[0], resolve, call)
                     if isinstance(r, sp.Expr):
                         r = CRel("eq", r, sp.Integer(0))
+                    r = _mag_rel(r)
+                    if r is None:
+                        continue
                     dom = env.domain(sym)[1]
                     truth = val if isinstance(val, sp.Set) else _guarded(lambda: _crel_truth(r, sym, dom))
                     rels = _flat_rels(r) or ()
@@ -436,7 +499,9 @@ def _scene_env(env: Env, scene: CalcScene, basis: VetBasis) -> None:
                 c = st.expr
                 if c.fn != "holds" or len(c.args) != 1:
                     continue
-                r = parse_calc(c.args[0], resolve, call)
+                r = _mag_rel(parse_calc(c.args[0], resolve, call))
+                if r is None:
+                    continue
                 frees = set()
                 for a in (_flat_rels(r) or ()):
                     frees |= a[1].free_symbols | a[2].free_symbols
@@ -486,7 +551,7 @@ def _problem_refs(env: Env, problem: str) -> None:
         except VetOpen:
             continue
         for seg in segs:
-            if not isinstance(seg, Piece) or not seg.ops or "approx" in seg.ops or "in" in seg.ops:
+            if not isinstance(seg, Piece) or not seg.ops or "approx" in seg.ops or "in" in seg.ops or seg.unit_state:
                 continue
             atoms = tuple((op, seg.sides[k].expr, seg.sides[k + 1].expr) for k, op in enumerate(seg.ops))
             frees = set().union(*(a[1].free_symbols | a[2].free_symbols for a in atoms))
@@ -509,9 +574,25 @@ def _problem_refs(env: Env, problem: str) -> None:
                 env.refs.append(Ref(sym, atoms, truth, "problem", "problem"))
 
 
+def _units(env: Env, basis: VetBasis) -> None:
+    """v0.8: does the basis write units, and the first unit it writes for each dimension."""
+    written = []
+    for scene in basis.scenes:
+        if isinstance(scene, CalcScene):
+            stmts = sorted([*scene.vars, *scene.lets, *scene.checks], key=lambda d: d.line)
+            written += [getattr(d, "unit", None) for d in stmts]
+    written += [getattr(f, "unit", None) for f in basis.facts.values()]
+    for text in written:
+        unit = _unit(text)
+        if unit is not None:
+            env.units_on = True
+            env.ref_units.setdefault(unit.dim, unit)
+
+
 def build(basis: VetBasis) -> Env:
     """The environment of one basis. Pure; the caller caches it by ``fingerprint``."""
     env = Env(fp=fingerprint(basis))
+    _units(env, basis)
     for scene in basis.scenes:
         if isinstance(scene, CalcScene):
             _scene_env(env, scene, basis)

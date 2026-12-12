@@ -4,7 +4,9 @@ docs/V03-ARCH.md §2; v0.5: ``tier`` / ``aim`` / ``brief``, figure kinds ``calc`
 ``diagram``, the verbs ``tab`` / ``pic``, ``mark #tag``, ``jot term`` / ``quote``, ``#tag``, ``chain=`` and
 inline emphasis: docs/V05-ARCH.md §2.3, docs/handoff/V05-A.md; v0.6: ``poll`` blocks with ``+ - =`` lines and
 ``opt … why=``, the verbs ``swap`` / ``wipe`` / ``page``, and the ``% <calc statement>`` lines of a live answer:
-docs/V05-ARCH.md §3.3, §3.4, §4.4, docs/handoff/V06-A.md).
+docs/V05-ARCH.md §3.3, §3.4, §4.4, docs/handoff/V06-A.md; v0.8: the figure kind ``plane2d``, the plot2d slider
+``param a in [lo, hi] step s [= v]``, units after a calc value (``let v0 = 20 m/s``, ``var t pos s``,
+``check v == 20 m/s``) and ``pic gen := 图注``: docs/V05-ARCH.md §2.3, docs/handoff/V08-0.md).
 
 Each line is classified by its head word; structured lines are parsed with the Lark grammar in
 ``grammar.lark`` and every name is then checked against a whitelist. Nothing is evaluated.
@@ -32,8 +34,9 @@ from .nodes import Action, CalcImport, Cue, FigBlock, Marked, Opt, Part, PollBlo
 # Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2, docs/V03-ARCH.md §2). Each
 # kind has its own model-layer statements (``KIND_HEADS``), measures and predicates; the
 # presentation layer is shared.
-FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "calc", "line1d", "diagram"})
-TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d"})  # v0.5: the exact-tier template figures
+FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "calc", "line1d", "diagram", "plane2d"})
+# v0.5: the exact-tier template figures; v0.8 adds plane2d (V05-ARCH §2.1). tutor/prep/generate.py keeps a copy.
+TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "plane2d"})
 TIERS = ("exact", "general")  # v0.5 header `tier <name>`; exact when absent
 
 TEMPLATES = {"pyramid", "prism", "cube", "cuboid"}
@@ -114,6 +117,32 @@ CALC_RELS = {"eq", "lt", "le", "gt", "ge", "any", "all"}  # relations: arguments
 CALC_PREDICATES = {"holds"}
 CALC_RESERVED = CALC_FNS | CALC_TOP | CALC_RELS | CALC_PREDICATES | {"e", "pi", "inf"}
 
+# ---- calc units (v0.8, WP8-H): a unit written after a value, `let v0 = 20 m/s`. These are the words the parser
+# accepts; kernel/calc_units.py maps each to a sympy.physics.units quantity. ASCII only (um, uF, ohm). No `t`
+# (tonne): `v0 t` would silently read as a mass instead of failing as a missing `*`.
+UNIT_WORDS = frozenset({
+    "m", "km", "cm", "mm", "um", "nm",  # length
+    "kg", "g", "mg",  # mass
+    "s", "ms", "min", "h",  # time
+    "N", "kN", "J", "kJ", "MJ", "eV", "W", "kW",  # force, energy, power
+    "Pa", "kPa", "MPa",  # pressure
+    "C", "V", "kV", "mV", "A", "mA", "ohm", "F", "uF", "T", "Wb", "Hz",  # electricity and magnetism
+    "K", "mol", "mmol", "L", "mL", "rad",  # temperature, amount, volume, angle
+})
+UNIT_RE = re.compile(r"([A-Za-z]+)(?:\^(-?[1-9][0-9]*))?")
+UNIT_SEP_RE = re.compile(r"\s*([*/·])\s*")
+
+# ---- plot2d slider (v0.8, WP8-E)
+SLIDER_MAX = 41  # values lo, lo+step, …, hi; the kernel refuses more (the script must take a larger step)
+
+# ---- plane2d (v0.8, TEACH §20.3 as adapted in V05-ARCH §2.3; kernel WP8-C, compiler entities WP8-D)
+PLANE_CONSTRUCTORS = {"mid", "foot", "meet", "divide", "touch"}
+PLANE_CONSTRUCTOR_KW = {"meet": {"pick", "other", "near"}, "touch": {"pick", "other", "near"}, "divide": {"t"}}
+PLANE_MEASURES = {"len", "ang", "dist", "area", "slope", "radius", "xof", "yof", "cos", "sin", "tan", "val"}
+PLANE_PREDICATES = {"perp", "parallel", "eq", "collinear", "concyclic", "on", "tangent"}
+PLANE_SHAPES = {"circle": {"r"}, "implicit": set()}  # right side of `circ` / `curve`, and its keywords
+PLANE_RESERVED = {"x", "y", "e", "pi", "axes", "all"}  # not a name of a circle, curve, angle, ask or prove
+
 # ---- line1d (V05-ARCH §2.3.2)
 FACT_REF_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?::([1-9][0-9]*))?")
 LINE_LEAVES = {"inf", "pi", "e"}  # the only names a literal end or point may contain
@@ -125,6 +154,7 @@ DIAGRAM_TOKEN_RE = re.compile(
     rf'\s*(?:\(\s*({_NUM})\s*,\s*({_NUM})\s*\)|"([^"]*)"|({_NUM})(?![\w.])|([A-Za-z_][A-Za-z0-9_]*))')
 
 VERBS = {"jot", "eq", "show", "pulse", "mark", "meas", "view", "grid", "tab", "pic", "swap", "wipe", "page"}
+PIC_CAPTION_MAX = 40  # v0.8 `pic gen := 图注`: characters of the caption
 ROLES = {"headline", "derive", "remark", "conclusion", "term", "quote"}
 STYLES = {"rule", "ring", "frame", "shade", "bar"}  # material marks
 MARK_STYLES = ("stress", "shade", "rule", "ring")  # v0.5: inline emphasis and `mark #tag`
@@ -149,20 +179,21 @@ IMPORT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*\
 
 KIND_HEADS = {  # model-layer statements per figure kind, in the order they are listed to the author
     "solid3d": ("solid", "param", "let", "seg", "ask", "prove", "check"),
-    "plot2d": ("func", "span", "let", "ask", "prove", "check"),
+    "plot2d": ("func", "param", "span", "let", "ask", "prove", "check"),  # param: v0.8 slider
     "chem": ("rxn", "ask", "prove", "check"),
     "pedigree": ("gene", "ind", "mate", "mode", "let", "ask", "prove", "check"),
     "mol3d": ("mol", "ask", "prove", "check"),
     "calc": ("var", "func", "let", "ask", "prove", "check"),
     "line1d": ("from", "span", "pt"),
     "diagram": ("pt", *DIAGRAM_ITEMS),
+    "plane2d": ("axes", "pt", "let", "seg", "line", "tri", "poly", "circ", "curve", "angle", "ask", "prove", "check"),
 }
 MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
 # the statement a fig block cannot do without ("a 或 b": one of them)
 REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol", "calc": "ask",
-            "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS)}
+            "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS), "plane2d": "pt"}
 # where the scene keeps it (default: its own name)
-_REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols", "ask": "asks", "from": "sets", "span": "sets",
+_REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols", "ask": "asks", "from": "sets", "span": "sets", "pt": "pts",
                  **{head: "items" for head in DIAGRAM_ITEMS}}
 _FACT_KINDS = TEMPLATE_KINDS | {"calc"}  # kinds whose scene has asks / proves / checks
 
@@ -177,7 +208,7 @@ SAY_RE = re.compile(r"@(\d+)|" + SLOT_RE.pattern)
 ACTION_RE = re.compile(r"@(\d+)\s+([A-Za-z_]+)\s*(.*)")
 
 STARTS = ["m_fig", "m_solid", "m_param", "m_def", "m_seg", "m_check", "m_func", "m_span", "m_var", "m_expr",
-          "a_refs", "a_mark", "a_view", "a_grid"]
+          "m_slider", "m_pt", "a_refs", "a_mark", "a_view", "a_grid"]
 
 
 _SCENE = TypeAdapter(AnyScene)
@@ -291,6 +322,8 @@ def _model_line(head: str, rest: str, no: int, fig: dict) -> None:
         _line1d_line(head, rest, no, fig)
     elif kind == "diagram":
         _diagram_line(head, rest, no, fig)
+    elif kind == "plane2d":
+        _plane_line(head, rest, no, fig)
     else:
         _solid_line(head, rest, no, fig)
 
@@ -317,6 +350,8 @@ def _plot_line(head: str, rest: str, no: int, fig: dict) -> None:
         if var != "x":
             raise _Bad(f"func 的自变量固定写 x，而不是「{var}」")
         fig["funcs"].append({"name": str(name), "var": "x", "expr": _scalar(body, FUNC_FNS), "line": no})
+    elif head == "param":
+        _slider_line(rest, no, fig)
     elif head == "span":
         if fig["span"] is not None:
             raise _Bad("一个 fig 只能有一行 span")
@@ -341,6 +376,26 @@ def _plot_line(head: str, rest: str, no: int, fig: dict) -> None:
         fig[head + "s"].append({"name": name, "expr": call, "line": no})
     else:  # check
         _check(rest, no, fig, FUNC_FNS)
+
+
+def _slider_line(rest: str, no: int, fig: dict) -> None:
+    """``param a in [-2, 2] step 0.5 [= 1]`` in a plot2d block (v0.8 slider). The function bodies may use the name;
+    which values are allowed (lo < hi, step > 0, at most ``SLIDER_MAX`` values, the default one of them) is the
+    kernel's check, the parser reads the shape."""
+    if fig["sliders"]:
+        raise _Bad("一个函数图只能有一行 param（一个滑块）")
+    try:
+        name, lo, hi, step, default = _tree("m_slider", rest).children
+    except _Bad:
+        raise _Bad("滑块要写成「param <名> in [<最小>, <最大>] step <步长> [= <讲课用的值>]」，"
+                   "如 param a in [-2, 2] step 0.5 = 1") from None
+    if not FUNC_NAME_RE.fullmatch(name) or name in PLOT_RESERVED:
+        raise _Bad(f"参数名是一个小写字母加可选数字（x、e 除外），而不是「{name}」")
+    if any(f["name"] == name for f in fig["funcs"]):
+        raise _Bad(f"「{name}」已经是函数名，不能再当参数名")
+    fig["sliders"].append({"name": str(name), "lo": _scalar(lo, FUNC_FNS), "hi": _scalar(hi, FUNC_FNS),
+                           "step": _scalar(step, FUNC_FNS),
+                           "default": _scalar(default, FUNC_FNS) if default is not None else None, "line": no})
 
 
 def formula_elements(formula: str) -> list[str] | None:
@@ -545,16 +600,73 @@ def _calc_scalar(node: Tree | Token, fig: dict, what: str, rels: bool = False) -
     return _scalar(node, CALC_FNS | fig["aux"]["funcs"] | (CALC_RELS if rels else set()))
 
 
+def unit_form(text: str) -> str | None:
+    """The normal form of a unit literal (v0.8): ``"m / s^2"`` → ``"m/s^2"``, ``"kg·m/s^2"`` → ``"kg*m/s^2"``; None when
+    ``text`` is not one (a word outside ``UNIT_WORDS``, a power that is not a non-zero integer, two operators in a
+    row, an operator at either end)."""
+    parts = UNIT_SEP_RE.split(text.strip())
+    if not parts or len(parts) % 2 == 0:
+        return None
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            out.append("*" if part == "·" else part)
+            continue
+        m = UNIT_RE.fullmatch(part)
+        if not m or m.group(1) not in UNIT_WORDS:
+            return None
+        out.append(part)
+    return "".join(out)
+
+
+def split_unit(text: str) -> tuple[str, str | None]:
+    """Cut a unit off the end of a calc value (v0.8): ``"20 m/s"`` → ``("20", "m/s")``; ``"2*pi m"`` → ``("2*pi", "m")``;
+    ``"m*g"`` → ``("m*g", None)``. The value and the unit are separated by white space and the value alone must be a
+    complete expression: an expression never ends in a bare word after a space, so this cannot misread a valid
+    expression. The leftmost such cut wins (the longest unit)."""
+    text = text.strip()
+    for m in re.finditer(r"\s+", text):
+        left, right = text[:m.start()], text[m.end():]
+        unit = unit_form(right)
+        if unit is None or not left:
+            continue
+        try:
+            _lark().parse(left, start="m_expr")
+        except Exception:  # noqa: BLE001 - any Lark error: this is not the cut
+            continue
+        return left, unit
+    return text, None
+
+
 def _calc_line(head: str, rest: str, no: int, fig: dict) -> None:
-    """Model-layer statements of a ``calc`` figure (V05-ARCH §2.3.1)."""
+    """Model-layer statements of a ``calc`` figure (V05-ARCH §2.3.1; v0.8: a unit after the value of ``let``,
+    after the domain or condition of ``var`` and after the expected value of ``check``)."""
+    unit = None
+    if head in ("let", "check"):
+        lhs, sep, value = rest.partition("==" if head == "check" else "=")
+        if sep:
+            value, unit = split_unit(value)
+            rest = f"{lhs.strip()} {sep} {value}"
     if head == "var":
+        words = rest.split(None, 2)
+        if len(words) == 3 and not re.match(r"[<>]", words[2]):  # var t pos s
+            unit = unit_form(words[2])
+            if unit is None:
+                raise _Bad(f"var 的定义域后面只能写条件（> 0）或单位（{'、'.join(sorted(UNIT_WORDS)[:6])} …），"
+                           f"而不是「{words[2][:20]}」")
+            rest = " ".join(words[:2])
+        elif len(words) == 3:  # var t pos > 0 s
+            m = re.match(r"(>=|<=|>|<)\s*(.*)", words[2])
+            bound, unit = split_unit(m.group(2)) if m else (words[2], None)
+            rest = f"{words[0]} {words[1]} {m.group(1) if m else ''} {bound}"
         name, domain, cmp_, expr = _tree("m_var", rest).children
         if not VAR_NAME_RE.fullmatch(name) or name == "e":
             raise _Bad(f"未知量的名字是一个小写字母加可选数字（e 除外），而不是「{name}」")
         if domain not in VAR_DOMAINS:
             raise _Bad(f"var 的定义域写 {' / '.join(VAR_DOMAINS)} 之一，而不是「{domain}」（例：var n int > 0）")
         cond = f"{cmp_} {_calc_scalar(expr, fig, 'var 的条件')}" if cmp_ is not None else None
-        fig["vars"].append({"name": _calc_name(fig, str(name), head), "domain": str(domain), "cond": cond, "line": no})
+        fig["vars"].append({"name": _calc_name(fig, str(name), head), "domain": str(domain), "cond": cond, "line": no,
+                            **({"unit": unit} if unit else {})})
     elif head == "func":
         name, var, body = _tree("m_func", rest).children
         if not CALC_FUNC_NAME_RE.fullmatch(name) or name == "e":
@@ -567,7 +679,7 @@ def _calc_line(head: str, rest: str, no: int, fig: dict) -> None:
     elif head == "let":
         name, expr = _def(head, rest)
         fig["lets"].append({"name": _calc_name(fig, name, head), "expr": _calc_scalar(expr, fig, "let 的右边"),
-                            "line": no})
+                            "line": no, **({"unit": unit} if unit else {})})
     elif head == "ask":
         name, expr = _def(head, rest)
         if isinstance(expr, Tree) and expr.data == "call" and expr.children[0] in CALC_TOP:
@@ -590,7 +702,8 @@ def _calc_line(head: str, rest: str, no: int, fig: dict) -> None:
         fig["proves"].append({"name": _calc_name(fig, name, head), "expr": call, "line": no})
     else:  # check
         name, expr = _tree("m_check", rest).children
-        fig["checks"].append({"name": str(name), "expr": _calc_scalar(expr, fig, "check 的右边"), "line": no})
+        fig["checks"].append({"name": str(name), "expr": _calc_scalar(expr, fig, "check 的右边"), "line": no,
+                              **({"unit": unit} if unit else {})})
 
 
 def _line_scalar(node: Tree | Token, what: str) -> str:
@@ -738,6 +851,109 @@ def _diagram_item(head: str, toks: list[tuple[str, object]], where) -> dict:
     if len(toks) != 3 or not all(t[0] == "word" and POINT_RE.fullmatch(str(t[1])) for t in toks):
         raise _Bad('angle 要写成「angle <名字> P V Q [right] ["标签"]」：三个声明过的点名，角在中间那个点')
     return {"pts": [where(t) for t in toks], "right": right}
+
+
+def _plane_call(node: Tree | Token, allowed: set[str], what: str, kws: Mapping[str, set[str]] | None = None) -> Call:
+    """A plane2d call: ``fn(leaf, …; key=leaf, …)``, flat. Leaves are point names (``B``), lines (``BC``), circle
+    names (``c1``), earlier asks or scalar expressions, written back as text; the kernel tells them apart."""
+    if not (isinstance(node, Tree) and node.data == "call"):
+        raise _Bad(f"{what} 的右边必须是一个算子调用（{'、'.join(sorted(allowed))}）")
+    fn, args, kwnode = node.children
+    if fn not in allowed:
+        raise _Bad(f"{what} 这里不能用「{fn}(…)」，可用：{'、'.join(sorted(allowed))}")
+    if args is None:
+        raise _Bad(f"「{fn}(…)」要写参数")
+    kw: dict[str, str] = {}
+    for item in (kwnode.children if kwnode is not None else []):
+        key, val = item.children
+        ok = (kws or {}).get(str(fn), set())
+        if key not in ok:
+            hint = f"，可用：{'、'.join(sorted(ok))}" if ok else "（它不带命名参数）"
+            raise _Bad(f"「{fn}(…)」不认识命名参数「{key}=」{hint}")
+        if key in kw:
+            raise _Bad(f"「{fn}(…)」的命名参数「{key}=」写了两次")
+        kw[str(key)] = _scalar(val, FUNC_FNS)
+    return Call(fn=str(fn), args=[_scalar(a, FUNC_FNS) for a in args.children], kw=kw)
+
+
+def _plane_name(fig: dict, name: str, head: str) -> str:
+    """Names of circles, curves, angles, asks and proves: lower-case first, one namespace per figure."""
+    if not NAME_RE.fullmatch(name) or name in PLANE_RESERVED:
+        raise _Bad(f"{head} 的名字以小写字母开头（{'、'.join(sorted(PLANE_RESERVED))} 除外），而不是「{name}」")
+    if name in fig["aux"]["names"]:
+        raise _Bad(f"名字「{name}」在这张图里已经用过")
+    fig["aux"]["names"].add(name)
+    return name
+
+
+def _plane_item(fig: dict, name: str, kind: str, pts: list[str], no: int, expr: Call | None = None,
+                right: bool = False) -> None:
+    if name in fig["aux"]["items"]:
+        raise _Bad(f"「{name}」在这张图里画了两次（seg / line / tri / poly 同名的只能有一个）")
+    fig["aux"]["items"].add(name)
+    fig["items"].append({"name": name, "kind": kind, "pts": pts, "expr": expr, "right": right, "line": no})
+
+
+def _plane_line(head: str, rest: str, no: int, fig: dict) -> None:
+    """Model-layer statements of a ``plane2d`` figure (v0.8; ``contracts.kernel.PlaneScene``)."""
+    if head == "axes":
+        if rest:
+            raise _Bad("axes 单独一行，后面不写东西（画坐标轴）")
+        if fig["axes"]:
+            raise _Bad("一张图只能有一行 axes")
+        fig["axes"] = True
+    elif head == "pt":
+        name, x, y = _tree("m_pt", rest).children
+        if not POINT_RE.fullmatch(name):
+            raise _Bad(f"点名是一个大写字母加可选数字，而不是「{name}」")
+        if name in fig["aux"]["names"]:
+            raise _Bad(f"点 {name} 在这张图里定义了两次")
+        fig["aux"]["names"].add(str(name))
+        fig["pts"].append({"name": str(name), "at": [_scalar(x, FUNC_FNS), _scalar(y, FUNC_FNS)], "line": no})
+    elif head == "let":
+        name, expr = _tree("m_def", rest).children
+        if not POINT_RE.fullmatch(name):
+            raise _Bad(f"plane2d 的 let 定义的是点，名字是一个大写字母加可选数字，而不是「{name}」")
+        if name in fig["aux"]["names"]:
+            raise _Bad(f"点 {name} 在这张图里定义了两次")
+        call = _plane_call(expr, PLANE_CONSTRUCTORS, "let", PLANE_CONSTRUCTOR_KW)
+        fig["aux"]["names"].add(str(name))
+        fig["lets"].append({"name": str(name), "expr": call, "line": no})
+    elif head in ("seg", "line"):
+        for name in _tree("m_seg", rest).children:
+            pts = split_points(name)
+            if len(pts or []) != 2 or pts[0] == pts[1]:
+                raise _Bad(f"{head} 后面是两个不同的点名连写，如 {head} AB，而不是「{name}」")
+            _plane_item(fig, str(name), head, pts, no)
+    elif head in ("tri", "poly"):
+        pts = split_points(rest)
+        need = "恰好三个" if head == "tri" else "至少三个"
+        if pts is None or (len(pts) != 3 if head == "tri" else len(pts) < 3) or len(set(pts)) != len(pts):
+            raise _Bad(f"{head} 后面是{need}不同的点名连写，如 {'tri ABC' if head == 'tri' else 'poly ABCD'}")
+        _plane_item(fig, rest, "poly", pts, no)
+    elif head in ("circ", "curve"):
+        name, expr = _tree("m_def", rest).children
+        fn = "circle" if head == "circ" else "implicit"
+        call = _plane_call(expr, {fn}, head, PLANE_SHAPES)
+        if fn == "circle" and not (1 <= len(call.args) <= 3 and (len(call.args) == 1) == ("r" in call.kw)):
+            raise _Bad("圆要写成 circ c1 = circle(O, A)（圆心、圆上一点）、circle(O; r=2)（圆心、半径）"
+                       "或 circle(A, B, C)（过三点）")
+        if fn == "implicit" and len(call.args) != 1:
+            raise _Bad("曲线要写成 curve k = implicit(<x 和 y 的式子>)，曲线是这个式子等于 0 的点")
+        _plane_item(fig, _plane_name(fig, str(name), head), head, [], no, expr=call)
+    elif head == "angle":
+        words = rest.split()
+        right = bool(words) and words[-1] == "right"
+        words = words[:-1] if right else words
+        if len(words) != 4 or not all(POINT_RE.fullmatch(w) for w in words[1:]):
+            raise _Bad("angle 要写成「angle <名字> P V Q [right]」：三个点名，角在中间那个点")
+        _plane_item(fig, _plane_name(fig, words[0], head), "angle", words[1:], no, right=right)
+    elif head in ("ask", "prove"):
+        name, expr = _tree("m_def", rest).children
+        call = _plane_call(expr, PLANE_MEASURES if head == "ask" else PLANE_PREDICATES, head)
+        fig[head + "s"].append({"name": _plane_name(fig, str(name), head), "expr": call, "line": no})
+    else:  # check
+        _check(rest, no, fig, FUNC_FNS)
 
 
 def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
@@ -1000,8 +1216,19 @@ def _action(no: int, cue: int, verb: str, rest: str) -> Action:
             act.tag, act.style = found.get("tag"), found.get("word", "table")
             act.rows = _tab_rows(text, act.style)
     elif verb == "pic":
-        if ":=" in rest or rest.split()[:1] == ["gen"]:
-            raise _Bad("pic 只能裁切材料里的题图：「pic D1.q1.fig1」（生成插图是 v0.8 的功能）")
+        if rest.split()[:1] == ["gen"] or rest.startswith("gen:="):
+            head, sep, text = rest.partition(":=")
+            text = text.strip()
+            if head.strip() != "gen" or not sep or not text:
+                raise _Bad("生成插图要写成「pic gen := 一句图注」")
+            if "$" in text or SLOT_RE.search(text) or "{" in text:
+                raise _Bad("生成插图的图注是一句普通的话，不写公式（$…$）和槽位：插图只作示意，讲稿不依赖图里的细节")
+            if len(text) > PIC_CAPTION_MAX:
+                raise _Bad(f"图注最多 {PIC_CAPTION_MAX} 个字，这里有 {len(text)} 个")
+            act.caption = text
+            return act
+        if ":=" in rest:
+            raise _Bad("pic 后面写一个材料里的题图「pic D1.q1.fig1」，或生成插图「pic gen := 一句图注」")
         refs = [_ref(r) for r in _tree("a_refs", rest).children]
         if len(refs) != 1 or not refs[0].path or refs[0].args is not None:
             raise _Bad("pic 后面写一个材料里的题图，如「pic D1.q1.fig1」")
@@ -1344,13 +1571,14 @@ def parse(text: str) -> Script:
                 if kind in _FACT_KINDS:
                     fig.update({"asks": [], "proves": [], "checks": []})
                 fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
-                            "plot2d": {"funcs": [], "span": None, "lets": []},
+                            "plot2d": {"funcs": [], "span": None, "lets": [], "sliders": []},
                             "chem": {"rxn": None},
                             "pedigree": {"alleles": ["A", "a"], "inds": [], "mates": [], "mode": None, "lets": []},
                             "mol3d": {"mols": []},
                             "calc": {"vars": [], "funcs": [], "lets": []},
                             "line1d": {"sets": [], "pts": []},
-                            "diagram": {"pts": [], "items": []}}[fig["kind"]])
+                            "diagram": {"pts": [], "items": []},
+                            "plane2d": {"axes": False, "pts": [], "lets": [], "items": []}}[fig["kind"]])
                 figs.append(fig)
                 lost_fig = False
             elif head in MODEL_HEADS:

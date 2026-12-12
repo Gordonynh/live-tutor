@@ -44,6 +44,8 @@ export interface SocketLike {
   close(): void;
   /** bytes queued but not sent yet (browsers have it; a warning is logged above 256 KB) */
   bufferedAmount?: number;
+  /** v0.8: binary down frames (streamed answers) arrive as ArrayBuffers */
+  binaryType?: string;
 }
 
 /**
@@ -150,8 +152,22 @@ export interface VoiceOptions extends Partial<Tunables> {
   uplink?: boolean;
   /** v0.7: the lesson player's audio engine: exact echo reference and the dip (uplink/index.ts) */
   playback?: () => UplinkPlayback | null;
+  /** v0.8: the page can play streamed live answers (the player's ring worklet). Greet says `caps.tts = "stream"`
+   *  only when `ready` resolved true; binary frames from the server go to `feed`. */
+  stream?: StreamSink | null;
   deps?: Partial<VoiceDeps>;
 }
+
+/** v0.8 (§5.7, §6.6): where the page plays streamed answers (`Player.streamReady` / `Player.feedStream`). */
+export interface StreamSink {
+  /** resolves true once the ring worklet is loaded; false: whole-sentence audio only */
+  readonly ready: Promise<boolean>;
+  /** one binary down frame: 8-byte header (stream, sample0; u32 big-endian) + PCM16LE 24 kHz */
+  feed(frame: ArrayBuffer): void;
+}
+
+/** how long greet waits for the ring worklet before going without streamed answers */
+export const STREAM_WAIT_MS = 1500;
 
 const OPEN = 1;
 /** manual interrupts closer than this are one press (button and space, §6.5) */
@@ -296,6 +312,8 @@ export type MicFrameFn = (frame: Int16Array, floor: number, heard: boolean) => v
 
 export class VoiceClient implements VoiceBridge, PollVoice {
   private state: State = INITIAL;
+  /** v0.8: the ring worklet is ready, greet claims `caps.tts = "stream"` */
+  private canStream = false;
   private tun: Tunables;
   private deps: VoiceDeps;
   private readonly listeners = new Set<(e: PageEvent) => void>();
@@ -369,7 +387,7 @@ export class VoiceClient implements VoiceBridge, PollVoice {
     // v0.7: with the uplink the page can stream and send whole utterances; streaming is only decided at
     // greet (ready.stream), so it is claimed whenever the page could do it
     if (this.deps.uplink && this.opts.mic !== false && !this.serverOff && (this.opts.asr ?? asrMode()) !== 'web') asr = 'stream';
-    return { aec: this.aec, route: 'local', asr, vad: this.uplink?.kind ?? this.vad?.kind ?? 'none' };
+    return { aec: this.aec, route: 'local', asr, vad: this.uplink?.kind ?? this.vad?.kind ?? 'none', ...(this.canStream ? { tts: 'stream' as const } : {}) };
   }
 
   /** v0.7: `micState` and `micPermit` (also sent as `{type: 'mic'}` events) */
@@ -431,6 +449,13 @@ export class VoiceClient implements VoiceBridge, PollVoice {
     const audio = this.initAudio().catch((e) => console.warn('[voice] audio setup failed', e));
     const waited = Promise.race([audio, new Promise((r) => setTimeout(r, this.opts.micWaitMs ?? 4000))]);
     const first = new Promise<void>((resolve) => (this.firstTry = resolve));
+    // v0.8: greet says whether this page plays streamed answers, and the server decides at greet; the worklet
+    // loads in tens of milliseconds, so the socket waits for it (at most STREAM_WAIT_MS)
+    if (this.opts.stream) {
+      const ok = await Promise.race([this.opts.stream.ready.catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), STREAM_WAIT_MS))]);
+      if (this.stopped || this.lessonId !== lessonId) return;
+      this.canStream = ok;
+    }
     this.linkEvent({ type: 'start' });
     await Promise.all([first, waited]);
   }
@@ -929,8 +954,15 @@ export class VoiceClient implements VoiceBridge, PollVoice {
       this.linkEvent({ type: 'open' });
       this.settleFirst();
     };
+    if (this.opts.stream) ws.binaryType = 'arraybuffer';
     ws.onmessage = (e) => {
-      if (this.ws !== ws || typeof e.data !== 'string') return;
+      if (this.ws !== ws) return;
+      if (e.data instanceof ArrayBuffer) {
+        // v0.8: a frame of a streamed answer sentence (the player drops frames of streams it does not know)
+        if (this.canStream) this.opts.stream?.feed(e.data);
+        return;
+      }
+      if (typeof e.data !== 'string') return;
       let msg: DownMsg;
       try {
         msg = JSON.parse(e.data) as DownMsg;
@@ -969,7 +1001,14 @@ export class VoiceClient implements VoiceBridge, PollVoice {
         this.dispatch({ type: 'ruling', verdict: msg.verdict, text: msg.text ?? null, reason: msg.reason ?? null, qa: msg.qa ?? null, ...turnOf(msg) });
         break;
       case 'live.utt':
-        this.dispatch({ type: 'live', seq: msg.seq, utt: msg.utt, ...turnOf(msg) });
+        this.dispatch({ type: 'live', seq: msg.seq, utt: msg.utt, ...turnOf(msg), ...(msg.stream ? { stream: msg.stream } : {}) });
+        break;
+      // v0.8 (§5.7): streamed sentences; the player ignores sentences it does not have
+      case 'live.times':
+        this.emit({ type: 'live.times', utt: msg.utt, times: msg.times });
+        break;
+      case 'live.sealed':
+        this.emit({ type: 'live.sealed', utt: msg.utt, dur: msg.dur });
         break;
       case 'turn.end':
         this.dispatch({ type: 'turn.end', resume: msg.resume, ...turnOf(msg) });

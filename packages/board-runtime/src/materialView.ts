@@ -61,6 +61,8 @@ export class MaterialView {
     this.textSvg.innerHTML = typed?.svg ?? '';
     this.pageEl.style.display = this.page ? 'block' : 'none';
     this.img.style.display = typed ? 'none' : 'block';
+    // v0.8: a typed problem is drawn in the light theme's ink; the page marks itself so a dark theme keeps it on paper
+    this.pageEl.classList.toggle('lt-typed', !!typed);
     if (!this.page) return Promise.resolve();
     const { w, h } = this.page;
     this.pageEl.style.width = `${w}px`;

@@ -12,16 +12,26 @@ v0.7 (docs/V05-ARCH.md §6.7, §7; handoff docs/handoff/V07-contracts.md): strea
 microphone or the VAD changes after greet), ``ClientCaps.asr = "stream"``; down ``asr.partial`` (subtitle only) and
 ``ready.stream{asr, tts}``; ``error.id`` names the utterance an error is about. The whole-utterance path (``utter``
 + one WAV frame) is unchanged. A v0.6 server rejects ``caps.asr = "stream"`` in greet: page and server ship together.
+
+v0.8 (docs/V05-ARCH.md §5.7, §6.6, §6.7, §7; handoff docs/handoff/V08-0.md): streamed audio of live answers. Up
+``ClientCaps.tts = "stream"`` (the page can play streams); down ``live.utt.stream`` (the sentence's audio comes as
+binary frames of that stream: ``utt.audio`` is null, ``utt.dur`` / ``utt.times`` are interpolated estimates), binary
+frames with an 8-byte big-endian header (``stream`` u32, ``sample0`` u32) and PCM16LE mono 24 kHz after it
+(``pack_stream_frame`` / ``unpack_stream_frame``), ``live.times`` (the engine's character timing replaces the
+estimate) and ``live.sealed`` (the last frame of the stream was sent; the real length). Only a sentence that was
+compiled and vetted is ever voiced: never a model token. A page or server without these keeps the v0.7 behaviour
+(whole-sentence audio files).
 """
 
 from __future__ import annotations
 
+import struct
 from typing import Annotated, Literal, Union
 
 from pydantic import Field
 
 from .common import Model
-from .lesson import Utt
+from .lesson import TimeSpan, Utt
 
 PlayState = Literal["playing", "paused", "answering", "polling"]
 """What the page is doing. v0.6 adds ``polling``: a poll's question has been played and the page waits for the
@@ -47,6 +57,41 @@ UTTER_MAX_BYTES = UTTER_RATE * 2 * UTTER_MAX_MS // 1000  # 640 000 bytes = 625 f
 PRE_MS_MAX = 2000  # upper bound of utter.open.pre_ms (the page's pre-roll is 27 frames = 864 ms)
 PARTIAL_GAP_MS = 150  # the server sends asr.partial for one id at most this often
 
+# v0.8 streaming downstream (§7.2): binary frames of a live answer's audio, server -> page
+STREAM_RATE = 24000  # Hz, the only rate of a downstream stream (PCM16LE, mono)
+STREAM_HEADER_BYTES = 8  # big-endian: bytes 0–3 stream (u32), bytes 4–7 sample0 (u32)
+STREAM_MAX_PAYLOAD = 48000  # PCM bytes after the header: at most 1 s (24000 samples); at least 2, always even
+STREAM_MAX_GAP_MS = 2000  # the page fills a gap before sample0 with silence up to this; a larger jump is played at once
+STREAM_OVERLAP_SAMPLES = 8  # the page drops a frame's first samples that overlap what it has, within this tolerance
+
+_HEADER = struct.Struct(">II")
+
+
+def pack_stream_frame(stream: int, sample0: int, pcm: bytes) -> bytes:
+    """One downstream binary frame: the 8-byte header (``stream``, ``sample0``, both u32 big-endian) and ``pcm``
+    (PCM16LE mono at ``STREAM_RATE``, an even number of bytes, 2 … ``STREAM_MAX_PAYLOAD``). ``stream`` is the
+    ``live.utt.stream`` of the sentence (1 … 2**32 − 1, never 0); ``sample0`` is the index of the frame's first sample
+    counted from the start of that stream (0 for the first frame)."""
+    if not 0 < stream < 2**32:
+        raise ValueError(f"stream must be 1 … 2**32-1, not {stream}")
+    if not 0 <= sample0 < 2**32:
+        raise ValueError(f"sample0 must be 0 … 2**32-1, not {sample0}")
+    if not pcm or len(pcm) % 2 or len(pcm) > STREAM_MAX_PAYLOAD:
+        raise ValueError(f"pcm must be an even number of bytes, 2 … {STREAM_MAX_PAYLOAD}, not {len(pcm)}")
+    return _HEADER.pack(stream, sample0) + bytes(pcm)
+
+
+def unpack_stream_frame(frame: bytes) -> tuple[int, int, bytes]:
+    """``(stream, sample0, pcm)`` of a downstream binary frame; ``ValueError`` for anything ``pack_stream_frame``
+    would not have produced (short, odd, empty or oversized payload, stream 0)."""
+    if len(frame) < STREAM_HEADER_BYTES + 2:
+        raise ValueError(f"a stream frame has the 8-byte header and at least one sample, not {len(frame)} bytes")
+    stream, sample0 = _HEADER.unpack_from(frame)
+    pcm = bytes(frame[STREAM_HEADER_BYTES:])
+    if stream == 0 or len(pcm) % 2 or len(pcm) > STREAM_MAX_PAYLOAD:
+        raise ValueError("bad stream frame (stream 0, odd or oversized payload)")
+    return stream, sample0, pcm
+
 NoticeCode = Literal["model_fallback", "vet_cut", "tts_silent", "stt_degraded", "prep_tail"]
 """``notice.code``: model_fallback = a live answer fell back (``text`` gives the kind only, never the question);
 vet_cut = stanzas were cut because a claim failed the vet; tts_silent = the voice service failed, the lesson plays
@@ -65,6 +110,10 @@ class ClientCaps(Model):
                     "the page can also stream it as utter.open + PCM frames + utter.close, and does so only when "
                     "ready.stream.asr is true (otherwise it uses utter + WAV as for server)")
     vad: Literal["silero", "rms", "none"]
+    tts: Literal["stream"] | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="v0.8: stream = the page can play a live answer's audio as binary frames (ring buffer); the server "
+                    "streams only then (ready.stream.tts). Absent = whole-sentence audio files only (v0.7 pages)")
 
 
 class Greet(Model):
@@ -205,7 +254,9 @@ class ReadyStream(Model):
 
     asr: bool = Field(description="streaming recognition: the page may send utter.open + PCM frames + utter.close "
                                   "(only when caps.asr is stream); false: whole utterances (utter + WAV) only")
-    tts: bool = Field(description="streamed audio of live answers (v0.8); always false in v0.7")
+    tts: bool = Field(description="streamed audio of live answers (v0.8): true when caps.tts is stream and the session "
+                                  "has a streaming voice (contracts.ports.StreamTtsPort); the sentences of a live answer "
+                                  "then come as live.utt with stream + binary frames + live.sealed. Always false in v0.7")
 
 
 class Ready(Model):
@@ -256,7 +307,13 @@ class Ruling(Model):
 
 
 class LiveUtt(Model):
-    """One sentence of a live answer: a complete, baked ``Utt``."""
+    """One sentence of a live answer: a complete, baked ``Utt``.
+
+    v0.8 streamed (``stream`` set): sent as soon as the sentence is compiled and vetted, before its audio exists.
+    ``utt.audio`` is null, ``utt.timing`` is ``interp``, ``utt.dur`` and ``utt.times`` are the interpolated
+    estimate and the ops' ``t`` / ``dur`` were baked on it. The audio follows as binary frames of this stream number,
+    then possibly ``live.times`` (the engine's timing), then ``live.sealed`` (the real length). The page plays the
+    stream from its ring buffer and runs this sentence's clock on the samples played (§5.7)."""
 
     t: Literal["live.utt"]
     seq: int = Field(description="0-based index within this answer")
@@ -264,6 +321,34 @@ class LiveUtt(Model):
     turn: int | None = Field(default=None, exclude_if=lambda v: v is None,
                              description="v0.6: the turn this sentence answers (ruling.turn); the page drops a sentence "
                                          "whose turn is lower than the current one")
+    stream: int | None = Field(default=None, exclude_if=lambda v: v is None, ge=1, lt=2**32,
+                               description="v0.8: number of the binary stream that carries this sentence's audio (u32, "
+                                           "1 … 2**32 − 1, one per streamed sentence, increasing within a session, never "
+                                           "reused); absent = a whole-sentence file at utt.audio, or silent")
+
+
+class LiveTimes(Model):
+    """v0.8: the character timing of a streamed sentence, from the voice engine (or aligned), replacing the
+    interpolated ``utt.times`` as a whole. The page recomputes the ``t`` of every op of that sentence that has not
+    started yet from the new times; an op already being written keeps its start and only ever gets longer (§5.7).
+    May come at any time after the sentence's ``live.utt`` and before or after its ``live.sealed``, at most once per
+    sentence in the usual case (a later one replaces an earlier one). Never sent for a sentence that is not
+    streamed, nor after the turn was cancelled."""
+
+    t: Literal["live.times"]
+    utt: str = Field(description="Utt.id of the streamed sentence (its live.utt came first)")
+    times: list[TimeSpan] = Field(description="[c0, c1, t0, t1] spans over utt.say, ms from the first sample of the "
+                                              "stream, as Utt.times")
+
+
+class LiveSealed(Model):
+    """v0.8: every binary frame of the streamed sentence ``utt`` has been sent; ``dur`` is the real length of its
+    audio (samples sent / 24). No frame of that stream follows. A cancelled stream (halt, a new ruling.commit) gets
+    no ``live.sealed``: the page drops it by its turn."""
+
+    t: Literal["live.sealed"]
+    utt: str = Field(description="Utt.id of the streamed sentence")
+    dur: int = Field(ge=0, description="ms of audio in the stream")
 
 
 class ResumeAt(Model):
@@ -325,5 +410,5 @@ class ErrorMsg(Model):
 
 
 DownMsg = Annotated[Union[Ready, AsrFinal, Ruling, LiveUtt, TurnEnd, ErrorMsg, PollResult, TutorState, Notice,
-                          AsrPartial],
+                          AsrPartial, LiveTimes, LiveSealed],
                     Field(discriminator="t")]

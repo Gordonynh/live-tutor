@@ -115,8 +115,8 @@ def test_dual_differ_caps_at_model():
 
 
 def test_unit_never_bound():
-    v = one("phys", r"20\,\text{m/s}")
-    assert (v.state, v.why) == ("open", "unit")
+    v = one("phys", r"20\,\text{m/s}")  # v0.8: a quantity on its own asserts nothing (was open / unit)
+    assert v.state == "ok"
     v = one("phys", r"5m=10")
     assert (v.state, v.why) == ("open", "unit")
     assert one("phys", r"m\times 5=10").state == "ok"

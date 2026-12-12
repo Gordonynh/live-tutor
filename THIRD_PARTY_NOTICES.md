@@ -78,3 +78,15 @@ macOS licence covers those system voices for personal use and does not allow red
 the clips are git-ignored and never committed or shipped; the test runners generate them locally
 (`--ensure`). If shareable clips are ever needed, use AISHELL-1 (Apache-2.0) excerpts or an adult's own
 recording made with written consent (V05-ARCH §10), and list them here.
+
+## v0.8
+
+Nothing new is copied, adapted or shipped, and no dependency was added (`pnpm-lock.yaml`, `uv.lock` and every
+`package.json` / `pyproject.toml` are unchanged by v0.8). Streamed synthesis, the ring worklet and its Hermite
+resampler, the plane-geometry kernel (marching squares included) and renderer, parameter sliders, units (SymPy's own
+`sympy.physics.units`, BSD-3-Clause, part of the existing SymPy dependency), pages, the dark theme and generated
+pictures are written for this repository. The DashScope / Volcengine streaming adapters extend the v0.4 files that
+already carry the DeepTutor header above; their new streaming code and the wire-format mocks
+(`tutor/testing/mock_dashscope.py`, `mock_volcengine.py`) follow the vendors' public protocol descriptions and are
+not copied from DeepTutor. Generated pictures are off by default; images an image model returns belong to whoever
+runs it and are never committed (they live under the git-ignored `data/lessons/<id>/pics/`).

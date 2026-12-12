@@ -55,8 +55,10 @@ def test_reads(tex, want):
 @pytest.mark.parametrize("tex,why", [
     (r"x+1或2", "parse"), (r"\overrightarrow{AB}", "parse"), (r"a_10", "parse"), (r"x^23", "parse"),
     (r"\log x", "parse"), (r"\int x\,dx", "parse"), (r"\frac{1}{0}", "parse"), (r"\angle A", "parse"),
-    (r"20\,\text{m/s}", "unit"), (r"5m", "unit"), (r"3\,\mathrm{kg}", "unit"), (r"20\text{米}", "unit"),
-    (r"2\,\text{m/s}^2", "unit"), (r"x" * 401, "parse"), (r"(" * 45 + "x" + ")" * 45, "parse"),
+    # v0.8 (WP8-H): 20\,\text{m/s}, 3\,\mathrm{kg}, 20\text{米}, 2\,\text{m/s}^2 are read as quantities now
+    # (test_v08_units.py); letters after a number in a basis without units, and unit words that cannot be checked,
+    # are still open / unit
+    (r"5m", "unit"), (r"5\,\text{元}", "unit"), (r"x" * 401, "parse"), (r"(" * 45 + "x" + ")" * 45, "parse"),
     (r"\text{面积}", "parse"),
 ])
 def test_open(tex, why):
@@ -71,9 +73,8 @@ def test_unit_letter_is_never_substituted():
         "scenes": [{"name": "W", "kind": "calc", "vars": [], "funcs": [], "lets": [{"name": "m", "expr": "2", "line": 2}],
                     "asks": [{"name": "f", "expr": {"fn": "value", "args": ["m"], "kw": {}}, "line": 3}],
                     "proves": [], "checks": []}]}))
-    with pytest.raises(VetOpen) as e:
-        read(r"20\,\text{m/s}", env)
-    assert e.value.why == "unit"
+    (p,) = read(r"20\,\text{m/s}", env)  # v0.8: a written unit is a quantity, its m is never the mass
+    assert p.sides[0].expr == 20 and p.sides[0].dim is not None
     with pytest.raises(VetOpen) as e:
         read(r"5m=10", env)
     assert e.value.why == "unit"

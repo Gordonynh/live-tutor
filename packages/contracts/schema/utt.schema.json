@@ -1205,7 +1205,7 @@
     },
     "OpPic": {
       "additionalProperties": false,
-      "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.",
+      "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.\n\nv0.8 ``pic gen := 一句图注``: ``gen`` is set and the card shows a generated illustration instead; the crop fields\nare then fixed (``material`` \"\", ``page`` 0, ``quad`` = ``PIC_GEN_QUAD``, the whole image, ``src``\n\"gen.<n>\") so that a v0.7 page, which does not know ``gen``, still validates the op. A renderer looks at ``gen``\nfirst.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -1216,6 +1216,18 @@
           "description": "reveal duration in ms",
           "title": "Dur",
           "type": "integer"
+        },
+        "gen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PicGen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: a generated illustration (the crop fields are fixed); absent = a crop"
         },
         "id": {
           "description": "<utt id>.<n>, n counts from 1 within the utterance",
@@ -1228,7 +1240,7 @@
           "type": "string"
         },
         "material": {
-          "description": "material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`)",
+          "description": "material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`). \"\" for a generated picture (v0.8)",
           "title": "Material",
           "type": "string"
         },
@@ -1270,7 +1282,7 @@
           "type": "array"
         },
         "src": {
-          "description": "the anchor block it comes from, relative form: \"q1.fig1\"",
+          "description": "the anchor block it comes from, relative form: \"q1.fig1\"; a generated picture: \"gen.<n>\"",
           "title": "Src",
           "type": "string"
         },
@@ -1890,6 +1902,64 @@
         "tag"
       ],
       "title": "OpWipe",
+      "type": "object"
+    },
+    "PicGen": {
+      "additionalProperties": false,
+      "description": "A generated illustration (v0.8, script ``pic gen := 一句图注``; OPS §13.3, TEACH §11; optional, off by default).\nOnly an illustration: the narration never depends on what the picture shows, and exact geometry or data are\nnever drawn this way (use plane2d / plot2d). The card keeps room at the ``w`` : ``h`` aspect from the start, so\nnothing moves when the image arrives; until then, or when it failed, the card shows a placeholder. The corner tag\n「示意插图」 belongs to the card.",
+      "properties": {
+        "caption": {
+          "description": "the one-sentence caption written under the card (the script's text; the server derives the generation prompt from it, never from anything the student said)",
+          "title": "Caption",
+          "type": "string"
+        },
+        "h": {
+          "description": "height of the requested image in px (768)",
+          "title": "H",
+          "type": "integer"
+        },
+        "img": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "URL of the image relative to the lesson base URL (PNG / JPEG / WebP, never SVG); null unless ready",
+          "title": "Img"
+        },
+        "n": {
+          "description": "1-based number of the generated picture in the lesson, at most PIC_GEN_MAX (4)",
+          "title": "N",
+          "type": "integer"
+        },
+        "state": {
+          "description": "pending: not generated (yet): placeholder; ready: img is the picture; failed: generation timed out (15 s), was refused or is switched off: the failure card, the lesson goes on",
+          "enum": [
+            "pending",
+            "ready",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "w": {
+          "description": "width of the requested image in px (1024); with h, the aspect the card reserves",
+          "title": "W",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "caption",
+        "n",
+        "w",
+        "h",
+        "state",
+        "img"
+      ],
+      "title": "PicGen",
       "type": "object"
     },
     "PollOpt": {

@@ -16,9 +16,14 @@ Steps, in order:
    size commands; ``\\dfrac`` ``\\tfrac`` → ``\\frac``; ``\\cdot`` ``\\times`` → ``*``; ``^\\circ`` ``°`` → degrees
    (``·π/180``); ``\\%`` → ``/100``.
 2. Lex. CJK outside ``\\text{}`` → open (``parse``; rule 5 forbids it anyway).
-3. Units (before any binding): a number followed by a unit letter group of ``UNIT_LETTERS``, or a
-   ``\\text{}`` / ``\\mathrm{}`` whose content is a unit → open (``unit``), even when the letter is bound
-   (the m of 20 m is never the mass m).
+3. Units (v0.8, WP8-H; ``fold_units`` and ``vet/units.py``): a ``\\text{}`` / ``\\mathrm{}`` whose content is a
+   physical unit (``m/s``, ``\\text{m/s}^2``, ``米``), or letters right after a number that form a unit word
+   when the basis has units and binds none of them (``20 m/s``), become one ``unit`` token: a quantity, SI
+   magnitude × dimension markers. Letters after a number in a basis without units, or that the basis binds,
+   and unit words that cannot be checked (元, 个, °C …) → open (``unit``), as in v0.5 (the m of 20 m is never
+   the mass m). Each side is then split into its SI magnitude and dimension, and ``units.reconcile`` checks
+   every relation: written dimensions that disagree → ``bad``; consistent → the sides are compared as SI
+   magnitudes (a side without any unit is read in the relation's unit).
 4. ``\\text{或}`` / ``且`` / ``or`` / ``and`` split a piece into any / all groups; other ``\\text{}`` → parse.
 5. Top level: ``\\Rightarrow`` ``\\therefore`` ``\\Leftrightarrow`` ``⇒`` ``∴`` cut segments (one derivation
    step each); relation symbols ``= < > \\le \\ge \\ne \\approx \\in`` cut a segment into sides, each side is
@@ -38,10 +43,13 @@ Public entry: ``read(tex, env) -> list[Node]`` (one node per derivation segment)
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import sympy as sp
+
+from .. import calc_units as cu
+from . import units as vu
 
 MAX_LEN = 400
 MAX_DEPTH = 40
@@ -49,7 +57,8 @@ MAX_DIGITS = 15
 MAX_EXP = 200  # |integer exponent| on a numeric base
 MAX_FACT = 200
 
-# Common unit letters (§2.4.3 item 6) plus the usual length prefixes; longest first when matching.
+# Common unit letters (§2.4.3 item 6) plus the usual length prefixes; longest first when matching. Since v0.8 only
+# the fallback for letters after a number that cannot be read as a unit here (open / unit).
 UNIT_LETTERS = ("mol", "min", "kg", "Pa", "Hz", "km", "cm", "mm", "m", "s", "g", "N", "J", "W", "V", "A", "K",
                 "h", "L")
 _UNIT_TEXT = set(UNIT_LETTERS) | {"ms", "kJ", "kW", "mA", "mL", "t", "C", "Ω", "°C", "rad"}
@@ -105,6 +114,9 @@ _UNI = {
 _CJK = re.compile(r"[㐀-䶿一-鿿　-〿＀-￯]")
 _DECIMAL = re.compile(r"^[+-]?\d+(\.\d+)?$")
 PM = sp.Symbol("vet_pm__")  # ± marker: expanded into the + and − readings after parsing
+# FIX8 #4: a written 0 with a unit (0\,\text{m}) is this symbol × markers while the dimensions are checked, so it
+# keeps its dimension (0 × markers would be 0); it becomes 0 again in the side's magnitude
+ZQ = sp.Symbol("vet_zero_q__", positive=True)
 
 
 class VetOpen(Exception):
@@ -125,8 +137,13 @@ class Tok:
 @dataclass
 class Side:
     text: str  # canonical source text (tokens joined), for diagnostics and the approx rule
-    expr: object  # sp.Expr, or an sp.Set for the right side of \in
+    expr: object  # sp.Expr (v0.8: the SI magnitude when units are involved), or an sp.Set for the right side of \in
     toks: tuple = ()
+    dim: object = None  # v0.8: calc_units.Dim of a side with a unit or a quantity on it; None = bare
+    err: tuple | None = None  # v0.8: ("conflict" | "mixed", message) when the side mixes dimensions
+    unit: object = None  # v0.8: the calc_units.Unit the side's value is written / shown in
+    num: str | None = None  # v0.8: the plain number of a side that is one number (with or without a unit)
+    bare: bool = False  # v0.8: a side without units read in the relation's unit
 
 
 @dataclass
@@ -135,6 +152,7 @@ class Piece:
 
     sides: list[Side]
     ops: list[str]
+    unit_state: tuple | None = None  # v0.8: None, ("bad", counter) or ("open", detail) from units.reconcile
 
 
 @dataclass
@@ -192,7 +210,11 @@ def normalise(tex: str) -> str:
             out.append(chr(ord(ch) - 0xFEE0))
         else:
             out.append(ch)
-    return "".join(out)
+    # FIX8 #11: the old switch form {\rm s} is \mathrm{s}
+    return _RM_SWITCH.sub(lambda m: "\\mathrm{" + m.group(2) + "}", "".join(out))
+
+
+_RM_SWITCH = re.compile(r"\{\s*\\(rm|mathrm)\s+([^{}\\]*?)\s*\}")
 
 
 def _group_raw(s: str, i: int) -> tuple[str, int]:
@@ -226,6 +248,8 @@ def lex(tex: str) -> list[Tok]:
     while i < n:
         ch = s[i]
         if ch.isspace() or ch == "~":
+            if toks and toks[-1].k == "num":
+                toks.append(Tok("sp", " "))  # v0.8: space after a number (20 m vs 2g), dropped by fold_units
             i += 1
         elif ch.isdigit() or (ch == "." and i + 1 < n and s[i + 1].isdigit()):
             j = i
@@ -248,6 +272,8 @@ def lex(tex: str) -> list[Tok]:
             if not nxt.isalpha():
                 i += 2
                 if nxt in ",;:! ":
+                    if toks and toks[-1].k == "num":
+                        toks.append(Tok("sp", " "))
                     continue
                 if nxt == "{":
                     toks.append(Tok("setl", "{"))
@@ -270,7 +296,8 @@ def lex(tex: str) -> list[Tok]:
                 continue
             if name in _TEXTLIKE:
                 raw, i = _group_raw(s, i)
-                toks.extend(_text_token(raw.strip(), name))
+                prev = toks[-2] if len(toks) > 1 and toks[-1].k == "sp" else (toks[-1] if toks else None)
+                toks.extend(_text_token(raw.strip(), name, prev))
                 continue
             if name == "mathbb":
                 raw, i = _group_raw(s, i)
@@ -319,11 +346,13 @@ def lex(tex: str) -> list[Tok]:
     return out
 
 
-def _text_token(raw: str, cmd: str) -> list[Tok]:
+def _text_token(raw: str, cmd: str, prev: Tok | None = None) -> list[Tok]:
     if not raw:
         return []
     if cmd in ("mathrm", "operatorname", "rm") and raw in FUNCS:
         return [Tok("func", raw)]
+    if cmd in ("mathrm", "rm") and prev is not None and prev.k == "num" and raw in cu.UNIT_WORDS:
+        return [Tok("text", raw)]  # 10\,\mathrm{N}: an upright letter after a number is a unit (v0.8)
     if cmd in ("mathrm", "mathit", "mathbf", "rm") and len(raw) == 1 and raw.isascii() and raw.isalpha():
         return [Tok("dmark", "d")] if raw == "d" else [Tok("let", raw)]
     return [Tok("text", raw)]
@@ -352,23 +381,151 @@ def _segment_units(w: str) -> bool:
     return any(w.startswith(u) and _segment_units(w[len(u):]) for u in sorted(_UNIT_TEXT, key=len, reverse=True))
 
 
-def check_units(toks: list[Tok]) -> None:
-    """Raise ``VetOpen("unit")`` for a number followed by a unit, or a \\text{} holding a unit."""
-    for i, t in enumerate(toks):
-        if t.k == "text" and t.v not in OR_WORDS | AND_WORDS and is_unit_text(t.v):
-            raise VetOpen("unit", t.v)
-        if t.k != "num":
+def _letter_run(toks: list[Tok], j: int) -> tuple[str, int]:
+    run = ""
+    while j < len(toks) and toks[j].k == "let":
+        run += toks[j].v
+        j += 1
+    return run, j
+
+
+def _old_unit_rule(run: str, nxt: Tok | None) -> bool:
+    """v0.5 (revision 6): letters after a number that look like a unit."""
+    if run and any(run == u for u in UNIT_LETTERS):
+        return True
+    return bool(run and any(run.startswith(u) for u in UNIT_LETTERS) and nxt in (Tok("op", "/"), Tok("op", "^"))
+                and _segment_units(run))
+
+
+def _bound(env, word: str) -> bool:
+    """Does the basis bind this word or one of its letters (then 20 m might be 20 times the mass m)?"""
+    names = getattr(env, "names", None) or {}
+    table = getattr(env, "table", None) or {}
+    funcs = getattr(env, "funcs", None) or {}
+    return any(x in names or x in table or x in funcs for x in {word, *word})
+
+
+def _power(toks: list[Tok], j: int) -> tuple[int | None, int]:
+    """``^2``, ``^{-1}``, ``^-1`` at ``j`` → (power, index after), or (None, j)."""
+    if j >= len(toks) or toks[j] != Tok("op", "^"):
+        return None, j
+    k = j + 1
+    brace = k < len(toks) and toks[k].k == "lc"
+    k += brace
+    neg = k < len(toks) and toks[k] == Tok("op", "-")
+    k += neg
+    if k >= len(toks) or toks[k].k != "num" or not toks[k].v.isdigit() or (not brace and len(toks[k].v) > 1):
+        return None, j
+    p = int(toks[k].v) * (-1 if neg else 1)
+    k += 1
+    if brace:
+        if k >= len(toks) or toks[k].k != "rc":
+            return None, j
+        k += 1
+    return (p if p else None), k
+
+
+def _unit_at(toks: list[Tok], j: int, env, letters: bool) -> tuple[list | None, int]:
+    """One unit piece at ``j``: a ``\\text{}`` unit, or (``letters``) a run of letters that is a unit word the
+    basis does not bind; with a power right after it."""
+    t = toks[j] if j < len(toks) else None
+    if t is None:
+        return None, j
+    if t.k == "text" and t.v not in OR_WORDS | AND_WORDS:
+        f = vu.text_unit(t.v)
+        if f is None:
+            return None, j
+        j += 1
+    elif t.k == "greek" and t.v == "Omega" and letters:
+        f, j = [("ohm", 1)], j + 1
+    elif t.k == "let" and letters:
+        run, k = _letter_run(toks, j)
+        if run not in cu.UNIT_WORDS or _bound(env, run):
+            return None, j
+        f, j = [(run, 1)], k
+    else:
+        return None, j
+    p, j = _power(toks, j)
+    if p is not None:
+        w, q = f[-1]
+        f[-1] = (w, (1 if q > 0 else -1) * p)
+    return f, j
+
+
+def fold_units(toks: list[Tok], env) -> list[Tok]:
+    """v0.8: unit literals → one ``unit`` token each (see the module docstring, step 3). Raises
+    ``VetOpen("unit")`` for what still cannot be checked."""
+    on = bool(getattr(env, "units_on", False))
+    clean, gaps, pending = [], [], False
+    for t in toks:  # the space markers of lex: dropped here, remembered as "a space before this token"
+        if t.k == "sp":
+            pending = True
             continue
-        j = i + 1
-        run = ""
-        while j < len(toks) and toks[j].k == "let":
-            run += toks[j].v
-            j += 1
-        if run and any(run == u for u in UNIT_LETTERS):
-            raise VetOpen("unit", run)
-        if run and any(run.startswith(u) for u in UNIT_LETTERS) and j < len(toks) and toks[j] in (
-                Tok("op", "/"), Tok("op", "^")) and _segment_units(run):
-            raise VetOpen("unit", run)
+        clean.append(t)
+        gaps.append(pending)
+        pending = False
+    toks = clean
+    out: list[Tok] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        after_num = bool(out) and out[-1].k == "num"
+        gap = gaps[i]
+        start = None
+        if t.k == "text" and t.v not in OR_WORDS | AND_WORDS:
+            # a unit follows what it measures: a number, a bracket or another unit (P(\text{A}) is an event)
+            if out and out[-1].k in ("num", "rp", "rc", "rb", "unit"):
+                start, j = _unit_at(toks, i, env, letters=False)
+            if start is None and (vu.not_checked(t.v) or is_unit_text(t.v)):
+                raise VetOpen("unit", t.v)
+        elif after_num and t.k == "greek" and t.v == "Omega" and not _bound(env, "Omega"):
+            start, j = [("ohm", 1)], i + 1  # FIX8 #11: 3\,\Omega
+            p, j = _power(toks, j)
+            if p is not None:
+                start = [("ohm", p)]
+        elif (after_num and t == Tok("greek", "mu") and i + 1 < len(toks) and toks[i + 1].k == "text"
+              and not _bound(env, "mu")):
+            start = vu.text_unit("μ" + toks[i + 1].v)  # FIX8 #11: 2\,\mu\text{m}
+            if start is None:
+                raise VetOpen("unit", "μ" + toks[i + 1].v)
+            start, j = list(start), i + 2
+            p, j = _power(toks, j)
+            if p is not None:
+                w, q = start[-1]
+                start[-1] = (w, (1 if q > 0 else -1) * p)
+        elif after_num and t.k in ("let", "greek"):
+            run, k = _letter_run(toks, i)
+            nxt = toks[k] if k < len(toks) else None
+            if on:  # a basis with units: a unit word the basis does not bind is a unit
+                start, j = _unit_at(toks, i, env, letters=True)
+                if start is None and run in cu.UNIT_WORDS:
+                    if gap:  # 20 m with a bound m: the unit or the mass? open, as in v0.5
+                        raise VetOpen("unit", run)
+                    # 2g with a bound g, no space: the product 2·g (2g, mg, 2gh are how physics writes it)
+                elif start is None and _old_unit_rule(run, nxt):
+                    raise VetOpen("unit", run)
+            elif _old_unit_rule(run, nxt):  # no units in the basis: the v0.5 rule, unchanged
+                raise VetOpen("unit", run)
+        if start is None:
+            out.append(t)
+            i += 1
+            continue
+        factors = list(start)
+        while j < len(toks) and toks[j] in (Tok("op", "/"), Tok("op", "*")):
+            more, k = _unit_at(toks, j + 1, env, letters=on and after_num)
+            if more is None:
+                # FIX8 #2: km/h with a bound h: the unit hour or km ÷ the value of h? open, as 4 h is
+                if toks[j].v == "/" and j + 1 < len(toks) and toks[j + 1].k == "let":
+                    run, _ = _letter_run(toks, j + 1)
+                    if run in cu.UNIT_WORDS and _bound(env, run):
+                        raise VetOpen("unit", run)
+                break
+            polarity = -1 if toks[j].v == "/" else 1
+            factors += [(w, polarity * p) if n == 0 else (w, p) for n, (w, p) in enumerate(more)]
+            j = k
+        out.append(Tok("unit", vu.form_of(factors)))
+        i = j
+    return out
 
 
 def _depth_split(toks: list[Tok], is_cut) -> tuple[list[list[Tok]], list[Tok]]:
@@ -391,6 +548,9 @@ def _depth_split(toks: list[Tok], is_cut) -> tuple[list[list[Tok]], list[Tok]]:
 def text_of(toks) -> str:
     out = []
     for t in toks:
+        if t.k == "unit":  # v0.8: a unit shows as written in diagnostics (20 m/s)
+            out.append(" " + vu.unit_of(t.v).form)
+            continue
         out.append({"cmd": "\\" + t.v, "func": "\\" + t.v, "greek": "\\" + t.v}.get(t.k, t.v)
                    if t.k not in ("rel",) else {"eq": "=", "lt": "<", "gt": ">", "le": "\\le", "ge": "\\ge",
                                                 "ne": "\\ne", "approx": "\\approx", "in": "\\in"}[t.v])
@@ -498,7 +658,7 @@ class _Parser:
     def _starts_factor(self, t: Tok | None) -> bool:
         if t is None:
             return False
-        if t.k in ("num", "let", "greek", "name", "func", "lp", "lc"):
+        if t.k in ("num", "let", "greek", "name", "func", "lp", "lc", "unit"):
             return True
         if t.k == "bar":
             return self.abs_open == 0
@@ -542,6 +702,12 @@ class _Parser:
             self.take()
             base = _pow(base, self.sup())
             base = self.post_ops(base)
+        # FIX8 #3: a number with its unit is one factor, tighter than * and / (20 m / 4 s = (20 m)/(4 s))
+        while self.at("unit") and not (isinstance(base, sp.Expr) and cu.has_marks(base)):
+            t = self.take()
+            if isinstance(base, sp.Expr) and base == 0:
+                base = ZQ  # FIX8 #4: 0 m keeps its dimension
+            base = base * vu.quantity_of(t.v)
         return base
 
     def postfix(self):
@@ -636,6 +802,9 @@ class _Parser:
         if t.k == "num":
             self.take()
             return _num(t.v)
+        if t.k == "unit":
+            self.take()
+            return vu.quantity_of(t.v)
         if t.k in ("let", "greek", "name"):
             return self.atom_letter()
         if t.k == "lp":
@@ -735,10 +904,7 @@ class _Parser:
         name = base if t.k == "let" else base
         fn = self.env.func(name) if t.k == "let" else None
         if fn is not None and self.at("lp"):
-            arg = self.paren_arg()
-            var, body = fn
-            body = sp.diff(body, var, primes) if primes else body
-            return body.subs(var, arg)
+            return self.apply(fn, self.paren_arg(), primes)
         if t.k == "let" and name in ("f", "g", "h", "F", "G", "H", "P") and self.at("lp") and fn is None:
             start = self.i
             self.paren_arg()
@@ -757,9 +923,17 @@ class _Parser:
     def call_or(self, name, v):
         fn = self.env.func(name)
         if fn is not None and self.at("lp"):
-            arg = self.paren_arg()
-            return fn[1].subs(fn[0], arg)
+            return self.apply(fn, self.paren_arg(), 0)
         return v
+
+    def apply(self, fn, arg, primes: int = 0):
+        """A bound function at ``arg`` (v0.8: the environment may convert a quantity argument, ``units.DimView``)."""
+        hook = getattr(self.env, "apply", None)
+        if hook is not None:
+            return hook(fn, arg, primes)
+        var, body = fn
+        body = sp.diff(body, var, primes) if primes else body
+        return body.subs(var, arg)
 
     def paren_arg(self):
         self.expect("lp")
@@ -1033,13 +1207,37 @@ def _side(toks: list[Tok], env: Names) -> Side:
     if not toks:
         raise VetOpen("parse", "empty side")
     toks = rewrite_names(toks, env)
-    v = _Parser(toks, env).whole()
+    try:
+        v = _Parser(toks, env).whole()
+        syms = getattr(env, "unit_syms", None)
+        # a dimensional side (a unit, a quantity on it), or a side that is just an unknown with a unit (t = 1 s):
+        # its unknowns carry their units
+        if syms and isinstance(v, sp.Expr) and (cu.has_marks(v) or v in syms):
+            v = _Parser(toks, vu.DimView(env)).whole()
+    except vu.UnitOpen as e:
+        raise VetOpen("unit", str(e)) from None
     if isinstance(v, sp.Basic) and not isinstance(v, sp.Expr):
         raise VetOpen("parse", "not an expression")
     if isinstance(v, int):
         v = sp.Integer(v)
-    check_tree(v)
-    return Side(text_of(toks), v, tuple(toks))
+    info = vu.side_info(v)
+    if isinstance(info.mag, sp.Basic) and info.mag.has(ZQ):
+        info.mag = info.mag.subs(ZQ, 0)
+    check_tree(info.mag)
+    units = [t for t in toks if t.k == "unit"]
+    if units and info.dim is None and info.err is None:
+        # FIX8 #2: written units that cancel (km/m) make a pure number, not a bare side that would be read
+        # in the relation's unit
+        info.dim = cu.ZERO
+    own = vu.unit_of(units[0].v) if len(units) == 1 else None
+    if own is not None and own.dim != info.dim:
+        own = None
+    body = [t for t in toks if t.k != "unit"]
+    num = None
+    if body and body[-1].k == "num" and all(t == Tok("op", "-") for t in body[:-1]) and len(body) <= 2 \
+            and (not units or toks[-1].k == "unit"):
+        num = ("-" if len(body) == 2 else "") + body[-1].v
+    return Side(text_of(toks), info.mag, tuple(toks), dim=info.dim, err=info.err, unit=own, num=num)
 
 
 def read_piece(toks: list[Tok], env: Names):
@@ -1070,28 +1268,29 @@ def read_piece(toks: list[Tok], env: Names):
         else:
             sides.append(_side(st, env))
     piece = Piece(sides, ops)
+    if any(s.dim is not None or s.err is not None for s in sides):
+        piece.unit_state = vu.reconcile(piece, env)
     if any(isinstance(s.expr, sp.Expr) and s.expr.has(PM) for s in sides):
-        plus = Piece([Side(s.text, s.expr.subs(PM, 1) if isinstance(s.expr, sp.Expr) else s.expr, s.toks) for s in sides],
-                     ops)
-        minus = Piece([Side(s.text, s.expr.subs(PM, -1) if isinstance(s.expr, sp.Expr) else s.expr, s.toks)
-                       for s in sides], ops)
+        plus = Piece([replace(s, expr=s.expr.subs(PM, 1) if isinstance(s.expr, sp.Expr) else s.expr) for s in sides],
+                     ops, piece.unit_state)
+        minus = Piece([replace(s, expr=s.expr.subs(PM, -1) if isinstance(s.expr, sp.Expr) else s.expr) for s in sides],
+                      ops, piece.unit_state)
         return Group("pm", [plus, minus])
     return piece
 
 
 def tokens(tex: str) -> list[Tok]:
-    """Lex and run the checks that do not need bindings (length, CJK, units)."""
+    """Lex and run the checks that do not need bindings (length, CJK). Units need the bindings (v0.8):
+    ``fold_units``."""
     if len(tex) > MAX_LEN:
         raise VetOpen("parse", "formula too long")
-    toks = lex(tex)
-    check_units(toks)
-    return toks
+    return lex(tex)
 
 
 def read(tex: str, env: Names | None = None) -> list:
     """A claim part → its derivation segments (cut at ⇒ ∴ ⇔), each a ``Piece`` or ``Group``."""
     env = env or NoNames()
-    toks = tokens(tex)
+    toks = fold_units(tokens(tex), env)
     if not toks:
         raise VetOpen("parse", "empty formula")
     segs, _ = _depth_split(toks, lambda t: t.k == "arrow")
@@ -1101,12 +1300,12 @@ def read(tex: str, env: Names | None = None) -> list:
 def parse_side(tex: str, env: Names | None = None) -> sp.Expr:
     """One expression (no relation) → SymPy; for the debug endpoint and tests."""
     env = env or NoNames()
-    return _side(tokens(tex), env).expr
+    return _side(fold_units(tokens(tex), env), env).expr
 
 
 def read_set(tex: str, env: Names | None = None):
     env = env or NoNames()
-    return parse_set(rewrite_names(tokens(tex), env), env)
+    return parse_set(rewrite_names(fold_units(tokens(tex), env), env), env)
 
 
 def decimal_places(text: str) -> int | None:

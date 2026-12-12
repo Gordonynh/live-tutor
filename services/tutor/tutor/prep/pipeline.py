@@ -112,6 +112,9 @@ class PrepDeps:
     # v0.6: write a model's lesson while it plays (b0 first, then stanza by stanza; the REST routes turn it on)
     stream: bool = False
     speeds: tuple[float, ...] = ()  # v0.6: playback speeds besides 1 to voice and bake (lesson@<x>.json)
+    # v0.8 (WP8-G, optional, default off): ``() -> (switch on, image port or None)``, read once per lesson after
+    # ``ready``; None = no generated pictures at all (every ``pic gen`` card is marked failed).
+    pictures: Callable[[], tuple[bool, object | None]] | None = None
 
 
 def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
@@ -410,6 +413,7 @@ async def prepare(
         # v0.6 integration: the speed packages are voiced after `ready`, so they never delay the first playback
         # (an online engine voices the lesson twice more); LessonState.speeds names them once they are there
         await _add_speeds(deps, folder, names, raw, lesson, bool(voiced))
+        await _pictures(deps, folder, lesson)
         return ready
     except ProviderError as e:  # docs/V04-ARCH.md §2.7: public text only, never the upstream body
         log.info("prep %s: model failed (%s)", lesson_id, e.code)
@@ -704,7 +708,25 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
     # come after `ready` (see `_add_speeds`)
     if not (pub.voiced and pub.silent):
         await _add_speeds(deps, pub.folder, pub.names, raw, lesson, bool(pub.voiced))
+    await _pictures(deps, pub.folder, lesson)
     return ready
+
+
+async def _pictures(deps: PrepDeps, folder: Path, lesson: Lesson) -> None:
+    """v0.8 (WP8-G): generate the lesson's ``pic gen`` pictures after ``ready`` (one at a time, 15 s each, never
+    failing the lesson) and write their states into every package of the lesson. A page that already has the lesson
+    sees them the next time it loads ``lesson.json`` (no message tells it; docs/handoff/V08.md gaps)."""
+    from . import pictures as pics
+
+    if not any(True for _ in pics.gen_ops(lesson)):
+        return
+    try:
+        on, port = deps.pictures() if deps.pictures is not None else (False, None)
+        report = await pics.make_pictures(lesson, folder, port, on=on)  # type: ignore[arg-type]
+        await asyncio.to_thread(pics.patch_package, folder, report.states)
+        log.info("prep pictures: %s", pics.summary(report.results))
+    except Exception:  # noqa: BLE001 - a picture never fails the lesson
+        log.exception("prep pictures failed")
 
 
 def _write_streamed(pub: _Publisher, lesson: Lesson, script: str, compiled: Compiled, extra: dict[str, str],

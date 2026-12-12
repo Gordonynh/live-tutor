@@ -127,6 +127,16 @@ class LiveBrain(QaBrain):
             tts = inner
         return tts  # type: ignore[return-value]
 
+    def stream_tts(self) -> Any:
+        """v0.8: the engine live answers stream with (``contracts.ports.StreamTtsPort``), or None when the engine of
+        model answers cannot stream (edge-tts, silent, no ``tts`` role). The session (``voice/session.py``) asks for it
+        at greet when the page said ``caps.tts == "stream"``; only compiled, vetted sentences reach its ``stream``."""
+        from contracts.ports import StreamTtsPort
+
+        tts = self._tts()
+        ok = tts is not None and getattr(tts, "name", "none") != "none" and isinstance(tts, StreamTtsPort)
+        return tts if ok else None
+
     # ---------------------------------------------------------------- Brain
 
     def _route(self, text: str, ctx: object) -> tuple[str, list[Utt] | None]:

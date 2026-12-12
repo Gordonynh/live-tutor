@@ -110,6 +110,20 @@
           "title": "Route",
           "type": "string"
         },
+        "tts": {
+          "anyOf": [
+            {
+              "const": "stream",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: stream = the page can play a live answer's audio as binary frames (ring buffer); the server streams only then (ready.stream.tts). Absent = whole-sentence audio files only (v0.7 pages)",
+          "title": "Tts"
+        },
         "vad": {
           "enum": [
             "silero",

@@ -20,6 +20,14 @@ const GENERAL_DEMOS = [
   { id: 'p09', title: '一元二次不等式', blurb: '解不等式并在数轴上表示 · 通用讲法，带核验标记' },
 ];
 
+// v0.8 samples (hand-written): an exact plane-geometry figure (plane2d: foot of an altitude, midpoints, the
+// circumcircle, right-angle / equal / parallel marks) and a physics problem whose quantities carry units
+// (fixtures/golden/p10|p11.lesson.json, compiled by fixtures/tools/build_golden_v08.py / build_golden_p11.py).
+const V08_DEMOS = [
+  { id: 'p10', title: '三角形的高与外接圆', blurb: '13-14-15 三角形：高、面积、中位线与外接圆半径 · 平面几何图' },
+  { id: 'p11', title: '竖直上抛', blurb: '最大高度、落地时间与离地 15 m 的时刻 · 带单位的演算与量纲核对' },
+];
+
 /** What happens to a problem none of the templates fits (v0.5): said under the form. */
 export const GENERAL_HINT = '模板之外的题也能讲：用通用讲法，能自动核对的步骤标 ✓，其余标「未核验」，请自己检查。';
 
@@ -82,7 +90,7 @@ export function Home() {
       </form>
       <h2>样例课</h2>
       <div className="demos">
-        {[...DEMOS, ...GENERAL_DEMOS].map((d) => (
+        {[...DEMOS, ...GENERAL_DEMOS, ...V08_DEMOS].map((d) => (
           <a key={d.id} className="card demo" href={`/?lesson=${hosted.includes(d.id) ? d.id : `golden-${d.id}`}`}>
             <strong>{d.title}</strong>
             <span>{d.blurb}</span>

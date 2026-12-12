@@ -36,7 +36,7 @@ export const VET_WHY_ZH: Record<VetWhy, string> = {
   text: '文字推理，无法机检',
   needs_check: '可能有增根，需要检验',
   premise: '前一步没能核对，这一步只保证由它推出',
-  unit: '含单位，暂不核对',
+  unit: '单位无法核对',
   plot: '图里的函数没能和演算对上',
   model: '两次独立理解题目得到的答案不一致',
 };

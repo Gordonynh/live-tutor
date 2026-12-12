@@ -15,3 +15,5 @@ playwright-report/
 .env.*
 !.env.example
 .vitest/
+# v0.8: eval_run.py --real results (manual runs against real providers; never committed)
+.results/

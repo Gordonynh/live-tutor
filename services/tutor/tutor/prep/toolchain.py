@@ -27,7 +27,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol
 
 from contracts import Claim, Fact, KernelPort, KernelResult, Lesson, TtsResult, VetBasis, VetVerdict
 
@@ -393,9 +393,13 @@ class BoardScriptToolchain:
 
     name = "boardscript"
 
-    def __init__(self, kernel: KernelPort, board_lint: BoardLint | None = None):
+    def __init__(self, kernel: KernelPort, board_lint: BoardLint | None = None,
+                 pic_gen: Callable[[], bool] | None = None):
         self.kernel = kernel
         self.board_lint = board_lint
+        # v0.8 (WP8-G): read at every compile; True keeps the script's ``pic gen`` lines (the settings switch, default
+        # off). None = off: the compiler drops those lines with a warning.
+        self.pic_gen = pic_gen
 
     def compile(self, src, materials, *, problem_text=None, strict=True, dual: DualMark | None = None,
                 partial: bool = False, vet_budget_ms: int | None = None) -> Compiled:
@@ -407,6 +411,8 @@ class BoardScriptToolchain:
             extra["partial"] = True
         if vet_budget_ms is not None:  # v0.6 WP6-K: a live answer's vet budget
             extra["vet_budget_ms"] = vet_budget_ms
+        if self.pic_gen is not None and self._pics_on():
+            extra["pic_gen"] = True
         try:
             out = boardscript.compile_detailed(
                 src,
@@ -428,9 +434,48 @@ class BoardScriptToolchain:
         compiled = Compiled(out.lesson, dict(out.results))
         if strict:
             wrong = self.pacing(src, compiled.lesson) + self.lint_board(src, compiled.lesson)
+            if extra.get("pic_gen"):
+                wrong += self.picture_details(src, compiled.lesson)
             if wrong:
                 raise ScriptError(wrong)
+        elif extra.get("pic_gen"):
+            leaning = self.picture_details(src, compiled.lesson)
+            if leaning:  # the last round: the sentence ships, so say so (ids and lines only, never the narration)
+                log.warning("prep: %d sentence(s) lean on a generated picture", len(leaning))
         return compiled
+
+    def pictures_on(self) -> bool:
+        """FIX8 #6: the settings switch as this toolchain reads it (False when it has none)."""
+        return self.pic_gen is not None and self._pics_on()
+
+    def picture_details(self, src: str, lesson: Lesson) -> list[str]:
+        """FIX8 #6: narration next to a generated picture that points into it (「看图中左边的…」) as compiler-style
+        diagnostics for the repair loop: the picture is only an illustration and may never arrive."""
+        from .pictures import detail_utts
+
+        found = detail_utts(lesson)
+        if not found:
+            return []
+        import boardscript
+
+        try:
+            lines, _ = op_lines(boardscript.parse(src), lesson)
+        except Exception:  # noqa: BLE001 - the check must never crash prep
+            lines = {}
+        ops = {u.id: [op.id for op in u.ops] for st in lesson.stanzas for u in st.utts}
+        out = []
+        for uid, pic in found:
+            line = next((lines[o] for o in ops.get(uid, []) if o in lines), None) or lines.get(pic or "", 1)
+            out.append(f"第{line}行 [插图] 讲稿依赖了生成插图里的细节（插图只作示意，可能没有生成出来）："
+                       "不要说「看图中左边的…」，只说「这张图示意了…」，或者把要看的东西用 fig 块画出来")
+        return out
+
+    def _pics_on(self) -> bool:
+        try:
+            return bool(self.pic_gen())  # type: ignore[misc]
+        except Exception:  # noqa: BLE001 - an unreadable switch is the default: off
+            log.exception("pictures switch unreadable; off")
+            return False
 
     def pacing(self, src: str, lesson: Lesson) -> list[str]:
         """v0.6 pacing check (V05-ARCH §5.2 item 3, ``boardscript.lint.pacing``) on the silent timeline: errors only,

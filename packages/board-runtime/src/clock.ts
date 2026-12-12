@@ -16,7 +16,31 @@ export interface Clock {
    * (`boardTime`); `now()`, and so every `pos` / `halt` report, never includes it.
    */
   syncMs?: number;
+  /**
+   * v0.8 (§5.7): external-source mode, for a streamed sentence of a live answer only. From `atMs` on, the
+   * clock runs on the frames `src` reports played (the ring worklet), so it holds through the pre-buffer and
+   * through underruns and never runs ahead of the sound. `set`, `stop` and `unfollow` leave the mode.
+   */
+  follow?(src: ExternalTime, atMs: number): void;
+  /** v0.8: back to the clock's own time base, continuing from where the external source had it. */
+  unfollow?(): void;
+  /** v0.8: in external-source mode */
+  readonly following?: boolean;
 }
+
+/** v0.8 (§5.7): what the clock follows in external-source mode (`StreamClip`). */
+export interface ExternalTime {
+  /**
+   * ms of the source handed to the audio device since the clock started following it (before output
+   * latency); it only grows while sound is produced. Not finite = nothing known yet (treated as 0).
+   */
+  playedMs(): number;
+}
+
+const playedOf = (src: ExternalTime): number => {
+  const v = src.playedMs();
+  return Number.isFinite(v) && v > 0 ? v : 0;
+};
 
 /** v0.6 (§5.3): the learner's offset is kept within ±this many ms. */
 export const SYNC_LIMIT_MS = 300;
@@ -46,6 +70,9 @@ export class FakeClock implements Clock {
   epoch = 0;
   private t = 0;
   private sync = 0;
+  /** v0.8: external source and the time it was followed from */
+  private ext: ExternalTime | null = null;
+  private extAt = 0;
   get syncMs(): number {
     return this.sync;
   }
@@ -58,6 +85,7 @@ export class FakeClock implements Clock {
     return this.sync;
   }
   now(): number {
+    if (this.ext && this.running) this.t = Math.max(this.t, this.extAt + playedOf(this.ext));
     return this.t;
   }
   start(): void {
@@ -65,17 +93,36 @@ export class FakeClock implements Clock {
     this.epoch++;
   }
   stop(): void {
+    this.now();
+    this.ext = null;
     this.running = false;
     this.epoch++;
   }
   set(ms: number): void {
+    this.ext = null;
     this.t = Math.max(0, ms);
     this.epoch++;
   }
-  /** Moves time forward if the clock is running; returns the new time. */
+  /** Moves time forward if the clock is running (and not following a source); returns the new time. */
   advance(ms: number): number {
-    if (this.running) this.t += ms;
-    return this.t;
+    if (this.running && !this.ext) this.t += ms;
+    return this.now();
+  }
+  /** v0.8: runs on `src` from `atMs` (no output latency on a fake clock). */
+  follow(src: ExternalTime, atMs: number): void {
+    this.ext = src;
+    this.extAt = Math.max(0, atMs);
+    this.t = this.extAt;
+    this.epoch++;
+  }
+  unfollow(): void {
+    if (!this.ext) return;
+    this.now();
+    this.ext = null;
+    this.epoch++;
+  }
+  get following(): boolean {
+    return this.ext !== null;
   }
 }
 
@@ -196,6 +243,10 @@ export class AudioClock implements Clock {
   private base = 0;
   private t0 = 0;
   private sync = 0;
+  /** v0.8: external source (§5.7), the clock time it was followed from, and the highest time answered */
+  private ext: ExternalTime | null = null;
+  private extAt = 0;
+  private extMax = 0;
   /** null when the time source estimates its own latency (`ContextTime`) */
   private readonly latency: OutputLatency | null;
   constructor(
@@ -226,9 +277,16 @@ export class AudioClock implements Clock {
     return boardTime(this, leadMs);
   }
   emitNow(): number {
+    if (this.ext && this.running) return this.extAt + playedOf(this.ext);
     return this.running ? this.base + (this.ctx.currentTime - this.t0) * 1000 : this.base;
   }
   now(): number {
+    if (this.ext && this.running) {
+      // v0.8: frames played minus the output latency, never backwards (a report may correct the
+      // extrapolation of the previous one slightly downwards)
+      this.extMax = Math.max(this.extMax, this.extAt + Math.max(0, playedOf(this.ext) - this.latencyMs));
+      return this.extMax;
+    }
     return this.running ? Math.max(this.base, this.emitNow() - this.latencyMs) : this.base;
   }
   /** AudioContext time at which samples for timeline position `ms` must be emitted. */
@@ -244,13 +302,46 @@ export class AudioClock implements Clock {
   stop(): void {
     if (!this.running) return;
     this.base = this.now();
+    this.ext = null;
     this.running = false;
     this.epoch++;
   }
   set(ms: number): void {
+    this.ext = null;
     this.base = Math.max(0, ms);
     this.t0 = this.ctx.currentTime;
     this.epoch++;
+  }
+  /**
+   * v0.8 (§5.7): external-source mode from `atMs`: `emitNow() = atMs + src.playedMs()`, `now()` = that minus
+   * the output latency (held at `atMs` until the first sample is heard), never decreasing. Only for a
+   * streamed sentence of a live answer; the main track never follows anything.
+   */
+  follow(src: ExternalTime, atMs: number): void {
+    this.ext = src;
+    this.extAt = Math.max(0, atMs);
+    this.extMax = this.extAt;
+    this.base = this.extAt;
+    this.t0 = this.ctx.currentTime;
+    this.epoch++;
+  }
+  /**
+   * v0.8: back to the context clock without a jump: the heard position stays where it is and the emit
+   * position keeps its lead of one output latency (what the ring already emitted is still on its way).
+   */
+  unfollow(): void {
+    if (!this.ext) return;
+    if (this.running) {
+      const heard = this.now();
+      const emit = this.emitNow();
+      this.base = heard;
+      this.t0 = this.ctx.currentTime - Math.max(0, emit - heard) / 1000;
+    }
+    this.ext = null;
+    this.epoch++;
+  }
+  get following(): boolean {
+    return this.ext !== null;
   }
 }
 

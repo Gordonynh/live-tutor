@@ -26,6 +26,19 @@ class TtsResult(BaseModel):
     timing: Literal["engine", "aligned"] = "engine"
 
 
+class TtsChunk(BaseModel):
+    """v0.8 (docs/V05-ARCH.md §6.7): one piece of a streamed sentence from ``TtsPort.stream``.
+
+    ``pcm``: PCM16LE mono at ``contracts.session.STREAM_RATE`` (24 kHz), an even number of bytes, following the
+    previous chunk without gap or overlap; may be empty when a chunk only brings word boundaries. An adapter whose
+    provider sends another rate resamples before yielding. ``words``: boundaries that became known with this chunk
+    (not the ones before), ms from the first sample of the sentence, as ``TtsResult.words``; the session collects
+    them and maps them onto characters with ``tutor.tts.timing`` for ``live.times``."""
+
+    pcm: bytes = b""
+    words: list[TtsWord] = []
+
+
 class SttResult(BaseModel):
     """v0.4 (docs/V04-ARCH.md §5.3). Times in ms from the start of the clip."""
 
@@ -77,6 +90,36 @@ class TtsPort(Protocol):
     name: str
 
     async def synthesize(self, say: str) -> TtsResult: ...
+
+    # v0.8 (docs/V05-ARCH.md §6.7). Declared for type checkers only, like ``KernelPort.vet``: ``isinstance(t, TtsPort)``
+    # keeps checking ``name`` and ``synthesize`` alone, so edge-tts and every v0.7 engine still are TtsPorts. Code that
+    # streams checks ``isinstance(t, StreamTtsPort)``.
+    if TYPE_CHECKING:
+        def stream(self, say: str) -> AsyncIterator[TtsChunk]:
+            """See ``StreamTtsPort.stream``."""
+            ...
+
+
+@runtime_checkable
+class StreamTtsPort(Protocol):
+    """The streaming method of ``TtsPort`` (v0.8) as its own runtime-checkable protocol. Implementations: the
+    OpenAI-compatible ``/audio/speech`` with ``response_format: "pcm"`` read in chunks (main), DashScope CosyVoice
+    WebSocket and Volcengine V3 SSE (optional adapters, each with a wire-format mock in ``tutor.testing``). edge-tts
+    gives MP3 only and stays on the whole-sentence path."""
+
+    name: str
+
+    def stream(self, say: str) -> AsyncIterator[TtsChunk]:
+        """Voice one sentence and yield its audio as it is made (an async generator; iterate with ``async for``).
+        ``say`` is the final spoken text of a sentence that was **compiled and vetted** (``Utt.say`` of a compiled
+        live answer); a model's tokens never go here (tutor/live/answerer.py states it and a test enforces it).
+        The first chunk should come as early as the provider allows (the v0.8 target: compiled sentence → first
+        audible sample ≤ 300 ms, model time not counted). Ends when the sentence is complete. Raises
+        ``tutor.tts.TtsUnavailable`` / ``TtsError`` or ``tutor.providers.ProviderError`` on failure, before or after
+        some chunks; the session then voices the sentence with ``synthesize`` if nothing was sent yet, else ends the
+        stream early with ``live.sealed``. Closing the iterator early (``aclose()``, the turn was cancelled) must
+        stop the provider request. Nothing is written to disk."""
+        ...
 
 
 @runtime_checkable

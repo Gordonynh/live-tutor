@@ -146,6 +146,19 @@
           "description": "name of the ask being checked",
           "title": "Name",
           "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8, calc only: the unit written after the value (check v == 20 m/s → \"m/s\"), in the normal form of ConstDecl.unit; absent = a pure number",
+          "title": "Unit"
         }
       },
       "required": [
@@ -221,6 +234,19 @@
         "name": {
           "title": "Name",
           "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: the unit written after the value (let v0 = 20 m/s → expr \"20\", unit \"m/s\"). Normal form: unit words of boardscript.parser.UNIT_WORDS joined by \"*\" and \"/\", left to right, each with an optional integer power \"^n\" (m/s^2, kg*m/s^2, km/h, g/mol); no spaces, no brackets. The kernel (kernel/calc_units.py) turns it into a sympy.physics.units quantity; absent = a pure number",
+          "title": "Unit"
         }
       },
       "required": [
@@ -521,6 +547,19 @@
           "description": "Chinese reading for TTS",
           "title": "Spoken",
           "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8 calc with units: the unit of the value, normal form as ConstDecl.unit (m/s); exact / latex / spoken / float are the magnitude in that unit, the unit is written by the script itself. Absent = a pure number",
+          "title": "Unit"
         },
         "vet": {
           "anyOf": [
@@ -1215,6 +1254,181 @@
       "title": "PedScene",
       "type": "object"
     },
+    "PlaneItemDecl": {
+      "additionalProperties": false,
+      "description": "One drawn object of a plane construction (v0.8, docs/V05-ARCH.md §2.3 精确平面构图):\n\n* ``seg AB AH``: one item per segment, named by its two points (``AB``)\n* ``line AB``: the whole line through A and B, clipped to the window; named ``AB`` like a segment (one item per\n  name: a figure cannot have both ``seg AB`` and ``line AB``)\n* ``tri ABC`` / ``poly ABCD``: a closed polygon, named by its vertex run (``ABC``); its edges count as segments\n  (``AB``, ``BC``, ``CA``) for entities, measures and relations\n* ``circ c1 = circle(O, A)`` (centre, a point on it), ``circle(O; r=2)`` (centre, radius), ``circle(A, B, C)``\n  (through three points): ``expr`` is that call\n* ``curve k = implicit(x^2/4 + y^2 - 1)``: the zero set of an expression in x and y (marching squares, 200 × 200);\n  ``expr`` is ``implicit(<expr>)``\n* ``angle th B A C [right]``: the mark of the angle at the middle point (an arc, or a small square when\n  ``right``; the compiler asks the kernel to confirm a right angle, rule 3)",
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Call"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "circ: circle(…); curve: implicit(<expression in x and y>); null otherwise"
+        },
+        "kind": {
+          "enum": [
+            "seg",
+            "line",
+            "poly",
+            "circ",
+            "curve",
+            "angle"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "seg / line: the two point names run together; poly: the vertex run; circ / curve / angle: a lower-case name",
+          "title": "Name",
+          "type": "string"
+        },
+        "pts": {
+          "description": "seg / line: [A, B]; poly: the vertices in order (3+); angle: [P, V, Q]; circ / curve: empty",
+          "items": {
+            "type": "string"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "right": {
+          "description": "angle: drawn and checked as a right angle; false for the other kinds",
+          "title": "Right",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "pts",
+        "expr",
+        "right",
+        "line"
+      ],
+      "title": "PlaneItemDecl",
+      "type": "object"
+    },
+    "PlanePtDecl": {
+      "additionalProperties": false,
+      "description": "``pt A (0, 0)``: a free point of a plane construction. Only free points have coordinates; every other point\nis built from them (``let M = mid(B, C)``). The coordinates are exact scalar expressions (``2``, ``sqrt(3)``,\n``a`` for an earlier ask); rule 2 applies to their numbers as to the numbers of a ``solid`` line.",
+      "properties": {
+        "at": {
+          "description": "[x, y], scalar expressions, maths coordinates (y up)",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "At",
+          "type": "array"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "name": {
+          "description": "one capital letter plus optional digits",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "at",
+        "line"
+      ],
+      "title": "PlanePtDecl",
+      "type": "object"
+    },
+    "PlaneScene": {
+      "additionalProperties": false,
+      "description": "``fig P plane2d`` (v0.8; TEACH §20.3, OPS §19.3 as adapted in docs/V05-ARCH.md §2.3): an exact plane\nconstruction. Statements are evaluated in source order (``line``): a ``let`` may use a circle declared above it\nand a circle may go through a point built above it. Points: ``pts`` (free) and ``lets`` (built:\n``mid(P, Q)``, ``foot(P, AB)``, ``meet(AB, CD)``, ``meet(c1, AB; pick=1)`` / ``meet(c1, c2; other=P)``,\n``divide(A, B; t=1/3)``, ``touch(c1, P; pick=1)``; lines are written as two point names run together).\n``asks``: ``len ang dist area slope radius xof yof cos sin tan val``; ``proves``: ``perp parallel eq\ncollinear concyclic on tangent``. The kernel (kernel/plane.py) reads everything with its own whitelist.",
+      "properties": {
+        "asks": {
+          "items": {
+            "$ref": "#/$defs/AskDecl"
+          },
+          "title": "Asks",
+          "type": "array"
+        },
+        "axes": {
+          "default": false,
+          "description": "an `axes` line: draw the coordinate axes (analytic geometry)",
+          "title": "Axes",
+          "type": "boolean"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckDecl"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/PlaneItemDecl"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "kind": {
+          "const": "plane2d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lets": {
+          "description": "built points: let <Point> = <constructor>(…)",
+          "items": {
+            "$ref": "#/$defs/LetDecl"
+          },
+          "title": "Lets",
+          "type": "array"
+        },
+        "name": {
+          "description": "figure name, e.g. P",
+          "title": "Name",
+          "type": "string"
+        },
+        "proves": {
+          "items": {
+            "$ref": "#/$defs/ProveDecl"
+          },
+          "title": "Proves",
+          "type": "array"
+        },
+        "pts": {
+          "items": {
+            "$ref": "#/$defs/PlanePtDecl"
+          },
+          "title": "Pts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "pts",
+        "lets",
+        "items",
+        "asks",
+        "proves",
+        "checks"
+      ],
+      "title": "PlaneScene",
+      "type": "object"
+    },
     "PlotScene": {
       "additionalProperties": false,
       "description": "Statements are evaluated in source order (``line``): a ``let`` may use an earlier ``ask``.",
@@ -1264,6 +1478,14 @@
             "$ref": "#/$defs/ProveDecl"
           },
           "title": "Proves",
+          "type": "array"
+        },
+        "sliders": {
+          "description": "v0.8 `param … in […] step …` lines; at most one per figure; absent = none",
+          "items": {
+            "$ref": "#/$defs/SliderDecl"
+          },
+          "title": "Sliders",
           "type": "array"
         },
         "span": {
@@ -1425,6 +1647,58 @@
         "checks"
       ],
       "title": "Scene",
+      "type": "object"
+    },
+    "SliderDecl": {
+      "additionalProperties": false,
+      "description": "``param a in [-2, 2] step 0.5 = 1`` in a plot2d block (v0.8, docs/V05-ARCH.md §2.3 滑块; glossary\n``slider``): a parameter the student can change with a slider on the page. The function bodies may use\n``name``; the kernel evaluates every fact, point, piece and table at ``default`` only (the narration's numbers\nare slots at the default value) and samples each curve that uses the parameter once per value\n``lo, lo+step, …, hi`` into ``PlotCurve.family``. At most 41 values: more is a ``KernelError`` that asks for a\nlarger step. ``lo`` / ``hi`` / ``step`` / ``default`` are scalar expressions; ``default`` must be one of the\nvalues (the kernel checks).",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the value the lesson is taught at (`= <value>` at the end of the line); absent = lo",
+          "title": "Default"
+        },
+        "hi": {
+          "description": "largest value, scalar expression; lo < hi",
+          "title": "Hi",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "lo": {
+          "description": "smallest value, scalar expression",
+          "title": "Lo",
+          "type": "string"
+        },
+        "name": {
+          "description": "one lower-case letter plus optional digits, not x / e and not a function name",
+          "title": "Name",
+          "type": "string"
+        },
+        "step": {
+          "description": "distance between two values, scalar expression > 0",
+          "title": "Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "lo",
+        "hi",
+        "step",
+        "line"
+      ],
+      "title": "SliderDecl",
       "type": "object"
     },
     "SolidSpec": {
@@ -1595,6 +1869,19 @@
           "description": "one lower-case letter plus optional digits (not e)",
           "title": "Name",
           "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: the unit of the unknown (var t pos s → \"s\"; var t pos > 0 s → cond \"> 0\", unit \"s\"), normal form as ConstDecl.unit; absent = a pure number",
+          "title": "Unit"
         }
       },
       "required": [
@@ -1615,6 +1902,7 @@
       "line1d": "#/$defs/LineScene",
       "mol3d": "#/$defs/MolScene",
       "pedigree": "#/$defs/PedScene",
+      "plane2d": "#/$defs/PlaneScene",
       "plot2d": "#/$defs/PlotScene",
       "solid3d": "#/$defs/Scene"
     },
@@ -1644,6 +1932,9 @@
     },
     {
       "$ref": "#/$defs/DiagramScene"
+    },
+    {
+      "$ref": "#/$defs/PlaneScene"
     }
   ]
 }

@@ -100,14 +100,106 @@
       "title": "ErrorMsg",
       "type": "object"
     },
+    "LiveSealed": {
+      "additionalProperties": false,
+      "description": "v0.8: every binary frame of the streamed sentence ``utt`` has been sent; ``dur`` is the real length of its\naudio (samples sent / 24). No frame of that stream follows. A cancelled stream (halt, a new ruling.commit) gets\nno ``live.sealed``: the page drops it by its turn.",
+      "properties": {
+        "dur": {
+          "description": "ms of audio in the stream",
+          "minimum": 0,
+          "title": "Dur",
+          "type": "integer"
+        },
+        "t": {
+          "const": "live.sealed",
+          "title": "T",
+          "type": "string"
+        },
+        "utt": {
+          "description": "Utt.id of the streamed sentence",
+          "title": "Utt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "utt",
+        "dur"
+      ],
+      "title": "LiveSealed",
+      "type": "object"
+    },
+    "LiveTimes": {
+      "additionalProperties": false,
+      "description": "v0.8: the character timing of a streamed sentence, from the voice engine (or aligned), replacing the\ninterpolated ``utt.times`` as a whole. The page recomputes the ``t`` of every op of that sentence that has not\nstarted yet from the new times; an op already being written keeps its start and only ever gets longer (§5.7).\nMay come at any time after the sentence's ``live.utt`` and before or after its ``live.sealed``, at most once per\nsentence in the usual case (a later one replaces an earlier one). Never sent for a sentence that is not\nstreamed, nor after the turn was cancelled.",
+      "properties": {
+        "t": {
+          "const": "live.times",
+          "title": "T",
+          "type": "string"
+        },
+        "times": {
+          "description": "[c0, c1, t0, t1] spans over utt.say, ms from the first sample of the stream, as Utt.times",
+          "items": {
+            "description": "[c0, c1, t0, t1]: characters [c0,c1) of say are spoken during [t0,t1) ms",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Times",
+          "type": "array"
+        },
+        "utt": {
+          "description": "Utt.id of the streamed sentence (its live.utt came first)",
+          "title": "Utt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "utt",
+        "times"
+      ],
+      "title": "LiveTimes",
+      "type": "object"
+    },
     "LiveUtt": {
       "additionalProperties": false,
-      "description": "One sentence of a live answer: a complete, baked ``Utt``.",
+      "description": "One sentence of a live answer: a complete, baked ``Utt``.\n\nv0.8 streamed (``stream`` set): sent as soon as the sentence is compiled and vetted, before its audio exists.\n``utt.audio`` is null, ``utt.timing`` is ``interp``, ``utt.dur`` and ``utt.times`` are the interpolated\nestimate and the ops' ``t`` / ``dur`` were baked on it. The audio follows as binary frames of this stream number,\nthen possibly ``live.times`` (the engine's timing), then ``live.sealed`` (the real length). The page plays the\nstream from its ring buffer and runs this sentence's clock on the samples played (§5.7).",
       "properties": {
         "seq": {
           "description": "0-based index within this answer",
           "title": "Seq",
           "type": "integer"
+        },
+        "stream": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 4294967296,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: number of the binary stream that carries this sentence's audio (u32, 1 … 2**32 − 1, one per streamed sentence, increasing within a session, never reused); absent = a whole-sentence file at utt.audio, or silent",
+          "title": "Stream"
         },
         "t": {
           "const": "live.utt",
@@ -1377,7 +1469,7 @@
     },
     "OpPic": {
       "additionalProperties": false,
-      "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.",
+      "description": "``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a\nquestion). The client crops ``quad`` out of the page image and fits it into the column.\n\nv0.8 ``pic gen := 一句图注``: ``gen`` is set and the card shows a generated illustration instead; the crop fields\nare then fixed (``material`` \"\", ``page`` 0, ``quad`` = ``PIC_GEN_QUAD``, the whole image, ``src``\n\"gen.<n>\") so that a v0.7 page, which does not know ``gen``, still validates the op. A renderer looks at ``gen``\nfirst.",
       "properties": {
         "at": {
           "description": "character offset of the cue in Utt.say",
@@ -1388,6 +1480,18 @@
           "description": "reveal duration in ms",
           "title": "Dur",
           "type": "integer"
+        },
+        "gen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PicGen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: a generated illustration (the crop fields are fixed); absent = a crop"
         },
         "id": {
           "description": "<utt id>.<n>, n counts from 1 within the utterance",
@@ -1400,7 +1504,7 @@
           "type": "string"
         },
         "material": {
-          "description": "material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`)",
+          "description": "material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`). \"\" for a generated picture (v0.8)",
           "title": "Material",
           "type": "string"
         },
@@ -1442,7 +1546,7 @@
           "type": "array"
         },
         "src": {
-          "description": "the anchor block it comes from, relative form: \"q1.fig1\"",
+          "description": "the anchor block it comes from, relative form: \"q1.fig1\"; a generated picture: \"gen.<n>\"",
           "title": "Src",
           "type": "string"
         },
@@ -2064,6 +2168,64 @@
       "title": "OpWipe",
       "type": "object"
     },
+    "PicGen": {
+      "additionalProperties": false,
+      "description": "A generated illustration (v0.8, script ``pic gen := 一句图注``; OPS §13.3, TEACH §11; optional, off by default).\nOnly an illustration: the narration never depends on what the picture shows, and exact geometry or data are\nnever drawn this way (use plane2d / plot2d). The card keeps room at the ``w`` : ``h`` aspect from the start, so\nnothing moves when the image arrives; until then, or when it failed, the card shows a placeholder. The corner tag\n「示意插图」 belongs to the card.",
+      "properties": {
+        "caption": {
+          "description": "the one-sentence caption written under the card (the script's text; the server derives the generation prompt from it, never from anything the student said)",
+          "title": "Caption",
+          "type": "string"
+        },
+        "h": {
+          "description": "height of the requested image in px (768)",
+          "title": "H",
+          "type": "integer"
+        },
+        "img": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "URL of the image relative to the lesson base URL (PNG / JPEG / WebP, never SVG); null unless ready",
+          "title": "Img"
+        },
+        "n": {
+          "description": "1-based number of the generated picture in the lesson, at most PIC_GEN_MAX (4)",
+          "title": "N",
+          "type": "integer"
+        },
+        "state": {
+          "description": "pending: not generated (yet): placeholder; ready: img is the picture; failed: generation timed out (15 s), was refused or is switched off: the failure card, the lesson goes on",
+          "enum": [
+            "pending",
+            "ready",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "w": {
+          "description": "width of the requested image in px (1024); with h, the aspect the card reserves",
+          "title": "W",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "caption",
+        "n",
+        "w",
+        "h",
+        "state",
+        "img"
+      ],
+      "title": "PicGen",
+      "type": "object"
+    },
     "PollOpt": {
       "additionalProperties": false,
       "description": "One option of a choice poll as the page sees it (script ``opt B {=W.s2} why=…``). Which option is right\nis not here: it is in ``Poll.key``, which never leaves the server.",
@@ -2264,7 +2426,7 @@
           "type": "boolean"
         },
         "tts": {
-          "description": "streamed audio of live answers (v0.8); always false in v0.7",
+          "description": "streamed audio of live answers (v0.8): true when caps.tts is stream and the session has a streaming voice (contracts.ports.StreamTtsPort); the sentences of a live answer then come as live.utt with stream + binary frames + live.sealed. Always false in v0.7",
           "title": "Tts",
           "type": "boolean"
         }
@@ -2656,6 +2818,8 @@
       "asr.final": "#/$defs/AsrFinal",
       "asr.partial": "#/$defs/AsrPartial",
       "error": "#/$defs/ErrorMsg",
+      "live.sealed": "#/$defs/LiveSealed",
+      "live.times": "#/$defs/LiveTimes",
       "live.utt": "#/$defs/LiveUtt",
       "notice": "#/$defs/Notice",
       "poll.result": "#/$defs/PollResult",
@@ -2696,6 +2860,12 @@
     },
     {
       "$ref": "#/$defs/AsrPartial"
+    },
+    {
+      "$ref": "#/$defs/LiveTimes"
+    },
+    {
+      "$ref": "#/$defs/LiveSealed"
     }
   ]
 }

@@ -1,5 +1,6 @@
 """Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2;
-v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3.
+v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3; v0.8 (handoff
+docs/handoff/V08-0.md): ``PlaneFig`` (``plane2d``), ``PlotCurve.family`` (slider) and ``OpPic.gen``.
 
 A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``), ``chem``
 (``ChemFig``), ``pedigree`` (``PedFig``) or ``mol3d`` (``MolFig``); ``AnyFig`` is the union.
@@ -109,6 +110,20 @@ picture by the kernel; the client maps the box, flips y and draws, it never resc
 
 The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
 
+plane2d entity strings (v0.8, docs/V05-ARCH.md §2.3; ``P`` is a ``PlaneFig``: an exact plane construction laid
+out by the kernel, maths coordinates scaled by one factor, y up; the client maps and draws, it never constructs):
+
+* ``"A"``             a point (a key of ``pts``): the dot and its name on the side the kernel chose
+* ``"AB"``            a segment: a ``seg`` / ``line`` item, or an edge of a ``tri`` / ``poly`` item
+* ``"ABC"``           a polygon item (its name is its vertex run), every edge
+* ``"c1"``            a circle, curve or angle item by its name
+* ``"axes"``          the coordinate axes with their ticks (only when ``PlaneFig.axes``)
+* ``"all"``           every item and every point, in declaration order
+
+``fig.meas`` writes ``tex`` next to a segment (its middle), a point or an angle item. ``fig.mark`` (``rel`` right /
+arc / parallel / equal, ``pts`` as for solid3d) draws the relation marks; the compiler has the kernel confirm
+right angles, parallels and equal lengths first (rule 3).
+
 Nothing is visible until an op shows it, for every kind.
 
 v0.6 (docs/V05-ARCH.md §3.4, §4.4; handoff docs/handoff/V06-A.md): ``Lesson.polls`` (the tutor asks and waits),
@@ -202,11 +217,29 @@ class PlotTick(Model):
     tex: str = Field(description="label, LaTeX")
 
 
+class PlotFamily(Model):
+    """The curve of a function for every value of the figure's slider (v0.8, ``param a in [lo, hi] step s``;
+    docs/V05-ARCH.md §2.3 滑块, OPS §13.2). The page switches ``PlotCurve.paths`` to ``paths[i]`` locally when the
+    student moves the slider: no message is sent, nothing is recompiled, and every other part of the figure (points,
+    pieces, tables, ticks, window) stays at the default value, which is what the narration's slots say."""
+
+    param: str = Field(description='name of the parameter, e.g. "a"')
+    tex: str = Field(description='how the slider names it, LaTeX: "a"')
+    values: list[float] = Field(description="the parameter's values, ascending: lo, lo+step, …, hi (2–41 of them)")
+    labels: list[str] = Field(description="LaTeX of each value, exact: \"-\\frac{1}{2}\", \"1\"; same length as values")
+    at: int = Field(description="index of the default value in values; paths[at] equals PlotCurve.paths")
+    paths: list[list[list[Pair]]] = Field(description="paths[i]: the sampled polylines at values[i], as PlotCurve.paths "
+                                                       "(same window, x ascending, one per continuous branch)")
+
+
 class PlotCurve(Model):
     tex: str = Field(description='label drawn next to the curve, e.g. "f(x)"')
     paths: list[list[Pair]] = Field(
         description="sampled polylines inside the window, x ascending, one per continuous branch; every "
         "named point on the curve, every piece boundary and both span ends are sample points")
+    family: PlotFamily | None = Field(default=None, exclude_if=_absent,
+                                      description="v0.8: the curve at every slider value, when the function uses the "
+                                                  "figure's parameter; absent = no slider")
 
 
 class PlotPoint(Model):
@@ -469,7 +502,65 @@ class DiagramFig(Model):
                                                        "label is called label1, label2 … in its order")
 
 
-AnyFig = Annotated[Union[Fig, PlotFig, ChemFig, PedFig, MolFig, CalcFig, LineFig, DiagramFig],
+# ---- plane2d (v0.8): an exact plane construction. Points, curves and label sides come from the kernel (kernel/plane.py).
+
+PlaneItemKind = Literal["seg", "line", "poly", "circ", "curve", "angle"]
+
+
+class PlanePoint(Model):
+    """A point of a plane construction (free or built), in figure-box coordinates."""
+
+    x: float = Field(description="board px from the left of the drawing")
+    y: float = Field(description="board px from the bottom of the drawing (y up; the client flips)")
+    tex: str = Field(description='its name as written on the board, LaTeX: "A", "A_1"')
+    side: LabelSide = Field(description="where the name sits relative to the dot, chosen by the kernel among the 8 "
+                                        "compass directions (never c) to keep off lines and other names")
+    xtex: str = Field(description="LaTeX of the exact x coordinate in maths units (for meas on analytic figures)")
+    ytex: str = Field(description="LaTeX of the exact y coordinate in maths units")
+
+
+class PlaneItem(Model):
+    """One drawn object of a plane construction, in figure-box coordinates (board px, origin bottom-left, y up).
+
+    * seg: ``pts`` = [A, B]; ``path`` empty (drawn between the two points)
+    * line: ``pts`` = [A, B]; ``path`` = [[start, end]], the line clipped to the drawing
+    * poly: ``pts`` = the vertices in order; ``path`` empty (closed polygon through the points)
+    * circ: ``pts`` = [centre] when the centre is a named point, else empty; ``path`` = one closed polyline
+      (first point repeated at the end); ``r`` = radius in board px
+    * curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing
+    * angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared
+    """
+
+    kind: PlaneItemKind
+    pts: list[str]
+    path: list[list[Pair]]
+    r: float | None = Field(description="circ: radius in board px; null for the other kinds")
+    right: bool = Field(description="angle: a right-angle square instead of an arc; false for the other kinds")
+    label: list[Run] | None = Field(description="label written beside a circ / curve / line (its name or equation; "
+                                                "runs, as a diagram label); null = none")
+    at: Pair | None = Field(description="anchor of the label; null without label")
+    side: LabelSide | None = Field(description="side of the label box relative to at, chosen by the kernel; null without label")
+
+
+class PlaneFig(Model):
+    """``fig P plane2d`` (v0.8, TEACH §20.3, OPS §19.3). One coordinate system for the whole construction: the maths
+    window (every point, the circles and the curve parts inside it, plus a margin) is scaled by one factor into at
+    most 520 × 360 board px; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.
+    The client draws what is here; it never constructs a point, intersects or samples anything."""
+
+    kind: Literal["plane2d"]
+    w: float = Field(description="width of the drawing in board px, at most 520")
+    h: float = Field(description="height of the drawing in board px, at most 360")
+    scale: float = Field(description="board px per maths unit")
+    window: PlotWindow = Field(description="the maths window the drawing shows (x0..x1 maps to 0..w, y0..y1 to 0..h)")
+    axes: bool = Field(description="draw the coordinate axes (the `axes` line)")
+    xticks: list[PlotTick] = Field(description="ticks of the x axis in maths units; empty unless axes")
+    yticks: list[PlotTick] = Field(description="ticks of the y axis in maths units; empty unless axes")
+    pts: dict[str, PlanePoint] = Field(description="every named point, free and built, in declaration order")
+    items: dict[str, PlaneItem] = Field(description="item name -> item, in declaration order (PlaneItemDecl.name)")
+
+
+AnyFig = Annotated[Union[Fig, PlotFig, ChemFig, PedFig, MolFig, CalcFig, LineFig, DiagramFig, PlaneFig],
                    Field(discriminator="kind")]
 
 
@@ -488,7 +579,7 @@ VetWhy = Literal["parse", "unbound", "timeout", "text", "needs_check", "premise"
 """Why something is ``open`` (the hover text and the screen reader say it in Chinese, §2.4.5): parse = the
 formula could not be read; unbound = a quantity with no value; timeout; text = reasoning in words that cannot
 be checked; needs_check = a step may have added a root; premise = the step before could not be checked, this
-one only follows from it; unit = carries a unit (not checked before v0.8); plot = the graph's function does
+one only follows from it; unit = its units could not be checked (v0.8: an unknown unit word such as 元 or °C, or an ambiguous letter); plot = the graph's function does
 not match the calc block; model = two independent readings of the problem gave different answers."""
 
 
@@ -558,16 +649,47 @@ class OpLineMark(OpBase):
                                     description="a short comment written beside the mark; absent = none")
 
 
+PIC_GEN_MAX = 4  # v0.8: generated pictures per lesson (TEACH §11.4 suggests 4)
+PIC_GEN_QUAD = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)  # OpPic.quad of a generated picture: the whole image
+
+
+class PicGen(Model):
+    """A generated illustration (v0.8, script ``pic gen := 一句图注``; OPS §13.3, TEACH §11; optional, off by default).
+    Only an illustration: the narration never depends on what the picture shows, and exact geometry or data are
+    never drawn this way (use plane2d / plot2d). The card keeps room at the ``w`` : ``h`` aspect from the start, so
+    nothing moves when the image arrives; until then, or when it failed, the card shows a placeholder. The corner tag
+    「示意插图」 belongs to the card."""
+
+    caption: str = Field(description="the one-sentence caption written under the card (the script's text; the server "
+                                     "derives the generation prompt from it, never from anything the student said)")
+    n: int = Field(description="1-based number of the generated picture in the lesson, at most PIC_GEN_MAX (4)")
+    w: int = Field(description="width of the requested image in px (1024); with h, the aspect the card reserves")
+    h: int = Field(description="height of the requested image in px (768)")
+    state: Literal["pending", "ready", "failed"] = Field(
+        description="pending: not generated (yet): placeholder; ready: img is the picture; failed: generation timed out "
+                    "(15 s), was refused or is switched off: the failure card, the lesson goes on")
+    img: str | None = Field(description="URL of the image relative to the lesson base URL (PNG / JPEG / WebP, never SVG); "
+                                        "null unless ready")
+
+
 class OpPic(OpBase):
     """``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a
-    question). The client crops ``quad`` out of the page image and fits it into the column."""
+    question). The client crops ``quad`` out of the page image and fits it into the column.
+
+    v0.8 ``pic gen := 一句图注``: ``gen`` is set and the card shows a generated illustration instead; the crop fields
+    are then fixed (``material`` "", ``page`` 0, ``quad`` = ``PIC_GEN_QUAD``, the whole image, ``src``
+    "gen.<n>") so that a v0.7 page, which does not know ``gen``, still validates the op. A renderer looks at ``gen``
+    first."""
 
     k: Literal["pic"]
     material: str = Field(description="material alias (D1). Not called `mat`: a pic is a board block, not an op of "
-                                      "the material panel (the panel takes the ops that have `mat`)")
+                                      "the material panel (the panel takes the ops that have `mat`). "
+                                      '"" for a generated picture (v0.8)')
     page: int
     quad: Quad = Field(description="the region of the page to show")
-    src: str = Field(description='the anchor block it comes from, relative form: "q1.fig1"')
+    src: str = Field(description='the anchor block it comes from, relative form: "q1.fig1"; a generated picture: "gen.<n>"')
+    gen: PicGen | None = Field(default=None, exclude_if=_absent,
+                               description="v0.8: a generated illustration (the crop fields are fixed); absent = a crop")
 
 
 class PollOpt(Model):

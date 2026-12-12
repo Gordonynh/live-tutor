@@ -1,6 +1,7 @@
 """AST of a ``.bs`` file. The model layer is stored as a ``contracts`` scene (the kernel's input:
 ``Scene`` for solid3d, ``PlotScene``, ``ChemScene``, ``PedScene``, ``MolScene``, and from v0.5
-``CalcScene``, ``LineScene``, ``DiagramScene``); the presentation layer as the small dataclasses below.
+``CalcScene``, ``LineScene``, ``DiagramScene``, v0.8 ``PlaneScene``); the presentation layer as the small dataclasses
+below.
 v0.6 (docs/handoff/V06-A.md): ``PollBlock`` / ``Opt`` (``poll`` blocks), the verbs ``swap`` / ``wipe`` / ``page``
 (``Action``), and the calc block of a live answer's ``% `` lines (``FigBlock.live`` / ``FigBlock.imports``)."""
 
@@ -8,9 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from contracts import CalcScene, ChemScene, DiagramScene, LineScene, MolScene, PedScene, PlotScene, Scene
+from contracts import CalcScene, ChemScene, DiagramScene, LineScene, MolScene, PedScene, PlaneScene, PlotScene, Scene
 
-SceneT = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene
+SceneT = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene | PlaneScene
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,8 @@ class Action:
     rows: list[list[list[str | Slot]]] | None = None  # tab: rows[r][c] = payload of one cell
     # ---- v0.6 (docs/handoff/V06-A.md): swap #tag := … → tag + text (raw payload; the compiler reads it as runs or
     # LaTeX by the kind of the tagged block, see parser.emphasis); wipe #tag → tag; page → nothing
+    # ---- v0.8 (docs/handoff/V08-0.md)
+    caption: str | None = None  # pic gen := 图注 → the caption (refs empty); None for a crop `pic D1.q1.fig1`
 
 
 @dataclass

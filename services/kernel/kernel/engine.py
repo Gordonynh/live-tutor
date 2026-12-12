@@ -23,7 +23,7 @@ from typing import Callable
 import sympy as sp
 
 from contracts import (AnyScene, CalcScene, Call, Camera, CheckResult, ChemScene, Claim, DiagramScene, Fact, Fig, KernelResult,
-                       LineScene, MolScene, PedScene, PlotScene, Proof, Scene, VetBasis, VetVerdict)
+                       LineScene, MolScene, PedScene, PlaneScene, PlotScene, Proof, Scene, VetBasis, VetVerdict)
 
 from . import geom as g
 from . import reader_zh as rd
@@ -456,6 +456,10 @@ def _route(scene: AnyScene | dict):
         from . import diagram
 
         return diagram, scene if isinstance(scene, DiagramScene) else DiagramScene.model_validate(scene)
+    if kind == "plane2d":  # v0.8 (WP8-0 dispatch; kernel/plane.py is WP8-C's)
+        from . import plane
+
+        return plane, scene if isinstance(scene, PlaneScene) else PlaneScene.model_validate(scene)
     return None
 
 
@@ -476,8 +480,9 @@ class Kernel:
         ``solid3d`` is solved here; ``plot2d`` goes to ``kernel.func`` and ``chem`` to
         ``kernel.chem`` (v0.2, docs/V02-ARCH.md §2), ``pedigree`` to ``kernel.bio`` and ``mol3d``
         to ``kernel.mol`` (v0.3, docs/V03-ARCH.md §4), ``calc`` to ``kernel.calc``, ``line1d`` to
-        ``kernel.line1d`` and ``diagram`` to ``kernel.diagram`` (v0.5, docs/V05-ARCH.md §2.3), which
-        share nothing with the solid pipeline but the result type."""
+        ``kernel.line1d`` and ``diagram`` to ``kernel.diagram`` (v0.5, docs/V05-ARCH.md §2.3), and ``plane2d``
+        to ``kernel.plane`` (v0.8, docs/handoff/V08-0.md §5), which share nothing with the solid pipeline but the
+        result type."""
         other = _route(scene)
         if other is not None:
             module, scene = other

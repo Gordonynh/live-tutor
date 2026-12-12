@@ -22,6 +22,13 @@
   (``sentence_end`` false: still changing; true: settled); the partial text is every sentence so far, in
   ``begin_time`` order. ``tutor.testing.mock_dashscope`` replays this wire format. Hotwords are not sent (the
   service takes a ``vocabulary_id`` made beforehand through another API) [未验证 with a real key].
+* v0.8 streaming synthesis (docs/V05-ARCH.md §6.7, WP8-A): ``DashScopeTts.stream`` is a ``StreamTtsPort``. The same
+  ``run-task`` with ``format: "pcm"`` and ``sample_rate: 24000`` (a rate CosyVoice offers), ``continue-task`` with the
+  sentence, ``finish-task``; every binary frame is yielded as it arrives (PCM16LE mono, the odd byte carried), and the
+  words of each ``result-generated`` event that were not yielded before come as a chunk of their own. A later result
+  of the same sentence repeats and extends the earlier words: only the new tail is yielded. Sentence-relative times
+  (a new sentence starting before the last word ended) are shifted as in ``synthesize``.
+  ``tutor.testing.mock_dashscope`` replays this wire format [未验证 with a real key].
 
 Endpoint: ``wss://<host>/api-ws/v1/inference`` derived from the connection's host (the
 compatible-mode base of the 百炼 preset works); ``Authorization: Bearer <key>``.
@@ -41,10 +48,11 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from contracts.ports import SttResult, TtsResult, TtsWord
+from contracts.ports import SttResult, TtsChunk, TtsResult, TtsWord
+from contracts.session import STREAM_RATE
 
 from ..providers.base import ProviderError, ResolvedConnection
-from .base import TtsError
+from .base import PcmTo24k, TtsError, typed_stream
 from .openai_compat import tts_name
 from .speech_http import speech_error, tts_call
 from .wav import audio_ms, wav_info
@@ -215,6 +223,99 @@ class DashScopeTts:
                 got = [TtsWord(text=w.text, t0=w.t0 + shift, t1=w.t1 + shift) for w in got]
             words.extend(got)
         return TtsResult(audio=bytes(audio), mime="audio/mpeg", dur=dur, words=_monotonic(words, dur))
+
+
+    # ------------------------------------------------------------ v0.8 streaming (StreamTtsPort)
+
+    def stream(self, say: str) -> AsyncIterator[TtsChunk]:
+        """``say`` voiced as 24 kHz PCM chunks with the engine's words (see the module docstring). ``say`` must be the
+        ``Utt.say`` of a compiled, vetted sentence; ``tutor.live.answerer`` is the only caller."""
+        if not any(ch.isalnum() for ch in say):
+            raise TtsError("nothing to speak")
+        return typed_stream(self._stream(say), total_s=self.timeout_s)
+
+    async def _stream(self, say: str) -> AsyncIterator[TtsChunk]:
+        task_id = uuid.uuid4().hex
+        params: dict[str, Any] = {"text_type": "PlainText", "voice": self.voice, "format": "pcm",
+                                  "sample_rate": STREAM_RATE, "word_timestamp_enabled": True}
+        if self.speed is not None:
+            params["rate"] = self.speed
+        run = {"header": _header("run-task", task_id),
+               "payload": {"task_group": "audio", "task": "tts", "function": "SpeechSynthesizer",
+                           "model": self.model, "parameters": params, "input": {}}}
+        headers = {**(self.conn.headers or {}), "Authorization": f"Bearer {self.conn.api_key}"}
+        pcm = PcmTo24k()
+        words = _WordFeed()
+        got = 0
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10)) as session:
+                async with session.ws_connect(ws_url(self.conn.base_url), headers=headers, heartbeat=30) as ws:
+                    await ws.send_str(json.dumps(run, ensure_ascii=False))
+                    await _expect_started(ws, task_id)
+                    await ws.send_str(json.dumps({"header": _header("continue-task", task_id),
+                                                  "payload": {"input": {"text": say}}}, ensure_ascii=False))
+                    await ws.send_str(json.dumps({"header": _header("finish-task", task_id), "payload": {"input": {}}}))
+                    while True:
+                        msg = await ws.receive()
+                        if msg.type == aiohttp.WSMsgType.BINARY:
+                            out = pcm.push(msg.data)
+                            if out:
+                                got += len(out)
+                                yield TtsChunk(pcm=out)
+                            continue
+                        if msg.type != aiohttp.WSMsgType.TEXT:
+                            raise speech_error("invalid_response", detail="websocket closed early")
+                        data = json.loads(msg.data) or {}
+                        header = data.get("header") or {}
+                        event = header.get("event")
+                        if event == "task-failed":
+                            raise _task_failed(header)
+                        if event == "result-generated":
+                            sentence = ((data.get("payload") or {}).get("output") or {}).get("sentence")
+                            new = words.offer(sentence) if isinstance(sentence, dict) else []
+                            if new:
+                                yield TtsChunk(words=new)
+                        elif event == "task-finished":
+                            break
+        except ProviderError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise _ws_error(exc) from None
+        except (ValueError, TypeError):
+            raise speech_error("invalid_response", detail="bad event") from None
+        if not got:
+            raise speech_error("invalid_response", detail="empty audio")
+
+
+class _WordFeed:
+    """Words of ``result-generated`` events, each given once: per sentence index, the words beyond those already
+    given; a sentence whose times restart (sentence-relative) is shifted to follow the words before it."""
+
+    def __init__(self) -> None:
+        self._given: dict[int, int] = {}  # sentence index → words given
+        self._shift: dict[int, int] = {}
+        self._last: TtsWord | None = None
+
+    def offer(self, sentence: dict[str, Any]) -> list[TtsWord]:
+        idx = int(sentence.get("index", 0) or 0)
+        got = _sentence_words(sentence)
+        if not got:
+            return []
+        if idx not in self._shift:
+            self._shift[idx] = self._last.t1 if self._last is not None and got[0].t0 < self._last.t1 else 0
+        shift = self._shift[idx]
+        out: list[TtsWord] = []
+        for w in got[self._given.get(idx, 0):]:
+            t0 = w.t0 + shift
+            t1 = max(t0, w.t1 + shift)
+            if self._last is not None:
+                t0 = max(t0, self._last.t0)
+                t1 = max(t1, t0)
+            word = TtsWord(text=w.text, t0=t0, t1=t1)
+            out.append(word)
+            self._last = word
+        self._given[idx] = max(self._given.get(idx, 0), len(got))
+        return out
 
 
 class DashScopeStt:

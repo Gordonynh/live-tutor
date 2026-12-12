@@ -365,8 +365,9 @@ def test_mark_tag_errors(line, words):
 def test_pic():
     act = actions("@1 pic D1.q1.fig1\n")[0]
     assert (act.verb, act.refs) == ("pic", [Ref("D1", ("q1", "fig1"))])
-    for line, word in (("@1 pic gen := 一辆小车", "v0.8"), ("@1 pic D1", "题图"), ("@1 pic D1.q1.fig1 D1.q2.fig1", "题图"),
-                       ("@1 pic D1.q1.fig1 := 图注", "v0.8")):
+    # v0.8 (WP8-0): `pic gen := 图注` is now a generated picture, see test_parse_v08.py
+    for line, word in (("@1 pic D1", "题图"), ("@1 pic D1.q1.fig1 D1.q2.fig1", "题图"),
+                       ("@1 pic D1.q1.fig1 := 图注", "pic gen")):
         one_error(f"lesson x t\nstanza b1 t\n> 好@1。\n{line}\n", 4, word)
 
 

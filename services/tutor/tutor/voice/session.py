@@ -19,6 +19,25 @@
     utter.open{id} + PCM frames   → asr.partial{id} … (150 ms apart) → utter.close{id, end|max} → asr.final{id}
     utter.close{id, abort}        drop the audio; nothing is sent for that id
 
+    v0.8 (§5.7, §6.6–6.7, docs/handoff/V08-0.md §7, WP8-A):
+    greet{caps.tts: stream}       → ready.stream.tts true when the session has a streaming voice (StreamTtsPort)
+    a live answer, streamed       → live.utt{stream, utt{audio: null, timing: interp}} → binary frames
+                                    [stream u32 BE, sample0 u32 BE, PCM16LE 24 kHz] … → live.times? → live.sealed
+
+Streamed voice (``_speak``): only for a page that said ``caps.tts == "stream"`` and when ``ready.stream.tts`` was
+true. The answer's sentences are compiled, vetted and opened as voice streams by ``tutor.live.answerer`` (the only
+place a sentence reaches ``tts.stream``; ``STREAM_SINK`` tells it this session takes streams). While the brain goes
+on compiling the next sentence, a speaker task sends the sentences in order: a streamed sentence's ``live.utt``
+(with its new stream number, 1, 2, … never reused, never 0) goes out the moment its first audio is in hand, then
+its audio as binary frames of at most ``STREAM_MAX_PAYLOAD`` bytes with ``sample0`` counting samples from 0,
+``live.times`` once when the engine gave words, ``live.sealed{dur = samples / 24}`` after the last frame. A stream
+that fails before any audio is voiced whole instead (``StreamedUtt.fallback``: ``live.utt`` without ``stream``, an
+audio URL or silent); one that fails later is sealed early with the real length. A cancelled turn (halt, a new
+commit, resume, disconnect) stops its streams: no more frames, no ``live.sealed``. The server keeps at most
+``STREAM_LEAD_MS`` of audio ahead of the page's playback (estimated from the time since the turn's first frame).
+PCM lives only in the stream's memory queue; logs carry stream numbers, sample counts and milliseconds.
+``tts_stats`` keeps per-session counts and, per stream, compiled sentence → first frame sent (ms).
+
 Streams (``StreamRun``): the PCM frames of an ``utter.open`` go only into that run: a queue drained by its own
 task into ``SttStream.feed`` and an in-memory copy (at most ``UTTER_MAX_BYTES``, 20 s) kept for the fallback;
 nothing touches the disk or a log (ids, byte counts and lengths only). The 20 s cap closes the run as ``max``
@@ -73,11 +92,12 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from contracts import Lesson, Poll, SttPort, Utt
-from contracts.ports import StreamSttPort, SttStream
+from contracts.ports import StreamSttPort, StreamTtsPort, SttStream, TtsWord
 from contracts.session import (
-    PARTIAL_GAP_MS, UTTER_MAX_BYTES, UTTER_MAX_FRAME_BYTES, UTTER_RATE, AsrFinal, AsrPartial, Ask, BargeOnset,
-    CapsUpdate, ClientCaps, ErrorMsg, Greet, Halt, LiveUtt, Notice, NoticeCode, PollResult, PollTimeout, Pos, Ready,
-    ReadyStream, Reply, Resume, ResumeAt, Ruling, TurnEnd, TutorState, Typed, UpMsg, Utter, UtterClose, UtterOpen,
+    PARTIAL_GAP_MS, STREAM_MAX_PAYLOAD, STREAM_RATE, UTTER_MAX_BYTES, UTTER_MAX_FRAME_BYTES, UTTER_RATE, AsrFinal,
+    AsrPartial, Ask, BargeOnset, CapsUpdate, ClientCaps, ErrorMsg, Greet, Halt, LiveSealed, LiveTimes, LiveUtt, Notice,
+    NoticeCode, PollResult, PollTimeout, Pos, Ready, ReadyStream, Reply, Resume, ResumeAt, Ruling, TurnEnd, TutorState,
+    Typed, UpMsg, Utter, UtterClose, UtterOpen, pack_stream_frame,
 )
 
 from ..tts.silent import interp_times
@@ -111,6 +131,10 @@ STREAM_GIVE_UP = {"auth", "forbidden", "not_found", "unsupported", "not_configur
 STREAM_STALL = {"timeout", "unreachable", "server", "invalid_response", "stall"}
 STREAM_STALL_MAX = 2
 STREAM_STALL_S = 1.5  # an open still pending this long when the utterance closes counts as a stall
+# v0.8 streamed voice (docs/handoff/V08-0.md §7)
+STREAM_FIRST_S = 4.0  # a voice stream without audio by then is voiced whole instead
+STREAM_TOTAL_S = 60.0  # one streamed sentence, first frame to last
+STREAM_LEAD_MS = 10_000  # audio sent ahead of the page's (estimated) playback, at most (TEACH §6.3.4)
 # reserved qa ids (tutor.live.chain.LIVE_QA, tutor.live.brain.FALLBACK; not imported: chain imports this package)
 _LIVE_QA = "_live"
 _FALLBACK_UTT = "qa._fallback."
@@ -284,13 +308,23 @@ def closed_polls(session_id: str, lesson_id: str) -> frozenset[str] | None:
     return frozenset(pid for pid, run in s._runs.items() if run.done)
 
 
+@dataclass
+class TurnClock:
+    """Audio of one turn's streams sent so far, for the lead limit (v0.8)."""
+
+    first_at: float | None = None  # monotonic time of the turn's first frame
+    sent_ms: float = 0.0
+
+
 class Session:
     def __init__(self, ws: WebSocket, brain_factory: BrainFactory, tts_name: str = "none",
                  stt: Callable[[], SttPort | None] | None = None, judge: Judge | None = None,
-                 stream_stt: Callable[[], StreamSttPort | None] | None = None) -> None:
+                 stream_stt: Callable[[], StreamSttPort | None] | None = None,
+                 stream_tts: Callable[[], StreamTtsPort | None] | None = None) -> None:
         self.id = uuid.uuid4().hex[:12]
         self._stt = stt  # v0.4: server recognition of ``utter`` frames (docs/V04-ARCH.md §5.3); None: browser only
         self._stream_stt = stream_stt  # v0.7; None: the streaming twin of ``stt()`` (``stream_for``)
+        self._stream_tts = stream_tts  # v0.8; None: the brain's engine of model answers, when it can stream
         self._ws = ws
         self._factory = brain_factory
         self._tts_name = tts_name
@@ -349,6 +383,11 @@ class Session:
         self._sink: str | None = None  # frames of this id are dropped silently (finished at the cap, refused)
         self._early: EarlyMatch | None = None
         self.stream_stats: dict[str, int] = {"runs": 0, "fallbacks": 0, "early": 0, "early_used": 0}
+        # v0.8
+        self._tts_stream = False  # ready.stream.tts: live answers may be streamed to this page
+        self._stream_no = 0  # last stream number used (1 … 2**32-1, never reused)
+        self.tts_stats: dict[str, Any] = {"streams": 0, "sealed": 0, "early_sealed": 0, "whole": 0, "cancelled": 0,
+                                          "first_frame_ms": []}
 
     # ------------------------------------------------------------------ loop
 
@@ -883,6 +922,11 @@ class Session:
             stream = ReadyStream(asr=self._streaming, tts=False)
             log.info("session %s: streaming recognition %s", self.id,
                      getattr(self._stream_port, "name", "?") if self._streaming else "off")
+        if msg.caps.tts == "stream":  # v0.8: the page plays streamed answers; say whether we will send them
+            voice = await self._stream_voice()
+            self._tts_stream = voice is not None
+            stream = ReadyStream(asr=self._streaming, tts=self._tts_stream)
+            log.info("session %s: streamed voice %s", self.id, getattr(voice, "name", "?") if voice else "off")
         await self._send(Ready(
             t="ready", session=self.id,
             asr=(stt or BROWSER_ASR) if msg.caps.asr in ("server", "stream")
@@ -893,6 +937,26 @@ class Session:
             tier=lesson.tier if isinstance(lesson, Lesson) else None,  # v0.5: the page shows the vet legend for general
             stream=stream,
         ))
+
+    async def _stream_voice(self) -> StreamTtsPort | None:
+        """The engine live answers would stream with (v0.8), or None. ``stream_tts()`` when given; else the brain's:
+        its ``stream_tts`` (attribute or callable) when it has one, else the engine of its model answers
+        (``LiveBrain._tts()``), kept only when it is a ``StreamTtsPort``. Built off the loop (an engine may load)."""
+        def find() -> Any:
+            if self._stream_tts is not None:
+                return self._stream_tts()
+            probe = getattr(self.brain, "stream_tts", None)
+            if probe is None:
+                probe = getattr(self.brain, "_tts", None)  # tutor.live.chain.LiveBrain: the engine of model answers
+            return probe() if callable(probe) else probe
+
+        try:
+            voice = await asyncio.to_thread(find)
+        except Exception:  # noqa: BLE001 - no streaming then; whole sentences as before
+            log.exception("session %s: streamed voice lookup failed", self.id)
+            return None
+        ok = voice is not None and getattr(voice, "name", "none") != "none" and isinstance(voice, StreamTtsPort)
+        return voice if ok else None
 
     def _index(self, lesson: Lesson) -> None:
         """What the session needs of the server lesson: sentences (echo, resume points), order (FIX6 #5), polls."""
@@ -1050,36 +1114,192 @@ class Session:
     async def _answer(self, text: str, ctx: AskContext, turn: int, qa: str | None) -> None:
         assert self.brain is not None
         fell_back = noticed = False
+        streams = speaker = sink = None
+        outbox: asyncio.Queue[tuple[Utt, int] | None] | None = None
+        if self._tts_stream:  # v0.8: the answerer opens voice streams; a speaker sends them in order
+            from ..live.answerer import STREAM_SINK, LiveStreams
+
+            streams = LiveStreams()
+            sink = STREAM_SINK.set(streams)
+            outbox = asyncio.Queue()
+            speaker = asyncio.create_task(self._speaker(outbox, streams, turn))
         try:
-            async with contextlib.aclosing(self.brain.answer(text, ctx)) as items:
-                seq = 0
-                async for item in items:
-                    if isinstance(item, Notice):  # v0.6: a brain may report a fallback or a cut
-                        noticed = noticed or item.code == "model_fallback"
-                        await self._notice(item.code)
-                        continue
-                    if isinstance(item, TutorState):
-                        continue  # the session reports its own state
-                    utt: Utt = item
-                    if self._turn_sent == 0:
-                        self._stop_thinking()
-                        if self._tutor == "thinking":
-                            await self._state("speaking")
-                    self._live_ids.add(utt.id)
-                    self._says[utt.id] = utt.say
-                    fell_back = fell_back or utt.id.startswith(_FALLBACK_UTT)
-                    await self._send(LiveUtt(t="live.utt", seq=seq, utt=utt, turn=turn))
-                    self._turn_sent += 1
-                    seq += 1
-        except Exception as e:  # noqa: BLE001 - the lesson must go on
-            log.exception("session %s: brain failed", self.id)
-            await self._error("brain_failed", f"{type(e).__name__}: {e}")
+            try:
+                async with contextlib.aclosing(self.brain.answer(text, ctx)) as items:
+                    seq = 0
+                    async for item in items:
+                        if isinstance(item, Notice):  # v0.6: a brain may report a fallback or a cut
+                            noticed = noticed or item.code == "model_fallback"
+                            await self._notice(item.code)
+                            continue
+                        if isinstance(item, TutorState):
+                            continue  # the session reports its own state
+                        utt: Utt = item
+                        self._live_ids.add(utt.id)
+                        self._says[utt.id] = utt.say
+                        fell_back = fell_back or utt.id.startswith(_FALLBACK_UTT)
+                        if outbox is not None:
+                            outbox.put_nowait((utt, seq))
+                        else:
+                            await self._deliver(LiveUtt(t="live.utt", seq=seq, utt=utt, turn=turn))
+                        seq += 1
+            except Exception as e:  # noqa: BLE001 - the lesson must go on
+                log.exception("session %s: brain failed", self.id)
+                await self._error("brain_failed", f"{type(e).__name__}: {e}")
+            if speaker is not None and outbox is not None:
+                outbox.put_nowait(None)
+                try:
+                    await speaker  # every sentence compiled so far is spoken before the turn ends
+                except Exception as e:  # noqa: BLE001 - e.g. the socket closed mid-stream
+                    log.info("session %s: speaker ended (%s)", self.id, type(e).__name__)
+        finally:
+            if speaker is not None and not speaker.done():
+                speaker.cancel()
+                await asyncio.gather(speaker, return_exceptions=True)
+            if streams is not None:
+                await streams.aclose()
+            if sink is not None:
+                from ..live.answerer import STREAM_SINK
+
+                STREAM_SINK.reset(sink)
         self._stop_thinking()
         await self._state("idle")
         if fell_back and qa == _LIVE_QA and not noticed:
             await self._notice("model_fallback")  # the model's answer was dropped for the lesson's _fallback
         await self._check_tts()
         await self._end_turn()
+
+    async def _deliver(self, msg: LiveUtt) -> None:
+        """Send one sentence of the answer (and say ``speaking`` before the first)."""
+        if self._turn_sent == 0:
+            self._stop_thinking()
+            if self._tutor == "thinking":
+                await self._state("speaking")
+        await self._send(msg)
+        self._turn_sent += 1
+
+    # ------------------------------------------------------------------ streamed voice (v0.8)
+
+    async def _speaker(self, outbox: asyncio.Queue, streams: Any, turn: int) -> None:
+        """Send the answer's sentences in order: whole ones as they are, streamed ones with ``_speak``."""
+        clock = TurnClock()
+        while True:
+            item = await outbox.get()
+            if item is None:
+                return
+            utt, seq = item
+            job = streams.take(utt.id)
+            if job is None:
+                await self._deliver(LiveUtt(t="live.utt", seq=seq, utt=utt, turn=turn))
+            else:
+                await self._speak(job, seq, turn, clock)
+
+    def _next_stream(self) -> int:
+        self._stream_no = self._stream_no + 1 if self._stream_no < 2**32 - 1 else 1
+        return self._stream_no
+
+    async def _speak(self, job: Any, seq: int, turn: int, clock: TurnClock) -> None:
+        """One streamed sentence (``tutor.live.answerer.StreamedUtt``): ``live.utt{stream}`` with its first audio,
+        the frames, ``live.times`` when there are words, ``live.sealed``. Cancelled: nothing more is sent."""
+        loop = asyncio.get_running_loop()
+        words: list[TtsWord] = []
+        first = b""
+        why = ""
+        start = loop.time()
+        try:
+            while not first:  # the sentence goes out with its first audio, or whole if there is none
+                left = start + STREAM_FIRST_S - loop.time()
+                chunk = await asyncio.wait_for(job.get(), max(left, 0.001))
+                if chunk is None:
+                    why = "empty"
+                    break
+                words += chunk.words
+                first = chunk.pcm
+        except asyncio.CancelledError:
+            self.tts_stats["cancelled"] += 1
+            raise
+        except Exception as e:  # noqa: BLE001 - voiced whole instead
+            why = "timeout" if isinstance(e, TimeoutError) else _code(e)
+        if not first:
+            log.info("session %s: voice stream failed before any audio (%s), sentence %d voiced whole", self.id, why, seq)
+            self.tts_stats["whole"] += 1
+            await job.aclose()
+            try:
+                utt = await job.fallback()
+            except Exception as e:  # noqa: BLE001 - a silent sentence still plays
+                log.info("session %s: whole voice failed too (%s)", self.id, _code(e))
+                import boardscript
+
+                utt = await asyncio.to_thread(boardscript.bake_utt, job.compiled)
+            await self._deliver(LiveUtt(t="live.utt", seq=seq, utt=utt, turn=turn))
+            return
+        n = self._next_stream()
+        self.tts_stats["streams"] += 1
+        await self._deliver(LiveUtt(t="live.utt", seq=seq, utt=job.utt, turn=turn, stream=n))
+        samples = 0
+        odd = b""
+        ended = "end"
+        try:
+            pcm: bytes | None = first
+            deadline = loop.time() + STREAM_TOTAL_S
+            while True:
+                if pcm:
+                    data = odd + pcm
+                    cut = len(data) - len(data) % 2
+                    odd = data[cut:]
+                    for off in range(0, cut, STREAM_MAX_PAYLOAD):
+                        part = data[off:min(cut, off + STREAM_MAX_PAYLOAD)]
+                        await self._pace(clock)
+                        await self._send_bytes(pack_stream_frame(n, samples, part))
+                        if samples == 0:
+                            took = round((time.monotonic() - job.compiled_at) * 1000)
+                            self.tts_stats["first_frame_ms"].append(took)
+                            log.info("session %s: stream %d first frame %d ms after compile", self.id, n, took)
+                        if clock.first_at is None:
+                            clock.first_at = time.monotonic()
+                        samples += len(part) // 2
+                        clock.sent_ms += len(part) / 2 / STREAM_RATE * 1000
+                try:
+                    chunk = await asyncio.wait_for(job.get(), max(deadline - loop.time(), 0.001))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001 - sealed early with what was sent
+                    ended = "timeout" if isinstance(e, TimeoutError) else _code(e)
+                    break
+                if chunk is None:
+                    break
+                words += chunk.words
+                pcm = chunk.pcm
+        except asyncio.CancelledError:
+            self.tts_stats["cancelled"] += 1
+            log.info("session %s: stream %d cancelled after %d samples", self.id, n, samples)
+            raise
+        finally:
+            await job.aclose()
+        dur = samples * 1000 // STREAM_RATE
+        if words:
+            import boardscript
+
+            timed = await asyncio.to_thread(boardscript.bake_utt, job.compiled, words, dur=dur)
+            await self._send(LiveTimes(t="live.times", utt=job.id, times=timed.times))
+        await self._send(LiveSealed(t="live.sealed", utt=job.id, dur=dur))
+        self.tts_stats["sealed"] += 1
+        if ended != "end":
+            self.tts_stats["early_sealed"] += 1
+        log.info("session %s: stream %d sealed, %d samples, %d ms%s", self.id, n, samples, dur,
+                 f" (ended early: {ended})" if ended != "end" else "")
+
+    async def _pace(self, clock: TurnClock) -> None:
+        """Keep at most ``STREAM_LEAD_MS`` of the turn's audio ahead of its playback, taken to run in real time from
+        the turn's first frame (the page's ring holds 30 s; TEACH §6.3.4)."""
+        if clock.first_at is None:
+            return
+        while True:
+            played = (time.monotonic() - clock.first_at) * 1000
+            ahead = clock.sent_ms - played
+            if ahead <= STREAM_LEAD_MS:
+                return
+            await asyncio.sleep(min(0.25, (ahead - STREAM_LEAD_MS) / 1000))
 
     def _stop_thinking(self) -> None:
         think, self._think = self._think, None
@@ -1305,6 +1525,11 @@ class Session:
         async with self._send_lock:
             await self._ws.send_text(msg.model_dump_json())
 
+    async def _send_bytes(self, frame: bytes) -> None:
+        """A downstream binary frame (v0.8 streamed voice)."""
+        async with self._send_lock:
+            await self._ws.send_bytes(frame)
+
     async def _error(self, code: str, message: str, id: str | None = None) -> None:
         await self._send(ErrorMsg(t="error", code=code, message=message, id=id))
 
@@ -1328,7 +1553,8 @@ def _refused_open(raw: str) -> str | None:
 def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: str = "/ws/session",
                   stt: Callable[[], SttPort | None] | None = None,
                   on_close: Callable[[str], None] | None = None, judge: Judge | None = None,
-                  stream_stt: Callable[[], StreamSttPort | None] | None = None) -> APIRouter:
+                  stream_stt: Callable[[], StreamSttPort | None] | None = None,
+                  stream_tts: Callable[[], StreamTtsPort | None] | None = None) -> APIRouter:
     """``app.include_router(create_router(lambda lesson_id: MyBrain(lesson_id)))``.
 
     ``brain_factory(lesson_id)`` runs once per connection, on ``greet``; it may be async and
@@ -1339,12 +1565,13 @@ def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: 
     answer audio is dropped then). ``judge`` (v0.6): the poll judge; default ``tutor.live.judge.judge``
     when it exists, else ``stopgap_judge``. ``stream_stt()`` (v0.7): the streaming recogniser for ``utter.open``
     streams, asked on a greet with ``caps.asr == "stream"``; default: the streaming twin of ``stt()``
-    (``tutor.voice.stream_stt.stream_for``)."""
+    (``tutor.voice.stream_stt.stream_for``). ``stream_tts()`` (v0.8): the streaming voice for a page with
+    ``caps.tts == "stream"``; default: the brain's engine of model answers when it is a ``StreamTtsPort``."""
     router = APIRouter()
 
     @router.websocket(path)
     async def ws_session(ws: WebSocket) -> None:
-        session = Session(ws, brain_factory, tts_name, stt, judge, stream_stt)
+        session = Session(ws, brain_factory, tts_name, stt, judge, stream_stt, stream_tts)
         try:
             await session.run()
         finally:

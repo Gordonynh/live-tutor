@@ -22,7 +22,8 @@ Conventions used by every contract:
 contracts.lesson
 
 Display list (``lesson.json``): the only thing the web client reads. MVP-ARCH §4.2, §9.2;
-v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3.
+v0.2 figure kinds: docs/V02-ARCH.md §3; v0.3 figure kinds: docs/V03-ARCH.md §3; v0.8 (handoff
+docs/handoff/V08-0.md): ``PlaneFig`` (``plane2d``), ``PlotCurve.family`` (slider) and ``OpPic.gen``.
 
 A figure has a ``kind``: ``solid3d`` (class ``Fig``, v0.1), ``plot2d`` (``PlotFig``), ``chem``
 (``ChemFig``), ``pedigree`` (``PedFig``) or ``mol3d`` (``MolFig``); ``AnyFig`` is the union.
@@ -132,6 +133,20 @@ picture by the kernel; the client maps the box, flips y and draws, it never resc
 
 The small word 示意 in the top right corner belongs to the block and is drawn with the first op.
 
+plane2d entity strings (v0.8, docs/V05-ARCH.md §2.3; ``P`` is a ``PlaneFig``: an exact plane construction laid
+out by the kernel, maths coordinates scaled by one factor, y up; the client maps and draws, it never constructs):
+
+* ``"A"``             a point (a key of ``pts``): the dot and its name on the side the kernel chose
+* ``"AB"``            a segment: a ``seg`` / ``line`` item, or an edge of a ``tri`` / ``poly`` item
+* ``"ABC"``           a polygon item (its name is its vertex run), every edge
+* ``"c1"``            a circle, curve or angle item by its name
+* ``"axes"``          the coordinate axes with their ticks (only when ``PlaneFig.axes``)
+* ``"all"``           every item and every point, in declaration order
+
+``fig.meas`` writes ``tex`` next to a segment (its middle), a point or an angle item. ``fig.mark`` (``rel`` right /
+arc / parallel / equal, ``pts`` as for solid3d) draws the relation marks; the compiler has the kernel confirm
+right angles, parallels and equal lengths first (rule 3).
+
 Nothing is visible until an op shows it, for every kind.
 
 v0.6 (docs/V05-ARCH.md §3.4, §4.4; handoff docs/handoff/V06-A.md): ``Lesson.polls`` (the tutor asks and waits),
@@ -157,12 +172,14 @@ contracts.kernel
 
 Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
-docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4.
+docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4; v0.8 (handoff
+docs/handoff/V08-0.md): ``PlaneScene`` (``plane2d``), the plot2d slider (``PlotScene.sliders``) and units on
+calc ``let`` / ``var`` / ``check`` lines.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
 kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
-``MolScene`` (``mol3d``), and from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
-``DiagramScene`` (``diagram``); ``AnyScene`` is the union. The result has the same shape for every kind:
+``MolScene`` (``mol3d``), from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
+``DiagramScene`` (``diagram``), and from v0.8 ``PlaneScene`` (``plane2d``); ``AnyScene`` is the union. The result has the same shape for every kind:
 a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
 for chem and mol3d, individuals for pedigree), proofs and checks.
 
@@ -188,6 +205,15 @@ v0.7 (docs/V05-ARCH.md §6.7, §7; handoff docs/handoff/V07-contracts.md): strea
 microphone or the VAD changes after greet), ``ClientCaps.asr = "stream"``; down ``asr.partial`` (subtitle only) and
 ``ready.stream{asr, tts}``; ``error.id`` names the utterance an error is about. The whole-utterance path (``utter``
 + one WAV frame) is unchanged. A v0.6 server rejects ``caps.asr = "stream"`` in greet: page and server ship together.
+
+v0.8 (docs/V05-ARCH.md §5.7, §6.6, §6.7, §7; handoff docs/handoff/V08-0.md): streamed audio of live answers. Up
+``ClientCaps.tts = "stream"`` (the page can play streams); down ``live.utt.stream`` (the sentence's audio comes as
+binary frames of that stream: ``utt.audio`` is null, ``utt.dur`` / ``utt.times`` are interpolated estimates), binary
+frames with an 8-byte big-endian header (``stream`` u32, ``sample0`` u32) and PCM16LE mono 24 kHz after it
+(``pack_stream_frame`` / ``unpack_stream_frame``), ``live.times`` (the engine's character timing replaces the
+estimate) and ``live.sealed`` (the last frame of the stream was sent; the real length). Only a sentence that was
+compiled and vetted is ever voiced: never a model token. A page or server without these keeps the v0.7 behaviour
+(whole-sentence audio files).
 */
 
 /*
@@ -276,15 +302,15 @@ export type Term = string | Call;
 
 export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid" | "set" | "truth";
 
-export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig | CalcFig | LineFig | DiagramFig;
+export type AnyFig = Fig | PlotFig | ChemFig | PedFig | MolFig | CalcFig | LineFig | DiagramFig | PlaneFig;
 
-export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene;
+export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | CalcScene | LineScene | DiagramScene | PlaneScene;
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic | OpPoll | OpSwap | OpWipe | OpPage;
 
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout | CapsUpdate | UtterOpen | UtterClose;
 
-export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial;
+export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed;
 
 export interface AnchorBlock {
   /** "q<n>" for a question, "q<n>.fig<m>" for its figures */
@@ -429,6 +455,8 @@ export interface CheckDecl {
   /** expected value as a scalar expression */
   expr: string;
   line: number;
+  /** v0.8, calc only: the unit written after the value (check v == 20 m/s → "m/s"), in the normal form of ConstDecl.unit; absent = a pure number */
+  unit?: string | null;
 }
 
 export interface CheckResult {
@@ -534,6 +562,8 @@ export interface ClientCaps {
   /** speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3); stream (v0.7) = the page can also stream it as utter.open + PCM frames + utter.close, and does so only when ready.stream.asr is true (otherwise it uses utter + WAV as for server) */
   asr: "speech" | "server" | "stream" | "none";
   vad: "silero" | "rms" | "none";
+  /** v0.8: stream = the page can play a live answer's audio as binary frames (ring buffer); the server streams only then (ready.stream.tts). Absent = whole-sentence audio files only (v0.7 pages) */
+  tts?: "stream" | null;
 }
 
 /** Create / update a connection (``POST /api/settings/connections``, ``PUT …/{id}``). */
@@ -590,6 +620,8 @@ export interface ConstDecl {
   /** scalar expression, written back: 2, 1/3, sqrt(2), a1+d */
   expr: string;
   line: number;
+  /** v0.8: the unit written after the value (let v0 = 20 m/s → expr "20", unit "m/s"). Normal form: unit words of boardscript.parser.UNIT_WORDS joined by "*" and "/", left to right, each with an optional integer power "^n" (m/s^2, kg*m/s^2, km/h, g/mol); no spaces, no brackets. The kernel (kernel/calc_units.py) turns it into a sympy.physics.units quantity; absent = a pure number */
+  unit?: string | null;
 }
 
 /** ``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models). */
@@ -737,6 +769,8 @@ export interface Fact {
   vet?: BoardVet | null;
   /** v0.5: why the fact is open (model) */
   vet_why?: VetWhy | null;
+  /** v0.8 calc with units: the unit of the value, normal form as ConstDecl.unit (m/s); exact / latex / spoken / float are the magnitude in that unit, the unit is written by the script itself. Absent = a pure number */
+  unit?: string | null;
 }
 
 export interface FactForm {
@@ -995,7 +1029,44 @@ export interface LineSetDecl {
   line: number;
 }
 
-/** One sentence of a live answer: a complete, baked ``Utt``. */
+/**
+ * v0.8: every binary frame of the streamed sentence ``utt`` has been sent; ``dur`` is the real length of its
+ * audio (samples sent / 24). No frame of that stream follows. A cancelled stream (halt, a new ruling.commit) gets
+ * no ``live.sealed``: the page drops it by its turn.
+ */
+export interface LiveSealed {
+  t: "live.sealed";
+  /** Utt.id of the streamed sentence */
+  utt: string;
+  /** ms of audio in the stream */
+  dur: number;
+}
+
+/**
+ * v0.8: the character timing of a streamed sentence, from the voice engine (or aligned), replacing the
+ * interpolated ``utt.times`` as a whole. The page recomputes the ``t`` of every op of that sentence that has not
+ * started yet from the new times; an op already being written keeps its start and only ever gets longer (§5.7).
+ * May come at any time after the sentence's ``live.utt`` and before or after its ``live.sealed``, at most once per
+ * sentence in the usual case (a later one replaces an earlier one). Never sent for a sentence that is not
+ * streamed, nor after the turn was cancelled.
+ */
+export interface LiveTimes {
+  t: "live.times";
+  /** Utt.id of the streamed sentence (its live.utt came first) */
+  utt: string;
+  /** [c0, c1, t0, t1] spans over utt.say, ms from the first sample of the stream, as Utt.times */
+  times: TimeSpan[];
+}
+
+/**
+ * One sentence of a live answer: a complete, baked ``Utt``.
+ *
+ * v0.8 streamed (``stream`` set): sent as soon as the sentence is compiled and vetted, before its audio exists.
+ * ``utt.audio`` is null, ``utt.timing`` is ``interp``, ``utt.dur`` and ``utt.times`` are the interpolated
+ * estimate and the ops' ``t`` / ``dur`` were baked on it. The audio follows as binary frames of this stream number,
+ * then possibly ``live.times`` (the engine's timing), then ``live.sealed`` (the real length). The page plays the
+ * stream from its ring buffer and runs this sentence's clock on the samples played (§5.7).
+ */
 export interface LiveUtt {
   t: "live.utt";
   /** 0-based index within this answer */
@@ -1003,6 +1074,8 @@ export interface LiveUtt {
   utt: Utt;
   /** v0.6: the turn this sentence answers (ruling.turn); the page drops a sentence whose turn is lower than the current one */
   turn?: number | null;
+  /** v0.8: number of the binary stream that carries this sentence's audio (u32, 1 … 2**32 − 1, one per streamed sentence, increasing within a session, never reused); absent = a whole-sentence file at utt.audio, or silent */
+  stream?: number | null;
 }
 
 /** ``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``). */
@@ -1408,6 +1481,11 @@ export interface OpPage {
 /**
  * ``pic D1.q1.fig1`` (v0.5): a picture card cropped from a page of a material (the figure of a
  * question). The client crops ``quad`` out of the page image and fits it into the column.
+ *
+ * v0.8 ``pic gen := 一句图注``: ``gen`` is set and the card shows a generated illustration instead; the crop fields
+ * are then fixed (``material`` "", ``page`` 0, ``quad`` = ``PIC_GEN_QUAD``, the whole image, ``src``
+ * "gen.<n>") so that a v0.7 page, which does not know ``gen``, still validates the op. A renderer looks at ``gen``
+ * first.
  */
 export interface OpPic {
   /** <utt id>.<n>, n counts from 1 within the utterance */
@@ -1423,13 +1501,15 @@ export interface OpPic {
   /** v0.5: why the block is open; only with vet = open */
   vet_why?: VetWhy | null;
   k: "pic";
-  /** material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`) */
+  /** material alias (D1). Not called `mat`: a pic is a board block, not an op of the material panel (the panel takes the ops that have `mat`). "" for a generated picture (v0.8) */
   material: string;
   page: number;
   /** the region of the page to show */
   quad: Quad;
-  /** the anchor block it comes from, relative form: "q1.fig1" */
+  /** the anchor block it comes from, relative form: "q1.fig1"; a generated picture: "gen.<n>" */
   src: string;
+  /** v0.8: a generated illustration (the crop fields are fixed); absent = a crop */
+  gen?: PicGen | null;
 }
 
 /**
@@ -1637,11 +1717,192 @@ export interface PedUnion {
   kids: string[];
 }
 
+/**
+ * A generated illustration (v0.8, script ``pic gen := 一句图注``; OPS §13.3, TEACH §11; optional, off by default).
+ * Only an illustration: the narration never depends on what the picture shows, and exact geometry or data are
+ * never drawn this way (use plane2d / plot2d). The card keeps room at the ``w`` : ``h`` aspect from the start, so
+ * nothing moves when the image arrives; until then, or when it failed, the card shows a placeholder. The corner tag
+ * 「示意插图」 belongs to the card.
+ */
+export interface PicGen {
+  /** the one-sentence caption written under the card (the script's text; the server derives the generation prompt from it, never from anything the student said) */
+  caption: string;
+  /** 1-based number of the generated picture in the lesson, at most PIC_GEN_MAX (4) */
+  n: number;
+  /** width of the requested image in px (1024); with h, the aspect the card reserves */
+  w: number;
+  /** height of the requested image in px (768) */
+  h: number;
+  /** pending: not generated (yet): placeholder; ready: img is the picture; failed: generation timed out (15 s), was refused or is switched off: the failure card, the lesson goes on */
+  state: "pending" | "ready" | "failed";
+  /** URL of the image relative to the lesson base URL (PNG / JPEG / WebP, never SVG); null unless ready */
+  img: string | null;
+}
+
+/**
+ * ``fig P plane2d`` (v0.8, TEACH §20.3, OPS §19.3). One coordinate system for the whole construction: the maths
+ * window (every point, the circles and the curve parts inside it, plus a margin) is scaled by one factor into at
+ * most 520 × 360 board px; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.
+ * The client draws what is here; it never constructs a point, intersects or samples anything.
+ */
+export interface PlaneFig {
+  kind: "plane2d";
+  /** width of the drawing in board px, at most 520 */
+  w: number;
+  /** height of the drawing in board px, at most 360 */
+  h: number;
+  /** board px per maths unit */
+  scale: number;
+  /** the maths window the drawing shows (x0..x1 maps to 0..w, y0..y1 to 0..h) */
+  window: PlotWindow;
+  /** draw the coordinate axes (the `axes` line) */
+  axes: boolean;
+  /** ticks of the x axis in maths units; empty unless axes */
+  xticks: PlotTick[];
+  /** ticks of the y axis in maths units; empty unless axes */
+  yticks: PlotTick[];
+  /** every named point, free and built, in declaration order */
+  pts: Record<string, PlanePoint>;
+  /** item name -> item, in declaration order (PlaneItemDecl.name) */
+  items: Record<string, PlaneItem>;
+}
+
+/**
+ * One drawn object of a plane construction, in figure-box coordinates (board px, origin bottom-left, y up).
+ *
+ * * seg: ``pts`` = [A, B]; ``path`` empty (drawn between the two points)
+ * * line: ``pts`` = [A, B]; ``path`` = [[start, end]], the line clipped to the drawing
+ * * poly: ``pts`` = the vertices in order; ``path`` empty (closed polygon through the points)
+ * * circ: ``pts`` = [centre] when the centre is a named point, else empty; ``path`` = one closed polyline
+ *   (first point repeated at the end); ``r`` = radius in board px
+ * * curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing
+ * * angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared
+ */
+export interface PlaneItem {
+  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle";
+  pts: string[];
+  path: Pair[][];
+  /** circ: radius in board px; null for the other kinds */
+  r: number | null;
+  /** angle: a right-angle square instead of an arc; false for the other kinds */
+  right: boolean;
+  /** label written beside a circ / curve / line (its name or equation; runs, as a diagram label); null = none */
+  label: Run[] | null;
+  /** anchor of the label; null without label */
+  at: Pair | null;
+  /** side of the label box relative to at, chosen by the kernel; null without label */
+  side: LabelSide | null;
+}
+
+/**
+ * One drawn object of a plane construction (v0.8, docs/V05-ARCH.md §2.3 精确平面构图):
+ *
+ * * ``seg AB AH``: one item per segment, named by its two points (``AB``)
+ * * ``line AB``: the whole line through A and B, clipped to the window; named ``AB`` like a segment (one item per
+ *   name: a figure cannot have both ``seg AB`` and ``line AB``)
+ * * ``tri ABC`` / ``poly ABCD``: a closed polygon, named by its vertex run (``ABC``); its edges count as segments
+ *   (``AB``, ``BC``, ``CA``) for entities, measures and relations
+ * * ``circ c1 = circle(O, A)`` (centre, a point on it), ``circle(O; r=2)`` (centre, radius), ``circle(A, B, C)``
+ *   (through three points): ``expr`` is that call
+ * * ``curve k = implicit(x^2/4 + y^2 - 1)``: the zero set of an expression in x and y (marching squares, 200 × 200);
+ *   ``expr`` is ``implicit(<expr>)``
+ * * ``angle th B A C [right]``: the mark of the angle at the middle point (an arc, or a small square when
+ *   ``right``; the compiler asks the kernel to confirm a right angle, rule 3)
+ */
+export interface PlaneItemDecl {
+  /** seg / line: the two point names run together; poly: the vertex run; circ / curve / angle: a lower-case name */
+  name: string;
+  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle";
+  /** seg / line: [A, B]; poly: the vertices in order (3+); angle: [P, V, Q]; circ / curve: empty */
+  pts: string[];
+  /** circ: circle(…); curve: implicit(<expression in x and y>); null otherwise */
+  expr: Call | null;
+  /** angle: drawn and checked as a right angle; false for the other kinds */
+  right: boolean;
+  line: number;
+}
+
+/** A point of a plane construction (free or built), in figure-box coordinates. */
+export interface PlanePoint {
+  /** board px from the left of the drawing */
+  x: number;
+  /** board px from the bottom of the drawing (y up; the client flips) */
+  y: number;
+  /** its name as written on the board, LaTeX: "A", "A_1" */
+  tex: string;
+  /** where the name sits relative to the dot, chosen by the kernel among the 8 compass directions (never c) to keep off lines and other names */
+  side: LabelSide;
+  /** LaTeX of the exact x coordinate in maths units (for meas on analytic figures) */
+  xtex: string;
+  /** LaTeX of the exact y coordinate in maths units */
+  ytex: string;
+}
+
+/**
+ * ``pt A (0, 0)``: a free point of a plane construction. Only free points have coordinates; every other point
+ * is built from them (``let M = mid(B, C)``). The coordinates are exact scalar expressions (``2``, ``sqrt(3)``,
+ * ``a`` for an earlier ask); rule 2 applies to their numbers as to the numbers of a ``solid`` line.
+ */
+export interface PlanePtDecl {
+  /** one capital letter plus optional digits */
+  name: string;
+  /** [x, y], scalar expressions, maths coordinates (y up) */
+  at: [string, string];
+  line: number;
+}
+
+/**
+ * ``fig P plane2d`` (v0.8; TEACH §20.3, OPS §19.3 as adapted in docs/V05-ARCH.md §2.3): an exact plane
+ * construction. Statements are evaluated in source order (``line``): a ``let`` may use a circle declared above it
+ * and a circle may go through a point built above it. Points: ``pts`` (free) and ``lets`` (built:
+ * ``mid(P, Q)``, ``foot(P, AB)``, ``meet(AB, CD)``, ``meet(c1, AB; pick=1)`` / ``meet(c1, c2; other=P)``,
+ * ``divide(A, B; t=1/3)``, ``touch(c1, P; pick=1)``; lines are written as two point names run together).
+ * ``asks``: ``len ang dist area slope radius xof yof cos sin tan val``; ``proves``: ``perp parallel eq
+ * collinear concyclic on tangent``. The kernel (kernel/plane.py) reads everything with its own whitelist.
+ */
+export interface PlaneScene {
+  /** figure name, e.g. P */
+  name: string;
+  kind: "plane2d";
+  /** an `axes` line: draw the coordinate axes (analytic geometry) */
+  axes?: boolean;
+  pts: PlanePtDecl[];
+  /** built points: let <Point> = <constructor>(…) */
+  lets: LetDecl[];
+  items: PlaneItemDecl[];
+  asks: AskDecl[];
+  proves: ProveDecl[];
+  checks: CheckDecl[];
+}
+
 export interface PlotCurve {
   /** label drawn next to the curve, e.g. "f(x)" */
   tex: string;
   /** sampled polylines inside the window, x ascending, one per continuous branch; every named point on the curve, every piece boundary and both span ends are sample points */
   paths: Pair[][];
+  /** v0.8: the curve at every slider value, when the function uses the figure's parameter; absent = no slider */
+  family?: PlotFamily | null;
+}
+
+/**
+ * The curve of a function for every value of the figure's slider (v0.8, ``param a in [lo, hi] step s``;
+ * docs/V05-ARCH.md §2.3 滑块, OPS §13.2). The page switches ``PlotCurve.paths`` to ``paths[i]`` locally when the
+ * student moves the slider: no message is sent, nothing is recompiled, and every other part of the figure (points,
+ * pieces, tables, ticks, window) stays at the default value, which is what the narration's slots say.
+ */
+export interface PlotFamily {
+  /** name of the parameter, e.g. "a" */
+  param: string;
+  /** how the slider names it, LaTeX: "a" */
+  tex: string;
+  /** the parameter's values, ascending: lo, lo+step, …, hi (2–41 of them) */
+  values: number[];
+  /** LaTeX of each value, exact: "-\frac{1}{2}", "1"; same length as values */
+  labels: string[];
+  /** index of the default value in values; paths[at] equals PlotCurve.paths */
+  at: number;
+  /** paths[i]: the sampled polylines at values[i], as PlotCurve.paths (same window, x ascending, one per continuous branch) */
+  paths: Pair[][][];
 }
 
 export interface PlotFig {
@@ -1700,6 +1961,8 @@ export interface PlotScene {
   asks: AskDecl[];
   proves: ProveDecl[];
   checks: CheckDecl[];
+  /** v0.8 `param … in […] step …` lines; at most one per figure; absent = none */
+  sliders?: SliderDecl[];
 }
 
 export interface PlotSpan {
@@ -1929,7 +2192,7 @@ export interface Ready {
 export interface ReadyStream {
   /** streaming recognition: the page may send utter.open + PCM frames + utter.close (only when caps.asr is stream); false: whole utterances (utter + WAV) only */
   asr: boolean;
-  /** streamed audio of live answers (v0.8); always false in v0.7 */
+  /** streamed audio of live answers (v0.8): true when caps.tts is stream and the session has a streaming voice (contracts.ports.StreamTtsPort); the sentences of a live answer then come as live.utt with stream + binary frames + live.sealed. Always false in v0.7 */
   tts: boolean;
 }
 
@@ -2056,6 +2319,29 @@ export interface SchemePoll {
   /** slot of the expected answer, "W.a10" */
   expect: string;
   kind: PollKind;
+}
+
+/**
+ * ``param a in [-2, 2] step 0.5 = 1`` in a plot2d block (v0.8, docs/V05-ARCH.md §2.3 滑块; glossary
+ * ``slider``): a parameter the student can change with a slider on the page. The function bodies may use
+ * ``name``; the kernel evaluates every fact, point, piece and table at ``default`` only (the narration's numbers
+ * are slots at the default value) and samples each curve that uses the parameter once per value
+ * ``lo, lo+step, …, hi`` into ``PlotCurve.family``. At most 41 values: more is a ``KernelError`` that asks for a
+ * larger step. ``lo`` / ``hi`` / ``step`` / ``default`` are scalar expressions; ``default`` must be one of the
+ * values (the kernel checks).
+ */
+export interface SliderDecl {
+  /** one lower-case letter plus optional digits, not x / e and not a function name */
+  name: string;
+  /** smallest value, scalar expression */
+  lo: string;
+  /** largest value, scalar expression; lo < hi */
+  hi: string;
+  /** distance between two values, scalar expression > 0 */
+  step: string;
+  /** the value the lesson is taught at (`= <value>` at the end of the line); absent = lo */
+  default?: string | null;
+  line: number;
 }
 
 /**
@@ -2250,6 +2536,8 @@ export interface VarDecl {
   /** e.g. "> 0"; null = none */
   cond: string | null;
   line: number;
+  /** v0.8: the unit of the unknown (var t pos s → "s"; var t pos > 0 s → cond "> 0", unit "s"), normal form as ConstDecl.unit; absent = a pure number */
+  unit?: string | null;
 }
 
 /**

@@ -76,6 +76,19 @@
           "description": "name of the ask being checked",
           "title": "Name",
           "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8, calc only: the unit written after the value (check v == 20 m/s → \"m/s\"), in the normal form of ConstDecl.unit; absent = a pure number",
+          "title": "Unit"
         }
       },
       "required": [

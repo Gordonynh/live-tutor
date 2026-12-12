@@ -35,22 +35,41 @@ v0.6 (docs/V05-ARCH.md §3.3, §2.7; WP6-K), prompt ``live@v2``:
 * **the question on the board.** With ``quote=True`` the first sentence gets ``@0 jot quote := <question>`` (the
   student's words, as data: no line breaks, no script syntax; in the exact tier only a question that states no
   number, since rule 2 reads every jot).
+
+v0.8 streamed voice (docs/V05-ARCH.md §5.7, §6.7; WP8-A):
+
+* **The rule.** Only a sentence that was compiled and vetted is ever voiced, streamed or not: ``tts.stream`` (and
+  ``tts.synthesize``) get ``Utt.say`` of the utterance ``compile_sentence`` returned, after it returned, and nothing
+  else. A model's tokens, a line still being written, a line that failed sanitizing, the strict rules, the compiler,
+  the vet layer or the poll guard never reach a voice engine. ``LiveStreams.open`` takes the compiled ``Utt`` (not a
+  string) and is called from ``_finish`` only, right after ``compile_sentence``; ``tests/voice/test_v08_stream.py``
+  checks the order on every answer it runs.
+* **When it streams.** The session sets ``STREAM_SINK`` (a ``LiveStreams`` for the turn) when the page can play
+  streams (``ready.stream.tts``); the engine must be a ``contracts.ports.StreamTtsPort``. Then ``_finish`` opens the
+  stream at once (the provider request starts while the sentence is baked on interpolated timing), and yields the
+  baked sentence with ``audio`` null; the session takes the stream by the sentence id, sends ``live.utt{stream}``,
+  the binary frames, ``live.times``, ``live.sealed`` (``tutor.voice.session``). Otherwise the sentence is voiced
+  whole (``voice``), as in v0.7. A stream that fails before its first audio is voiced whole by its ``fallback``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
 import threading
-from collections.abc import AsyncIterator, Callable, Sequence
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from contracts import AnchorIndex, KernelResult, Lesson, Material, MaterialDetail, TtsPort, Utt
+from contracts.ports import StreamTtsPort, TtsChunk
 
 from ..prep.materials import MaterialBundle, MaterialSource, text_material
 from ..prep.prompts import LIVE_MODE, RULES, RULES_GENERAL, cheatsheet, prompt
@@ -103,6 +122,7 @@ def as_data(text: str, limit: int = MAX_QUESTION_CHARS) -> str:
     text = " ".join(line.strip().lstrip("!@") for line in text.splitlines() if line.strip())
     return text[:limit]
 _NEXT = object()  # stream marker: a line starting with ">" has begun
+_END = object()  # end of a voice stream (LiveStreams)
 _COMPILE = threading.Lock()  # one compile at a time: the warm-up and a first answer share the kernel's work
 
 
@@ -280,6 +300,99 @@ def _diag_lines(diags: Sequence[str]) -> list[int]:
         m = _DIAG_LINE.match(d)
         out.append(int(m.group(1)) if m else 0)
     return out
+
+
+# ---------------------------------------------------------------- v0.8 streamed voice
+
+
+class StreamedUtt:
+    """The voice of one compiled, vetted sentence, being synthesized as a stream (v0.8).
+
+    ``utt``: the sentence as ``live.utt`` carries it (baked on interpolated timing, ``audio`` null); ``compiled``: as
+    ``compile_sentence`` returned it (what ``fallback`` voices whole); ``compiled_at``: ``time.monotonic()`` when
+    compile + vet returned (the start of the v0.8 latency measure). The provider stream runs in its own task from
+    the moment the sentence is opened, its chunks queue up in memory until the session reads them with ``get``."""
+
+    def __init__(self, compiled: Utt, tts: StreamTtsPort, fallback: Callable[[], Awaitable[Utt]],
+                 compiled_at: float) -> None:
+        self.id = compiled.id
+        self.compiled = compiled
+        self.utt = compiled
+        self.compiled_at = compiled_at
+        self.fallback = fallback
+        self._q: asyncio.Queue[Any] = asyncio.Queue()
+        self._task = asyncio.create_task(self._pump(tts, compiled.say))
+
+    async def _pump(self, tts: StreamTtsPort, say: str) -> None:
+        chunks: AsyncIterator[TtsChunk] | None = None
+        try:
+            chunks = tts.stream(say)
+            async for chunk in chunks:
+                self._q.put_nowait(chunk)
+            self._q.put_nowait(_END)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - handed to the reader
+            self._q.put_nowait(e)
+        finally:
+            aclose = getattr(chunks, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
+
+    async def get(self) -> TtsChunk | None:
+        """The next chunk; None at the end of the stream; raises the stream's failure."""
+        item = await self._q.get()
+        if item is _END:
+            self._q.put_nowait(_END)
+            return None
+        if isinstance(item, BaseException):
+            self._q.put_nowait(item)
+            raise item
+        return item
+
+    async def aclose(self) -> None:
+        """Stop the provider stream (the turn was cancelled or is over) and drop what was not read."""
+        task = self._task
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        while not self._q.empty():
+            self._q.get_nowait()
+
+
+class LiveStreams:
+    """The streamed sentences of one turn (v0.8). The session makes one per turn and sets ``STREAM_SINK`` to it
+    while it iterates the answer; ``_finish`` opens a stream per compiled sentence, the session ``take``s it by the
+    sentence id when the sentence reaches it, and ``aclose`` stops whatever is still running."""
+
+    def __init__(self) -> None:
+        self._open: dict[str, StreamedUtt] = {}
+        self._all: list[StreamedUtt] = []
+
+    def open(self, compiled: Utt, tts: StreamTtsPort, fallback: Callable[[], Awaitable[Utt]],
+             compiled_at: float) -> StreamedUtt:
+        """Start voicing ``compiled`` (an utterance ``compile_sentence`` returned: compiled and vetted)."""
+        job = StreamedUtt(compiled, tts, fallback, compiled_at)
+        self._open[job.id] = job
+        self._all.append(job)
+        return job
+
+    def take(self, utt_id: str) -> StreamedUtt | None:
+        return self._open.pop(utt_id, None)
+
+    async def aclose(self) -> None:
+        jobs, self._all, self._open = self._all, [], {}
+        for job in jobs:
+            await job.aclose()
+
+
+STREAM_SINK: ContextVar[LiveStreams | None] = ContextVar("live_streams", default=None)
+"""Set by the session around one answer when the page plays streams (``ready.stream.tts``); None: voice whole."""
+
+
+def can_stream(tts: TtsPort | None) -> bool:
+    return tts is not None and getattr(tts, "name", "none") != "none" and isinstance(tts, StreamTtsPort)
 
 
 # ---------------------------------------------------------------- the answerer
@@ -622,13 +735,30 @@ class LiveAnswerer:
     async def _finish(self, turn: int, done: list[Sentence], sent: Sentence, tts: TtsPort | None,
                       put: Callable[[str, bytes, str], str | None], calc: Sequence[str] = (),
                       quote: str | None = None, at: tuple[str | None, str | None] = (None, None)) -> Utt:
+        # compile + vet first: the only way a sentence gets to a voice engine (module docstring, v0.8)
         utt, kept = await asyncio.to_thread(self.compile_sentence, turn, list(done), sent,
                                             calc=list(calc), quote=quote, at=at)
+        compiled_at = time.monotonic()
         done.append(kept)
         marks = vet_counts(utt)
         if marks["ok"] or marks["open"]:
             log.info("live turn %d: sentence %d vet ok=%d open=%d", turn, len(done), marks["ok"], marks["open"])
+        streams = STREAM_SINK.get()
+        if streams is not None and can_stream(tts):
+            return await self.voice_stream(utt, tts, put, streams, compiled_at)  # type: ignore[arg-type]
         return await self.voice(utt, tts, put)
+
+    @classmethod
+    async def voice_stream(cls, utt: Utt, tts: StreamTtsPort, put: Callable[[str, bytes, str], str | None],
+                           streams: LiveStreams, compiled_at: float | None = None) -> Utt:
+        """v0.8: start streaming the voice of the compiled sentence ``utt`` and return it baked on interpolated
+        timing (``audio`` null), as ``live.utt{stream}`` carries it. The provider request starts before the bake."""
+        import boardscript
+
+        job = streams.open(utt, tts, lambda: cls.voice(utt, tts, put),  # type: ignore[arg-type]
+                           compiled_at if compiled_at is not None else time.monotonic())
+        job.utt = await asyncio.to_thread(boardscript.bake_utt, utt)
+        return job.utt
 
 
 def _for_model(diags: Sequence[str], text: Sequence[str]) -> list[str]:
@@ -643,5 +773,6 @@ def _for_model(diags: Sequence[str], text: Sequence[str]) -> list[str]:
     return out
 
 
-__all__ = ["LAST_CODE", "REASK", "Fallback", "LiveAnswerer", "Package", "ProviderError", "calc_lines", "classify",
-           "load_package", "needed_calc", "quote_line", "splice", "without_polls"]
+__all__ = ["LAST_CODE", "REASK", "STREAM_SINK", "Fallback", "LiveAnswerer", "LiveStreams", "Package", "ProviderError",
+           "StreamedUtt", "calc_lines", "can_stream", "classify", "load_package", "needed_calc", "quote_line", "splice",
+           "without_polls"]

@@ -34,6 +34,13 @@ earlier page; ``swap`` rewrites a ``jot`` or ``eq`` block, never a table), the i
 ``% `` calc block (``FigBlock.imports``, folded into ``let`` lines with ``parser.fold_imports``), and
 ``partial=True`` for a streamed lesson compiled stanza by stanza (no rule 6, no qa structure, no G5, the scheme cut
 to the stanzas written so far).
+
+v0.8 (docs/handoff/V08-0.md): the figure kind ``plane2d`` is dispatched to ``boardscript/plane.py`` (rule 1 inside
+the block, the numbers rule 2 checks, entity strings, which entities ``meas`` may write at; WP8-D fills it); its
+relation marks (``mark P.rt(A,H,B)`` …) use the same kernel checks as solid3d (rule 3). A plot2d ``param`` (slider)
+name may be used in the function bodies. ``pic gen := 图注`` makes an ``OpPic`` with ``gen`` when the compile option
+``pic_gen`` is on (default off: the line is dropped with a warning, so a model that writes one is not sent back to
+repair); at most ``PIC_GEN_MAX`` per lesson, stanzas only.
 """
 
 from __future__ import annotations
@@ -56,6 +63,8 @@ from contracts import (
     Lesson,
     LessonScheme,
     Material,
+    PIC_GEN_MAX,
+    PIC_GEN_QUAD,
     VetVerdict,
 )
 
@@ -85,7 +94,9 @@ from .parser import (
 from . import arith
 from . import claims as cl
 from . import general as gen
+from . import plane as planes
 from . import poll as polls
+from . import say_units
 from .quote import find_quote, normalize, span_quad
 
 QA_VERBS = {"pulse", "mark", "show", "jot", "meas", "grid"}  # §9.2, V02-ARCH §2.3
@@ -259,6 +270,8 @@ MOL_ENTS = "mol(分子)、lp(分子)、ang(分子)、cage(分子)、shape(分子
 MOL_PARTS = ("mol", "lp", "ang", "cage", "shape")
 TABLE_KINDS = ("plot2d", "pedigree")  # figures whose kernel result carries tables (`grid`)
 TURN_KINDS = ("solid3d", "mol3d")  # figures drawn through the 3D camera (`view`)
+MARK_KINDS = ("solid3d", "plane2d")  # figures with relation marks (`mark F.rt(…)`; plane2d from v0.8)
+PIC_GEN_W, PIC_GEN_H = 1024, 768  # v0.8 `pic gen`: the image size asked for (TEACH §11.4); the card keeps this aspect
 
 
 def genotypes(alleles: Sequence[str]) -> frozenset[str]:
@@ -314,9 +327,11 @@ class _Compiler:
     def __init__(self, script: Script, kernel: KernelPort, anchors, problem_text: str | None,
                  materials: Mapping[str, Material] | None, strict_checks: bool, strict_quotes: bool = False,
                  scheme: LessonScheme | None = None, open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS,
-                 partial: bool = False):
+                 partial: bool = False, pic_gen: bool = False):
         self.script, self.kernel = script, kernel
         self.partial = partial
+        self.pic_gen = pic_gen  # v0.8: generated pictures are switched on (OFF by default)
+        self.pic_count = 0
         self.poll_scope: dict[int, tuple[int, int]] = {}  # poll section index -> (its after stanza, its ask section)
         self.poll_literals: list = []  # (Value, poll id, line): general-tier literal answers, checked after vetting
         self._wipes: dict[str, list[tuple[tuple[int, int, int], int]]] = {}  # tag -> [(when, line)]
@@ -500,7 +515,7 @@ class _Compiler:
         n0 = len(self.diags)
         {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok,
          "pedigree": self._ped_ok, "mol3d": self._mol_ok, "calc": self._calc_ok, "line1d": self._line_ok,
-         "diagram": self._diagram_ok}[fb.scene.kind](fb)
+         "diagram": self._diagram_ok, "plane2d": lambda b: planes.check_scene(self, b)}[fb.scene.kind](fb)
         return len(self.diags) == n0
 
     def _calc_ok(self, fb: FigBlock) -> None:
@@ -751,6 +766,11 @@ class _Compiler:
                 self.err(line, 1, f"名字 {name} 重复定义")
             into.add(name)
 
+        params = {d.name for d in sc.sliders}  # v0.8 slider: usable in every function body, nowhere else
+        for d in sc.sliders:
+            for text in (d.lo, d.hi, d.step, d.default):
+                if text is not None:
+                    scalar(text, d.line, {"pi", "e"})
         stmts = [("func", d) for d in sc.funcs] + [("let", d) for d in sc.lets] + [("ask", d) for d in sc.asks] \
             + [("prove", d) for d in sc.proves] + ([("span", sc.span)] if sc.span else [])
         for head, d in sorted(stmts, key=lambda hd: hd[1].line):
@@ -762,7 +782,7 @@ class _Compiler:
                 if isinstance(d.expr, Call):
                     args(d.expr, d.line)
                 else:
-                    scalar(d.expr, d.line, {d.var, "pi", "e"})
+                    scalar(d.expr, d.line, {d.var, "pi", "e"} | params)
                 define(d.name, d.line, funcs)
             elif head == "let":
                 args(d.expr, d.line)
@@ -881,6 +901,9 @@ class _Compiler:
                     solids += [(d.line, "标签", {m.group() for m in NUM_RE.finditer(_nfkc(d.label))})
                                for d in sc.items if d.label]
                 continue
+            if sc.kind == "plane2d":  # v0.8: free-point coordinates and constructor values (plane.py decides which)
+                solids += planes.rule2_numbers(sc)
+                continue
             if sc.kind == "plot2d" and self.general:  # rule G1: the functions are compared with calc instead
                 continue
             if sc.kind == "plot2d":
@@ -982,6 +1005,14 @@ class _Compiler:
                 for what, arg in zip(fixed + tail[:1] * len(decl.expr.args), decl.expr.args):
                     if what in "SA":
                         scan(arg)
+            if sc.kind == "plane2d":  # v0.8: an ask a point is built on or placed at is used
+                for decl in sc.lets:
+                    scan(decl.expr)
+                    for v in decl.expr.kw.values():
+                        scan(v)
+                for pt in sc.pts:
+                    scan(pt.at[0])
+                    scan(pt.at[1])
             if sc.kind in ("plot2d", "calc"):  # an ask a point, a derived function or the span is built on is used
                 for decl in [*sc.lets, *sc.funcs]:
                     scan(decl.expr)
@@ -1057,11 +1088,12 @@ class _Compiler:
         """Final spoken text and the character offset of every cue in it (``@0`` = 0). In the general tier the
         numbers of the narration are checked after vetting (rule G2, ``general.py``), not here."""
         out, cues = "", {0: 0}
-        for part in say.parts:
+        for k, part in enumerate(say.parts):
             if isinstance(part, Cue):
                 cues[part.n] = len(out)
             elif isinstance(part, Slot):
                 out += self._slot(part, "say", say.line)
+                self._check_slot_unit(part, say.parts[k + 1:], say.line)
             else:
                 if not self.general:
                     self._check_numbers(part, say.line, "讲稿")
@@ -1070,6 +1102,28 @@ class _Compiler:
         for wrong in arith.check_spoken([None if isinstance(p, Cue) else self._arith_part(p) for p in say.parts]):
             self.err(say.line, 2, f"讲稿里的算式不成立：{wrong}")
         return out, cues
+
+    def _check_slot_unit(self, slot: Slot, rest: Sequence, line: int) -> None:
+        """FIX8 #5: a value with a unit is spoken as its bare magnitude; the unit word said right after the slot
+        must be that unit (「{=W.t1}分钟」 for a fact of 4 s would say four minutes)."""
+        if slot.kind != "=" or slot.fmt == "deg":
+            return
+        fig = self.figs.get(slot.fig)
+        fact = fig.result.facts.get(slot.name) if fig is not None else None
+        unit = getattr(fact, "unit", None) if fact is not None else None
+        if not unit:
+            return
+        after = ""
+        for p in rest:
+            if isinstance(p, Cue):
+                continue
+            if isinstance(p, str):
+                after = p
+            break
+        wrong = say_units.check_after_slot(unit, after)
+        if wrong:
+            self.err(line, 2, f"讲稿在 {slot} 后面说了『{wrong}』，这个值的单位是 {unit}；"
+                              "单位词要和内核的单位一致（或者不说单位）")
 
     def _arith_part(self, part: str | Slot) -> str | arith.Val | arith.Opaque:
         """A piece of a line for ``arith``: text as it is, a slot as its number when it is one."""
@@ -1212,6 +1266,8 @@ class _Compiler:
                             self.err(act.line, None, f"{where}，{act.refs[0].head}.{ent} 不行")
                             ents[k] = None
                     self._check_meas(fig, act, ents)
+                elif fig.kind == "plane2d":
+                    ents = planes.meas_entities(self, fig, act, ents)
                 self._check_numbers("".join(p for p in act.text if isinstance(p, str)), act.line, "meas ")
                 op["tex"] = self._tex(act)
             return None if None in ents else op
@@ -1225,8 +1281,9 @@ class _Compiler:
         if act.verb == "view" and fig.kind not in TURN_KINDS:
             self.err(act.line, None, f"view（转动）只用于立体图（solid3d）和分子模型（mol3d），图 {target.head} 是 {fig.kind}")
             return None
-        if act.verb == "mark" and fig.kind != "solid3d":
-            self.err(act.line, None, f"关系标记（mark …rt / ang / eq / par）只用于立体图（solid3d），图 {target.head} 是 {fig.kind}")
+        if act.verb == "mark" and fig.kind not in MARK_KINDS:
+            self.err(act.line, None, f"关系标记（mark …rt / ang / eq / par）只用于立体图（solid3d）和平面构图（plane2d），"
+                                     f"图 {target.head} 是 {fig.kind}")
             return None
         if act.verb == "view":
             bad = [k for k, v in act.opts.items() if k not in ("yaw", "pitch", "spin") or not isinstance(v, float)]
@@ -1352,7 +1409,10 @@ class _Compiler:
         return {**op, "tag": act.tag} if act.tag is not None else op
 
     def _pic(self, act: Action) -> dict | None:
-        """``pic D1.q1.fig1`` (v0.5): a picture card cropped from an anchor block of a material."""
+        """``pic D1.q1.fig1`` (v0.5): a picture card cropped from an anchor block of a material. v0.8 ``pic gen := 图注``:
+        a generated illustration (``OpPic.gen``, state pending; the prep pipeline generates it, WP8-G)."""
+        if act.caption is not None:
+            return self._pic_gen(act)
         ref = act.refs[0]
         alias, aid = ref.head, ".".join(ref.path)
         if alias not in self.aliases:
@@ -1366,6 +1426,26 @@ class _Compiler:
             self.err(act.line, 1, f"pic 裁切的是一个锚点块（如 {alias}.{block.id}），{alias}.{aid} 是其中的一行")
             return None
         return {"k": "pic", "material": alias, "page": block.page, "quad": block.quad, "src": aid}
+
+    def _pic_gen(self, act: Action) -> dict | None:
+        """``pic gen := 图注`` (v0.8, OPS §13.3, TEACH §11). Off unless the compile option ``pic_gen`` is set: the line is
+        then dropped with a warning (no repair round). Stanzas only (a live answer or a poll cannot wait 15 s for a
+        picture); at most ``PIC_GEN_MAX`` per lesson; the caption is board text (rule 2 / its general-tier warning)."""
+        if not self.pic_gen:
+            self.warn(act.line, None, "生成插图没有开启，这一行 pic gen 不上板")
+            return None
+        if self._sec is None or self._sec.kind != "stanza":
+            self.err(act.line, None, "pic gen 只能写在 stanza 里（临场回答和提问等不了生成插图）")
+            return None
+        if self.pic_count >= PIC_GEN_MAX:
+            self.err(act.line, None, f"每节课最多 {PIC_GEN_MAX} 张生成插图")
+            return None
+        self.pic_count += 1
+        self._head_text(act.caption, act.line, "图注")
+        n = self.pic_count
+        return {"k": "pic", "material": "", "page": 0, "quad": PIC_GEN_QUAD, "src": f"gen.{n}",
+                "gen": {"caption": act.caption, "n": n, "w": PIC_GEN_W, "h": PIC_GEN_H,
+                        "state": "pending", "img": None}}
 
     def _line_mark(self, act: Action) -> dict | None:
         """``mark #tag ~"quote" style := gloss`` (v0.5) → ``line.mark``. The block must have been written
@@ -1541,6 +1621,8 @@ class _Compiler:
             return self._ent_mol(fig, ref, line)
         if fig.kind in ("calc", "line1d", "diagram"):
             return self._ent_v05(fig, ref, line)
+        if fig.kind == "plane2d":
+            return planes.entity(self, fig, ref, line)
         name = ref.path[0] if len(ref.path) == 1 else ""
         res = fig.result
         if ref.args is None:
@@ -1911,21 +1993,22 @@ def _find_exact(src: str, quote: str) -> tuple[int, int] | None:
 
 def _compiler(source: str | Script, kernel: KernelPort, anchors, problem_text, materials, strict_checks,
               strict_quotes: bool = False, scheme: LessonScheme | None = None, open_rule: str = "warn",
-              vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> _Compiler:
+              vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False, pic_gen: bool = False) -> _Compiler:
     script = parse(source) if isinstance(source, str) else source
     return _Compiler(script, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                     scheme, open_rule, vet_budget_ms, partial)
+                     scheme, open_rule, vet_budget_ms, partial, pic_gen)
 
 
 def compile_detailed(source: str | Script, kernel: KernelPort,
                      anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
                      problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
                      strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-                     open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> Compiled:
+                     open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False,
+                     pic_gen: bool = False) -> Compiled:
     """Like ``compile`` but also returns the kernel results, the warning diagnostics and (general tier)
     every claim with its verdict."""
     c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                  scheme, open_rule, vet_budget_ms, partial)
+                  scheme, open_rule, vet_budget_ms, partial, pic_gen)
     lesson = c.run()
     return Compiled(lesson, {name: f.result for name, f in c.figs.items()}, c.diags, c.vet_log)
 
@@ -1934,7 +2017,8 @@ def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the docume
             anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
             problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
             strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-            open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> Lesson:
+            open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False,
+            pic_gen: bool = False) -> Lesson:
     """Compile a ``.bs`` source (or a parsed ``Script``) into an unbaked ``Lesson``.
 
     ``anchors``: the anchor index of the lesson's material(s), in ``use`` order; without it,
@@ -1955,22 +2039,26 @@ def compile(source: str | Script, kernel: KernelPort,  # noqa: A001 - the docume
     stanzas written so far (each with the polls that follow it) and a temporary ``qa _fallback``. Rule 6, the qa
     structure, rule G5, the "1–4 polls" bound and the scheme's polls of unwritten parts are not checked, and the
     scheme rules only look at the parts written so far; everything else (P1–P4 included) is.
+
+    v0.8: ``pic_gen=True`` (the user switched generated pictures on) compiles ``pic gen := 图注`` into an ``OpPic``
+    with ``gen`` (state pending); off (default), such a line is dropped with a warning.
     Raises ``ScriptError`` listing every violation with its line.
     """
     return compile_detailed(source, kernel, anchors, problem_text=problem_text, materials=materials,
                             strict_checks=strict_checks, strict_quotes=strict_quotes, scheme=scheme,
-                            open_rule=open_rule, vet_budget_ms=vet_budget_ms, partial=partial).lesson
+                            open_rule=open_rule, vet_budget_ms=vet_budget_ms, partial=partial, pic_gen=pic_gen).lesson
 
 
 def lint(source: str | Script, kernel: KernelPort,
          anchors: AnchorIndex | Sequence[AnchorIndex] | None = None, *,
          problem_text: str | None = None, materials: Mapping[str, Material] | None = None,
          strict_checks: bool = True, strict_quotes: bool = False, scheme: LessonScheme | None = None,
-         open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False) -> list[Diag]:
+         open_rule: str = "warn", vet_budget_ms: int = gen.PREP_BUDGET_MS, partial: bool = False,
+         pic_gen: bool = False) -> list[Diag]:
     """Every error and warning of a script, without raising."""
     try:
         c = _compiler(source, kernel, anchors, problem_text, materials, strict_checks, strict_quotes,
-                      scheme, open_rule, vet_budget_ms, partial)
+                      scheme, open_rule, vet_budget_ms, partial, pic_gen)
     except ScriptError as e:  # syntax errors
         return e.diags
     try:

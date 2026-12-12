@@ -397,7 +397,8 @@ test('p05: fake clock, the chart drawn generation by generation, genotype tags, 
   await seek(1e9);
   await expect(page.locator('.stanza.on')).toContainText('算孩子患病的概率');
   await expect(chart.locator('[data-meas]')).toHaveCount(6);
-  await expect(chart.locator('[data-meas="III1"]')).toBeVisible();
+  // v0.8: the last page shows the chart again as the copy pinned at its top (the original is on an earlier page)
+  await expect(page.locator(':is(.lt-fig-pedigree, .lt-pin-pedigree):visible').first().locator('[data-meas="III1"]')).toBeVisible();
   await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
   await shot(page, 'p05-6-done');
   expect(errors).toEqual([]);
@@ -502,8 +503,22 @@ for (const [photo, title, fig, name] of [
     await page.waitForFunction((t) => (window as unknown as { __lt: Hook }).__lt.player.time > t, (await startOf(page, 'b1.u2')) + 500);
     await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(1); // quotes resolved on the uploaded photo
     await page.getByTestId('play').click();
-    await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.seek(1e9));
-    await expect(page.locator(fig)).toBeVisible();
+    // v0.8 pages: the last page that shows the figure (the original or the copy pinned at its top)
+    const both = `:is(${fig}, ${fig.replace('lt-fig-', 'lt-pin-')})`;
+    const shown = await page.evaluate(async (sel) => {
+      const p = (window as unknown as { __lt: Hook }).__lt.player;
+      const vis = () => [...document.querySelectorAll<HTMLElement>(sel)].some((el) => el.getClientRects().length > 0);
+      p.seek(1e9);
+      await new Promise((r) => requestAnimationFrame(r));
+      for (const e of [...p.track.entries].reverse()) {
+        if (vis()) return true;
+        p.seek(e.end - 1);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      return vis();
+    }, both);
+    expect(shown).toBe(true);
+    await expect(page.locator(`${both}:visible`).first()).toBeVisible();
     await shot(page, name);
     expect(errors).toEqual([]);
   });

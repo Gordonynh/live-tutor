@@ -190,5 +190,5 @@ def test_serve_vet_parse(base):
     assert code == 200 and out == {"segments": [[{"sides": ["29", "29"], "ops": ["eq"]}]]}
     code, out = post(base + "/vet/parse", {"tex": r"x=1 \text{ 或 } x=3"})
     assert out["segments"][0][0]["join"] == "any"
-    code, out = post(base + "/vet/parse", {"tex": r"20\,\text{m/s}"})
+    code, out = post(base + "/vet/parse", {"tex": r"5\,\text{元}"})  # v0.8: 20 m/s is read now; 元 stays open
     assert code == 200 and out["open"] == "unit"

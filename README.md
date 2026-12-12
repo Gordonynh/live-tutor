@@ -1,4 +1,4 @@
-# live-tutor：实时讲题导师（v0.7）
+# live-tutor：实时讲题导师（v0.8）
 
 上传一道高考题，AI 老师出声讲解：左边是原题，讲到哪句就在哪句上划线、画圈；右边白板逐字写推导，并按题型画图：立体几何是可以拖动旋转的三维图（虚实线、辅助线、直角与角弧、度量值），函数题是逐段画出的函数图像（单调区间色带、极值点、切线、导数正负表），氧化还原题是配平中的方程式（化合价、逐个出现的系数、双线桥和单线桥），遗传题是逐代画出的系谱图（基因型标在每个人下面，旁边列棋盘格），物质结构题是可以拖动旋转的球棍模型（孤电子对、价层电子对的四面体、键角）。听不懂随时打断提问，答完从被打断那句的句首接着讲。
 
@@ -10,6 +10,8 @@
 
 **v0.7：随时开口。** 进课页麦克风就常开（`uplink`：采集 worklet 把任意采样率转成 16 kHz、32 ms 一帧，两级 VAD：能量 `levelVad` 先上，Silero 在 Worker 里加载好后在没人说话的间隙热升级成 `sileroWorker`），门关着时一直攒预录（864 ms；外放时是最近一段像人声的连续音频加 3 帧引入，最多 1.5 s），开门先补发预录，**学生的第一个字不再丢**。外放时的**回声门**用的是精确参考：播放器知道此刻扬声器在放哪个音频文件的哪一格（32 ms RMS 包络 × 当前增益），对齐时延（0–640 ms，蓝牙 / HDMI 音箱也在内；峰值落在范围边上就当时延未知、保守处理）、按输出设备记住耦合系数（`localStorage`，设备名只存哈希），疑似开口先把老师压低，确认了才停；离线仿真里学生正常音量时总体漏打断 1.8%（常见的耦合门在同一仿真里漏 67.7%），**但耦合 0.8、长时延和真实语音包络下有若干格超过规格的 10%**（[`docs/handoff/FIX7.md`](docs/handoff/FIX7.md)）。打断判决、上行策略、重连退避都是表驱动的纯函数；空格打断不在输入法组字时触发，按钮和空格共用一个 300 ms 防抖。底部操作坞有麦克风键（`M` 静音）、声纹条和电平；麦克风被拒时左栏出权限卡片，改成允许后自动重开。设置了识别模型时，**流式识别**：门一开页面就把 PCM 帧经会话 WebSocket 发上去（`utter.open` → 二进制帧 → `utter.close`），tutor 接 OpenAI 兼容的实时转写（百炼实时为可选适配器，sherpa-onnx 只是桩），字幕先显示 `asr.partial`，流断了自动退回整句识别。**人声自动打断仍默认关闭**：要先在真机外放上跑 `/aec-test`（[`docs/AEC-RESULT.md`](docs/AEC-RESULT.md)）。原始音频只在内存里（单句最多 20 秒），不落盘、不进日志。联调结果见 [`docs/handoff/V07.md`](docs/handoff/V07.md)，复审修复见 [`docs/handoff/FIX7.md`](docs/handoff/FIX7.md)。
 
+**v0.8：更快、更全。** 现场回答**边合成边播**：答句编译、核验通过后才送去合成（模型的原始输出从不进 TTS），OpenAI 兼容 `/audio/speech` 的 `pcm` 分块（百炼 CosyVoice、豆包 V3 为可选适配器）经会话 WebSocket 以二进制帧（8 字节头：流号、首样本号）下行，页面的环形 worklet（30 s 环、每条流 60 ms 预缓冲、补静音 / 去重叠、15 ms 斜坡、4 阶 Hermite 重采样）出声，板书时钟跟着已播样本走；mock 下实测答句到达页面到第一个样本出声 30–61 ms、中位 58 ms（真 Chrome，10 次），连同模型和编译在内从判决到出声约 100 ms。新图种 **`plane2d`**（精确平面几何：垂足、中点、交点、定比分点、圆、切点，三值判定，标签由内核 8 方向选位不压线，隐式曲线用 marching squares）和示范课 **p10**（三角形的高、中位线与外接圆）；函数图的**参数滑块**（`param a in [-2, 2] step 1/2`，最多 41 个取值，切换只在页面本地换画好的曲线，不发任何请求，讲稿里的数仍是默认取值）；`calc` 的**单位与量纲**（`let v0 = 20 m/s`，SymPy 量纲检查，核验层换算单位后再比较，量纲不一致的式子标 ✗）和物理示范课 **p11**（竖直上抛）；板面**分页**：按板面高度自动翻页，宽屏两页并排、窄屏横向翻页，每页把它用到的图重新钉在页首，←/→、横滑可以往回翻；**暗色主题**（菜单里选「跟随系统 / 浅色 / 深色」）；可选的**生成插图**（`pic gen := 图注`，**缺省关**，设置页「示意插图」开关，每课最多 4 张、每张 15 s，超时或失败显示占位卡，课照讲）；评测脚本 `eval_run.py`（`--mock` 进 CI，`--real` 只在你配了密钥后手动跑）。联调结果见 [`docs/handoff/V08.md`](docs/handoff/V08.md)。
+
 截图在 [`docs/demo/`](docs/demo/)：
 
 | | |
@@ -20,6 +22,8 @@
 | ![系谱图：推出已知的基因型](docs/demo/p05-3-genotypes.png) | ![遗传题讲完：棋盘格与患病概率](docs/demo/p05-6-done.png) |
 | ![问早了：回答把氨分子临时画出来](docs/demo/p06-3-answering-ammonia.png) | ![四个分子的键角](docs/demo/p06-6-done.png) |
 | ![讲完](docs/demo/p01-6-done.png) | ![未配置模型](docs/demo/upload-4-unknown-photo-model-not-configured.png) |
+| ![平面几何 p10：垂足、中点、外接圆，等长与平行记号](docs/demo/v08-p10-light.png) | ![暗色主题：p10](docs/demo/v08-p10-dark.png) |
+| ![暗色主题：物理题 p11，带单位的演算与核验](docs/demo/v08-p11-dark.png) | ![暗色主题：p01](docs/demo/v08-p01-dark.png) |
 
 ## 运行
 
@@ -32,9 +36,10 @@ pnpm dev           # 一条命令起三个进程：web 5273、tutor 7860、inges
 
 打开 <http://127.0.0.1:5273/>：
 
-- 点六张样例卡片之一听课（四棱锥二面角、直三棱柱线面角、函数的单调性与最值、氧化还原配平、遗传系谱与患病概率、分子的空间结构与键角）；也可以直接开 `/?lesson=p01` … `/?lesson=p06`。v0.5 另有两张通用档的样例卡片（等差数列 p08、一元二次不等式 p09，手写脚本、真编译器和核验层编出来的无声课 `golden-p08` / `golden-p09`）。
+- 点六张样例卡片之一听课（四棱锥二面角、直三棱柱线面角、函数的单调性与最值、氧化还原配平、遗传系谱与患病概率、分子的空间结构与键角）；也可以直接开 `/?lesson=p01` … `/?lesson=p06`。v0.5 另有两张通用档的样例卡片（等差数列 p08、一元二次不等式 p09，手写脚本、真编译器和核验层编出来的无声课 `golden-p08` / `golden-p09`）；v0.8 加两张：平面几何 p10（三角形的高与外接圆）和物理 p11（竖直上抛，带单位），`scripts/py tutor-prep p10 --tts silent`（p11 同）备好后走讲题服务，否则打开无声的 `golden-p10` / `golden-p11`。
 - 按空格或「打断提问」暂停，说出或输入问题（p01「为什么角BED是平面角」「第二问没听懂」；p03「极大值和最大值不是一个东西吗」「增区间能用并集吗」；p04「盐酸为什么配十六」「那单线桥呢」；p05「三分之二是怎么来的」「Ⅱ-1为什么是aa」「生一个患病男孩的概率」；p06「氨气为什么是三角锥形」「为什么都是sp3杂化」「水的键角不是104.5度吗」）；输入框上方有三条示例问题可以直接点。p06 的模型可以用鼠标拖着转，双击复位。
 - 人声自动打断默认关闭（外放时的回声消除还没有实测，见 [`docs/AEC-RESULT.md`](docs/AEC-RESULT.md)）。戴耳机时在地址后加 `&vad=1` 打开；加 `&mic=0` 则完全不用麦克风，只留按钮和打字；`&uplink=0` 退回 v0.6 的采集（检测器 + 录一句）。v0.7 起麦克风在课页常开：自动打断关着时，按空格 / 「打断提问」后直接说，提问时（poll）不用按键直接说答案。底部操作坞的麦克风键或 `M` 静音（只停上行，不关设备）。
+- v0.8：右上角菜单里选颜色（跟随系统 / 浅色 / 深色，存在本机 `lt.pref.theme`）。带参数的函数图下面有滑块，拖动只在页面里换曲线（样例：`/?lesson=golden-s08`）。板面写满一页自动翻页：宽于 1168 px 的板面两页并排，窄的横向翻；←/→ 或横向滑动往回翻，「回到当前」接着跟。设置页「每件事用哪个模型」把 `tts` 指到 OpenAI 兼容的语音模型时，现场回答边合成边播（`&stream=0` 关掉，退回整句音频文件）；edge-tts 只出 MP3，仍是整句。设置页的「示意插图」开关缺省关。
 - 外放回声实测页：<http://127.0.0.1:5273/aec-test.html>（两台笔记本外放各测一遍，步骤和结果表在 [`docs/AEC-RESULT.md`](docs/AEC-RESULT.md)；测出来之前 `vad` 不改默认）。
 - 在首页上传 `fixtures/golden/d1.png` … `d6.png`（或粘贴对应的题目文字）走一遍完整的备课流程。
 - 上传别的题目：没有配置写课模型时，题目照常入库并显示，页面提示「还没有接入大模型」并给出去设置页的链接；配置了以后由模型备课（页面上显示第几步、第几轮修复）。只和样例差一个字母、一个数的题目也算别的题目（把 p05 的 `Aa` 改成 `aa`，答案就从 1/6 变成 1/3）：页面会说它和哪个样例很像、哪里不同，不会套用样例的讲解。
@@ -42,12 +47,14 @@ pnpm dev           # 一条命令起三个进程：web 5273、tutor 7860、inges
 其他命令：
 
 ```bash
-pnpm test                            # 名表检查 + 契约新鲜度 + 精确档金样（p01–p06 与 v0.6 时间基线逐字节比）+ p08/p09 金样新鲜度 + 全部 pytest（两个环境，含 v0.5 的 12 道评测题）+ tsc + vitest
+pnpm test                            # 名表检查 + 契约新鲜度 + 精确档金样（p01–p06 与 v0.6 时间基线逐字节比）+ p08/p09、p10/s08、p11 金样新鲜度 + 全部 pytest（两个环境，含 v0.5 的 12 道评测题）+ tsc + vitest
 scripts/py python scripts/check-names.py   # 只跑名表检查（见 docs/MVP-ARCH.md §11）
-pnpm test:e2e                        # Playwright（本机 Chrome），83 条（v0.6 的验收 10 和 v0.7 的流式识别要先 scripts/py tutor-prep p03-poll --tts silent；v0.7 的假麦克风放 fixtures/audio 里本机 say 合成的成人语音，这些片段不入库，测试前自动在本机生成，只能在 macOS 上生成）；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series（见下），否则这些用例 skip
+pnpm test:e2e                        # Playwright（本机 Chrome），97 条（v0.8 的真栈用例要先 scripts/py tutor-prep p10 --tts silent、p11 同；v0.6 的验收 10 和 v0.7 的流式识别要先 scripts/py tutor-prep p03-poll --tts silent；v0.7 的假麦克风放 fixtures/audio 里本机 say 合成的成人语音，这些片段不入库，测试前自动在本机生成，只能在 macOS 上生成）；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series（见下），否则这些用例 skip
 scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key；场景可以逗号连写，按题目原文分派（v0.5 的场景见 tutor/testing/scenarios_v05.py）
 scripts/py python fixtures/tools/golden_check.py check      # 精确档回归：p01–p06 与 v0.6 时间基线逐字节相同；--mask-timing 去掉 Op.t / Op.dur 后与 v0.4 基线比（内容不变）；timing-diff 列出每个动作的时间变化
 scripts/py python fixtures/tools/vet_report.py run          # v0.5 评测：12 道通用档题过真实备课管道，统计已核验 / 未核验和讲稿里每个数的来路
+scripts/py python fixtures/tools/eval_run.py                # v0.8 评测：12 道题经 ProviderHub 对着进程内的 provider_mock 跑（--mock，缺省，进 CI）；--real 用你在设置页配的模型手动跑，结果写 .results/eval-<日期>.json（不入库），只有数字和原因码
+scripts/py python fixtures/tools/build_golden_v08.py        # 重编 p10（plane2d）和联调样例 s08（滑块 + 插图失败卡）的无声金样；build_golden_p11.py 重编 p11；--check 只比较
 scripts/py python fixtures/tools/build_golden_v05.py        # 重编 p08 / p09 的无声金样（--check 只比较）
 LT_DEMO_SHOTS=1 pnpm test:e2e demo.spec.ts   # 只有带这个变量才重写 docs/demo/*.png；再加 LT_DEMO_COLD=1 会先清空 TTS 缓存，才截得到「备课中」那张
 scripts/py tutor-prep p01            # 重新备一节课 → data/lessons/p01/；--tts silent 生成无声版；p03-poll 是 p03 的提问版（同一道题，脚本 fixtures/scripts/p03-poll.bs）
@@ -63,7 +70,7 @@ scripts/py pytest services/kernel -q # 在主环境里跑任意命令；ingest �
 - 没有设置语音识别模型时，语音提问用的是 Chrome 的 Web Speech API，麦克风音频会发到 Google 的识别服务；连不上时语音打断自动关闭，按钮和打字始终可用。设置了 `stt` 模型后，页面把门开着那段的声音（16 kHz PCM，只在内存里）经会话 WebSocket 发给 tutor，由 tutor 转给识别服务：v0.7 起优先流式（OpenAI 兼容连接的 `/realtime?intent=transcription`；百炼走它自己的实时接口），连接没有实时接口或中途出错就自动退回整句（`/audio/transcriptions`）并提示一次；地址加 `?asr=web` 仍用浏览器识别。**流式识别意味着门开着时原始语音实时离开本机、发给你配置的第三方识别服务**；流式实现只对着协议模拟服务验证过，还没有在真实服务上跑过。按了「打断提问」却没听到声音时，页面会再听两次，然后提示改用打字，20 秒后自动接着讲。
 - 讲题服务（tutor）中途断开时页面会说明，并改用课程包里的问答分支在本地回答；重新连上后自动切回。
 - `data/` 不入库。换机器后重跑 `pnpm bootstrap`（或六条 `tutor-prep`）。
-- 没有后端也能看：`/?lesson=golden-p01` … `golden-p06`、`golden-p08`、`golden-p09` 直接读 `fixtures/golden/`，无声。
+- 没有后端也能看：`/?lesson=golden-p01` … `golden-p06`、`golden-p08` … `golden-p11`（以及联调样例 `golden-s08`）直接读 `fixtures/golden/`，无声。
 
 ## 现在能做什么
 
@@ -79,6 +86,7 @@ scripts/py pytest services/kernel -q # 在主环境里跑任意命令；ingest �
 | 通用档（v0.5） | 选档：模板图能表达就走精确档（v0.4 原样），否则（模型只写 `calc` / `line1d` / `diagram`、回答 `!unsupported`、或模板图修 3 轮仍不过）走通用档。备课多两步：课纲 `scheme@v1`（严格 JSON，3–6 段，审题 / 思路 / 求解 / 检验 / 小结）和第二次独立读题 `dual@v1`。核验层：LaTeX 子集自写解析（不用 `parse_latex`，不 `eval`），等式链、推导链（增根 `open`、失根 `bad`）、前提锚定（链头抄错题的整条链都「未核验」）、单位一律「未核验」、表格表头能绑定时逐格核对；块的核验结论还要求正文里的数和关系词有着落；讲稿说的数必须在题目、槽位或就近的已核验板书里（规则 G2）。修不好的段截掉并补固定收尾句（`vet_cut`）。页面：课纲侧栏、核验图例（计数与 `lesson.json` 一致，答案未经独立确认时多一行）、`Utt.vet = open` 的字幕后一个淡点、备课进度多「写课纲」「核验」两步 |
 | 提问与手写（v0.6） | `poll` 提问—作答：开放题 / 选择题、确定性判分（数值、分数、根式、小数按有效数字、集合与区间、选项字母与「第二个」）、提示与揭晓、倒计时、连续两题超时后不再等；答案与答对 / 揭晓句只在服务端，判分后随 `poll.result` 下发。手写揭示：扫笔遮罩、笔尖、双遍手绘、一支笔（烘焙排队，`pen_queue`）；断行、按角色的间距、换页、改写、擦除；边备边播（`stanza.ready`，读题段 `b0` 先播）；`live@v2`（通用档临场核验、`% calc` 现场演算、首句前带诊断重问一次）；回答编号 `turn`；可听时钟修正与同步偏移；倍速包；通知；节奏检查与版面体检进修复 |
 | 随时开口（v0.7） | 常驻采集 `uplink`（`tap.worklet.ts` 16 kHz / 512 样本、能量 `levelVad` → 热升级 `sileroWorker`、门 `closed / open / tail`、864 ms 预录，外放时取连续的人声段）；回声门 `echoGate`（`AudioEngine` 的精确包络参考、时延对齐、按输出设备记耦合、复检不清空、两级压低）；`bargeVerdict` / `micPolicy` / `linkStep` 表驱动；空格防抖与输入法判断；设备插拔重开；操作坞、声纹条、权限卡片、`M` 静音；流式识别（`utter.open` / PCM / `utter.close`、`asr.partial`、OpenAI 兼容实时转写与百炼实时各配线格式 mock，出错退回整句）；`/aec-test` 外放实测页。`vad` 仍默认关 |
+| 更快、更全（v0.8） | 现场回答流式合成（`TtsPort.stream`：OpenAI 兼容 `pcm` 分块，百炼 / 豆包可选，各带线格式 mock）→ 二进制下行帧 → `ring.worklet`（预缓冲每条流复位、补静音 / 去重叠、淡出、`resample4`），`live.times` 到了只重排没开始的板书；`plane2d` 内核（`geom.py` 的 z = 0、圆与切点精确、`holds` 三值、标签 8 方向选位、marching squares）、渲染器和示范课 p10；滑块（`PlotCurve.family`、`SliderBar`，本地切换）；分页（两页并排 / 横向翻页、每页重钉图、续写的等式跟着上一行翻页）；`calc` 单位与量纲（`calc_units.py`、`vet/units.py`）和示范课 p11；暗色主题；生成插图（缺省关，`prep/pictures.py`）；`eval_run.py --mock / --real` |
 | 模型与语音（v0.4） | Anthropic Messages 和 OpenAI 兼容两种连接、自动探测模型并按能力分类、六个角色可手动指定；现场回答逐句编译核数；第三方 TTS（OpenAI 兼容、百炼、豆包语音、MiniMax）和字级时间对齐；服务端识别。见「模型与语音配置」 |
 
 ## 模型与语音配置
@@ -185,8 +193,9 @@ packages/contracts（pydantic 模型 → JSON Schema → TS 类型，跨包唯�
 - [`docs/V05-ARCH.md`](docs/V05-ARCH.md)：v0.5–v0.8 的架构（两档讲题、通用板书与核验、提问—作答、手写观感、实时语音）；名字一律按 [`docs/GLOSSARY-V05.md`](docs/GLOSSARY-V05.md)。[`docs/handoff/V05.md`](docs/handoff/V05.md)：v0.5 联调结果、验收表、实测数字和缺口，**与 v0.5 的其他文档有出入时以它为准**；各包细节见 [契约与文法](docs/handoff/V05-A.md)、[内核](docs/handoff/V05-B.md)、[核验层](docs/handoff/V05-C.md)、[编译器](docs/handoff/V05-D.md)、[备课路由](docs/handoff/V05-E.md)、[运行时](docs/handoff/V05-F.md)、[页面](docs/handoff/V05-G.md)、[样例与评测](docs/handoff/V05-H.md)。
 - [`docs/handoff/V06.md`](docs/handoff/V06.md)：v0.6 联调结果、验收表（§9.2 的 1–10 与 §9.5）、实测数字和缺口，**与 V06-A … V06-M 有出入时以它为准**。
 - [`docs/handoff/V07.md`](docs/handoff/V07.md)：v0.7 联调结果、验收表（§9.3 的 1–8 与 §9.5）、回声仿真表、打断延迟、缺口，以及**真机外放回声测试要你做的事**；**与 V07-contracts、V07-A … V07-G 有出入时以它为准**。[`docs/AEC-RESULT.md`](docs/AEC-RESULT.md)：外放实测的步骤和结果表（待填）。
+- [`docs/handoff/V08.md`](docs/handoff/V08.md)：v0.8 联调结果、验收表（§9.4 与 §9.5）、实测数字（流式首音、plane2d、滑块、分页、量纲）、缺口和「v0.8 之后还剩什么」；**与 V08-0、V08-A … V08-I 有出入时以它为准**。
 - [`docs/GITHUB-SURVEY.md`](docs/GITHUB-SURVEY.md)：组件选型调研。
 
 ## 许可与第三方
 
-网页端只用宽松许可的库（v0.7 没有新增依赖：Silero VAD v5 模型（MIT，随 `@ricky0123/vad-web` 安装）和 `onnxruntime-web` 1.31.1（MIT）的 wasm 在构建时从 node_modules 复制到 `/voice-models/`，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；v0.6 新增 `linebreak` 1.1.0 做 UAX #14 断行，连带 `unicode-trie`、`base64-js`、`pako` 0.2.9、`tiny-inflate`，都是 MIT；倍速不做客户端变调，没有引入 SoundTouch / Rubber Band）：MathJax（Apache-2.0；v0.2 打开了它自带的 mhchem 扩展，扩展用的 `mhchemparser` 4.2.1 也是 Apache-2.0，随 MathJax 已装，v0.2 和 v0.3 都没有新增依赖）、rough.js（MIT）、霞鹜文楷（OFL-1.1）、React、Vite、`@ricky0123/vad-web`（ISC，自带 Silero VAD）。服务端：FastAPI、SymPy、Lark、RapidOCR、pypdfium2；edge-tts 是 LGPL-3，只在服务端原样使用，且调用的是非官方接口，仅供开发。v0.4 新增服务端依赖 `anthropic` 2.19.0 和 `openai` 3.66.0（都是 Apache-2.0，官方 SDK，自带重试关掉），连带 docstring-parser、jiter（MIT）和 sniffio（MIT 或 Apache-2.0）；网页端没有新增依赖。v0.4 的 provider 层、语音适配器和设置页的试听面板有大量代码改自 [DeepTutor](https://github.com/HKUDS/DeepTutor)（Apache-2.0），每个文件开头写了来源，清单和许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。v0.3 的系谱图和球棍模型是自己写的 SVG 渲染器：pedigreejs 是 GPL-3，不能用，也没有用；three.js（MIT）、3Dmol.js（BSD-3）、RDKit（BSD-3）评估过，没有采用（理由见 [`docs/V03-ARCH.md`](docs/V03-ARCH.md) §8）。
+网页端只用宽松许可的库（v0.8 没有新增任何依赖：流式合成、环形播放、`plane2d`、滑块、单位（`sympy.physics.units` 随 SymPy）、暗色主题和生成插图都是自己写的；v0.7 没有新增依赖：Silero VAD v5 模型（MIT，随 `@ricky0123/vad-web` 安装）和 `onnxruntime-web` 1.31.1（MIT）的 wasm 在构建时从 node_modules 复制到 `/voice-models/`，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；v0.6 新增 `linebreak` 1.1.0 做 UAX #14 断行，连带 `unicode-trie`、`base64-js`、`pako` 0.2.9、`tiny-inflate`，都是 MIT；倍速不做客户端变调，没有引入 SoundTouch / Rubber Band）：MathJax（Apache-2.0；v0.2 打开了它自带的 mhchem 扩展，扩展用的 `mhchemparser` 4.2.1 也是 Apache-2.0，随 MathJax 已装，v0.2 和 v0.3 都没有新增依赖）、rough.js（MIT）、霞鹜文楷（OFL-1.1）、React、Vite、`@ricky0123/vad-web`（ISC，自带 Silero VAD）。服务端：FastAPI、SymPy、Lark、RapidOCR、pypdfium2；edge-tts 是 LGPL-3，只在服务端原样使用，且调用的是非官方接口，仅供开发。v0.4 新增服务端依赖 `anthropic` 2.19.0 和 `openai` 3.66.0（都是 Apache-2.0，官方 SDK，自带重试关掉），连带 docstring-parser、jiter（MIT）和 sniffio（MIT 或 Apache-2.0）；网页端没有新增依赖。v0.4 的 provider 层、语音适配器和设置页的试听面板有大量代码改自 [DeepTutor](https://github.com/HKUDS/DeepTutor)（Apache-2.0），每个文件开头写了来源，清单和许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。v0.3 的系谱图和球棍模型是自己写的 SVG 渲染器：pedigreejs 是 GPL-3，不能用，也没有用；three.js（MIT）、3Dmol.js（BSD-3）、RDKit（BSD-3）评估过，没有采用（理由见 [`docs/V03-ARCH.md`](docs/V03-ARCH.md) §8）。

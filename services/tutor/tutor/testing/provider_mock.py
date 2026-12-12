@@ -20,11 +20,24 @@ One server, two prefixes:
   (``rt_status``, or a bad key → 401), an ``error`` event or a dropped socket after N audio bytes
   (``rt_error_after`` / ``rt_drop_after``), a ``.failed`` item (``rt_fail_item``). Written from the realtime
   reference as remembered, not re-fetched (the pages were unreachable from this machine on 2026-12-11).
+* v0.8 (WP8-A): ``POST /openai/v1/audio/speech`` with ``response_format: "pcm"`` answers with chunked transfer
+  (``cfg.speech_chunk_bytes`` a chunk, optional ``speech_first_delay_s`` / ``speech_chunk_delay_s``), so a streaming
+  client gets the first audio before the last; ``speech_drop_after`` breaks the connection after that many bytes,
+  ``speech_pcm_rate`` / ``speech_pcm_type`` serve another rate or label, ``speech_tone`` a 220 Hz tone instead of
+  silence (to check that chunks are put back together in order). ``POST /openai/v1/images/generations`` (for the
+  optional generated pictures, WP8-G): ``{model, prompt, n, size, response_format?, quality?}`` →
+  ``{created, data: [{b64_json | url, revised_prompt}]}``; the PNG is **deterministic** (colours and bands from
+  ``sha256(model, prompt, size, i)``), ``url`` answers point at ``GET /_mock/images/<name>.png`` on the mock.
+  Failures: ``cfg.fail["/images/generations"]`` statuses, ``image_refuse`` (400 ``content_policy_violation``),
+  ``image_delay_s`` (for a client timeout). Models: ``cfg.image_models`` (not in ``GET /models``, so nothing picks
+  an image model by itself; a test adds one to ``openai_models`` when it wants it discovered).
 
 Wire shapes follow the official references (checked 2026-12-10):
 https://platform.claude.com/docs/en/api/models-list, https://platform.claude.com/docs/en/build-with-claude/streaming,
 https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create,
 https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create.
+The image endpoint follows https://developers.openai.com/api/reference/resources/images/methods/generate as remembered
+(not re-fetched): sizes ``WxH`` (any up to 2048 on the mock, ``auto`` = 1024x1024), ``n`` 1–4, base64 by default.
 The chat-completions chunk shape is the long-standing one (not re-fetched; DeepTutor's parser reads the same fields).
 
 Behaviour is driven by a mutable ``MockConfig`` (``server.cfg``): the reply text, injected failures,
@@ -54,11 +67,14 @@ import binascii
 import hashlib
 import io
 import json
+import math
 import re
+import struct
 import threading
 import time
 import uuid
 import wave
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -144,6 +160,19 @@ class MockConfig:
     rt_fail_item: bool = False  # the final item's transcription fails (.failed instead of .completed)
     rt_delay_s: float = 0.0  # before a committed item's deltas
     rt_log: list[dict[str, Any]] = field(default_factory=list)  # realtime events in / out: type and byte counts only
+    # v0.8 streamed speech (response_format "pcm")
+    speech_chunk_bytes: int = 4800  # 100 ms of 24 kHz PCM16 per chunk of the body
+    speech_first_delay_s: float = 0.0  # before the first chunk
+    speech_chunk_delay_s: float = 0.0  # between chunks
+    speech_drop_after: int | None = None  # break the connection once this many PCM bytes went out
+    speech_pcm_rate: int = 24000  # serve PCM at this rate (labelled ``audio/pcm;rate=…`` when not 24000)
+    speech_pcm_type: str | None = None  # force this Content-Type on a pcm answer (e.g. "audio/mpeg")
+    speech_tone: bool = False  # a 220 Hz tone instead of silence
+    # v0.8 images (POST /openai/v1/images/generations)
+    image_models: list[str] = field(default_factory=lambda: ["gpt-image-1", "dall-e-3"])
+    image_delay_s: float = 0.0
+    image_refuse: bool = False  # 400 content_policy_violation
+    images: dict[str, bytes] = field(default_factory=dict)  # served by GET /_mock/images/<name>.png (url answers)
 
     def thinking_for(self, effort: str | None) -> int:
         if self.thinking_tokens is not None:
@@ -193,6 +222,34 @@ def wav_ms(data: bytes) -> int | None:
             return round(w.getnframes() * 1000 / w.getframerate())
     except (wave.Error, EOFError):
         return None
+
+
+def pcm_audio(ms: int, rate: int = 24000, tone: bool = False) -> bytes:
+    """PCM16LE mono: silence, or a 220 Hz tone at a quarter of full scale (deterministic)."""
+    n = rate * ms // 1000
+    if not tone:
+        return b"\x00\x00" * n
+    return struct.pack(f"<{n}h", *(round(8000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n)))
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+def mock_png(seed: str, w: int, h: int) -> bytes:
+    """A deterministic RGB PNG: a background colour and four horizontal bands, all taken from ``sha256(seed)``.
+    Same seed and size → the same bytes."""
+    d = hashlib.sha256(seed.encode("utf-8")).digest()
+    bg = bytes(d[0:3])
+    bands = [bytes(d[3 + 3 * k:6 + 3 * k]) for k in range(4)]
+    rows = bytearray()
+    for y in range(h):
+        k = y * 9 // max(1, h)  # bands at the odd ninths
+        rgb = bands[k // 2] if k % 2 == 1 and k // 2 < 4 else bg
+        rows += b"\x00" + rgb * w
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+            + _png_chunk(b"IEND", b""))
 
 
 def word_times(text: str, total_ms: int) -> list[dict[str, Any]]:
@@ -248,6 +305,53 @@ def make_app(cfg: MockConfig) -> FastAPI:
     async def rt_events():
         """Realtime events in / out so far: type and audio byte counts only (no audio, no text)."""
         return cfg.rt_log[-2000:]
+
+    @app.post("/_mock/speech")
+    async def speech_script(request: Request):
+        """v0.8 browser tests pace the streamed speech (``response_format: "pcm"``): ``first_delay_s`` before the
+        first chunk, ``chunk_delay_s`` between chunks, ``chunk_bytes``, ``tone`` (a 220 Hz tone instead of silence,
+        so the page has audible samples to measure). Unknown keys are refused; ``{}`` resets them."""
+        body = await request.json()
+        allowed = {"first_delay_s", "chunk_delay_s", "chunk_bytes", "tone"}
+        if not isinstance(body, dict) or set(body) - allowed:
+            return JSONResponse({"error": f"keys: {sorted(allowed)}"}, status_code=400)
+        cfg.speech_first_delay_s = float(body.get("first_delay_s", 0.0))
+        cfg.speech_chunk_delay_s = float(body.get("chunk_delay_s", 0.0))
+        cfg.speech_chunk_bytes = int(body.get("chunk_bytes", 4800))
+        cfg.speech_tone = bool(body.get("tone", False))
+        return {"ok": True}
+
+    scripted: dict[str, Any] = {}
+
+    @app.post("/_mock/reply")
+    async def reply_script(request: Request):
+        """v0.8 browser tests: ``{"text": "..."}`` answers every chat request with this text (both protocols) until
+        ``{}`` puts back the reply the mock started with (``--scenario``). Lets a test get a model answer for a
+        prepared lesson (a live answer of p01) without a scenario of its own."""
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) - {"text"} or not isinstance(body.get("text", ""), str):
+            return JSONResponse({"error": "keys: ['text']"}, status_code=400)
+        if "text" in body:
+            scripted.setdefault("reply", cfg.reply)
+            cfg.reply = body["text"]
+        elif "reply" in scripted:
+            cfg.reply = scripted.pop("reply")
+        return {"ok": True}
+
+    @app.post("/_mock/images")
+    async def images_script(request: Request):
+        """v0.8 tests of generated pictures: ``listed`` puts the image models into ``GET /models`` (so the settings
+        page can find one), ``delay_s`` delays each answer (a client timeout), ``refuse`` answers with a content-
+        policy refusal. Unknown keys are refused; ``{}`` resets them (not listed, no delay, no refusal)."""
+        body = await request.json()
+        allowed = {"listed", "delay_s", "refuse"}
+        if not isinstance(body, dict) or set(body) - allowed:
+            return JSONResponse({"error": f"keys: {sorted(allowed)}"}, status_code=400)
+        base = [m for m in cfg.openai_models if m not in cfg.image_models]
+        cfg.openai_models = base + (list(cfg.image_models) if body.get("listed") else [])
+        cfg.image_delay_s = float(body.get("delay_s", 0.0))
+        cfg.image_refuse = bool(body.get("refuse", False))
+        return {"ok": True}
 
     @app.get("/_mock/log")
     async def calls():
@@ -469,12 +573,81 @@ def make_app(cfg: MockConfig) -> FastAPI:
             audio, mime = wav_silence(ms, 24000), "audio/wav"
         elif fmt == "mp3":
             audio, mime = mp3_silence(ms), "audio/mpeg"
-        elif fmt == "pcm":
-            audio, mime = wav_silence(ms, 24000)[44:], "audio/pcm"
+        elif fmt == "pcm":  # v0.8: chunked, so a streaming client hears the start before the end
+            rate = cfg.speech_pcm_rate
+            audio = pcm_audio(ms, rate, cfg.speech_tone)
+            mime = cfg.speech_pcm_type or ("audio/pcm" if rate == 24000 else f"audio/pcm;rate={rate}")
+            cfg.spoken[hashlib.sha256(audio).hexdigest()] = text
+            step = max(2, cfg.speech_chunk_bytes - cfg.speech_chunk_bytes % 2)
+
+            async def body():
+                if cfg.speech_first_delay_s:
+                    await asyncio.sleep(cfg.speech_first_delay_s)
+                for off in range(0, len(audio), step):
+                    if off and cfg.speech_chunk_delay_s:
+                        await asyncio.sleep(cfg.speech_chunk_delay_s)
+                    if cfg.speech_drop_after is not None and off >= cfg.speech_drop_after:
+                        raise ConnectionResetError("injected drop")  # the server aborts the chunked body
+                    yield audio[off:off + step]
+
+            return StreamingResponse(body(), media_type=mime)
         else:
             return o_error(400, f"response_format {fmt} not supported by the mock")
         cfg.spoken[hashlib.sha256(audio).hexdigest()] = text
         return Response(audio, media_type=mime)
+
+    @app.post("/openai/v1/images/generations")
+    async def o_images(request: Request):
+        body = await request.json()
+        ok = o_auth(request)
+        record(request, body, ok)
+        if not ok:
+            return o_error(401, "Incorrect API key provided.", "invalid_api_key")
+        status = cfg.take_failure("/images/generations")
+        if status:
+            return o_error(status, "injected failure")
+        model = str(body.get("model") or "")
+        if model not in cfg.image_models:
+            return o_error(404, f"The model `{model}` does not exist.", "model_not_found")
+        prompt = body.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 32000:
+            return o_error(400, "prompt must be 1..32000 characters")
+        n = body.get("n", 1)
+        if not isinstance(n, int) or not 1 <= n <= 4:
+            return o_error(400, "n must be 1..4")
+        size = str(body.get("size") or "auto")
+        m = re.fullmatch(r"(\d{2,4})x(\d{2,4})", size)
+        if size == "auto":
+            w, h = 1024, 1024
+        elif m and 64 <= int(m.group(1)) <= 2048 and 64 <= int(m.group(2)) <= 2048:
+            w, h = int(m.group(1)), int(m.group(2))
+        else:
+            return o_error(400, f"Invalid size {size!r}")
+        fmt = body.get("response_format") or "b64_json"
+        if fmt not in ("b64_json", "url"):
+            return o_error(400, f"response_format {fmt!r} is not supported")
+        if cfg.image_refuse:
+            return o_error(400, "Your request was rejected by the safety system.", "content_policy_violation")
+        if cfg.image_delay_s:
+            await asyncio.sleep(cfg.image_delay_s)
+        data = []
+        for i in range(n):
+            png = mock_png(f"{model}|{prompt}|{w}x{h}|{i}", w, h)
+            if fmt == "url":
+                name = hashlib.sha256(png).hexdigest()[:24]
+                cfg.images[name] = png
+                data.append({"url": f"{request.base_url}_mock/images/{name}.png", "revised_prompt": prompt})
+            else:
+                data.append({"b64_json": base64.b64encode(png).decode("ascii"), "revised_prompt": prompt})
+        return {"created": int(time.time()), "data": data,
+                "usage": {"input_tokens": len(prompt), "output_tokens": 1056 * n, "total_tokens": len(prompt) + 1056 * n}}
+
+    @app.get("/_mock/images/{name}.png")
+    async def mock_image(name: str):
+        png = cfg.images.get(name)
+        if png is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(png, media_type="image/png")
 
     @app.post("/openai/v1/audio/transcriptions")
     async def o_transcribe(request: Request):
@@ -711,8 +884,12 @@ def main() -> None:
     ap.add_argument("--scenario", metavar="NAME[,NAME…]",
                     help="scripted model answers and STT transcript (tutor.testing.scenarios): one of "
                          f"{', '.join(sorted(SCENARIOS))}, or a comma list served together")
+    ap.add_argument("--images", action="store_true",
+                    help="v0.8: list the image models in GET /openai/v1/models (generated pictures; off by default)")
     args = ap.parse_args()
     cfg = MockConfig()
+    if args.images:
+        cfg.openai_models = [*cfg.openai_models, *cfg.image_models]
     if args.scenario:
         names = [n.strip() for n in args.scenario.split(",") if n.strip()]
         bad = [n for n in names if n not in SCENARIOS]

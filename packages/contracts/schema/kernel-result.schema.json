@@ -586,6 +586,19 @@
           "title": "Spoken",
           "type": "string"
         },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8 calc with units: the unit of the value, normal form as ConstDecl.unit (m/s); exact / latex / spoken / float are the magnitude in that unit, the unit is written by the script itself. Absent = a pure number",
+          "title": "Unit"
+        },
         "vet": {
           "anyOf": [
             {
@@ -1348,9 +1361,295 @@
       "title": "PedUnion",
       "type": "object"
     },
+    "PlaneFig": {
+      "additionalProperties": false,
+      "description": "``fig P plane2d`` (v0.8, TEACH §20.3, OPS §19.3). One coordinate system for the whole construction: the maths\nwindow (every point, the circles and the curve parts inside it, plus a margin) is scaled by one factor into at\nmost 520 × 360 board px; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.\nThe client draws what is here; it never constructs a point, intersects or samples anything.",
+      "properties": {
+        "axes": {
+          "description": "draw the coordinate axes (the `axes` line)",
+          "title": "Axes",
+          "type": "boolean"
+        },
+        "h": {
+          "description": "height of the drawing in board px, at most 360",
+          "title": "H",
+          "type": "number"
+        },
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlaneItem"
+          },
+          "description": "item name -> item, in declaration order (PlaneItemDecl.name)",
+          "title": "Items",
+          "type": "object"
+        },
+        "kind": {
+          "const": "plane2d",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlanePoint"
+          },
+          "description": "every named point, free and built, in declaration order",
+          "title": "Pts",
+          "type": "object"
+        },
+        "scale": {
+          "description": "board px per maths unit",
+          "title": "Scale",
+          "type": "number"
+        },
+        "w": {
+          "description": "width of the drawing in board px, at most 520",
+          "title": "W",
+          "type": "number"
+        },
+        "window": {
+          "$ref": "#/$defs/PlotWindow",
+          "description": "the maths window the drawing shows (x0..x1 maps to 0..w, y0..y1 to 0..h)"
+        },
+        "xticks": {
+          "description": "ticks of the x axis in maths units; empty unless axes",
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Xticks",
+          "type": "array"
+        },
+        "yticks": {
+          "description": "ticks of the y axis in maths units; empty unless axes",
+          "items": {
+            "$ref": "#/$defs/PlotTick"
+          },
+          "title": "Yticks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "w",
+        "h",
+        "scale",
+        "window",
+        "axes",
+        "xticks",
+        "yticks",
+        "pts",
+        "items"
+      ],
+      "title": "PlaneFig",
+      "type": "object"
+    },
+    "PlaneItem": {
+      "additionalProperties": false,
+      "description": "One drawn object of a plane construction, in figure-box coordinates (board px, origin bottom-left, y up).\n\n* seg: ``pts`` = [A, B]; ``path`` empty (drawn between the two points)\n* line: ``pts`` = [A, B]; ``path`` = [[start, end]], the line clipped to the drawing\n* poly: ``pts`` = the vertices in order; ``path`` empty (closed polygon through the points)\n* circ: ``pts`` = [centre] when the centre is a named point, else empty; ``path`` = one closed polyline\n  (first point repeated at the end); ``r`` = radius in board px\n* curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing\n* angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "anchor of the label; null without label",
+          "title": "At"
+        },
+        "kind": {
+          "enum": [
+            "seg",
+            "line",
+            "poly",
+            "circ",
+            "curve",
+            "angle"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Run"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "label written beside a circ / curve / line (its name or equation; runs, as a diagram label); null = none",
+          "title": "Label"
+        },
+        "path": {
+          "items": {
+            "items": {
+              "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "title": "Path",
+          "type": "array"
+        },
+        "pts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "circ: radius in board px; null for the other kinds",
+          "title": "R"
+        },
+        "right": {
+          "description": "angle: a right-angle square instead of an arc; false for the other kinds",
+          "title": "Right",
+          "type": "boolean"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "enum": [
+                "c",
+                "n",
+                "ne",
+                "e",
+                "se",
+                "s",
+                "sw",
+                "w",
+                "nw"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "side of the label box relative to at, chosen by the kernel; null without label",
+          "title": "Side"
+        }
+      },
+      "required": [
+        "kind",
+        "pts",
+        "path",
+        "r",
+        "right",
+        "label",
+        "at",
+        "side"
+      ],
+      "title": "PlaneItem",
+      "type": "object"
+    },
+    "PlanePoint": {
+      "additionalProperties": false,
+      "description": "A point of a plane construction (free or built), in figure-box coordinates.",
+      "properties": {
+        "side": {
+          "description": "where the name sits relative to the dot, chosen by the kernel among the 8 compass directions (never c) to keep off lines and other names",
+          "enum": [
+            "c",
+            "n",
+            "ne",
+            "e",
+            "se",
+            "s",
+            "sw",
+            "w",
+            "nw"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "tex": {
+          "description": "its name as written on the board, LaTeX: \"A\", \"A_1\"",
+          "title": "Tex",
+          "type": "string"
+        },
+        "x": {
+          "description": "board px from the left of the drawing",
+          "title": "X",
+          "type": "number"
+        },
+        "xtex": {
+          "description": "LaTeX of the exact x coordinate in maths units (for meas on analytic figures)",
+          "title": "Xtex",
+          "type": "string"
+        },
+        "y": {
+          "description": "board px from the bottom of the drawing (y up; the client flips)",
+          "title": "Y",
+          "type": "number"
+        },
+        "ytex": {
+          "description": "LaTeX of the exact y coordinate in maths units",
+          "title": "Ytex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "tex",
+        "side",
+        "xtex",
+        "ytex"
+      ],
+      "title": "PlanePoint",
+      "type": "object"
+    },
     "PlotCurve": {
       "additionalProperties": false,
       "properties": {
+        "family": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlotFamily"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.8: the curve at every slider value, when the function uses the figure's parameter; absent = no slider"
+        },
         "paths": {
           "description": "sampled polylines inside the window, x ascending, one per continuous branch; every named point on the curve, every piece boundary and both span ends are sample points",
           "items": {
@@ -1384,6 +1683,78 @@
         "paths"
       ],
       "title": "PlotCurve",
+      "type": "object"
+    },
+    "PlotFamily": {
+      "additionalProperties": false,
+      "description": "The curve of a function for every value of the figure's slider (v0.8, ``param a in [lo, hi] step s``;\ndocs/V05-ARCH.md §2.3 滑块, OPS §13.2). The page switches ``PlotCurve.paths`` to ``paths[i]`` locally when the\nstudent moves the slider: no message is sent, nothing is recompiled, and every other part of the figure (points,\npieces, tables, ticks, window) stays at the default value, which is what the narration's slots say.",
+      "properties": {
+        "at": {
+          "description": "index of the default value in values; paths[at] equals PlotCurve.paths",
+          "title": "At",
+          "type": "integer"
+        },
+        "labels": {
+          "description": "LaTeX of each value, exact: \"-\\frac{1}{2}\", \"1\"; same length as values",
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "param": {
+          "description": "name of the parameter, e.g. \"a\"",
+          "title": "Param",
+          "type": "string"
+        },
+        "paths": {
+          "description": "paths[i]: the sampled polylines at values[i], as PlotCurve.paths (same window, x ascending, one per continuous branch)",
+          "items": {
+            "items": {
+              "items": {
+                "description": "two numbers: a plot2d point [x,y] in maths coordinates (y up)",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "tex": {
+          "description": "how the slider names it, LaTeX: \"a\"",
+          "title": "Tex",
+          "type": "string"
+        },
+        "values": {
+          "description": "the parameter's values, ascending: lo, lo+step, …, hi (2–41 of them)",
+          "items": {
+            "type": "number"
+          },
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "param",
+        "tex",
+        "values",
+        "labels",
+        "at",
+        "paths"
+      ],
+      "title": "PlotFamily",
       "type": "object"
     },
     "PlotFig": {
@@ -1816,6 +2187,7 @@
           "line1d": "#/$defs/LineFig",
           "mol3d": "#/$defs/MolFig",
           "pedigree": "#/$defs/PedFig",
+          "plane2d": "#/$defs/PlaneFig",
           "plot2d": "#/$defs/PlotFig",
           "solid3d": "#/$defs/Fig"
         },
@@ -1845,6 +2217,9 @@
         },
         {
           "$ref": "#/$defs/DiagramFig"
+        },
+        {
+          "$ref": "#/$defs/PlaneFig"
         }
       ],
       "title": "Fig"

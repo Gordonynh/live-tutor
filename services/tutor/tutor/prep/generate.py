@@ -36,6 +36,7 @@ from contracts import Fact, KernelResult, LessonScheme, PrepProgress, VetCount
 from ..live.board import entity_list, facts_table
 from ..modelport import Image, ModelPort, ModelRequest, Msg
 from .materials import MaterialBundle
+from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
 from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text,
                      script_diagnostics)
@@ -55,7 +56,7 @@ DUAL_TIMEOUT_S = 60.0  # v0.5: the second reading, model call and kernel togethe
 WRITE_MAX_TOKENS = 32_000
 SCHEME_MAX_TOKENS = 8_000
 VISION_MAX_TOKENS = 8_000
-TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d"})  # = boardscript.parser.TEMPLATE_KINDS
+TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "plane2d"})  # = boardscript.parser.TEMPLATE_KINDS
 FIG_PART = "lesson、use 和 fig 块"
 SCRIPT_PART = "stanza 和 qa（呈现层）"
 CLOSING = "后面的计算我们核对清楚再讲。"  # vet_cut: the fixed last sentence (§2.7)
@@ -728,7 +729,7 @@ async def _write_script(job: _Job, tier: str, fig_src: str, results: dict[str, K
     """script@v2 in ``tier`` mode. Returns (script, compiled) for the exact tier and (script, compiled,
     stanzas cut) for the general one."""
     p = prompt("script")
-    rules = RULES_GENERAL if tier == "general" else RULES
+    rules = writer_rules(RULES_GENERAL if tier == "general" else RULES, job.toolchain)  # FIX8 #6
     plan = (json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, indent=1) if scheme is not None
             else "（没有课纲：按 审题 → 思路 → 求解 → 检验 → 小结 自己分段，stanza id 依次是 b1、b2……）")
     req = job.request(p.id, p.render(mode=SCRIPT_MODE[tier], cheatsheet=cheatsheet("all"), rules=rules, example=ex), (

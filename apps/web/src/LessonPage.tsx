@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
 import type { Lesson, LessonState, LessonStatus, Poll, PollResult, PrepProgress, StanzaReady } from '@lt/contracts';
-import { FakeClock, Player, boardText, canvasMeasurer, loadBoardFont, type Clock, type PlayerState, type Position } from '@lt/board-runtime';
+import { FakeClock, Player, applyPageTheme, boardText, canvasMeasurer, loadBoardFont, readThemeMode, slideTo, systemDark, themeOf, watchSystemTheme, writeThemeMode, type Clock, type PlayerState, type Position, type ThemeMode } from '@lt/board-runtime';
 import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
 import { SchemeRail, hasScheme } from './lesson/SchemeRail';
 import { VetLegend } from './lesson/VetLegend';
 import { Menu } from './lesson/Menu';
+import { SliderBars } from './lesson/SliderBar';
 import { NoticeStack, dropNotice, pushNotice, type NoticeItem } from './lesson/NoticeStack';
 import { PollCard, RAIL_CSS, RAIL_TEXT, cardWritten, pollOfUtt, railMark, type RailMark } from './lesson/PollCard';
 import { POLL_PROMPT, PollTimer, freezeCountdown, remainingOf, startCountdown, thawCountdown, type Countdown } from './lesson/PollTimer';
@@ -318,6 +319,8 @@ export function LessonPage({ id }: { id: string }) {
 
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
   const [lesson, setLesson] = useState<Lesson | null>(null);
+  /** v0.8: the learner's colour theme (`lt.pref.theme`): follow the system / light / dark */
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemeMode());
   const [state, setState] = useState<PlayerState>('idle');
   const [stanza, setStanza] = useState<string | null>(null);
   /** the main-track stanza last played: the scheme rail keeps it while an answer plays */
@@ -419,7 +422,18 @@ export function LessonPage({ id }: { id: string }) {
         if (dead) return;
 
         const clock = params.get('clock') === 'fake' ? new FakeClock() : null;
-        const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer() });
+        // v0.8: the ring worklet that plays streamed live answers (`?stream=0`: whole-sentence audio only)
+        let ringUrl: string | null = null;
+        if (params.get('stream') !== '0' && !clock) {
+          try {
+            ringUrl = (await import('../../../packages/board-runtime/src/ring.worklet.ts?worker&url')).default;
+          } catch (e) {
+            console.warn('[lesson] ring worklet unavailable', e);
+          }
+          if (dead) return;
+        }
+        const theme = themeOf(readThemeMode(), systemDark());
+        const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer(), ringUrl, theme });
         playerRef.current = player;
         cleanup.push(() => player.destroy());
         applySync(player.clock, prefsRef.current.syncMs);
@@ -845,7 +859,14 @@ export function LessonPage({ id }: { id: string }) {
               if (e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
               // a late sentence of an older turn is dropped by the player (§5.4)
-              player.appendUtt(e.utt, turnOf(e));
+              player.appendUtt(e.utt, turnOf(e), e.stream ?? null);
+              break;
+            // v0.8 (§5.7): a streamed sentence's character timing and real length
+            case 'live.times':
+              player.liveTimes(e.utt, e.times);
+              break;
+            case 'live.sealed':
+              player.liveSealed(e.utt, e.dur);
               break;
             case 'turn.end':
               player.endAnswer(e.resume, turnOf(e));
@@ -876,7 +897,14 @@ export function LessonPage({ id }: { id: string }) {
           const wanted = params.get('mic') !== '0';
           // v0.7: the always-on uplink (`?uplink=0` keeps the v0.6 capture); the player's audio engine is the
           // echo gate's exact reference and takes its dip
-          client = new VoiceClient({ mic: wanted, vad: params.get('vad') === '1', uplink: params.get('uplink') !== '0', playback: () => player.audioEngine });
+          // v0.8: streamed answers play from the player's ring (the echo gate hears both through `player.playback`)
+          client = new VoiceClient({
+            mic: wanted,
+            vad: params.get('vad') === '1',
+            uplink: params.get('uplink') !== '0',
+            playback: () => player.playback,
+            stream: ringUrl ? { ready: player.streamReady, feed: (frame) => void player.feedStream(frame) } : null,
+          });
           voice = new FailoverVoice(client as InstanceType<typeof VoiceClient>, makeLocal);
           setMicWanted(wanted);
         } else voice = makeLocal();
@@ -929,6 +957,15 @@ export function LessonPage({ id }: { id: string }) {
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [log]);
+
+  // v0.8: "follow the system" follows a change of the system's colour scheme while the page is open
+  useEffect(() => {
+    if (themeMode !== 'auto') return;
+    return watchSystemTheme(() => {
+      applyPageTheme('auto');
+      playerRef.current?.setTheme(themeOf('auto', systemDark()));
+    });
+  }, [themeMode]);
 
   // on a narrow window the stanza buttons scroll sideways: keep the current one in view
   useEffect(() => {
@@ -1090,6 +1127,12 @@ export function LessonPage({ id }: { id: string }) {
       setPrefs((p) => ({ ...p, volume: vol }));
       volRef.current?.(); // the voice layer's dip stays applied on top
     },
+    theme: (m: ThemeMode): void => {
+      const mode = writeThemeMode(m);
+      setThemeMode(mode);
+      applyPageTheme(mode);
+      playerRef.current?.setTheme(themeOf(mode, systemDark()));
+    },
     syncMs: (ms: number): void => {
       const v = writePref('syncMs', ms);
       setPrefs((p) => ({ ...p, syncMs: v }));
@@ -1130,7 +1173,7 @@ export function LessonPage({ id }: { id: string }) {
         <span className={`pill ${listening ? 'listening' : polling ? 'polling' : state}`} data-testid="status" role="status">
           {statusLabel(state, phase, polling, thinking)}
         </span>
-        <Menu prefs={prefs} speeds={speeds} speedLocked={speedLocked} onSpeed={onPrefs.speed} onVolume={onPrefs.volume} onSyncMs={onPrefs.syncMs} />
+        <Menu prefs={prefs} speeds={speeds} speedLocked={speedLocked} onSpeed={onPrefs.speed} onVolume={onPrefs.volume} onSyncMs={onPrefs.syncMs} theme={themeMode} onTheme={onPrefs.theme} />
       </header>
       <NoticeStack items={notices} onClose={(nid) => setNotices((l) => dropNotice(l, nid))} />
 
@@ -1190,6 +1233,20 @@ export function LessonPage({ id }: { id: string }) {
 
         <section className="card board-card">
           <div className="board" ref={boardRef} data-testid="board" />
+          {lesson && (
+            // v0.8 (WP8-E): a figure's parameter slider switches the drawing locally: no request, no recompile. It floats
+            // at the bottom of the board card (`.slider-dock`, empty when the lesson has no slider), like the poll card
+            <SliderBars
+              figs={lesson.figs}
+              onSlide={(name, fig, i) => {
+                const player = playerRef.current;
+                const shown = player?.lesson?.figs[name] ?? fig;
+                slideTo(shown as typeof fig, i);
+                if (shown !== fig) slideTo(fig, i);
+                player?.render();
+              }}
+            />
+          )}
           {pollUi && (
             <PollCard
               poll={pollUi.poll}

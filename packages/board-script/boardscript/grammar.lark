@@ -1,4 +1,4 @@
-// Board-script line grammar (MVP-ARCH §4.1, docs/V02-ARCH.md §2, docs/V05-ARCH.md §2.3). The file is line-oriented: parser.py splits it into
+// Board-script line grammar (MVP-ARCH §4.1, docs/V02-ARCH.md §2, docs/V05-ARCH.md §2.3; v0.8: docs/handoff/V08-0.md). The file is line-oriented: parser.py splits it into
 // lines, reads the head word, and parses the rest of each structured line with one of the start
 // rules below. Free text (say lines, titles, triggers, `:=` payloads) never reaches Lark.
 // Keywords (templates, operators, verbs, roles, styles) are whitelisted in parser.py; nothing is
@@ -15,10 +15,15 @@ m_func:  ID "(" ID ")" "=" expr              // func f(x) = <scalar in x>       
 m_span:  lbr expr "," expr rbr               // span [-2, 2] | span (0, 1]         (plot2d, line1d)
 m_var:   ID ID [CMP expr]                    // var n int > 0                      (calc, v0.5)
 m_expr:  expr                                // pt A = 3/2                         (line1d, v0.5)
+m_slider: ID "in" "[" expr "," expr "]" "step" expr ["=" expr]  // param a in [-2, 2] step 0.5 = 1 (plot2d, v0.8)
+m_pt:    ID "(" expr "," expr ")"            // pt A (0, 2*sqrt(3))                (plane2d, v0.8)
 // v0.5 statements read by parser.py without Lark: `from W.s` and `pt A = W.r:1` (line1d), every diagram
 // statement (coordinates, quoted labels), `tier` / `aim` / `brief`, and the action heads `#tag`, `chain=`,
 // `tab` rows, `mark #tag …` and inline emphasis.
 // `rxn` (chem) is not parsed here: formulas are read by parser.py with regular expressions.
+// v0.8 statements read by parser.py around Lark: `angle th B A C [right]` and `tri` / `poly` runs (plane2d), the unit
+// after a calc value (`let v0 = 20 m/s`: parser.split_unit cuts it off before the expression reaches Lark) and the
+// action `pic gen := 图注`.
 
 lbr: "["                         -> closed
    | "("                         -> open

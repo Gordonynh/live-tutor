@@ -28,6 +28,21 @@ const afterUtt = (page: Page, utt: string): Promise<void> =>
     p.seek(p.track.entries.find((e) => e.utt.id === id)!.end - 1);
   }, utt);
 const seekEnd = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.seek(1e9));
+/** v0.8 pages: the last moment (going back sentence by sentence from the end) at which the page shown has the figure
+ *  `sel` on it, as the original or as the copy pinned at its top; the player is left there. */
+const seekFigShown = (page: Page, sel: string): Promise<boolean> =>
+  page.evaluate(async (s) => {
+    const p = (window as unknown as { __lt: Hook }).__lt.player;
+    const shown = () => [...document.querySelectorAll<HTMLElement>(s)].some((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+    p.seek(1e9);
+    await new Promise((r) => requestAnimationFrame(r));
+    for (const e of [...p.track.entries].reverse()) {
+      if (shown()) return true;
+      p.seek(e.end - 1);
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return shown();
+  }, sel);
 const step = (page: Page, ms: number): Promise<void> =>
   page.evaluate((d) => {
     const lt = (window as unknown as { __lt: Hook }).__lt;
@@ -170,13 +185,17 @@ test.describe('golden-p06: molecules', () => {
     await expect(fig.locator('[data-ent^="ang("]')).toHaveCount(4);
     await expect(fig.locator('[data-meas]')).toHaveCount(4);
     await expect(page.locator('.lt-board text[font-family="monospace"]')).toHaveCount(0);
-    // each value is written beside its own model, clear of the other values and of the formulas
-    const [vals, forms] = [await boxes(fig.locator('[data-meas]')), await boxes(fig.locator('[data-formula]'))];
+    // each value is written beside its own model, clear of the other values and of the formulas (v0.8: measured on
+    // the last page that shows the models, the original or the copy pinned at its top)
+    expect(await seekFigShown(page, ':is(.lt-fig-mol3d, .lt-pin-mol3d)')).toBe(true);
+    const shown = page.locator(':is(.lt-fig-mol3d, .lt-pin-mol3d):visible').first();
+    const [vals, forms] = [await boxes(shown.locator('[data-meas]')), await boxes(shown.locator('[data-formula]'))];
     for (let i = 0; i < vals.length; i++) {
       for (let j = i + 1; j < vals.length; j++) expect(apart(vals[i]!, vals[j]!), `value ${i} / value ${j}`).toBe(true);
       for (const f of forms) expect(apart(vals[i]!, f), `value ${i}`).toBe(true);
       expect(Math.abs(vals[i]!.x + vals[i]!.w / 2 - (forms[i]!.x + forms[i]!.w / 2))).toBeLessThan(forms[1]!.x - forms[0]!.x);
     }
+    await seekEnd(page);
     await expect(page.getByTestId('status')).toHaveText('讲完了');
     await expect(page).toHaveScreenshot('p06-2-done.png');
     expect(errors).toEqual([]);
@@ -184,8 +203,9 @@ test.describe('golden-p06: molecules', () => {
 
   test('a drag turns every molecule and a double click puts them back', async ({ page }) => {
     const errors = await open(page, 'golden-p06');
-    const fig = page.locator('.lt-fig-mol3d');
-    await seekEnd(page);
+    // v0.8: the last page with the molecules on it (the original or the copy pinned at its top; the copy turns too)
+    expect(await seekFigShown(page, ':is(.lt-fig-mol3d, .lt-pin-mol3d)')).toBe(true);
+    const fig = page.locator(':is(.lt-fig-mol3d, .lt-pin-mol3d):visible').first();
     const still = await fig.innerHTML();
     const z0 = await depths(fig.locator('[data-mol="CO2"]'));
     const box = (await fig.boundingBox())!;
@@ -241,8 +261,9 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
           return over;
         });
         expect(worst).toBe(0);
-        await seekEnd(page);
-        const fig = await page.locator('.lt-fig').boundingBox();
+        // v0.8: the last page with the figure (or its pinned copy) on it
+        expect(await seekFigShown(page, ':is(.lt-fig, .lt-pin)')).toBe(true);
+        const fig = await page.locator(':is(.lt-fig, .lt-pin):visible').first().boundingBox();
         const card = await page.locator('.board-card').boundingBox();
         expect(fig!.x).toBeGreaterThanOrEqual(card!.x);
         expect(fig!.x + fig!.width).toBeLessThanOrEqual(card!.x + card!.width + 0.5);
@@ -253,7 +274,7 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
 
 test('the home page offers the two v0.3 lessons', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.demo')).toHaveCount(8); // p01–p06, and the v0.5 general-tier samples p08, p09
+  await expect(page.locator('.demo')).toHaveCount(10); // p01–p06, the v0.5 general-tier samples p08, p09, the v0.8 demos p10, p11
   await expect(page.locator('.demo', { hasText: '等差数列' })).toHaveAttribute('href', /lesson=(golden-)?p08$/);
   await expect(page.locator('.demo', { hasText: '遗传系谱与患病概率' })).toHaveAttribute('href', /lesson=(golden-)?p05$/);
   await expect(page.locator('.demo', { hasText: '分子的空间结构与键角' })).toHaveAttribute('href', /lesson=(golden-)?p06$/);

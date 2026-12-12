@@ -33,7 +33,7 @@
 // listening it started is dropped and the lesson goes on.
 import type { BargeAct } from './bargeVerdict';
 import type { MicPermit, MicState } from './capture';
-import type { NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TutorState, Utt } from '@lt/contracts';
+import type { NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TimeSpan, TutorState, Utt } from '@lt/contracts';
 import type { VoiceEvent, VoicePhase } from '../voiceBridge';
 
 export interface Tunables {
@@ -117,7 +117,8 @@ export type Input =
   | { type: 'asr.end'; fatal?: boolean }
   /** v0.6: `turn` numbers the answer (§5.4); passed on to the page with commit / live / turn.end */
   | { type: 'ruling'; verdict: 'commit' | 'resume'; text: string | null; reason: string | null; qa: string | null; turn?: number }
-  | { type: 'live'; seq: number; utt: Utt; turn?: number }
+  /** v0.8: `stream` = the sentence's audio comes as binary frames of this stream (absent = whole-sentence audio) */
+  | { type: 'live'; seq: number; utt: Utt; turn?: number; stream?: number }
   | { type: 'turn.end'; resume: ResumeAt | null; turn?: number }
   // ---- v0.6 polling (see the header)
   /** the page waits for the answer to `poll` now (question or hint played; also after a question turn) */
@@ -155,7 +156,11 @@ export type SessionRemark =
    *  microphone card follow it (`denied` / `off` after a lost device show the card) */
   | { type: 'mic'; state: MicState; permit: MicPermit }
   /** v0.7 (§6.4 item 9): the echo gate held a voice back for 608 ms: show 「没听清，按空格打断」 for 6 s */
-  | { type: 'unheard' };
+  | { type: 'unheard' }
+  /** v0.8 (§5.7): the engine's character timing of a streamed sentence (`Player.liveTimes`) */
+  | { type: 'live.times'; utt: string; times: TimeSpan[] }
+  /** v0.8: the last frame of a streamed sentence went out; its real length (`Player.liveSealed`) */
+  | { type: 'live.sealed'; utt: string; dur: number };
 
 /** Everything a page listener may receive from a bridge that speaks v0.6. */
 export type PageEvent = VoiceEvent | PollEvent | SessionRemark;
@@ -407,7 +412,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         askTyped(i.text);
         break;
       case 'live':
-        if (s.phase === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf() });
+        if (s.phase === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf(), ...(i.stream ? { stream: i.stream } : {}) });
         break;
       case 'ruling': // a second typed question was ruled after the first one
         if (i.verdict === 'commit') {
@@ -462,7 +467,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         emit({ type: 'caption', text: i.text, final: false });
         break;
       case 'live':
-        if (s.base === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf() });
+        if (s.base === 'answering') emit({ type: 'live', seq: i.seq, utt: i.utt, ...turnOf(), ...(i.stream ? { stream: i.stream } : {}) });
         break;
     }
   } else if (s.phase === 'listening') {

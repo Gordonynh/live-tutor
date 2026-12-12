@@ -1,0 +1,118 @@
+# p10 三角形的高、中位线与外接圆 —— 精确档平面构图示范课（docs/V05-ARCH.md §2.3、§9.4 WP8-D）
+# 题目：fixtures/problems/p10_triangle_altitude.md    材料：题目文字（text_material，锚点 q1.L1–q1.L4）
+# 精确档：板上的数只来自题目原文和槽位。这节课演示 plane2d：
+#   - 只有自由点 B、C、A 写坐标（没有 axes，坐标只是版面：B(0,0)、C(14,0)、A(5,12) 恰好是 13-14-15 三角形，
+#     三条 check 把三边钉在题目给的长度上）；垂足、中点、外接圆都由内核构造；
+#   - 高 AD 的直角用 angle … right（内核在求解时证直角），中点用 mark eq、中位线用 mark par（规则 3：内核确认）；
+#   - 板上和讲稿里的长度、面积、半径全是槽位。
+lesson p10 三角形的高、中位线与外接圆
+use D1
+
+fig P plane2d
+  pt B (0, 0)
+  pt C (14, 0)
+  pt A (5, 12)
+  tri ABC
+  let D = foot(A, BC)
+  let M = mid(B, C)
+  let N = mid(C, A)
+  seg AD DM MN
+  angle th A D C right
+  angle al B A C
+  circ c1 = circle(A, B, C)
+  ask ab   = len(AB)
+  ask ca   = len(CA)
+  ask bd   = len(BD)
+  ask ad   = len(AD)
+  ask s    = area(A, B, C)
+  ask dm   = len(DM)
+  ask mn   = len(MN)
+  ask cosa = cos(al)
+  ask sina = sin(al)
+  ask r    = radius(c1)
+  prove q1 = parallel(MN, AB)
+  prove q2 = perp(AD, BC)
+  check ab == 13
+  check ca == 15
+  check ad == 12
+  check r == 65/8
+
+stanza b1 审题
+> 先看题目。@1三角形 ABC 的三边是十三、十四、十五，@2AD 是 BC 边上的高，@3M、N 是两边的中点。
+@0 view D1 focus=q1
+@1 mark D1.q1.L1 ~"AB=13，BC=14，CA=15" rule
+@2 mark D1.q1.L1 ~"AD⊥BC" ring
+@3 mark D1.q1.L1 ~"M、N分别是BC、CA的中点" rule
+> 要求的是@1高和面积、@2DM 和 MN 的长，@3还有外接圆的半径。
+@1 mark D1.q1.L2 ~"求高AD的长和△ABC的面积" rule
+@2 mark D1.q1.L3 ~"求DM的长" rule
+@3 mark D1.q1.L4 ~"外接圆的半径R" rule
+
+stanza b2 求高和面积
+> @1先把三角形画出来。@2从 A 向 BC 作垂线，垂足是 D，@3AD 就是 BC 边上的高。
+@1 show P.ABC P.A P.B P.C
+@2 show P.AD P.D
+@3 show P.th
+> 设 BD 等于 x，那么 DC 就是十四减 x。@1两个直角三角形 ABD 和 ACD 共用这条高。
+@1 pulse P.AD
+> 两边都用勾股定理表示 AD 的平方，@1列出方程。
+@1 eq := AD^2=13^2-x^2=15^2-(14-x)^2
+> 解得 x 等于@1{=P.bd}，@2所以高 AD 等于{=P.ad}。
+@1 eq := x={=P.bd}
+@2 meas P.AD = {=P.ad}
+> 面积是底乘高的一半，@1等于{=P.s}。
+@1 eq := S_{\triangle ABC}=\frac{1}{2}\times14\times{=P.ad}={=P.s}
+
+stanza b3 中点与中位线
+> 再看第二问。@1M 是 BC 的中点，@2BM 和 MC 一样长，都是十四的一半。
+@1 show P.M
+@2 mark P.eq(BM,MC)
+> D 和 M 都在 BC 上，@1DM 等于 BM 减去 BD，@2就是{=P.dm}。
+@1 pulse P.DM
+@2 meas P.DM = {=P.dm}
+@2 eq := DM=\frac{14}{2}-{=P.bd}={=P.dm}
+> @1再连接 MN。M、N 分别是 BC、CA 的中点，@2MN 是中位线，所以 {?P.q1}。
+@1 show P.MN P.N
+@2 mark P.par(MN,AB)
+> 中位线等于第三边的一半，@1MN 等于{=P.mn}。
+@1 meas P.MN = {=P.mn}
+@1 eq := MN=\frac{1}{2}AB={=P.mn}
+
+stanza b4 外接圆的半径
+> 第三问求外接圆的半径。@1过 A、B、C 三点画出外接圆。
+@1 show P.c1
+> 先求角 A。@1由余弦定理，cos A 等于{=P.cosa}，@2所以 sin A 等于{=P.sina}。
+@1 show P.al
+@1 eq := \cos A=\frac{13^2+15^2-14^2}{2\times13\times15}={=P.cosa}
+@2 eq := \sin A=\sqrt{1-\cos^2 A}={=P.sina}
+> 再用正弦定理：BC 除以 sin A 等于二 R，@1所以外接圆的半径 R 等于{=P.r}。
+@1 eq := R=\frac{BC}{2\sin A}={=P.r}
+
+stanza b5 小结
+> 最后小结一下。@1高是{=P.ad}，面积是{=P.s}，DM 是{=P.dm}，MN 是{=P.mn}，外接圆的半径是{=P.r}。
+@1 jot conclusion := $AD={=P.ad}$，$S={=P.s}$，$DM={=P.dm}$，$MN={=P.mn}$，$R={=P.r}$
+> 这道题的关键是作高：@1高把三角形分成两个直角三角形，勾股定理就能列方程。
+@1 pulse P.AD P.th
+
+# ---- 问答分支：打断后按触发短语匹配，未命中走 _fallback ----
+
+qa q1 为什么MN平行AB | MN为什么平行于AB | 中位线是什么 | 中位线定理 | 中位线 | 为什么MN等于AB的一半
+> 三角形两边中点的连线叫中位线。@1M、N 是 BC、CA 的中点，所以 MN 平行于第三边 AB，长度是它的一半。
+@1 mark P.par(MN,AB)
+> 所以 MN 等于{=P.mn}。
+
+qa q2 x怎么求 | BD怎么求 | BD等于多少 | 方程怎么解 | 勾股定理怎么用 | 为什么设x | AD怎么求 | 高怎么求
+> 高 AD 同时是两个直角三角形的直角边。@1在三角形 ABD 里，AD 方等于十三方减 BD 方；在三角形 ACD 里，AD 方等于十五方减 DC 方。
+@1 mark P.rt(A,D,B)
+> 两个式子相等，展开后平方项抵消，解出 BD 等于{=P.bd}，再算出 AD 等于{=P.ad}。
+
+qa q3 外接圆半径怎么求 | 为什么用正弦定理 | 正弦定理 | R怎么求 | 外接圆
+> 正弦定理说：每条边除以对角的正弦，都等于外接圆直径二 R。
+> @1这里用边 BC 和它的对角 A，求出 R 等于{=P.r}。
+@1 pulse P.c1
+
+qa _fallback
+> 这个问题我先记下来，我们接着往下讲。
+
+qa _filler
+> 嗯，我看一下。

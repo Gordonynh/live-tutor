@@ -61,9 +61,21 @@ def default_deps(settings: Settings, tts: str | None = None, hub: ProviderHub | 
     provider = ProviderModel(hub, cache_dir=cache / "model")
     model = ReplayFirst(replay, provider) if isinstance(replay, ReplayModel) else replay
     v03 = load_tts(tts or settings.tts, settings.tts_voice, cache / "tts")
+    from .pictures import image_port, load_prefs, prefs_path
+
+    prefs_file = prefs_path(settings.providers_file)
+    toolchain = load_toolchain()
+    if hasattr(toolchain, "pic_gen"):  # v0.8: the settings switch (default off) decides whether `pic gen` lines stay
+        toolchain.pic_gen = lambda: load_prefs(prefs_file).on  # type: ignore[attr-defined]
+
+    def pictures() -> tuple[bool, object | None]:
+        prefs = load_prefs(prefs_file)
+        return prefs.on, (image_port(hub, prefs) if prefs.on else None)
+
     return PrepDeps(
         model=model,
-        toolchain=load_toolchain(),
+        toolchain=toolchain,
+        pictures=pictures,
         tts=v03 if tts else RoleTts(hub, v03, cache / "tts"),
         materials=MaterialSource(settings.ingest_url, settings.golden_dir),
         lessons_dir=settings.lessons_dir,

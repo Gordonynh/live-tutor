@@ -2,7 +2,13 @@
 // drop(A), tan(A), level(A), span; `fig.meas` labels a point. The client maps `fig.window` onto the
 // block and draws the kernel's samples; it never evaluates a function. Curves are drawn exactly
 // (they are data), axes and guides with a seeded hand-drawn wobble.
-import type { PlotFig, PlotPoint } from '@lt/contracts';
+//
+// v0.8 slider (docs/handoff/V08-0.md §3.3, docs/handoff/V08-E.md): a curve that uses the figure's
+// `param` carries `family` (its samples at every value). Moving the slider is local to the page:
+// `slideTo(fig, i)` records the value index for that figure object and the next render draws
+// `family.paths[i]` instead of `paths`. Nothing is sent, nothing is recompiled; points, pieces,
+// tables, ticks and the window stay at the default value (what the narration says).
+import type { PlotFamily, PlotFig, PlotPoint } from '@lt/contracts';
 import { pulseLevel } from '../fig3d';
 import { mathMarkup, typesetMath } from '../typeset';
 import { clamp, clamp01, easeOut, f2 } from '../util';
@@ -28,6 +34,60 @@ export const PLOT_COLORS = {
 const MARGIN = { l: 30, r: 30, t: 22, b: 26 };
 const TICK_SIZE = 12;
 const TAN_LEN = 90;
+
+// ---------------------------------------------------------------- v0.8 slider (local only)
+
+/** value index per figure object; absent = the default (`family.at`) */
+const slides = new WeakMap<PlotFig, number>();
+/** the figure with its curves switched to one value, per figure object and index (built once) */
+const switched = new WeakMap<PlotFig, Map<number, PlotFig>>();
+
+/** The slider of a figure: the family of its first curve that has one (one slider per figure); null = none. */
+export function plotFamily(fig: PlotFig): PlotFamily | null {
+  for (const c of Object.values(fig.curves)) if (c.family && c.family.values.length > 0) return c.family;
+  return null;
+}
+
+/** The value index the figure is drawn at: what `slideTo` set, else the default. */
+export function slideAt(fig: PlotFig): number {
+  const fam = plotFamily(fig);
+  if (!fam) return 0;
+  return slides.get(fig) ?? fam.at;
+}
+
+/**
+ * Moves the figure's slider to value `i` (rounded, clamped to the values) for this page only and
+ * returns the index used. The caller redraws (`Player.render()`); no message, no recompile.
+ */
+export function slideTo(fig: PlotFig, i: number): number {
+  const fam = plotFamily(fig);
+  if (!fam) return 0;
+  const k = Math.min(fam.values.length - 1, Math.max(0, Math.round(Number.isFinite(i) ? i : fam.at)));
+  if (k === fam.at) slides.delete(fig);
+  else slides.set(fig, k);
+  return k;
+}
+
+/**
+ * The figure as drawn at value index `i`: every curve with a family gets `paths = family.paths[i]`
+ * (clamped); everything else is the same object. Pure; `i` = the default gives `fig` itself.
+ */
+export function familyFig(fig: PlotFig, i: number): PlotFig {
+  const fam = plotFamily(fig);
+  if (!fam) return fig;
+  const k = Math.min(fam.values.length - 1, Math.max(0, Math.round(i)));
+  if (k === fam.at) return fig;
+  let cache = switched.get(fig);
+  if (!cache) switched.set(fig, (cache = new Map()));
+  let out = cache.get(k);
+  if (!out) {
+    const curves: PlotFig['curves'] = {};
+    for (const [name, c] of Object.entries(fig.curves)) curves[name] = c.family ? { ...c, paths: c.family.paths[Math.min(k, c.family.paths.length - 1)] ?? [] } : c;
+    out = { ...fig, curves };
+    cache.set(k, out);
+  }
+  return out;
+}
 
 export type PlotEnt =
   | { t: 'axes' }
@@ -280,13 +340,22 @@ function plotState(fig: PlotFig, ops: FigOps): PlotState {
 const dashed = (d: string, color: string, p: number, width = 1.3, dash = '5 4'): string =>
   `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dash}" stroke-linecap="round" opacity="${f2(clamp01(p))}"/>`;
 
-/** SVG markup of the graph in a `box.w × box.h` box. Pure: same (fig, ops, box) → same string. */
-export function plotSvg(fig: PlotFig, ops: FigOps, box: FigBox): string {
+/**
+ * SVG markup of the graph in a `box.w × box.h` box. Pure: same (fig, ops, box, slider index) → same
+ * string. v0.8: the curves are drawn at the figure's slider value (`slideAt`); the point names and
+ * tick labels keep the places they have at the default value, so nothing but the curves moves.
+ */
+export function plotSvg(base: PlotFig, ops: FigOps, box: FigBox): string {
+  const fig = familyFig(base, slideAt(base));
+  return plotSvgAt(base, fig, ops, box);
+}
+
+function plotSvgAt(base: PlotFig, fig: PlotFig, ops: FigOps, box: FigBox): string {
   const C = PLOT_COLORS;
   const fr = plotFrame(fig, box);
   const st = plotState(fig, ops);
-  const spots = nameSpots(fig, fr, box);
-  const ticks = tickSpots(fig, fr);
+  const spots = nameSpots(base, fr, box);
+  const ticks = tickSpots(base, fr);
   const P = (name: string): Pt => [fr.sx(fig.pts[name]!.x), fr.sy(fig.pts[name]!.y)];
   const layer = { zones: [] as string[], guides: [] as string[], axes: [] as string[], curves: [] as string[], marks: [] as string[], ticks: [] as string[], points: [] as string[], labels: [] as string[] };
   const ent = (name: string, body: string): string => `<g data-ent="${name}">${body}</g>`;

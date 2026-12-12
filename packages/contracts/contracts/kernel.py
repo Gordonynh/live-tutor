@@ -1,11 +1,13 @@
 """Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``KernelResult``
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
-docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4.
+docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4; v0.8 (handoff
+docs/handoff/V08-0.md): ``PlaneScene`` (``plane2d``), the plot2d slider (``PlotScene.sliders``) and units on
+calc ``let`` / ``var`` / ``check`` lines.
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
 kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
-``MolScene`` (``mol3d``), and from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
-``DiagramScene`` (``diagram``); ``AnyScene`` is the union. The result has the same shape for every kind:
+``MolScene`` (``mol3d``), from v0.5 ``CalcScene`` (``calc``), ``LineScene`` (``line1d``) and
+``DiagramScene`` (``diagram``), and from v0.8 ``PlaneScene`` (``plane2d``); ``AnyScene`` is the union. The result has the same shape for every kind:
 a figure, facts (every ``ask`` and, per kind, the things a script may name: species and elements
 for chem and mol3d, individuals for pedigree), proofs and checks.
 
@@ -21,7 +23,7 @@ from typing import Annotated, Literal, Union
 from pydantic import Field
 
 from .common import Model
-from .lesson import AnyFig, BoardVet, VetWhy
+from .lesson import AnyFig, BoardVet, PlaneItemKind, VetWhy
 
 
 _Float = float  # FactForm has a field called `float`, which hides the builtin inside that class
@@ -71,10 +73,19 @@ class ProveDecl(Model):
     line: int
 
 
+def _absent(v: object) -> bool:
+    """``exclude_if`` of fields added after v0.7: a field at its default is left out of the JSON, so a scene of
+    an older script keeps its exact bytes (scene JSON is part of the kernel and vet cache keys)."""
+    return v is None or v == []
+
+
 class CheckDecl(Model):
     name: str = Field(description="name of the ask being checked")
     expr: str = Field(description="expected value as a scalar expression")
     line: int
+    unit: str | None = Field(default=None, exclude_if=_absent,
+                             description='v0.8, calc only: the unit written after the value (check v == 20 m/s → "m/s"), '
+                                         "in the normal form of ConstDecl.unit; absent = a pure number")
 
 
 class Scene(Model):
@@ -113,6 +124,25 @@ class SpanDecl(Model):
     line: int
 
 
+class SliderDecl(Model):
+    """``param a in [-2, 2] step 0.5 = 1`` in a plot2d block (v0.8, docs/V05-ARCH.md §2.3 滑块; glossary
+    ``slider``): a parameter the student can change with a slider on the page. The function bodies may use
+    ``name``; the kernel evaluates every fact, point, piece and table at ``default`` only (the narration's numbers
+    are slots at the default value) and samples each curve that uses the parameter once per value
+    ``lo, lo+step, …, hi`` into ``PlotCurve.family``. At most 41 values: more is a ``KernelError`` that asks for a
+    larger step. ``lo`` / ``hi`` / ``step`` / ``default`` are scalar expressions; ``default`` must be one of the
+    values (the kernel checks)."""
+
+    name: str = Field(description="one lower-case letter plus optional digits, not x / e and not a function name")
+    lo: str = Field(description="smallest value, scalar expression")
+    hi: str = Field(description="largest value, scalar expression; lo < hi")
+    step: str = Field(description="distance between two values, scalar expression > 0")
+    default: str | None = Field(default=None, exclude_if=_absent,
+                                description="the value the lesson is taught at (`= <value>` at the end of the line); "
+                                            "absent = lo")
+    line: int
+
+
 class PlotScene(Model):
     """Statements are evaluated in source order (``line``): a ``let`` may use an earlier ``ask``."""
 
@@ -124,6 +154,9 @@ class PlotScene(Model):
     asks: list[AskDecl]
     proves: list[ProveDecl]
     checks: list[CheckDecl]
+    sliders: list[SliderDecl] = Field(default_factory=list, exclude_if=_absent,
+                                      description="v0.8 `param … in […] step …` lines; at most one per figure; "
+                                                  "absent = none")
 
 
 # ---------------------------------------------------------------- chem scene (v0.2)
@@ -230,6 +263,9 @@ class VarDecl(Model):
     domain: Literal["real", "int", "pos", "nonneg"]
     cond: str | None = Field(description='e.g. "> 0"; null = none')
     line: int
+    unit: str | None = Field(default=None, exclude_if=_absent,
+                             description='v0.8: the unit of the unknown (var t pos s → "s"; var t pos > 0 s → cond "> 0", '
+                                         "unit \"s\"), normal form as ConstDecl.unit; absent = a pure number")
 
 
 class ConstDecl(Model):
@@ -239,6 +275,12 @@ class ConstDecl(Model):
     name: str
     expr: str = Field(description="scalar expression, written back: 2, 1/3, sqrt(2), a1+d")
     line: int
+    unit: str | None = Field(
+        default=None, exclude_if=_absent,
+        description='v0.8: the unit written after the value (let v0 = 20 m/s → expr "20", unit "m/s"). Normal form: unit '
+                    'words of boardscript.parser.UNIT_WORDS joined by "*" and "/", left to right, each with an optional '
+                    'integer power "^n" (m/s^2, kg*m/s^2, km/h, g/mol); no spaces, no brackets. The kernel '
+                    "(kernel/calc_units.py) turns it into a sympy.physics.units quantity; absent = a pure number")
 
 
 class CalcScene(Model):
@@ -346,7 +388,66 @@ class DiagramScene(Model):
     items: list[DiagramItemDecl]
 
 
-AnyScene = Annotated[Union[Scene, PlotScene, ChemScene, PedScene, MolScene, CalcScene, LineScene, DiagramScene],
+# ---------------------------------------------------------------- plane2d scene (v0.8)
+
+
+class PlanePtDecl(Model):
+    """``pt A (0, 0)``: a free point of a plane construction. Only free points have coordinates; every other point
+    is built from them (``let M = mid(B, C)``). The coordinates are exact scalar expressions (``2``, ``sqrt(3)``,
+    ``a`` for an earlier ask); rule 2 applies to their numbers as to the numbers of a ``solid`` line."""
+
+    name: str = Field(description="one capital letter plus optional digits")
+    at: tuple[str, str] = Field(description="[x, y], scalar expressions, maths coordinates (y up)")
+    line: int
+
+
+class PlaneItemDecl(Model):
+    """One drawn object of a plane construction (v0.8, docs/V05-ARCH.md §2.3 精确平面构图):
+
+    * ``seg AB AH``: one item per segment, named by its two points (``AB``)
+    * ``line AB``: the whole line through A and B, clipped to the window; named ``AB`` like a segment (one item per
+      name: a figure cannot have both ``seg AB`` and ``line AB``)
+    * ``tri ABC`` / ``poly ABCD``: a closed polygon, named by its vertex run (``ABC``); its edges count as segments
+      (``AB``, ``BC``, ``CA``) for entities, measures and relations
+    * ``circ c1 = circle(O, A)`` (centre, a point on it), ``circle(O; r=2)`` (centre, radius), ``circle(A, B, C)``
+      (through three points): ``expr`` is that call
+    * ``curve k = implicit(x^2/4 + y^2 - 1)``: the zero set of an expression in x and y (marching squares, 200 × 200);
+      ``expr`` is ``implicit(<expr>)``
+    * ``angle th B A C [right]``: the mark of the angle at the middle point (an arc, or a small square when
+      ``right``; the compiler asks the kernel to confirm a right angle, rule 3)"""
+
+    name: str = Field(description="seg / line: the two point names run together; poly: the vertex run; "
+                                  "circ / curve / angle: a lower-case name")
+    kind: PlaneItemKind
+    pts: list[str] = Field(description="seg / line: [A, B]; poly: the vertices in order (3+); angle: [P, V, Q]; "
+                                       "circ / curve: empty")
+    expr: Call | None = Field(description="circ: circle(…); curve: implicit(<expression in x and y>); null otherwise")
+    right: bool = Field(description="angle: drawn and checked as a right angle; false for the other kinds")
+    line: int
+
+
+class PlaneScene(Model):
+    """``fig P plane2d`` (v0.8; TEACH §20.3, OPS §19.3 as adapted in docs/V05-ARCH.md §2.3): an exact plane
+    construction. Statements are evaluated in source order (``line``): a ``let`` may use a circle declared above it
+    and a circle may go through a point built above it. Points: ``pts`` (free) and ``lets`` (built:
+    ``mid(P, Q)``, ``foot(P, AB)``, ``meet(AB, CD)``, ``meet(c1, AB; pick=1)`` / ``meet(c1, c2; other=P)``,
+    ``divide(A, B; t=1/3)``, ``touch(c1, P; pick=1)``; lines are written as two point names run together).
+    ``asks``: ``len ang dist area slope radius xof yof cos sin tan val``; ``proves``: ``perp parallel eq
+    collinear concyclic on tangent``. The kernel (kernel/plane.py) reads everything with its own whitelist."""
+
+    name: str = Field(description="figure name, e.g. P")
+    kind: Literal["plane2d"]
+    axes: bool = Field(default=False, description="an `axes` line: draw the coordinate axes (analytic geometry)")
+    pts: list[PlanePtDecl]
+    lets: list[LetDecl] = Field(description="built points: let <Point> = <constructor>(…)")
+    items: list[PlaneItemDecl]
+    asks: list[AskDecl]
+    proves: list[ProveDecl]
+    checks: list[CheckDecl]
+
+
+AnyScene = Annotated[Union[Scene, PlotScene, ChemScene, PedScene, MolScene, CalcScene, LineScene, DiagramScene,
+                           PlaneScene],
                      Field(discriminator="kind")]
 
 
@@ -395,6 +496,11 @@ class Fact(FactForm):
                     "(the answer of a calc block whose dual reading differed); absent = checked by construction")
     vet_why: VetWhy | None = Field(
         default=None, exclude_if=lambda v: v is None, description="v0.5: why the fact is open (model)")
+    unit: str | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="v0.8 calc with units: the unit of the value, normal form as ConstDecl.unit (m/s); exact / latex / "
+                    "spoken / float are the magnitude in that unit, the unit is written by the script itself. "
+                    "Absent = a pure number")
 
 
 class Proof(Model):

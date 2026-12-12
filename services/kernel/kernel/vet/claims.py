@@ -12,8 +12,16 @@
    T = the whole domain → ``ok``; T equal to a basis set → ``ok`` (the chain is anchored there); otherwise
    the chain rules of ``chain.py`` (step with ``prev``) or the head rules (no ``prev``: compare with the
    one calc set for this unknown → superset ``needs_check`` / lost ``bad``; no basis → ``premise``).
-5. Anything with an unbound placeholder, a unit, an unreadable formula → ``open`` (``unbound`` / ``unit`` /
-   ``parse``); a timeout is ``open`` / ``timeout`` and never ``bad`` (``__init__.run``).
+5. Anything with an unbound placeholder, an unreadable formula → ``open`` (``unbound`` / ``parse``); a timeout is
+   ``open`` / ``timeout`` and never ``bad`` (``__init__.run``).
+
+v0.8 (WP8-H, ``units.py``): before all of this, a relation with units is checked for dimension. Written
+dimensions that disagree (``h = v_0``, ``20\\,\\text{m} + 5\\,\\text{s}``) → ``bad`` 「量纲不一致 …」; a pure number
+or an unknown's dimension mixed with a written one (``v_0 t - 5t^2``), a unit word that cannot be checked
+(元, 个), letters after a number that a basis without units (or a bound name) leaves ambiguous → ``open`` /
+``unit``. A consistent relation reaches the steps above with every side as its SI magnitude (so
+``72\\,\\text{km/h} = 20\\,\\text{m/s}`` is plain arithmetic); ``\\approx`` rounds in the unit the decimal side is
+written in.
 
 A basis answer from a calc block whose ``dual`` reading differed (``Fact.vet = open``) gives at most
 ``open`` / ``model``.
@@ -34,6 +42,7 @@ from . import chain, sample
 from .binds import Env, parse_calc
 from .chain import BROKEN, Ctx
 from .latex_in import Group, Piece, VetOpen, decimal_places, read_set
+from .units import show as unit_show
 
 SIMPLIFY_S = 0.15
 _ZH = {"eq": "等于", "ne": "不等于", "lt": "小于", "le": "小于等于", "gt": "大于", "ge": "大于等于"}
@@ -116,18 +125,30 @@ def const_truth(op: str, lv, rv) -> bool:
     return {"lt": s < 0, "le": s < 0, "gt": s > 0, "ge": s > 0}[op] is sp.true
 
 
+def _decimals(s) -> int | None:
+    num = getattr(s, "num", None)
+    return decimal_places(num if num is not None else s.text)
+
+
+def _scale(s):
+    """The SI factor of the unit a side's number is written in (1 without units)."""
+    u = getattr(s, "unit", None)
+    return u.scale if u is not None else sp.Integer(1)
+
+
 def approx_truth(ls, rs) -> bool | None:
-    """``\\approx``: round the exact side to the decimal side's digits. None = nothing to compare."""
-    dl, dr = decimal_places(ls.text), decimal_places(rs.text)
+    """``\\approx``: round the exact side to the decimal side's digits (in the unit it is written in). None =
+    nothing to compare."""
+    dl, dr = _decimals(ls), _decimals(rs)
     if dr is not None:
-        exact, approx, d = ls.expr, rs.expr, dr
+        exact, approx, d, side = ls.expr, rs.expr, dr, rs
     elif dl is not None:
-        exact, approx, d = rs.expr, ls.expr, dl
+        exact, approx, d, side = rs.expr, ls.expr, dl, ls
     else:
         return None
     if _frees(exact) or _frees(approx):
         return None
-    tol = sp.Rational(1, 2) * sp.Rational(1, 10**d) * (1 + sp.Rational(1, 10**9))
+    tol = sp.Rational(1, 2) * sp.Rational(1, 10**d) * (1 + sp.Rational(1, 10**9)) * _scale(side)
     return bool(abs(sp.N(exact - approx, 40)) <= tol)
 
 
@@ -135,13 +156,15 @@ def _show(v) -> str:
     return chain.show_value(v)
 
 
-def _atom_counter(op, lv, rv, nth: int | None) -> str:
+def _atom_counter(op, lv, rv, nth: int | None, lu=None, ru=None) -> str:
+    """``lu`` / ``ru``: the units the two sides are shown in (v0.8; the values are SI magnitudes)."""
     head = f"第 {nth} 个关系：" if nth else ""
+    (lv, lt), (rv, rt) = unit_show(lv, lu), unit_show(rv, ru)
     if op == "eq":
-        return f"{head}左边等于 {_show(lv)}，右边等于 {_show(rv)}"
+        return f"{head}左边等于 {_show(lv)}{lt}，右边等于 {_show(rv)}{rt}"
     if op == "in":
-        return f"{head}{_show(lv)} 不在这个集合里"
-    return f"{head}左边等于 {_show(lv)}，右边等于 {_show(rv)}，左边应{_ZH[op]}右边"
+        return f"{head}{_show(lv)}{lt} 不在这个集合里"
+    return f"{head}左边等于 {_show(lv)}{lt}，右边等于 {_show(rv)}{rt}，左边应{_ZH[op]}右边"
 
 
 def _domains(env: Env):
@@ -201,18 +224,33 @@ def node_holds(node, sym, val) -> bool | None:
 
 
 def collect_sides(node) -> list[str]:
+    """The exact value of every constant side, in the unit it is written / shown in (v0.8)."""
     out = []
     for p in pieces(node):
         for s in p.sides:
             if isinstance(s.expr, sp.Expr) and not s.expr.free_symbols and not s.expr.has(sp.zoo, sp.nan):
-                out.append(_show(s.expr))
+                out.append(_show(unit_show(s.expr, getattr(s, "unit", None))[0]))
     return out
+
+
+def unit_verdict(node, sides: list) -> Out | None:
+    """v0.8: the dimension check of ``units.reconcile`` (bad first, then open / unit)."""
+    states = [p.unit_state for p in pieces(node) if getattr(p, "unit_state", None)]
+    bad = next((st for st in states if st[0] == "bad"), None)
+    if bad is not None:
+        return Out("bad", counter=bad[1], sides=sides, ctx=BROKEN)
+    if states:
+        return Out("open", why="unit", sides=sides, ctx=BROKEN)
+    return None
 
 
 def judge_rel(node, env: Env, prev: Ctx | None, has_prev: bool, chained: bool) -> Out:
     """One derivation segment (``latex_in.Piece`` / ``Group``) against the basis and the step before."""
     sides = collect_sides(node)
     ps = pieces(node)
+    by_units = unit_verdict(node, sides)
+    if by_units is not None:
+        return by_units
     if all(not p.ops for p in ps):
         return Out("ok", sides=sides)  # a bare expression asserts nothing
     every = [(op, ls, rs) for p in ps for op, ls, rs in atoms(p)]
@@ -227,10 +265,12 @@ def judge_rel(node, env: Env, prev: Ctx | None, has_prev: bool, chained: bool) -
             else:
                 ok = const_truth(op, ls.expr, rs.expr)
             if not ok and op == "approx":
-                exact, shown = (ls.expr, rs.text) if decimal_places(rs.text) is not None else (rs.expr, ls.text)
-                return False, f"精确值约为 {_show(sp.N(exact, 6))}，写的是 {shown}"
+                exact, side = (ls.expr, rs) if _decimals(rs) is not None else (rs.expr, ls)
+                value, unit = unit_show(exact, getattr(side, "unit", None))
+                return False, f"精确值约为 {_show(sp.N(value, 6))}{unit}，写的是 {side.text}"
             if not ok:
-                return False, _atom_counter(op, ls.expr, rs.expr, n if len(p.ops) > 1 else None)
+                return False, _atom_counter(op, ls.expr, rs.expr, n if len(p.ops) > 1 else None,
+                                            getattr(ls, "unit", None), getattr(rs, "unit", None))
         return True, None
 
     if constant:
@@ -257,7 +297,8 @@ def judge_rel(node, env: Env, prev: Ctx | None, has_prev: bool, chained: bool) -
                 continue
             if not _frees(ls.expr) and not _frees(rs.expr):
                 if isinstance(node, Piece) and not const_truth(op, ls.expr, rs.expr):
-                    return Out("bad", counter=_atom_counter(op, ls.expr, rs.expr, n if len(p.ops) > 1 else None),
+                    return Out("bad", counter=_atom_counter(op, ls.expr, rs.expr, n if len(p.ops) > 1 else None,
+                                                            getattr(ls, "unit", None), getattr(rs, "unit", None)),
                                sides=sides, ctx=BROKEN)
                 continue
             if op == "eq" and _identity(ls.expr, rs.expr, env):

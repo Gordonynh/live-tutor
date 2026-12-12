@@ -500,8 +500,8 @@ describe('layoutDigest', () => {
     const noise = { ...a, blocks: a.blocks.map((b, i) => (i === 1 ? { ...b, y: b.y + 1e-9 } : b)) };
     expect(layoutDigest(noise)).toBe(layoutDigest(a));
   });
-  it('matches the snapshot of every golden lesson (exact tier p01–p06, general tier p08 / p09)', () => {
-    expect(lessons).toEqual(expect.arrayContaining(['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p08', 'p09']));
+  it('matches the snapshot of every golden lesson (exact tier p01–p06, general tier p08 / p09, v0.8 demos p10 / p11)', () => {
+    expect(lessons).toEqual(expect.arrayContaining(['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p08', 'p09', 'p10', 'p11']));
     const out: Record<string, string> = {};
     for (const id of lessons) out[id] = layoutDigest(lay(id));
     expect(out).toMatchSnapshot();

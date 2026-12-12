@@ -14,6 +14,7 @@ from .api import build_router
 from .guard import LocalOnly
 from .live.chain import brain_factory
 from .prep.config import Settings, load_settings
+from .prep.pictures import build_pic_router, prefs_path
 from .prep.pipeline import PrepDeps
 from .prep.store import LessonStore
 from .prep.tts import load_tts
@@ -50,10 +51,14 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
         return engine[0]
 
     brains = brain_factory(store.lesson, hub, settings.lessons_dir, clips, tts=answer_tts)
-    app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt,
-                                     on_close=clips.drop))  # WS /ws/session; its answer audio goes with it
+    # WS /ws/session; its answer audio goes with it. v0.8: a page with caps.tts = "stream" gets the live answers'
+    # audio streamed when the brain's engine can stream (LiveBrain.stream_tts: the tts role on an OpenAI-compatible
+    # connection; edge-tts and silent stay whole-sentence)
+    app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt, on_close=clips.drop))
     app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
     app.include_router(build_voice_router(hub, clips))  # /api/settings/voice*, /api/sessions/{sid}/audio (v0.4)
+    # v0.8 (WP8-G): /api/settings/pictures (the switch, default off) and /api/lessons/{id}/pics/{name}
+    app.include_router(build_pic_router(prefs_path(settings.providers_file), hub, store.folder))
     return app
 
 

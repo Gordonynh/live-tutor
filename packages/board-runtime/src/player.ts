@@ -1,15 +1,24 @@
 // One player, one clock (MVP-ARCH decision 1). The main lesson track and the live-answer track
 // share the clock; the board is redrawn from (main time, answer time) on every frame, so pause,
 // seek, interrupt and replay never touch the renderers.
-import type { Lesson, Material, Op, Page, PollResult, Utt } from '@lt/contracts';
+//
+// v0.8 (docs/V05-ARCH.md §5.7, §6.6): a sentence of a live answer may be streamed (`live.utt` with
+// `stream`): its audio arrives as binary frames (`feedStream`), plays from the ring worklet
+// (`StreamClip`), and while it plays the clock follows the frames the ring has played (`Clock.follow`), so
+// the board waits through the pre-buffer and any underrun. `liveTimes` re-times the ops that have not
+// started (one being written only gets longer), `liveSealed` gives the real length. The main track and
+// whole-sentence answers are unchanged.
+import type { Lesson, Material, Op, Page, PollResult, TimeSpan, Utt } from '@lt/contracts';
 import { AudioEngine } from './audio';
 import { BoardView } from './board';
 import { FrameCadence } from './cadence';
 import { AudioClock, ContextTime, PerfClock, boardTime, type Clock } from './clock';
+import { StreamClip, ringPort } from './streamClip';
 import type { FigOp } from './fig3d';
 import { flashBasis } from './figs';
 import { collectItems, estimateMeasurer, type Measurer } from './layout';
 import { MaterialView, type MatOp } from './materialView';
+import type { BoardTheme } from './theme';
 import {
   appendEntry,
   buildMainTrack,
@@ -21,6 +30,7 @@ import {
   pollStepUtts,
   resumePoint,
   spokenChars,
+  UTT_GAP,
   type PollStep,
   type Track,
   type TrackEntry,
@@ -61,6 +71,74 @@ export interface PlayerOptions {
   cadence?: FrameCadencePort | null;
   /** performance.now (tests pass their own) */
   perfNow?: () => number;
+  /**
+   * v0.8: URL of the `ring.worklet.ts` module (the host bundles it: `…/ring.worklet.ts?worker&url`). With it
+   * and an AudioContext, the player can play streamed answers (`canStream`); without it, a streamed
+   * sentence plays silently on its estimated timing.
+   */
+  ringUrl?: string | null;
+  /** v0.8: the stream player to use instead (tests: a `StreamClip` over an `OfflineRing`); null = none */
+  stream?: StreamClip | null;
+  /** v0.8: board colours (`themeOf(readThemeMode(), systemDark())` for the dark theme); default light */
+  theme?: Partial<BoardTheme>;
+}
+
+/** v0.8: the playback the echo gate measures and dips (main-track audio and streamed answers together). */
+export interface PlaybackPort {
+  /** RMS level the speaker emitted at `perfMs` (performance.now base); null when unknown */
+  level(perfMs: number): number | null;
+  dip(level?: number): void;
+  undip(): void;
+}
+
+/** v0.8: ops that take the one pen (§5.2): written one after another, 80 ms apart. */
+export const PEN_KINDS: ReadonlySet<Op['k']> = new Set<Op['k']>(['text', 'math', 'tab', 'poll', 'fig.show', 'fig.mark', 'line.mark', 'swap']);
+/** v0.8: the pen's flight between two blocks, ms (bake.py PEN_FLY_MS). */
+export const PEN_FLY_MS = 80;
+
+/** v0.8: when an op cued at character `at` starts: the first span reaching past `at`, else the end. */
+export function cueTime(times: readonly TimeSpan[], at: number, total: number): number {
+  for (const [, c1, t0] of times) if (c1 > at) return t0;
+  return total;
+}
+
+/**
+ * v0.8 (§5.7, PROTO §7.2): `utt` with the engine's character timing `times` (live.times) at `localMs` into
+ * the sentence. An op that has not started (`t ≥ localMs`) moves to its cue on the new times, the writing
+ * ops queued on one pen again (each after the previous one's end + 80 ms) and never before `localMs`; an op
+ * being written keeps its start and only gets longer (to where the new timing would end it); a finished op
+ * stays. Durations of ops that have not started are kept. Pure.
+ */
+export function retimeOps(utt: Utt, times: readonly TimeSpan[], localMs: number): Utt {
+  const newTotal = Math.max(utt.dur, times.length ? times[times.length - 1]![3] : 0);
+  const ops = utt.ops.slice();
+  const cue = ops.map((op) => cueTime(times, op.at, newTotal));
+  let free = -Infinity;
+  const waiting: number[] = [];
+  ops.forEach((op, i) => {
+    if (op.t >= localMs) {
+      waiting.push(i);
+      return;
+    }
+    let dur = op.dur;
+    if (op.t + op.dur > localMs) {
+      // being written: to where the new timing would end it (its new cue + its duration), if later
+      dur = Math.max(op.dur, cue[i]! + op.dur - op.t);
+      if (dur !== op.dur) ops[i] = { ...op, dur };
+    }
+    if (PEN_KINDS.has(op.k)) free = Math.max(free, op.t + dur);
+  });
+  waiting.sort((a, b) => cue[a]! - cue[b]! || a - b);
+  for (const i of waiting) {
+    const op = ops[i]!;
+    let t = Math.max(cue[i]!, localMs);
+    if (PEN_KINDS.has(op.k)) {
+      if (free > -Infinity) t = Math.max(t, free + PEN_FLY_MS);
+      free = t + op.dur;
+    }
+    if (t !== op.t) ops[i] = { ...op, t };
+  }
+  return { ...utt, times: times.map((s) => [...s] as TimeSpan), ops };
 }
 
 export interface LoadOptions {
@@ -115,6 +193,16 @@ interface Answer {
   poll: string | null;
 }
 
+/** v0.8: one streamed sentence of the current answer. */
+interface Streamed {
+  stream: number;
+  entry: TrackEntry;
+  /** its audio has played to the end */
+  drained: boolean;
+  /** played without sound on its estimated timing (no live audio output when it was due) */
+  silent: boolean;
+}
+
 export class Player {
   lesson: Lesson | null = null;
   readonly clock: Clock;
@@ -147,6 +235,16 @@ export class Player {
   private itemKey = '';
   private readonly cadence: FrameCadencePort | null;
   private readonly perfNow: () => number;
+  /** v0.8: plays streamed answers (null: none) */
+  private readonly clip: StreamClip | null = null;
+  private streamOk = false;
+  /** v0.8: resolves to true once streamed answers can be played (the ring worklet is loaded) */
+  readonly streamReady: Promise<boolean>;
+  /** v0.8: streamed sentences of the current answer, by utterance id and by track entry */
+  private streamed = new Map<string, Streamed>();
+  private streamedAt = new WeakMap<TrackEntry, Streamed>();
+  /** v0.8: the streamed sentence the clock follows */
+  private playing: Streamed | null = null;
   private listeners: { [K in keyof PlayerEvents]?: Set<(e: PlayerEvents[K]) => void> } = {};
 
   constructor(opts: PlayerOptions) {
@@ -160,10 +258,20 @@ export class Player {
         this.clock = new AudioClock(time);
       } else this.clock = new PerfClock();
     }
-    this.boardView = new BoardView(opts.board, { measurer: opts.measurer ?? estimateMeasurer, onChange: () => this.render() });
+    this.boardView = new BoardView(opts.board, { measurer: opts.measurer ?? estimateMeasurer, onChange: () => this.render(), ...(opts.theme ? { theme: opts.theme } : {}) });
     this.matView = opts.material ? new MaterialView(opts.material) : null;
     this.cadence = opts.cadence === undefined ? new FrameCadence() : opts.cadence;
     this.perfNow = opts.perfNow ?? (() => performance.now());
+    if (opts.stream !== undefined) {
+      this.clip = opts.stream;
+      this.streamOk = !!opts.stream;
+      this.streamReady = Promise.resolve(this.streamOk);
+    } else if (this.ctx && opts.ringUrl && typeof AudioWorkletNode !== 'undefined') {
+      const ctx = this.ctx;
+      const { port, ready } = ringPort(ctx, opts.ringUrl);
+      this.clip = new StreamClip(port, { rate: ctx.sampleRate, ctxTime: () => ctx.currentTime });
+      this.streamReady = ready.then((ok) => (this.streamOk = ok));
+    } else this.streamReady = Promise.resolve(false);
   }
 
   // ---------- loading ----------
@@ -185,11 +293,14 @@ export class Player {
     this.main = buildMainTrack(lesson);
     this.mainOps = this.main.entries.flatMap((entry) => entry.utt.ops.map((op) => ({ op, entry })));
     this.answer = null;
+    this.forgetStreams();
     this.mainT = 0;
     this.wantPlay = false;
     const urlOf = opts.materialUrl ?? ((_a: string, _m: Material, page: Page) => resolveUrl(page.img, baseUrl));
     // picture cards (v0.5 `pic`) crop a material page: same URLs as the material panel
     this.boardView.setPicUrl(urlOf);
+    // v0.8: generated pictures (`pic gen`, ready) live in the lesson package: `pics/gen.<n>.png` next to lesson.json
+    this.boardView.setPicGenUrl((img) => resolveUrl(img, baseUrl));
     this.itemKey = '';
     this.layout(lesson);
     const [alias, mat] = Object.entries(lesson.materials)[0] ?? [];
@@ -264,6 +375,15 @@ export class Player {
   }
 
   /** Lays the board out again when the blocks of the main track changed. */
+  /** v0.8: switch the board colours (light / dark theme) and draw the lesson again in them, where it was. */
+  setTheme(theme: Partial<BoardTheme>): void {
+    this.boardView.setTheme(theme);
+    if (!this.lesson) return;
+    this.itemKey = '';
+    this.layout(this.lesson);
+    this.render();
+  }
+
   private layout(lesson: Lesson): void {
     const items = collectItems(this.main.entries.map((e) => e.utt));
     const key = JSON.stringify(items.map((it) => it.id));
@@ -305,6 +425,41 @@ export class Player {
   get audioEngine(): AudioEngine | null {
     return this.audio;
   }
+  /**
+   * v0.8: streamed answers can be played (ring worklet loaded): the page then greets with `caps.tts = "stream"`.
+   */
+  get canStream(): boolean {
+    return this.streamOk && !!this.clip;
+  }
+  /** v0.8: the stream player (diagnostics: `starves`, `dropped`, `bufferedMs`); null without one. */
+  get streamClip(): StreamClip | null {
+    return this.clip;
+  }
+  /**
+   * v0.8: the echo gate's playback: the level is the main-track engine's exact envelope combined with the
+   * ring's reported output level; `dip` / `undip` act on both. Null without audio.
+   */
+  get playback(): PlaybackPort | null {
+    const audio = this.audio;
+    if (!audio) return null;
+    const clip = this.clip;
+    return {
+      level: (perfMs) => {
+        const a = audio.level(perfMs);
+        if (a === null || !clip) return a;
+        const b = clip.levelAt(audio.speakerTime(perfMs));
+        return b > 0 ? Math.sqrt(a * a + b * b) : a;
+      },
+      dip: (level) => {
+        audio.dip(level);
+        clip?.dip(level);
+      },
+      undip: () => {
+        audio.undip();
+        clip?.undip();
+      },
+    };
+  }
   /** Utterance audio sources scheduled or sounding right now; 0 for silent lessons (diagnostics). */
   get audioActive(): number {
     return this.audio?.active ?? 0;
@@ -336,6 +491,11 @@ export class Player {
     this.wantPlay = false;
     this.clock.stop();
     this.audio?.stop();
+    // v0.8: a streamed sentence fades out; it plays on from what was heard when the answer goes on
+    if (this.playing) {
+      this.clip?.fadeOut();
+      this.playing = null;
+    }
     this.stopLoop();
     this.render();
   }
@@ -351,6 +511,7 @@ export class Player {
    */
   seek(ms: number): void {
     this.answer = null;
+    this.forgetStreams();
     this.polling = null;
     const t = Math.min(Math.max(0, ms), this.main.dur);
     this.lastMainT = t;
@@ -371,9 +532,10 @@ export class Player {
     return !!e;
   }
 
-  /** 1 = normal, 0.2 = dipped (page VAD heard a voice). */
+  /** 1 = normal, 0.2 = dipped (page VAD heard a voice). v0.8: streamed answers too. */
   setVolume(v: number): void {
     this.audio?.setVolume(v);
+    this.clip?.setVolume(Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1);
   }
 
   // ---------- live answers ----------
@@ -395,6 +557,7 @@ export class Player {
     const resumeAt = this.answer ? this.answer.resumeAt : gate ? gate.at : resumePoint(this.main, this.time);
     if (!this.answer) this.mainT = this.time;
     this.polling = null;
+    this.forgetStreams();
     this.answer = { track: emptyTrack(), ended: false, resumeAt, baseUrl: opts.baseUrl ?? this.baseUrl, turn: this.turn, poll };
     this.clock.stop();
     this.clock.set(0);
@@ -411,21 +574,81 @@ export class Player {
    * Queues one utterance of a live answer (`live.utt`). v0.6: accepted only inside an answer begun with
    * `beginAnswer` and not yet ended, and only when `turn` is not lower than the highest turn seen; false
    * when dropped (a late sentence of an interrupted answer must not join the next one, GAP-B §3.17).
+   *
+   * v0.8: `stream` (`live.utt.stream`): the sentence's audio comes as binary frames of that stream
+   * (`feedStream`); `utt.dur` / `times` / op times are the server's estimate until `liveTimes` /
+   * `liveSealed`. Without a stream player it plays silently on that estimate. The same sentence sent again
+   * without a stream before any of its audio arrived (the server fell back to a whole-sentence file)
+   * replaces the streamed one.
    */
-  appendUtt(utt: Utt, turn?: number | null): boolean {
+  appendUtt(utt: Utt, turn?: number | null, stream?: number | null): boolean {
     const a = this.answer;
     if (!a || a.ended) return false;
     if (turn != null) {
       if (turn < this.turn || turn < a.turn) return false;
       this.turn = a.turn = turn;
     }
-    appendEntry(a.track, utt, null, undefined, this.clock.now());
+    const prev = this.streamed.get(utt.id);
+    if (prev && !stream && !prev.drained && !this.clip?.heard(prev.stream)) {
+      this.unstream(prev);
+      prev.entry.utt = utt;
+      this.setEnd(prev.entry, prev.entry.start + utt.dur);
+    } else if (stream && stream > 0 && this.clip?.open(stream)) {
+      // the player's own copy: liveTimes / liveSealed change it
+      const own: Utt = { ...utt, times: utt.times.map((s) => [...s] as TimeSpan), ops: utt.ops.slice() };
+      const entry = appendEntry(a.track, own, null, undefined, this.clock.now());
+      const item: Streamed = { stream, entry, drained: false, silent: false };
+      this.streamed.set(utt.id, item);
+      this.streamedAt.set(entry, item);
+    } else appendEntry(a.track, utt, null, undefined, this.clock.now());
     if (utt.audio) void this.audio?.preload(resolveUrl(utt.audio, a.baseUrl));
     if (this.wantPlay) {
       void this.ctx?.resume();
       this.clock.start();
       this.startLoop();
+      // a streamed sentence due now arms the ring at once, not at the next frame (first sound ≤ 300 ms)
+      this.streamStep();
     }
+    return true;
+  }
+
+  /**
+   * v0.8: one binary frame of `/ws/session` (a streamed sentence's audio). False when it is malformed or
+   * belongs to no sentence of the current answer (audio of an interrupted answer still in flight: dropped).
+   */
+  feedStream(data: ArrayBuffer | ArrayBufferView): boolean {
+    return this.answer ? (this.clip?.feedFrame(data) ?? false) : false;
+  }
+
+  /**
+   * v0.8 `live.times`: the engine's character timing of a streamed sentence replaces the estimate; ops that
+   * have not started (on the board's time) are re-timed, one being written only gets longer. False for a
+   * sentence that is not a streamed one of the current answer.
+   */
+  liveTimes(uttId: string, times: TimeSpan[]): boolean {
+    const it = this.streamed.get(uttId);
+    if (!it || !this.answer || !Array.isArray(times)) return false;
+    const e = it.entry;
+    // what the board may already show: the clock, plus the learner's offset and a frame of lead
+    const local = Math.max(this.clock.now(), boardTime(this.clock, 20)) - e.start;
+    e.utt = retimeOps(e.utt, times, local);
+    return true;
+  }
+
+  /**
+   * v0.8 `live.sealed`: the streamed sentence has all its audio (`dur` ms). The ring plays out what is
+   * left; the sentence ends where its audio ends. False for an unknown sentence.
+   */
+  liveSealed(uttId: string, dur: number): boolean {
+    const it = this.streamed.get(uttId);
+    if (!it || !this.answer) return false;
+    if (Number.isFinite(dur) && dur >= 0) {
+      it.entry.utt.dur = dur;
+      // not playing yet (or silent): its slot on the track takes the real length now
+      if (it !== this.playing && !it.drained && it.entry.start > this.clock.now()) this.setEnd(it.entry, it.entry.start + dur);
+      else if (it.silent) this.setEnd(it.entry, it.entry.start + dur);
+    }
+    this.clip?.seal(it.stream);
     return true;
   }
 
@@ -442,6 +665,7 @@ export class Player {
     const a = this.answer;
     if (!a || (turn != null && turn < a.turn)) return;
     a.ended = true;
+    this.sealOpenStreams();
     const e = !a.poll && resume && this.main.entries.find((x) => x.utt.id === resume.utt);
     if (e && e.start > a.resumeAt) a.resumeAt = e.start;
     if (this.wantPlay) {
@@ -455,6 +679,13 @@ export class Player {
     const a = this.answer;
     if (!a) return;
     const t = this.clock.now();
+    for (const e of a.track.entries) {
+      const it = e.start > t ? this.streamedAt.get(e) : undefined;
+      if (it) {
+        this.unstream(it);
+        this.streamed.delete(it.entry.utt.id);
+      }
+    }
     a.track.entries = a.track.entries.filter((e) => e.start <= t);
     a.track.dur = a.track.entries.length ? a.track.entries[a.track.entries.length - 1]!.end : 0;
   }
@@ -464,6 +695,7 @@ export class Player {
     const a = this.answer;
     if (!a) return;
     this.answer = null;
+    this.forgetStreams();
     this.wantPlay = false;
     this.clock.stop();
     this.clock.set(a.resumeAt);
@@ -532,6 +764,99 @@ export class Player {
     return true;
   }
 
+  // ---------- streamed answers (v0.8) ----------
+
+  /**
+   * Drives the streamed sentence of the answer track (called every frame and when a sentence arrives):
+   * while one plays, its slot lasts at least until now and ends where its audio ends once drained (the
+   * clock then goes back to its own time base); when the clock reaches one that has not played to its
+   * end, the ring is armed from that point in the sentence and the clock follows it.
+   */
+  private streamStep(): void {
+    const a = this.answer;
+    const clip = this.clip;
+    if (!a || !clip || !this.streamed.size) return;
+    const p = this.playing;
+    if (p) {
+      const e = p.entry;
+      if (clip.drained(p.stream)) {
+        p.drained = true;
+        this.playing = null;
+        this.clock.unfollow?.();
+        this.setEnd(e, e.start + Math.max(0, clip.drainedMs(p.stream) ?? e.utt.dur));
+      } else {
+        const end = e.start + Math.max(e.utt.dur, this.clock.now() - e.start + 1);
+        if (end !== e.end) this.setEnd(e, end);
+      }
+      return;
+    }
+    if (!this.clock.running) return;
+    const t = this.clock.now();
+    const { entry } = locate(a.track, t);
+    const it = entry ? this.streamedAt.get(entry) : undefined;
+    if (!entry || !it || it.drained || it.silent) return;
+    if (this.audio && !this.audio.live) {
+      // no sound can be made (suspended / stalled context): the sentence plays silently on its estimate
+      it.silent = true;
+      this.setEnd(entry, entry.start + entry.utt.dur);
+      return;
+    }
+    const from = Math.max(0, t - entry.start);
+    clip.play(it.stream, from);
+    this.clock.follow?.(clip, entry.start + from);
+    this.playing = it;
+  }
+
+  /**
+   * FIX8 #1: the answer is over (`turn.end`), so no frame of it will come any more. A streamed sentence the
+   * server cancelled (halt then resume, an echo false alarm, a dropped socket) never gets `live.sealed`
+   * (V08-0 §7 item 6); without this its ring would wait for frames for ever and the answer would never end.
+   * Each one still open is sealed at the length of the audio that did arrive.
+   */
+  private sealOpenStreams(): void {
+    const clip = this.clip;
+    if (!clip) return;
+    for (const [id, it] of this.streamed) {
+      if (!clip.has(it.stream) || clip.sealed(it.stream)) continue;
+      this.liveSealed(id, Math.round(clip.receivedMs(it.stream)));
+    }
+  }
+
+  /** Sets where an answer entry ends; the entries after it (not started) move to keep their gaps. */
+  private setEnd(entry: TrackEntry, end: number): void {
+    const tr = this.answer?.track;
+    if (!tr) return;
+    entry.end = end;
+    const now = this.clock.now();
+    for (let i = entry.index + 1; i < tr.entries.length; i++) {
+      const e = tr.entries[i]!;
+      if (e.start <= now) continue; // started: stays where it is
+      const len = e.end - e.start;
+      e.start = Math.max(tr.entries[i - 1]!.end + UTT_GAP, now);
+      e.end = e.start + len;
+    }
+    tr.dur = tr.entries.length ? tr.entries[tr.entries.length - 1]!.end : 0;
+  }
+
+  /** Stops a streamed sentence's audio and forgets its stream (the entry stays). */
+  private unstream(it: Streamed): void {
+    if (this.playing === it) {
+      this.clock.unfollow?.();
+      this.playing = null;
+    }
+    this.clip?.drop(it.stream);
+    this.streamedAt.delete(it.entry);
+  }
+
+  /** Fades out and forgets every streamed sentence (the answer is over, dropped or replaced). */
+  private forgetStreams(): void {
+    if (this.playing) this.clock.unfollow?.();
+    this.playing = null;
+    if (this.streamed.size) this.clip?.stop();
+    this.streamed = new Map();
+    this.streamedAt = new WeakMap();
+  }
+
   private answerHasWork(): boolean {
     const a = this.answer;
     return !!a && (a.ended || this.clock.now() < a.track.dur);
@@ -573,11 +898,13 @@ export class Player {
     let finished = false;
     const a = this.answer;
     if (a) {
+      this.streamStep();
       const t = this.clock.now();
       if (a.ended && t >= a.track.dur + (a.track.entries.length ? ANSWER_TAIL_MS : 0)) {
         // answer over: clear what it drew and replay the interrupted utterance from its start,
         // or wait on the poll again when the question came while waiting on one
         this.answer = null;
+        this.forgetStreams();
         this.audio?.stop();
         finished = true;
         const gate = a.poll ? this.main.polls.find((p) => p.id === a.poll && p.open) : undefined;
@@ -660,7 +987,8 @@ export class Player {
     this.boardView.render((id) => prog.get(id) ?? 0, figOps, live);
     this.matView?.render(matOps);
 
-    if (this.audio && this.clock instanceof AudioClock) {
+    // v0.8: while a streamed sentence drives the clock there is no file audio to schedule
+    if (this.audio && this.clock instanceof AudioClock && !this.clock.following) {
       const an = this.answer;
       const base = an ? an.baseUrl : this.baseUrl;
       this.audio.sync((an ? an.track : this.main).entries, (e) => (e.utt.audio ? resolveUrl(e.utt.audio, base) : null), this.clock);
@@ -718,6 +1046,7 @@ export class Player {
     this.stopLoop();
     this.clock.stop();
     this.audio?.stop();
+    this.forgetStreams();
     this.matView?.destroy();
     void this.ctx?.close();
     this.lesson = null;

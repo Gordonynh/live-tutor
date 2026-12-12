@@ -1,5 +1,6 @@
 """Wire-format mock of the Bailian (百炼 / DashScope) realtime recognition WebSocket (v0.7, docs/V05-ARCH.md §6.7,
-WP7-F). No key, no network: one local server, ``ws://127.0.0.1:<port>/api-ws/v1/inference``.
+WP7-F) and of CosyVoice streaming synthesis on the same endpoint (v0.8, WP8-A). No key, no network: one local
+server, ``ws://127.0.0.1:<port>/api-ws/v1/inference``.
 
 Protocol as ``tutor.tts.vendor_dashscope`` speaks it (Paraformer / Fun-ASR realtime, from the public client /
 server event pages cited there):
@@ -24,6 +25,25 @@ settled, then ``task-finished``. Injected failures: refuse the handshake (``stat
 (``drop_after``). The mock keeps byte counts and event names only (``cfg.log``): never the audio, never the key.
 
     srv = DashScopeMock(DashScopeMockConfig(script=[Step(3200, "为什么"), Step(9600, "为什么二面角是这个角", True)])).start()
+
+v0.8 synthesis (CosyVoice, as ``tutor.tts.vendor_dashscope.DashScopeTts`` speaks it; client / server event pages cited
+there):
+
+    → {"header": {"action": "run-task", …}, "payload": {"task_group": "audio", "task": "tts",
+       "function": "SpeechSynthesizer", "model": "cosyvoice-v2",
+       "parameters": {"text_type": "PlainText", "voice", "format": "pcm" | "mp3" | "wav", "sample_rate",
+                      "word_timestamp_enabled", "rate"?}, "input": {}}}
+    ← task-started
+    → {"header": {"action": "continue-task", …}, "payload": {"input": {"text": "…"}}}
+    ← binary audio frames (``tts_chunk_bytes`` each) interleaved with
+      {"header": {"event": "result-generated"}, "payload": {"output": {"sentence": {"index": 0, "begin_time",
+       "end_time", "words": [{"text", "begin_time", "end_time"}]}}}}: once half-way (the words so far) and once at
+       the end (all words: a later result repeats and extends the earlier one)
+    → finish-task  ← task-finished
+    ← task-failed after ``tts_fail_after`` audio bytes, or the socket dropped after ``tts_drop_after``
+
+The audio is ``tts_ms_per_char`` ms per letter or digit of the text: silence (or a tone, ``tts_tone``) for pcm / wav,
+MPEG frames of silence for mp3. Words: one per letter or digit, evenly spaced. The log keeps lengths, never text.
     conn = ResolvedConnection(id="ds", name="ds", kind="openai", base_url=srv.base_url, api_key=KEY, preset="dashscope")
 """
 
@@ -31,6 +51,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import struct
 import threading
 import time
 from dataclasses import dataclass, field
@@ -39,7 +61,7 @@ from typing import Any
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
 
-from .provider_mock import KEY
+from .provider_mock import KEY, mp3_silence, wav_silence
 
 
 @dataclass
@@ -60,11 +82,44 @@ class DashScopeMockConfig:
     finish_delay_s: float = 0.0  # before answering finish-task
     models: tuple[str, ...] = ("paraformer-realtime-v2", "paraformer-realtime-8k-v2", "fun-asr-realtime")
     log: list[dict[str, Any]] = field(default_factory=list)  # {"event"|"action", "bytes", …}; no audio, no key
+    # v0.8 CosyVoice synthesis
+    tts_models: tuple[str, ...] = ("cosyvoice-v1", "cosyvoice-v2", "cosyvoice-v3")
+    tts_ms_per_char: int = 180
+    tts_chunk_bytes: int = 9600  # 200 ms of 24 kHz PCM16 per binary frame
+    tts_first_delay_s: float = 0.0  # after continue-task, before the first frame
+    tts_chunk_delay_s: float = 0.0  # between frames
+    tts_fail_after: int | None = None  # task-failed once this many audio bytes went out
+    tts_drop_after: int | None = None  # close the socket without an event once this many audio bytes went out
+    tts_words: bool = True  # send result-generated with word timestamps
+    tts_tone: bool = False
 
 
 def _event(event: str, task_id: str, payload: dict[str, Any] | None = None, **header: Any) -> str:
     return json.dumps({"header": {"event": event, "task_id": task_id, **header}, "payload": payload or {}},
                       ensure_ascii=False)
+
+
+def _letters(text: str) -> list[str]:
+    return [ch for ch in text if ch.isalnum()]
+
+
+def _tts_audio(text: str, cfg: DashScopeMockConfig, fmt: str, rate: int) -> bytes:
+    ms = max(1, len(_letters(text))) * cfg.tts_ms_per_char
+    if fmt == "mp3":
+        return mp3_silence(ms)
+    n = rate * ms // 1000
+    if cfg.tts_tone:
+        pcm = struct.pack(f"<{n}h", *(round(6000 * math.sin(2 * math.pi * 330 * i / rate)) for i in range(n)))
+    else:
+        pcm = b"\x00\x00" * n
+    return pcm if fmt == "pcm" else wav_silence(ms, rate)[:44] + pcm
+
+
+def _tts_words(text: str, cfg: DashScopeMockConfig, upto: int | None = None) -> list[dict[str, Any]]:
+    letters = _letters(text)
+    step = cfg.tts_ms_per_char
+    rows = [{"text": ch, "begin_time": i * step, "end_time": (i + 1) * step} for i, ch in enumerate(letters)]
+    return rows if upto is None else rows[:upto]
 
 
 def make_app(cfg: DashScopeMockConfig) -> FastAPI:
@@ -93,6 +148,8 @@ def make_app(cfg: DashScopeMockConfig) -> FastAPI:
         sentence = 0  # id of the open sentence
         open_text: str | None = None  # text of the open (unsettled) sentence
         start_byte = 0  # where the open sentence began
+        tts: dict[str, Any] | None = None  # v0.8: the run-task parameters of a synthesis task
+        spoken = 0  # audio bytes sent by a synthesis task
 
         def sentence_payload(text: str, end: bool) -> dict[str, Any]:
             return {"output": {"sentence": {
@@ -144,7 +201,67 @@ def make_app(cfg: DashScopeMockConfig) -> FastAPI:
                 header = data.get("header") or {}
                 action = header.get("action")
                 payload = data.get("payload") or {}
-                if action == "run-task":
+                if action == "run-task" and payload.get("task") == "tts":  # v0.8 CosyVoice
+                    task_id = str(header.get("task_id") or "")
+                    params = payload.get("parameters") or {}
+                    cfg.log.append({"action": "run-task", "task": "tts", "model": payload.get("model"),
+                                    "parameters": params, "streaming": header.get("streaming")})
+                    bad = (cfg.fail_run or ("ModelNotFound" if payload.get("model") not in cfg.tts_models else None)
+                           or ("InvalidParameter" if not params.get("voice") or params.get("format") not in
+                               ("pcm", "mp3", "wav") or not isinstance(params.get("sample_rate"), int) else None))
+                    if bad:
+                        await ws.send_text(_event("task-failed", task_id, error_code=bad, error_message="refused"))
+                        cfg.log.append({"event": "task-failed", "code": bad})
+                        await ws.close()
+                        return
+                    tts = params
+                    await ws.send_text(_event("task-started", task_id))
+                    cfg.log.append({"event": "task-started"})
+                elif action == "continue-task" and tts is not None:
+                    text = str(((payload.get("input") or {}).get("text")) or "")
+                    cfg.log.append({"action": "continue-task", "chars": len(text)})
+                    audio = _tts_audio(text, cfg, tts["format"], tts["sample_rate"])
+                    step = max(2, cfg.tts_chunk_bytes - cfg.tts_chunk_bytes % 2)
+                    half = len(audio) // 2
+                    told = False
+                    if cfg.tts_first_delay_s:
+                        await asyncio.sleep(cfg.tts_first_delay_s)
+                    for off in range(0, len(audio), step):
+                        if off and cfg.tts_chunk_delay_s:
+                            await asyncio.sleep(cfg.tts_chunk_delay_s)
+                        if cfg.tts_drop_after is not None and spoken >= cfg.tts_drop_after:
+                            cfg.log.append({"event": "drop", "bytes": spoken})
+                            await ws.close(code=1011)
+                            return
+                        if cfg.tts_fail_after is not None and spoken >= cfg.tts_fail_after:
+                            await ws.send_text(_event("task-failed", task_id, error_code="InternalError",
+                                                      error_message="injected failure"))
+                            cfg.log.append({"event": "task-failed", "bytes": spoken})
+                            await ws.close()
+                            return
+                        part = audio[off:off + step]
+                        await ws.send_bytes(part)
+                        spoken += len(part)
+                        if cfg.tts_words and not told and off + step >= half and tts.get("word_timestamp_enabled"):
+                            told = True
+                            n = len(_letters(text)) // 2
+                            if n:
+                                await ws.send_text(_event("result-generated", task_id, {"output": {"sentence": {
+                                    "index": 0, "begin_time": 0, "end_time": None,
+                                    "words": _tts_words(text, cfg, n)}}}))
+                    if cfg.tts_words and tts.get("word_timestamp_enabled"):
+                        words = _tts_words(text, cfg)
+                        await ws.send_text(_event("result-generated", task_id, {"output": {"sentence": {
+                            "index": 0, "begin_time": 0, "end_time": words[-1]["end_time"] if words else 0,
+                            "words": words}}, "usage": {"characters": len(text)}}))
+                    cfg.log.append({"event": "audio", "bytes": spoken})
+                elif action == "finish-task" and tts is not None:
+                    cfg.log.append({"action": "finish-task", "task": "tts", "bytes": spoken})
+                    await ws.send_text(_event("task-finished", task_id, {"output": {}, "usage": {"characters": 1}}))
+                    cfg.log.append({"event": "task-finished", "bytes": spoken})
+                    await ws.close()
+                    return
+                elif action == "run-task":
                     task_id = str(header.get("task_id") or "")
                     params = payload.get("parameters") or {}
                     cfg.log.append({"action": "run-task", "model": payload.get("model"), "parameters": params,

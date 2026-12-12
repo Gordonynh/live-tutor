@@ -12,11 +12,15 @@
 //   line1d.ts    v0.5 number lines: axis, ticks with numbers, sets with open / closed ends, points
 //   diagram.ts   v0.5 sketches: one normalised coordinate system, labels on kernel-chosen sides, 示意
 //   tab.ts       v0.5 tables the script writes (`tab`; not a figure kind: its own board block)
+//   plane2d.ts   v0.8 exact plane constructions: points, segments, polygons, circles, curves, angle marks
+//                (stub by WP8-0; WP8-D replaces it)
+//   pic.ts       v0.8 generated illustrations (`pic gen`): a card at the image's aspect, placeholder until the
+//                image is there (not a figure kind: `PicRenderer` below; stub by WP8-0, WP8-G replaces it)
 //   draw.ts      helpers shared by the renderers: seeded rough.js strokes, text / math runs, halos
 //
 // A renderer is a pure function of (fig, ops with progress, box): rendering the same time twice
 // gives the same string, and nothing is kept between frames.
-import type { AnyFig, Op } from '@lt/contracts';
+import type { AnyFig, Op, OpPic } from '@lt/contracts';
 import { clamp01 } from '../util';
 
 export type FigOp = Extract<Op, { fig: string }>;
@@ -84,6 +88,42 @@ export const calcRenderer: FigRenderer<'calc'> = {
   placed: () => false,
   svg: () => '',
 };
+
+/**
+ * v0.8 generated pictures (`OpPic.gen`, docs/handoff/V08-0.md §3.3). A picture card is a board block of its own, not a
+ * figure, so it has its own one-slot registry: the board asks `picRenderer()` for the height and the markup of a card
+ * whose op has `gen` (a crop, `gen` absent, stays with the board's own code). Pure like a `FigRenderer`.
+ */
+export type PicGenOp = OpPic & { gen: NonNullable<OpPic['gen']> };
+
+export interface PicBox {
+  w: number;
+  h: number;
+  /** absolute URL of the image (the lesson base resolved against `gen.img`); null while pending, failed or off */
+  url: string | null;
+}
+
+export interface PicRenderer {
+  /** logical height of the card in a column `w` wide: room at the image's `gen.w : gen.h` aspect plus the caption
+   *  line, the same before and after the image arrives (nothing below moves) */
+  height(op: PicGenOp, w: number): number;
+  /** inner SVG markup for a `box.w × box.h` viewBox at reveal progress `p` (0..1) */
+  svg(op: PicGenOp, p: number, box: PicBox): string;
+}
+
+let picRenderer_: PicRenderer | undefined;
+
+export function registerPicRenderer(r: PicRenderer): void {
+  picRenderer_ = r;
+}
+
+/** The renderer of generated picture cards; undefined until one is registered (figs/index.ts registers it). */
+export function picRenderer(): PicRenderer | undefined {
+  return picRenderer_;
+}
+
+/** Narrows a `pic` op to a generated picture. */
+export const isPicGen = (op: OpPic): op is PicGenOp => op.gen != null;
 
 export const figPlaced = <K extends FigKind>(r: FigRenderer<K>, ops: FigOps): boolean => (r.placed ? r.placed(ops) : ops.some(([op]) => op.k === 'fig.show'));
 

@@ -5,13 +5,14 @@ import type { ConnectionView, DetectResult, ProviderSettings } from '@lt/contrac
 import { SettingsError, settingsApi, type SettingsApi } from './api';
 import { ConnectionCard } from './ConnectionCard';
 import { ConnectionForm } from './ConnectionForm';
+import { PicturePanel, picsApi, type PicsApi } from './PicturePanel';
 import { RolesPanel } from './RolesPanel';
 import type { RecordOnce } from './VoicePanels';
 import './settings.css';
 
 type Editing = { mode: 'new' } | { mode: 'edit'; id: string } | null;
 
-export function SettingsPage({ api = settingsApi, record }: { api?: SettingsApi; record?: RecordOnce }) {
+export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { api?: SettingsApi; record?: RecordOnce; pics?: PicsApi }) {
   const [settings, setSettings] = useState<ProviderSettings | null>(null);
   const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState<Editing>(null);
@@ -103,6 +104,14 @@ export function SettingsPage({ api = settingsApi, record }: { api?: SettingsApi;
             </div>
             <p className="st-hint">优先级：这里的设置 &gt; 环境变量 &gt; 自动选择。下拉里只列出有对应能力的模型。</p>
             <RolesPanel api={api} settings={settings} onSettings={setSettings} record={record} />
+          </section>
+
+          {/* v0.8 (WP8-G): generated illustrations, off by default */}
+          <section className="st-block" aria-labelledby="st-pics" data-testid="st-pics">
+            <div className="st-block-head">
+              <h2 id="st-pics">示意插图</h2>
+            </div>
+            <PicturePanel api={pics} />
           </section>
         </>
       )}

@@ -51,6 +51,7 @@ from . import generate
 from .generate import (ALIAS, FIG_PART, MAX_ATTEMPTS, MAX_FIXES, STEP_TIMEOUT_S, TEMPLATE_KINDS, StepFailed, Unsupported,
                        Written, _Job, assemble, fig_kind, fig_kinds, finish, numbered, strip_fences)
 from .materials import MaterialBundle
+from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
 from .reading import TEMP_QAS
 from .scheme import answer_of, script_diagnostics
@@ -361,7 +362,7 @@ class _Run:
         """The same script@v2 request as ``generate._write_script``."""
         job, results, scheme = self.job, self.results, self.scheme
         p = prompt("script")
-        rules = RULES_GENERAL if self.tier == "general" else RULES
+        rules = writer_rules(RULES_GENERAL if self.tier == "general" else RULES, job.toolchain)  # FIX8 #6
         plan = (json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, indent=1) if scheme is not None
                 else "（没有课纲：按 审题 → 思路 → 求解 → 检验 → 小结 自己分段，stanza id 依次是 b1、b2……）")
         req = job.request(p.id, p.render(mode=SCRIPT_MODE[self.tier], cheatsheet=cheatsheet("all"), rules=rules,

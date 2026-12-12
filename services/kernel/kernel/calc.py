@@ -14,6 +14,16 @@ Statements, in source order (``line``):
     prove <name> = holds(<relation>)           a three-valued relation
     check <ask> == <expr>                      the answer the problem states
 
+v0.8 (WP8-H): units. ``let v0 = 20 m/s``, ``var t pos > 0 s`` and ``check h == 15 m`` carry a unit
+(``ConstDecl.unit`` / ``VarDecl.unit`` / ``CheckDecl.unit``, normal form of ``calc_units``). A block with a unit
+anywhere is computed in coherent SI (72 km/h is 20 internally; the condition of ``var`` is in its own unit)
+and runs the dimension pass ``calc_units.Dims`` beside the exact values: a sum, relation, function argument or
+exponent that mixes dimensions is a ``KernelError`` 「量纲不一致 …」 on its line (a bare number added to a
+quantity too: write it as a ``let`` with a unit). Every ask with a dimension gets ``Fact.unit``: the unit of
+its ``check``, else the first unit the block writes with that dimension, else the coherent SI unit; a
+solution set is in its unknown's own unit. ``exact`` / ``latex`` / ``spoken`` / ``float`` are the magnitude
+in that unit. A block without units is computed exactly as before.
+
 Operators of ``ask`` (the outermost call only) and the fact kind they give:
 
     value(<expr>)            exact value: scalar (no unknowns), expr (with unknowns), truth (a relation)
@@ -49,6 +59,7 @@ from sympy.logic.boolalg import BooleanAtom
 from contracts import CalcFig, CalcScene, Call, CheckResult, Fact, KernelResult, Proof
 
 from . import calc_read as cr
+from . import calc_units as cu
 from . import func_read as fr
 from . import reader_zh as rd
 from .errors import KernelError, KernelTimeout
@@ -85,6 +96,8 @@ class Value:
     kind: str
     v: object
     of: tuple[str, ...] = ()
+    dim: object = None  # v0.8: calc_units.Dim (a tuple of Dims for a system); None in a block without units
+    unit: cu.Unit | None = None  # v0.8: the unit the fact shows the value in (Fact.unit)
 
 
 @dataclass
@@ -100,6 +113,8 @@ class Solved:
     rels: dict[str, object] = field(default_factory=dict)  # prove name -> the relation (SymPy)
     verdicts: dict[str, bool | None] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    ud: cu.Dims | None = None  # v0.8: the dimension pass, only for a block with a unit somewhere
+    written: list = field(default_factory=list)  # v0.8: the units the block writes, in line order
 
     # ------------------------------------------------------------ expressions
 
@@ -518,7 +533,9 @@ def _run(fn: Callable, seconds: float | None, label: str, line: int | None):
         raise KernelError(f"{label}: 内核没有精确的算法（{str(e).strip()[:80] or type(e).__name__}）", line) from None
 
 
-def _declare(st: Solved, d) -> None:
+def _declare(st: Solved, d, unit: cu.Unit | None = None) -> None:
+    if unit is not None and d.domain == "int" and unit.scale != 1:
+        raise KernelError(f"整数未知量 {d.name} 的单位要用国际单位（如 s、m），而不是 {unit.form}", d.line)
     sym_kw = {"real": {"real": True}, "int": {"integer": True}, "pos": {"positive": True},
               "nonneg": {"nonnegative": True, "real": True}}[d.domain]
     domain = DOMAINS[d.domain]
@@ -532,6 +549,8 @@ def _declare(st: Solved, d) -> None:
         v = st.scalar(text)
         if v.free_symbols or v.is_real is not True:
             raise KernelError(f"{d.name} 的条件里要写常数，而不是「{text}」", d.line)
+        if unit is not None:
+            v = v * unit.scale  # the condition is written in the unknown's own unit
         piece = {">": sp.Interval.open(v, sp.oo), ">=": sp.Interval(v, sp.oo),
                  "<": sp.Interval.open(-sp.oo, v), "<=": sp.Interval(-sp.oo, v)}[op]
         real = sp.Intersection(real, piece)
@@ -558,6 +577,15 @@ def _fresh(st: Solved, name: str, line: int) -> None:
 def _solve(scene: CalcScene, seconds: float | None) -> tuple[Solved, KernelResult]:
     t0 = time.perf_counter()
     st = Solved(scene)
+    units: dict[tuple[str, str], cu.Unit] = {}
+    if _has_units(scene):
+        st.ud = cu.Dims(st)
+        for kind, d in sorted([("var", d) for d in scene.vars] + [("let", d) for d in scene.lets]
+                              + [("check", d) for d in scene.checks], key=lambda x: x[1].line):
+            if d.unit:
+                u = _run(lambda d=d: cu.parse_unit(d.unit), seconds, f"{kind} {d.name}", d.line)
+                units[(kind, d.name)] = u
+                st.written.append(u)
     facts: dict[str, Fact] = {}
     proofs: dict[str, Proof] = {}
     steps = [("var", d) for d in scene.vars] + [("func", d) for d in scene.funcs] + \
@@ -567,7 +595,10 @@ def _solve(scene: CalcScene, seconds: float | None) -> tuple[Solved, KernelResul
         run = lambda fn, label=label, line=d.line: _run(fn, seconds, label, line)  # noqa: E731
         _fresh(st, d.name, d.line)
         if what == "var":
-            run(lambda d=d: _declare(st, d))
+            unit = units.get(("var", d.name))
+            run(lambda d=d, unit=unit: _declare(st, d, unit))
+            if st.ud is not None:
+                st.ud.declare(d.name, unit)
         elif what == "func":
             if not isinstance(d.expr, str):
                 raise KernelError(f"calc 的 func 要写成 {d.name}({d.var}) = <式子>", d.line)
@@ -586,16 +617,31 @@ def _solve(scene: CalcScene, seconds: float | None) -> tuple[Solved, KernelResul
                 return sp.Lambda(v, body)
 
             st.funcs[d.name] = run(define)
+            if st.ud is not None:
+                run(lambda d=d: st.ud.func(d.name, d.var, d.expr))
         elif what == "let":
-            st.consts[d.name] = run(lambda d=d: _let_value(st, d.expr))
+            unit = units.get(("let", d.name))
+            value = run(lambda d=d: _let_value(st, d.expr))
+            st.consts[d.name] = value * unit.scale if unit is not None else value
+            if st.ud is not None:
+                st.ud.declare(d.name, unit)
         elif what == "ask":
             val = run(lambda d=d: st.ask(d.expr))
+            if st.ud is not None:
+                val.dim = run(lambda d=d: st.ud.ask(d.expr))
+                if val.kind in ("scalar", "expr"):
+                    st.ud.dims[d.name] = val.dim
+                val.unit = run(lambda d=d, val=val: _shown_unit(st, d.name, val, units.get(("check", d.name))))
             st.values[d.name] = val
-            facts[d.name] = run(lambda d=d, val=val: _fact(st, d.name, rd.show_term(d.expr), val, d.expr))
+            facts[d.name] = run(lambda d=d, val=val: _fact(st, d.name, rd.show_term(d.expr), _shown(st, val), d.expr))
+            if val.unit is not None and val.kind != "truth":
+                facts[d.name].unit = val.unit.form
         else:
             if d.expr.fn != "holds" or len(d.expr.args) != 1 or not isinstance(d.expr.args[0], str):
                 raise KernelError("calc 的 prove 要写成 holds(<关系>)", d.line)
             rel = run(lambda d=d: st.relation(d.expr.args[0]))
+            if st.ud is not None:
+                run(lambda d=d: st.ud.check_rel(d.expr.args[0]))
             st.rels[d.name] = rel
             verdict = run(lambda rel=rel: _holds(st, rel))
             st.verdicts[d.name] = verdict
@@ -611,17 +657,87 @@ def _solve(scene: CalcScene, seconds: float | None) -> tuple[Solved, KernelResul
         if val.kind not in ("scalar", "expr"):
             raise KernelError(f"check {d.name}: 只能核对数或式子，{d.name} 是{_KIND_ZH[val.kind]}", d.line)
         want = _run(lambda d=d: st.scalar(d.expr), seconds, f"check {d.name}", d.line)
-        same = _run(lambda val=val, want=want: _equal(val.v, want), seconds, f"check {d.name}", d.line)
+        scale, got = sp.Integer(1), val.v
+        if st.ud is not None:
+            scale = _check_scale(d, val, units.get(("check", d.name)))
+            got = val.v / scale
+        same = _run(lambda val=val, want=want, scale=scale: _equal(val.v, want * scale), seconds, f"check {d.name}",
+                    d.line)
         if same is None:
             st.warnings.append(f"check {d.name}: equality with {want} could not be decided")
         elif same is False:
-            st.warnings.append(f"check {d.name}: script claims {want}, kernel computed {val.v}; kernel value kept")
-        checks[d.name] = CheckResult(name=d.name, expected=str(want), got=str(val.v), ok=same is not False)
+            st.warnings.append(f"check {d.name}: script claims {want}, kernel computed {got}; kernel value kept")
+        checks[d.name] = CheckResult(name=d.name, expected=str(want), got=str(got), ok=same is not False)
 
     result = KernelResult(name=scene.name, fig=CalcFig(kind="calc"), pts_exact={}, params={}, facts=facts,
                           proofs=proofs, checks=checks, warnings=list(st.warnings),
                           elapsed_ms=round((time.perf_counter() - t0) * 1000, 3))
     return st, result
+
+
+def _has_units(scene: CalcScene) -> bool:
+    return any(getattr(d, "unit", None) for d in [*scene.vars, *scene.lets, *scene.checks])
+
+
+def _check_scale(d, val: Value, unit: cu.Unit | None) -> sp.Expr:
+    """The SI factor of a check's unit, after its dimension is matched with the ask's."""
+    have = val.dim if val.dim is not None else cu.ZERO  # check only takes scalar / expr asks: one Dim
+    if unit is None:
+        if have != cu.ZERO:
+            raise KernelError(f"check {d.name}: {d.name} 是{cu.describe(have)}，check 的值后面要写单位", d.line)
+        return sp.Integer(1)
+    if unit.dim != have:
+        raise KernelError(f"check {d.name}: 单位 {unit.form} 是{cu.describe(unit.dim, unit.form)}，"
+                          f"和 {d.name}（{cu.describe(have)}）的量纲不一致", d.line)
+    return unit.scale
+
+
+def _shown_unit(st: Solved, name: str, val: Value, check: cu.Unit | None) -> cu.Unit | None:
+    """The unit an ask is shown in (Fact.unit). A solution set: its unknown's own unit; a system: the common
+    unit of its unknowns, or none (each component then stays in its unknown's unit)."""
+    if val.kind == "truth" or val.dim is None:
+        return None
+    if val.kind in ("set", "interval") and val.of:
+        own = [st.ud.units.get(x) for x in val.of]
+        if len(own) == 1:
+            return own[0]
+        forms = {u.form if u else None for u in own}
+        if len(forms) == 1:
+            return own[0]
+        st.warnings.append(f"ask {name}: the unknowns have different units, the fact shows each in its own unit")
+        return None
+    return cu.display_unit(val.dim, [check, *st.written])
+
+
+def _scale_set(s, k):
+    if k == 1:
+        return s
+    if isinstance(s, sp.FiniteSet):
+        return sp.FiniteSet(*(_canon(v / k) for v in s))
+    if isinstance(s, sp.Interval):
+        return sp.Interval(s.start / k, s.end / k, s.left_open, s.right_open)
+    if isinstance(s, sp.Union):
+        return sp.Union(*(_scale_set(p, k) for p in s.args))
+    return s
+
+
+def _shown(st: Solved, val: Value) -> Value:
+    """The value in the units it is shown in (``val`` itself in a block without units). Internally every
+    quantity is in coherent SI and every unknown is its SI magnitude."""
+    if st.ud is None or val.kind == "truth":
+        return val
+    k = val.unit.scale if val.unit is not None else sp.Integer(1)
+    if val.kind == "scalar":
+        return Value("scalar", val.v if val.v in (sp.oo, -sp.oo) else _canon(val.v / k), val.of)
+    if val.kind == "expr":
+        subs = {u.sym: u.sym * st.ud.units[n].scale for n, u in st.unknowns.items()
+                if n in st.ud.units and st.ud.units[n].scale != 1}
+        v = val.v.subs(subs, simultaneous=True) if subs else val.v
+        return _of_expr(v / k) if (subs or k != 1) else val
+    if val.kind == "set" and len(val.of) > 1:
+        ks = [st.ud.units[x].scale if x in st.ud.units else 1 for x in val.of]
+        return Value("set", [tuple(_canon(c / q) for c, q in zip(t, ks)) for t in val.v], val.of)  # type: ignore[union-attr]
+    return Value(val.kind, _scale_set(val.v, k), val.of)
 
 
 def _let_value(st: Solved, text: str) -> sp.Expr:
@@ -798,6 +914,8 @@ def holds(scene: CalcScene, rel: Call, op_timeout_s: float | None = 2.0) -> bool
     st = _solved(scene, op_timeout_s)[0]
     text = rd.show_term(rel)
     r = _run(lambda: st.relation(text), op_timeout_s, f"holds {text}", None)
+    if st.ud is not None:
+        _run(lambda: st.ud.check_rel(text), op_timeout_s, f"holds {text}", None)
     return _run(lambda: _holds(st, r), op_timeout_s, f"holds {text}", None)
 
 
@@ -816,7 +934,26 @@ def same_answer(scene_a: CalcScene | dict, name_a: str, scene_b: CalcScene | dic
         if n not in st.values:
             raise KernelError(f"calc {st.scene.name}: 没有叫 {n} 的 ask")
     a, b = sa.values[name_a], sb.values[name_b]
-    return _run(lambda: _same_values(a, b), op_timeout_s, "same_answer", None)
+    return _run(lambda: _same_quantities(sa, a, sb, b), op_timeout_s, "same_answer", None)
+
+
+def _same_quantities(sa: Solved, a: Value, sb: Solved, b: Value) -> bool | None:
+    """v0.8: values with units are compared in SI; a block that wrote no unit is read in the other block's
+    shown unit (or in SI); two different dimensions are different answers."""
+    da = cu.ZERO if a.dim is None else a.dim
+    db = cu.ZERO if b.dim is None else b.dim
+    if a.kind == "truth" or b.kind == "truth" or da == db:
+        return _same_values(a, b)
+    if da != cu.ZERO and db != cu.ZERO:
+        return False
+    (sq, q), p = ((sa, a), b) if da != cu.ZERO else ((sb, b), a)
+    first = _same_values(p, q)
+    if first is True:
+        return True
+    second = _same_values(p, _shown(sq, q))
+    if second is True:
+        return True
+    return None if None in (first, second) else False
 
 
 def _as_set(val: Value):

@@ -5,9 +5,14 @@
 // its `inkUnits` with their x, line height comes from the board font's metrics, the gap between two
 // blocks from `SPACING`, a `page` op (or a full page) starts a new page with the figures it refers to
 // pinned on top, and a block rewritten by `swap` keeps room for its tallest content.
+// v0.8 (V05-ARCH §4.2 「列流、翻页、两列并排」, §9.4 WP8-F): `pageGeom` says how a board of a given size shows its
+// pages (two side by side from 2 × 560 + 48 px on, else one, turned sideways) and how tall a page is;
+// `pageWindow` which pages are on screen while the lesson is on page n (and while it turns to it); a generated
+// picture (`pic gen`, `OpPic.gen`) is a `pic` item that carries its op (its card is drawn by `picRenderer()`).
 // @ts-expect-error -- linebreak@1.1.0 (MIT) ships no type declarations; its surface is typed below
 import LineBreakerJs from 'linebreak';
 import type { BoardVet, MarkStyle, OpLineMark, OpSwap, PollOpt, Quad, Run, TabStyle, TextRole, Utt, VetWhy } from '@lt/contracts';
+import { isPicGen, type PicGenOp } from './figs/registry';
 import { typesetMath } from './typeset';
 
 interface LineBreak {
@@ -66,8 +71,12 @@ export type BoardItem =
   | ({ id: string; kind: 'math'; tex: string } & VetMark & Tagged & Refs)
   /** v0.5 `tab`: a table the script writes; `h` from `tabHeight` (default `tableH`) */
   | ({ id: string; kind: 'tab'; rows: Run[][][]; style: TabStyle; tag?: string; h?: number } & VetMark & Refs)
-  /** v0.5 `pic`: a picture card cropped from a material page; `h` from `picBox` (default `tableH`) */
-  | ({ id: string; kind: 'pic'; material: string; page: number; quad: Quad; src: string; h?: number } & VetMark & Refs)
+  /**
+   * v0.5 `pic`: a picture card cropped from a material page; `h` from `picBox` (default `tableH`). v0.8: a generated
+   * picture carries its op (`genOp`; the crop fields then hold the contract's fixed values) and `h` comes from
+   * `picRenderer().height`.
+   */
+  | ({ id: string; kind: 'pic'; material: string; page: number; quad: Quad; src: string; h?: number; genOp?: PicGenOp } & VetMark & Refs)
   /** v0.6 the choice card of a poll (`OpPoll`): the stem, then 2–4 option boxes */
   | ({ id: string; kind: 'poll'; poll: string; stem: Run[]; opts: PollOpt[] } & VetMark & Refs)
   /** v0.6 `page`: the next block starts a new page (no block of its own) */
@@ -285,6 +294,78 @@ export const FONT_METRICS = { upm: 2048, asc: 1900, desc: -500, gap: 0, factor: 
 export const pageHeight = (viewH?: number): number => (typeof viewH === 'number' && Number.isFinite(viewH) && viewH > 0 ? Math.min(1600, Math.max(560, viewH - 48)) : 1600);
 /** room kept free at the bottom of a page before a block moves to the next one (OPS §4.7) */
 export const PAGE_FOOT = 16;
+
+// ---------- v0.8: pages side by side or one at a time (V05-ARCH §4.2, RENDER §7, §8.4) ----------
+
+/** v0.8: CSS px between two pages shown side by side */
+export const PAGE_GAP = 48;
+/** v0.8: a board at least this wide (CSS px) shows two pages side by side: 2 × 560 + 48 */
+export const TWO_PAGES_W = 2 * COLUMN_W + PAGE_GAP;
+/** v0.8: widest a page is drawn, CSS px (the web page caps its column at the same width) */
+export const PAGE_MAX_W = 800;
+/** v0.8: page heights are rounded down to a multiple of this (column px), so a small resize lays nothing out again */
+export const PAGE_H_STEP = 8;
+
+/** v0.8: how a board of a given size shows its pages. */
+export interface PageGeom {
+  /** pages side by side: 2 on a wide board, else 1 (one page at a time, turned sideways) */
+  cols: 1 | 2;
+  /** CSS width of one page (0 while the board is not measured) */
+  w: number;
+  /** CSS px between two pages side by side (0 with one) */
+  gap: number;
+  /** CSS px per column px */
+  k: number;
+  /** page height in column px for `layoutColumn`; 0 while the board is not measured (pages break only at `page` ops) */
+  pageH: number;
+}
+
+/**
+ * v0.8: the page arrangement of a board `viewW × viewH` CSS px: two pages side by side when the board is at
+ * least `TWO_PAGES_W` wide, else one; a page is at most `PAGE_MAX_W` wide; its height is `pageHeight` of the
+ * board height in column px (rounded down to `PAGE_H_STEP`). An unmeasured board (0 × 0, a hidden element, a
+ * test without layout) gets one page and no automatic page breaks.
+ */
+export function pageGeom(viewW: number, viewH: number): PageGeom {
+  if (!(viewW > 0) || !Number.isFinite(viewW)) return { cols: 1, w: 0, gap: 0, k: 1, pageH: 0 };
+  const cols: 1 | 2 = viewW >= TWO_PAGES_W ? 2 : 1;
+  const gap = cols === 2 ? PAGE_GAP : 0;
+  const w = Math.min(PAGE_MAX_W, (viewW - gap) / cols);
+  const k = w / COLUMN_W;
+  const pageH = viewH > 0 && Number.isFinite(viewH) ? Math.floor(pageHeight(viewH / k) / PAGE_H_STEP) * PAGE_H_STEP : 0;
+  return { cols, w: q100(w), gap, k, pageH };
+}
+
+/** v0.8: the pages on screen. */
+export interface PageWindow {
+  /** first and last page shown (inclusive) */
+  from: number;
+  to: number;
+  /**
+   * while the board turns to a new page: 1 when the first page of the window is sliding out (the others move
+   * one place towards it, the new page comes in from the right); 0 at rest and when the new page only fills an
+   * empty place beside the others
+   */
+  shift: 0 | 1;
+  /** progress of the turn, 0..1 (1 at rest) */
+  turn: number;
+}
+
+/**
+ * v0.8 (RENDER §8.4 「两列视图」, as pages): the lesson is on page `n`, `turn` into turning to it (1 = done). One
+ * page at a time shows page n; two side by side show n − 1 and n (page 0 alone at first). While a turn runs, the
+ * page that leaves is still in the window (`shift` 1). `browse`: a page the student turned back to (≤ n; shown at
+ * rest, as the last page of its window). Pure.
+ */
+export function pageWindow(n: number, turn: number, cols: 1 | 2, browse: number | null = null): PageWindow {
+  const cur = Math.max(0, Math.floor(n));
+  const last = browse === null ? cur : Math.max(0, Math.min(cur, Math.floor(browse)));
+  const from = Math.max(0, last - cols + 1);
+  const t = Number.isFinite(turn) ? Math.max(0, Math.min(1, turn)) : 1;
+  if (browse !== null || t >= 1 || cur === 0) return { from, to: last, shift: 0, turn: 1 };
+  const before = Math.max(0, cur - 1 - cols + 1);
+  return before < from ? { from: before, to: cur, shift: 1, turn: t } : { from, to: cur, shift: 0, turn: t };
+}
 /** v0.6: entries of a measuring cache (OPS §5.5) */
 export const MEASURE_CACHE = 2000;
 
@@ -351,6 +432,11 @@ const NO_LINE_START = new Set([
 const NO_LINE_END = new Set([...'([{〔〈《「『【〘〖〝‘“｟«（［｛']);
 /** FIX6 #12: an arrow joining two steps (「配系数 → 查守恒」) may not start a line; it ends the line instead. */
 const ARROWS = new Set([...'→←↔⇒⇐⇔⟶⟵⟹⟸⟺↦']);
+/** v0.8: a display formula that continues the one above it: it starts with a relation (`= …`, `\\approx …`, `\\le …`). */
+export function continues(tex: string): boolean {
+  return /^\s*(=|<|>|\\(approx|le|leq|ge|geq|ne|neq|equiv)(?![a-zA-Z]))/.test(tex);
+}
+
 /** FIX6 #12: a relation written in text keeps its right side on its line (「BD ⊥」 never ends a line). */
 const BINDS_RIGHT = new Set([...'=＝⊥∥≅∽≠≈≤≥<>∈⊂⊆']);
 /** A formula ending in a relation or an arrow (`BD\perp`, `x=`, `\Rightarrow`) keeps what follows on its line. */
@@ -598,7 +684,7 @@ export function collectItems(utts: Iterable<Utt>): BoardItem[] {
       } else if (op.k === 'tab') {
         items.push({ id: op.id, kind: 'tab', rows: op.rows, style: op.style, ...(op.tag ? { tag: op.tag } : {}), ...vetOf(op) });
       } else if (op.k === 'pic') {
-        items.push({ id: op.id, kind: 'pic', material: op.material, page: op.page, quad: op.quad, src: op.src, ...vetOf(op) });
+        items.push({ id: op.id, kind: 'pic', material: op.material, page: op.page, quad: op.quad, src: op.src, ...(isPicGen(op) ? { genOp: op } : {}), ...vetOf(op) });
       } else if (op.k === 'poll') {
         items.push({ id: op.id, kind: 'poll', poll: op.poll, stem: op.stem, opts: op.opts, ...vetOf(op) });
       } else if (op.k === 'page') {
@@ -1056,6 +1142,29 @@ export function layoutColumn(items: BoardItem[], measurer: Measurer, opts: Parti
     }
   };
   const written = (): boolean => pageBlocks.some((k) => !k.pin);
+  const indexOf = new Map(items.map((it, j) => [it.id, j] as const));
+  /** v0.8: the formulas at the bottom of this page that `b` continues (its chain from the line that starts it), when
+   *  they and `b` fit an empty page and something else stays on this one; else none */
+  const chainAbove = (b: Laid, key: SpacingKey): Block[] => {
+    const real = pageBlocks.filter((k) => !k.pin);
+    const run: Block[] = [];
+    for (let j = real.length - 1; j >= 0; j--) {
+      const k = real[j]!;
+      const it = items[indexOf.get(k.id) ?? -1];
+      if (!it || it.kind !== 'math' || k.row) return [];
+      run.unshift(k);
+      if (!continues(it.tex)) break;
+    }
+    const head = items[indexOf.get(run[0]?.id ?? '') ?? -1];
+    if (!run.length || run.length === real.length || head?.kind !== 'math' || continues(head.tex)) return [];
+    let y = o.padTop;
+    let prev: SpacingKey | null = null;
+    for (const k of [...run.map((r) => laid.get(r.id)!), { b, key }]) {
+      y += (prev ? gapBetween(prev, k.key) : 0) + k.b.h;
+      prev = k.key;
+    }
+    return y + PAGE_FOOT <= o.pageH ? run : [];
+  };
 
   items.forEach((item, i) => {
     if (item.kind === 'page') {
@@ -1095,10 +1204,29 @@ export function layoutColumn(items: BoardItem[], measurer: Measurer, opts: Parti
       lastKey = key;
       return;
     }
-    // a full page: the block starts the next one, unless it would not fit an empty page either (OPS §4.7)
+    // a full page: the block starts the next one, unless it would not fit an empty page either (OPS §4.7).
+    // v0.8 (integration): a formula that continues the one above it (`= …`, `\approx …`) takes that chain along to
+    // the new page, so a page never starts with a bare `= −1/2` whose left side is on the page before
     if (o.pageH > 0 && written()) {
       const top = bottom + gapBetween(lastKey, key);
-      if (top + b.h + PAGE_FOOT > o.pageH && o.padTop + b.h + PAGE_FOOT <= o.pageH) open(i, null);
+      if (top + b.h + PAGE_FOOT > o.pageH && o.padTop + b.h + PAGE_FOOT <= o.pageH) {
+        const chain = item.kind === 'math' && continues(item.tex) ? chainAbove(b, key) : [];
+        if (chain.length) {
+          for (const k of chain) {
+            blocks.splice(blocks.indexOf(k), 1);
+            pageBlocks.splice(pageBlocks.indexOf(k), 1);
+          }
+          const last = pageBlocks[pageBlocks.length - 1];
+          bottom = last ? last.y + last.h : 0;
+          lastKey = last ? (laid.get(last.id)?.key ?? 'fig') : lastKey;
+          open(indexOf.get(chain[0]!.id)!, null);
+          for (const k of chain) {
+            const again = laid.get(k.id)!;
+            const moved = put(again.b, again.key);
+            page.first ??= moved.id;
+          }
+        } else open(i, null);
+      }
     }
     const placed = put(b, key);
     page.first ??= placed.id;
