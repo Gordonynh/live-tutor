@@ -408,7 +408,7 @@ async def test_a_calc_only_model_layer_is_the_general_tier_with_scheme_and_dual(
     steps = [s.progress.step for s in states if s.progress and s.status == "model"]
     assert steps == ["fig", "scheme", "vet", "script"]
     assert final.tier == "general" and final.dual == "agree" and meta["dual"] == "agree"
-    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v1", "dual": "dual@v1", "script": "script@v2"}
+    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v2", "dual": "dual@v1", "script": "script@v3"}
     dual_req = model.texts[2]
     assert "fig W calc" not in dual_req and "a10" not in dual_req  # never the first calc
     # FIX5 #12: the goal is one sentence about the answer ask itself, not the lesson's aim (two quantities)
@@ -532,13 +532,45 @@ def test_scheme_checks():
     bad = {**SCHEME, "aim": "答案是 155", "parts": SCHEME["parts"][:2], "answer": None}
     d = check_scheme(LessonScheme.model_validate(bad), r, PROBLEM)
     joined = "\n".join(d)
-    assert "3 到 6 段" in joined and "155" in joined and "缺 solve verify recap" in joined
+    assert "3 到 6 段" in joined and "155" in joined and "缺 solve recap" in joined  # scheme@v2: verify is optional
     assert "没有被任何一段用到" in joined and "answer 不能是 null" in joined
     wrong = {**SCHEME, "parts": [{**p, "facts": ["W.nope"]} if p["id"] == "b3" else p for p in SCHEME["parts"]]}
     assert any("W.nope" in x for x in check_scheme(LessonScheme.model_validate(wrong), r, PROBLEM))
     with pytest.raises(SchemeError) as e:
         read_scheme('{"aim": "x", "parts": [], "extra": 1}', r, PROBLEM)
     assert any("extra" in x for x in e.value.diagnostics)
+
+
+def _parts(**kinds_facts):
+    """SCHEME with the kind / facts of some parts replaced: b4=("solve", ["W.s10"])."""
+    parts = [{**p, "kind": kinds_facts[p["id"]][0], "facts": kinds_facts[p["id"]][1]} if p["id"] in kinds_facts else p
+             for p in SCHEME["parts"]]
+    return LessonScheme.model_validate({**SCHEME, "parts": parts})
+
+
+def test_verify_is_optional_but_must_cite_a_checked_fact():
+    """scheme@v2 (讲法修订): read / idea / solve / recap are required; a verify part only when there is a real check,
+    and then it cites a checked ask or a proof, as in scheme@v1."""
+    r = results_of()
+    assert check_scheme(_parts(b4=("solve", ["W.s10"])), r, PROBLEM) == []  # no verify part: fine
+    assert check_scheme(_parts(b4=("verify", ["W.s10"])), r, PROBLEM) == []  # W.s10 has a check
+    d = check_scheme(_parts(b4=("verify", ["W.a10"]), b5=("recap", ["W.s10"])), r, PROBLEM)
+    assert len(d) == 1 and "parts[3]（verify）" in d[0] and "W.s10" in d[0]
+    # two solve parts (an option that needs real calculation gets its own part) and no verify
+    assert check_scheme(_parts(b3=("solve", ["W.a10"]), b4=("solve", ["W.s10"])), r, PROBLEM) == []
+    missing = check_scheme(_parts(b3=("verify", ["W.s10"]), b4=("verify", ["W.s10"])), r, PROBLEM)
+    assert any("缺 solve" in x and "verify 只在有真正的检验时才写" in x for x in missing)
+    # exact tier, nothing checked in the kernel: a verify part has nothing to cite and is refused
+    calc = results_of(FIG_CALC.replace("  check s10 == 155\n", ""))
+    plain = {**SCHEME, "answer": None}
+    with_verify = LessonScheme.model_validate(plain)
+    d = check_scheme(with_verify, calc, PROBLEM, "exact")
+    assert len(d) == 1 and "parts[3] 是 verify 段" in d[0] and "删掉这一段" in d[0]
+    without = LessonScheme.model_validate({**plain, "parts": [{**p, "kind": "solve"} if p["kind"] == "verify" else p
+                                                              for p in SCHEME["parts"]]})
+    assert check_scheme(without, calc, PROBLEM, "exact") == []
+    # general tier: the vet layer checks what the verify part writes, so it may stand without a checked fact
+    assert check_scheme(LessonScheme.model_validate(SCHEME_NO_CALC), {}, PROBLEM, "general") == []
 
 
 def test_apply_scheme_writes_aim_titles_and_briefs():
@@ -630,7 +662,7 @@ def test_dual_kernel_marks_only_the_answer_of_its_block():
 
 
 def test_prompts_v05_load_and_carry_their_markers():
-    for name, version in (("fig", 2), ("scheme", 1), ("dual", 1), ("script", 2), ("repair", 2)):
+    for name, version in (("fig", 2), ("scheme", 2), ("dual", 1), ("script", 3), ("repair", 2)):
         p = prompt(name)
         assert p.id == f"{name}@v{version}" and p.role == "lesson_writer" and MARKERS[name] in p.body
         assert not [m for k, m in MARKERS.items() if k != name and m in p.body]

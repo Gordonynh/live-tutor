@@ -6,8 +6,8 @@
            │  (c) one line ``!unsupported <reason>`` (no repair round) ──────▶ general tier
            │  template figures still failing after 3 repairs ────────────────▶ general tier (warning fig_fallback)
            ▼
-    exact:   scheme (scheme@v1, ≤ 2 repairs) ─▶ script (script@v2, exact mode) ─▶ compile ≤ 3 rounds
-    general: scheme ─▶ second reading of the answer (dual@v1, step "vet") ─▶ script (script@v2, general
+    exact:   scheme (scheme@v2, ≤ 2 repairs) ─▶ script (script@v3, exact mode) ─▶ compile ≤ 3 rounds
+    general: scheme ─▶ second reading of the answer (dual@v1, step "vet") ─▶ script (script@v3, general
              mode) ─▶ compile + vet ≤ 3 rounds ─▶ ready, or cut at the first stanza with a claim that
              stayed bad (``vet_cut``), or ``script_error`` when the cut would leave no solving stanza.
 
@@ -40,6 +40,7 @@ from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
 from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text,
                      script_diagnostics)
+from .teaching import check_teaching
 from .toolchain import Compiled, DualMark, ScriptError, Toolchain, compiled_dual, plain_same
 
 log = logging.getLogger("tutor.prep")
@@ -279,16 +280,23 @@ def _compile(toolchain: Toolchain, src: str, bundle: MaterialBundle, problem: st
 def check_script(toolchain: Toolchain, src: str, bundle: MaterialBundle, problem: str, strict: bool,
                  scheme: LessonScheme | None = None, dual: DualMark | None = None) -> Compiled:
     """Compile the whole script; a rule-2 warning is a failure (it goes to the repair prompt, and
-    a step whose last attempt still has one fails). v0.5: the stanzas must follow the scheme."""
+    a step whose last attempt still has one fails). v0.5: the stanzas must follow the scheme. In a strict round the
+    ``[讲法]`` checks (``teaching``) are failures too."""
     if scheme is not None:
         wrong = script_diagnostics(src, scheme)
         if wrong:
             raise ScriptError(wrong)
     compiled = _compile(toolchain, src, bundle, problem, strict, dual)
-    numbers = number_problems(compiled)
-    if numbers:
-        raise ScriptError(numbers)
+    wrong = number_problems(compiled) + (teaching(src, compiled, scheme) if strict else [])
+    if wrong:
+        raise ScriptError(wrong)
     return compiled
+
+
+def teaching(src: str, compiled: Compiled, scheme: LessonScheme | None) -> list[str]:
+    """``[讲法]`` diagnostics of a compiled script (``teaching.check_teaching``: a clause said twice in one sentence, a
+    解得 / 列出方程 with no equation on the board). Strict rounds only: the last round never fails over them."""
+    return check_teaching(src, compiled.lesson, kinds_of(scheme))
 
 
 def vet_count(compiled: Compiled, cut: int = 0) -> VetCount:
@@ -512,7 +520,7 @@ TIER_HINT = {
 
 
 async def write_scheme(job: _Job, fig_src: str, results: dict[str, KernelResult], tier: str) -> LessonScheme | None:
-    """``scheme@v1`` with up to ``MAX_SCHEME_FIXES`` repair rounds; None (and a ``scheme_dropped``
+    """``scheme@v2`` with up to ``MAX_SCHEME_FIXES`` repair rounds; None (and a ``scheme_dropped``
     warning) when it never passes: the lesson is still written, without a scheme."""
     p = prompt("scheme")
     req = job.request(p.id, p.render(tier_hint=TIER_HINT[tier]), (
@@ -741,18 +749,18 @@ def _scheme_breaks(scheme: LessonScheme, results: dict[str, KernelResult], probl
     return bool(check_scheme(scheme, results, problem, "general"))
 
 
-# ---------------------------------------------------------------- script (script@v2)
+# ---------------------------------------------------------------- script (script@v3)
 
 
 async def _write_script(job: _Job, tier: str, fig_src: str, results: dict[str, KernelResult],
                         scheme: LessonScheme | None, ex: str, *, extra: str = "", dual: DualMark | None = None,
                         keep_figs: bool = True):
-    """script@v2 in ``tier`` mode. Returns (script, compiled) for the exact tier and (script, compiled,
+    """script@v3 in ``tier`` mode. Returns (script, compiled) for the exact tier and (script, compiled,
     stanzas cut) for the general one."""
     p = prompt("script")
     rules = writer_rules(RULES_GENERAL if tier == "general" else RULES, job.toolchain)  # FIX8 #6
     plan = (json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, indent=1) if scheme is not None
-            else "（没有课纲：按 审题 → 思路 → 求解 → 检验 → 小结 自己分段，stanza id 依次是 b1、b2……）")
+            else "（没有课纲：按 审题 → 思路 → 求解 → 小结 自己分段，有真正的检验时在小结前加一段检验，stanza id 依次是 b1、b2……）")
     req = job.request(p.id, p.render(mode=SCRIPT_MODE[tier], cheatsheet=cheatsheet("all"), rules=rules, example=ex), (
         f"{job.head}\n\n<model_layer>\n{finish(fig_src, tier, None).strip()}\n</model_layer>\n\n<kernel_facts>\n"
         f"{facts_table(results)}\n</kernel_facts>\n\n<entities>\n{entity_list(results)}\n</entities>\n\n"

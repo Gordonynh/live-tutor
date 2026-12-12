@@ -1,0 +1,166 @@
+"""讲法修订: the ``[讲法]`` checks (``tutor.prep.teaching``) against the sentences of a real prepared lesson that taught
+badly (an octahedron multiple-choice problem): b3.u4 said one clause twice (the slot ``{?F.pbd}`` read out what the
+writer had just said), b4.u4 said 「列出方程，解得 h 等于根号三」 without ever writing the equation. Then the same
+checks through ``generate.check_script`` with the real compiler: strict rounds fail (so the repair round gets the
+diagnostics), the last, non-strict round never does; and ``stream.own_lines`` keeps a pushed stanza's findings out of
+later units."""
+
+from __future__ import annotations
+
+from functools import cache
+
+import pytest
+
+from contracts import Lesson
+from tutor.prep.generate import check_script
+from tutor.prep.materials import text_material
+from tutor.prep.stream import own_lines
+from tutor.prep.teaching import (hand_wave, repeated_clause, teaching_problems, utt_lines,
+                                 writes_equation)
+from tutor.prep.toolchain import ScriptError, load_toolchain
+from tutor.testing import scenarios_v05 as v05
+
+# The compiled sentences (Utt.say, slots expanded) and board ops of the real lesson, as prep checked them.
+B3_U4 = "BD 垂直于平面 AEC，BD 垂直于平面 AEC，所以 BD 垂直于 AE，但这还不够。"
+B4_U3 = "用余弦定理，B 到 D 的最短路程是二倍根号三。C 对。"
+B4_U4 = "再看 D。表面积是 16，每个侧面的面积都含有 h，列出方程，解得h 等于根号三。"
+B4_U5 = "二面角的一半，正切等于 h 除以边长的半长。代入 h 的值，二面角就是三分之二派，也就是 120°。D 对。"
+QA4_U2 = "表面积等于 16，列出关于 h 的方程，解得h 等于根号三。"
+OPS_B4_U3 = [{"id": "b4.u3.1", "at": 0, "t": 0, "dur": 500, "k": "math",
+              "tex": "BD=\\sqrt{AB^2+AD^2-2\\,AB\\cdot AD\\cos\\angle BAD}", "tag": "c1"},
+             {"id": "b4.u3.2", "at": 10, "t": 900, "dur": 500, "k": "math", "tex": "=2 \\sqrt{3}"}]
+OPS_B4_U4 = [{"id": "b4.u4.1", "at": 0, "t": 0, "dur": 500, "k": "mat.mark", "mat": "D1", "page": 0, "style": "shade",
+              "quads": [[0.10638, 0.91111, 0.36585, 0.91023, 0.3659, 0.96889, 0.10643, 0.96977]],
+              "src": "q1.L6[2:14]", "coarse": False}]
+OPS_B4_U5 = [{"id": "b4.u5.1", "at": 0, "t": 0, "dur": 500, "k": "text", "role": "conclusion",
+              "runs": [{"t": "text", "s": "二面角 "}, {"t": "math", "s": "E\\text{-}BC\\text{-}F"},
+                       {"t": "text", "s": " 的大小为 "}, {"t": "math", "s": "\\dfrac{2 \\pi}{3}"}]}]
+EQ_H = {"id": "x.1", "at": 0, "t": 0, "dur": 500, "k": "math", "tex": "2\\cdot 2\\cdot 2\\sqrt{1+h^2}=16"}
+# script lines of those sentences in the real script.bs
+LINES = {"b3.u4": 61, "b4.u3": 73, "b4.u4": 76, "b4.u5": 78, "qa.q4.u1": 116, "qa.q4.u2": 117}
+
+
+def utt(uid: str, say: str, ops: list[dict] | None = None) -> dict:
+    return {"id": uid, "say": say, "audio": None, "dur": 1000, "timing": "interp", "times": [], "ops": ops or []}
+
+
+def lesson(stanzas: dict[str, list[dict]], qas: dict[str, list[dict]] | None = None) -> Lesson:
+    return Lesson.model_validate({
+        "v": 1, "id": "t", "title": "t", "column_w": 560, "warnings": [], "materials": {}, "figs": {},
+        "stanzas": [{"id": sid, "title": sid, "utts": utts} for sid, utts in stanzas.items()],
+        "qas": [{"id": qid, "triggers": [] if qid.startswith("_") else ["x"], "utts": utts}
+                for qid, utts in (qas or {}).items()]})
+
+
+def real(b4_u4_ops=None, b4_u5_ops=None) -> Lesson:
+    return lesson({"b3": [utt("b3.u4", B3_U4)],
+                   "b4": [utt("b4.u3", B4_U3, OPS_B4_U3), utt("b4.u4", B4_U4, b4_u4_ops or OPS_B4_U4),
+                          utt("b4.u5", B4_U5, b4_u5_ops or OPS_B4_U5)]},
+                  {"q4": [utt("qa.q4.u1", "所有侧面全等，每个侧面的面积都由 h 决定。"), utt("qa.q4.u2", QA4_U2)],
+                   "_fallback": [utt("qa._fallback.u1", "这个问题先记下，解得以后再说，解得以后再说。")]})
+
+
+SOLVE = {"b3": "solve", "b4": "solve"}
+
+
+# ---------------------------------------------------------------- the two findings on the real sentences
+
+
+def test_b3_u4_says_one_clause_twice():
+    assert repeated_clause(B3_U4) == "BD垂直于平面AEC"
+    d = teaching_problems(real(), LINES, SOLVE)
+    assert d[0].startswith("第61行 [讲法]") and "「BD垂直于平面AEC」说了两遍" in d[0] and "{?…}" in d[0]
+    # a repeat behind 所以 counts; short clauses (「C 对」) and different clauses do not
+    assert repeated_clause("AE 平行于 FC，所以 AE 平行于 FC。") == "AE平行于FC"
+    assert repeated_clause(B4_U3) is None and repeated_clause("A 对，C 对，D 对。") is None
+    assert repeated_clause("BD 垂直于平面 AEC，所以 BD 垂直于 AE。") is None
+
+
+def test_b4_u4_waves_through_the_equation():
+    assert hand_wave(B4_U4) == "列出方程"
+    assert not writes_equation(real().stanzas[1].utts[1])  # the material mark is not an equation
+    assert not writes_equation(real().stanzas[1].utts[2])  # 「二面角的大小为 2π/3」 names a result, states no relation
+    assert writes_equation(real().stanzas[1].utts[0])  # the law of cosines on the board
+    d = teaching_problems(real(), LINES, SOLVE)
+    b4 = [x for x in d if x.startswith("第76行")]
+    assert len(b4) == 1 and "[讲法]" in b4[0] and "「列出方程」" in b4[0] and "@n eq" in b4[0]
+    # b4.u5 (「代入 h 的值，二面角就是…」) waves too: the tangent relation is never written
+    assert any(x.startswith("第78行 [讲法]") and "「代入」" in x for x in d)
+
+
+def test_writing_the_equation_clears_it():
+    eq = [{**EQ_H, "id": "b4.u4.2"}]
+    d = teaching_problems(real(b4_u4_ops=[*OPS_B4_U4, *eq]), LINES, SOLVE)
+    assert not any(x.startswith("第76行") for x in d)
+    nxt = [{**EQ_H, "id": "b4.u5.2", "tex": "\\tan\\dfrac{\\varphi}{2}=\\dfrac{h}{1}"}]
+    d = teaching_problems(real(b4_u5_ops=[*OPS_B4_U5, *nxt]), LINES, SOLVE)
+    assert not any(x.startswith(("第76行", "第78行")) for x in d)  # the next sentence's equation covers b4.u4 too
+    # a jot with a relation in a math run counts; so does a swap
+    jot = {"id": "b4.u4.2", "at": 0, "t": 0, "dur": 500, "k": "text", "role": "derive",
+           "runs": [{"t": "text", "s": "表面积 "}, {"t": "math", "s": "S=16"}]}
+    assert not any(x.startswith("第76行") for x in teaching_problems(real(b4_u4_ops=[jot]), LINES, SOLVE))
+
+
+def test_which_sentences_are_checked():
+    d = teaching_problems(real(), LINES, SOLVE)
+    assert any(x.startswith("第117行 [讲法]") for x in d)  # qa q4: 「列出关于 h 的方程，解得…」 with only a pulse
+    assert not any("第" in x and "_fallback" in x for x in d) and len(d) == 4  # reserved qa branches are not checked
+    # read / idea / recap stanzas may name a method without doing it; the repeat check still applies there
+    d = teaching_problems(real(), LINES, {"b3": "idea", "b4": "recap"})
+    assert [x[:9] for x in d] == ["第61行 [讲法]", "第117行 [讲法"]
+    # no scheme: every stanza
+    assert len(teaching_problems(real(), LINES, None)) == 4
+    # 代入 that names a method, with no result after it, is not a hand wave
+    assert hand_wave("代入数据前先把各个量换成国际单位：长度用米，时间用秒。") is None
+    assert hand_wave("思路是先代入求项，最后用求和公式。") is None
+    assert hand_wave("代入以后，第十项等于二十九。") == "代入"
+    # an utterance without a script line (the reading stanza b0) is skipped
+    assert teaching_problems(real(), {}, SOLVE) == []
+
+
+def test_utt_lines_follow_the_script():
+    src = ("lesson t x\nuse D1\n\nstanza b3 求解\n> 第一句。\n> 第二句。\n@1 pulse F.EA\n\nqa q1 为什么\n> 因为。\n"
+           "qa _fallback\n> 记下。\n")
+    assert utt_lines(src, None) == {"b3.u1": 5, "b3.u2": 6, "qa.q1.u1": 10, "qa._fallback.u1": 12}
+    assert isinstance(utt_lines("@@@ not a script", None), dict)  # never raises
+
+
+# ---------------------------------------------------------------- through check_script, with the real compiler
+
+
+@cache
+def tc():
+    return load_toolchain()
+
+
+def compile_g01(old: str, new: str, strict: bool):
+    case = v05.load_cases()["g01"]
+    assert old in case.script, old
+    src = case.script.replace(old, new)
+    return check_script(tc(), src, text_material(case.problem), case.problem, strict, None, None)
+
+
+G01_B4 = "> 代进去，@1前十项和等于{=W.s10}。\n@1 eq #c3 := S_{10}=\\frac{10\\times(2+29)}{2}=155"
+G01_B4_WAVE = "> 代入可得，前十项和等于{=W.s10}。"
+G01_B2 = "> 等差数列，@1先写通项公式。"
+G01_B2_TWICE = "> 等差数列先写通项公式，等差数列先写通项公式，@1写出来是这样。"
+
+
+def test_check_script_fails_a_strict_round_and_never_the_last():
+    assert compile_g01(G01_B4, G01_B4, True)  # the evaluation case itself teaches fine
+    with pytest.raises(ScriptError) as e:
+        compile_g01(G01_B4, G01_B4_WAVE, True)
+    assert [d for d in e.value.diagnostics if "[讲法]" in d and "「代入」" in d]
+    with pytest.raises(ScriptError) as e:
+        compile_g01(G01_B2, G01_B2_TWICE, True)
+    assert [d for d in e.value.diagnostics if "[讲法]" in d and "说了两遍" in d]
+    assert compile_g01(G01_B4, G01_B4_WAVE, False)  # the last round (not strict) passes: never failed over teaching
+    assert compile_g01(G01_B2, G01_B2_TWICE, False)
+
+
+def test_stream_raises_only_the_findings_of_the_part_it_checks():
+    src = "lesson t x\nstanza b1 a\n> x\nstanza b2 b\n> y\nqa q1 z\n> w\nqa _fallback\n> v\n"
+    diags = ["第3行 [讲法] a", "第5行 [讲法] b", "第7行 [讲法] c"]
+    assert own_lines(src, diags, True) == ["第5行 [讲法] b", "第7行 [讲法] c"]  # the unit b2 (and the qa after it)
+    assert own_lines(src, diags, False) == ["第7行 [讲法] c"]  # the whole-lesson compile: the qa part
+    assert own_lines("lesson t x\n", diags, True) == []

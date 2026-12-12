@@ -1,12 +1,16 @@
 """The scheme of a model-written lesson (v0.5, docs/V05-ARCH.md §3.2; TEACH §4.3).
 
-``scheme@v1`` answers strict JSON (``contracts.LessonScheme``). The contract only checks the shape; the
-checks that need the kernel's fact table are here, with Chinese diagnostics the repair round can use:
+``scheme@v2`` (``scheme@v1`` before) answers strict JSON (``contracts.LessonScheme``). The contract only checks the
+shape; the checks that need the kernel's fact table are here, with Chinese diagnostics the repair round can use:
 
-- 3–6 parts with ids b1, b2, … in order; a solve problem (every problem of this tutor) has all five kinds
-  read / idea / solve / verify / recap; titles ≤ 16 characters, one-sentence aim and briefs;
-- every slot in ``facts`` exists; every ask is used by some part (rule 6, early); a verify part cites a
-  checked ask or a proof (when the kernel has one);
+- 3–6 parts with ids b1, b2, … in order; a solve problem (every problem of this tutor) has the four kinds
+  read / idea / solve / recap (``REQUIRED_KINDS``); titles ≤ 16 characters, one-sentence aim and briefs;
+- verify is optional (scheme@v2): a lesson has one only when there is a real check to show (another method,
+  the result put back into the problem's conditions, a special value). A verify part that is there must cite a
+  checked ask or a proof, and in the exact tier, with no checked ask and no proof in the kernel, there can be no
+  verify part (in the general tier the vet layer checks what it writes): the guard of 检验 against made-up numbers
+  stays, a filler 检验 (「both sides are equal」 and repeated conclusions) goes;
+- every slot in ``facts`` exists; every ask is used by some part (rule 6, early);
 - ``answer`` names an ask (required when the model layer has a ``check``, and in the general tier whenever a
   calc block has asks: FIX5 #4); a poll's ``expect`` is a fact
   that no earlier part uses (P3, early);
@@ -29,7 +33,7 @@ from pydantic import ValidationError
 
 from contracts import KernelResult, LessonScheme
 
-SOLVE_KINDS = ("read", "idea", "solve", "verify", "recap")
+REQUIRED_KINDS = ("read", "idea", "solve", "recap")  # scheme@v2: verify only when there is a real check
 MIN_PARTS, MAX_PARTS = 3, 6
 MAX_TITLE = 16
 MAX_SENTENCE = 60
@@ -122,9 +126,10 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     want = [f"b{i}" for i in range(1, len(parts) + 1)]
     if [p.id for p in parts] != want:
         d.append(f"[课纲] 段的 id 要依次是 {' '.join(want)}，现在是 {' '.join(p.id for p in parts)}")
-    missing = [k for k in SOLVE_KINDS if k not in {p.kind for p in parts}]
+    missing = [k for k in REQUIRED_KINDS if k not in {p.kind for p in parts}]
     if missing:
-        d.append(f"[课纲] 讲题课的五类段都要有：缺 {' '.join(missing)}（read idea solve verify recap）")
+        d.append(f"[课纲] 讲题课的这四类段都要有：缺 {' '.join(missing)}（read idea solve recap；"
+                 "verify 只在有真正的检验时才写）")
     allowed = set(_NUMBER.findall(problem))
 
     def sentence(where: str, text: str, limit: int) -> None:
@@ -155,8 +160,15 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     if unused:
         d.append(f"[课纲] 这些 ask 没有被任何一段用到：{' '.join(unused)}")
     checked = (checked_keys(results) & facts) | proofs
-    if checked and not any(set(p.facts) & checked for p in parts if p.kind == "verify"):
-        d.append(f"[课纲] verify 段要引用一个 check 过的量或一条 prove 断言：{' '.join(sorted(checked))}")
+    for i, p in enumerate(parts):
+        if p.kind != "verify":
+            continue
+        if not checked and tier == "exact":  # general tier: the vet layer checks what a verify part writes
+            d.append(f"[课纲] parts[{i}] 是 verify 段，可是内核事实里没有 check 过的量或 prove 断言，检验无从引用："
+                     "删掉这一段（没有真正的检验就不写 verify），或者改成 solve / recap")
+        elif checked and not set(p.facts) & checked:
+            d.append(f"[课纲] parts[{i}]（verify）要引用一个 check 过的量或一条 prove 断言：{' '.join(sorted(checked))}；"
+                     "没有换一种方法、代回原题条件或取特殊值这样的检验可讲，就删掉这一段")
     if scheme.answer is not None:
         if scheme.answer not in asks:
             d.append(f"[课纲] answer：{scheme.answer} 不是内核算出的量（写所求那个 ask 的槽位，如 W.s10）")
@@ -231,5 +243,5 @@ def kinds_of(scheme: LessonScheme | None) -> dict[str, str]:
     return {p.id: p.kind for p in scheme.parts} if scheme else {}
 
 
-__all__ = ["SOLVE_KINDS", "SchemeError", "answer_of", "apply_scheme", "ask_keys", "check_scheme", "checked_keys",
+__all__ = ["REQUIRED_KINDS", "SchemeError", "answer_of", "apply_scheme", "ask_keys", "check_scheme", "checked_keys",
            "fact_keys", "kinds_of", "parse_scheme", "proof_keys", "read_scheme", "scheme_text", "script_diagnostics"]

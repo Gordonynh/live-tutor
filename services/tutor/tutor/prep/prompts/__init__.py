@@ -26,6 +26,12 @@ formulas in ``jot $…$`` that the vet layer checks), ``% <calc statement>`` lin
 reason code of the last dropped answer). ``cheatsheet("live")`` is the qa part of the presentation layer plus the calc
 statements. ``script@v2`` gains polls and ``swap`` / ``wipe`` / ``page`` in its own file (WP6-B); its id stays.
 ``live`` joins ``MARKERS`` with the phrase ``live@v1`` already had (「讲到一半」).
+
+讲法修订 (2026-12-12, docs/V05-ARCH.md §3.2, §3.2.1): ``scheme@v2`` makes verify optional (only for a real check; a
+verify part still cites a checked ask or a proof) and gives an option that needs real calculation its own solve part;
+``script@v3`` asks for the equation behind every computed result (spoken and written as one board line), bans
+「列出方程，解得…」-style hand waves, repeated clauses and circular sentences. Same inputs and markers as the versions
+before; ``scheme@v1`` and ``script@v2`` stay readable (``prompt(name, version)``).
 """
 
 from __future__ import annotations

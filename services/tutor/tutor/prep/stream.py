@@ -14,7 +14,8 @@ The model and compile side is here; voicing, baking, files and the ``stanza.read
 * Each unit is compiled with the model layer, every unit that passed before it and a temporary ``qa _fallback`` /
   ``qa _filler`` (``reading.TEMP_QAS``), with the compiler's ``partial=True`` (no rule 6, no qa structure, no G5,
   the scheme cut to the stanzas written so far; P1–P4 and vet are on). Rule-2 findings are errors, as in
-  ``generate.check_script``.
+  ``generate.check_script``; so are, in strict rounds, the ``[讲法]`` findings (``teaching``) of the unit being checked
+  (of the qa part in the whole-lesson compile), never those of a stanza already pushed.
 * A unit that fails is repaired alone, at most ``UNIT_FIXES`` times, with the units before it as context. When it
   still fails and every remaining error is inside its poll blocks, the polls are dropped (``poll_dropped``) and the
   stanza goes on; otherwise the lesson stops before it (``prep_tail``): what was pushed stays, the pipeline adds a
@@ -173,6 +174,18 @@ def qa_in(out: str) -> str | None:
 def diag_line(d: str) -> int | None:
     m = _LINE_NO.match(d)
     return int(m.group(1)) if m else None
+
+
+def own_lines(src: str, diags: list[str], partial: bool) -> list[str]:
+    """The ``[讲法]`` diagnostics a check may raise: those in the part it is checking, from the last ``stanza`` line on
+    (a unit, ``partial``) or from the first ``qa`` line on (the whole lesson). Stanzas pushed before were accepted,
+    maybe by a last, non-strict round, and can no longer change: their findings must not fail what comes after."""
+    pat = r"^stanza\s" if partial else r"^qa\s"
+    starts = [no for no, ln in enumerate(src.splitlines(), 1) if re.match(pat, ln)]
+    if not starts:
+        return []
+    start = starts[-1] if partial else starts[0]
+    return [d for d in diags if (diag_line(d) or 0) >= start]
 
 
 def poll_rules(diags: list[str]) -> list[str]:
@@ -361,7 +374,7 @@ class _Run:
         p = prompt("script")
         rules = writer_rules(RULES_GENERAL if self.tier == "general" else RULES, job.toolchain)  # FIX8 #6
         plan = (json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, indent=1) if scheme is not None
-                else "（没有课纲：按 审题 → 思路 → 求解 → 检验 → 小结 自己分段，stanza id 依次是 b1、b2……）")
+                else "（没有课纲：按 审题 → 思路 → 求解 → 小结 自己分段，有真正的检验时在小结前加一段检验，stanza id 依次是 b1、b2……）")
         req = job.request(p.id, p.render(mode=SCRIPT_MODE[self.tier], cheatsheet=cheatsheet("all"), rules=rules,
                                          example=self.ex), (
             f"{job.head}\n\n<model_layer>\n{finish(self.fig_src, self.tier, None).strip()}\n</model_layer>\n\n"
@@ -382,7 +395,8 @@ class _Run:
 
     def check(self, src: str, strict: bool, partial: bool = True) -> Compiled:
         """``generate.check_script`` for a streamed stanza: the stanza ids against the scheme (cut to the stanzas
-        written so far), the compiler with ``partial``, rule-2 findings as errors."""
+        written so far), the compiler with ``partial``, rule-2 findings as errors, and in strict rounds the ``[讲法]``
+        checks of the part being checked (``own_lines``)."""
         job = self.job
         scheme = self._scheme()
         if scheme is not None:
@@ -392,9 +406,10 @@ class _Run:
                 raise ScriptError(wrong)
         compiled = compile_with(job.toolchain, src, job.bundle, job.problem, strict=strict, dual=self.dual,
                                 scheme=scheme, partial=partial)
-        numbers = generate.number_problems(compiled)
-        if numbers:
-            raise ScriptError(numbers)
+        wrong = generate.number_problems(compiled) + (own_lines(src, generate.teaching(src, compiled, scheme), partial)
+                                                      if strict else [])
+        if wrong:
+            raise ScriptError(wrong)
         return compiled
 
     def _poll_ranges(self, src: str, sid: str) -> dict[str, range]:

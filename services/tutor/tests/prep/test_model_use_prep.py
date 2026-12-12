@@ -80,12 +80,14 @@ async def run(deps, lesson_id: str, **kw) -> tuple[LessonState, list[LessonState
 
 def test_the_prompt_files_load_and_check_their_placeholders():
     # v0.5: fig, script and repair are at v2; scheme@v1 and dual@v1 are new; the v1 files stay readable
-    latest = {"fig": 2, "script": 2, "repair": 2, "scheme": 1, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
+    # 讲法修订: scheme@v2 (verify only with a real check), script@v3 (no skipped steps); v1 / v2 stay readable
+    latest = {"fig": 2, "script": 3, "repair": 2, "scheme": 2, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()
-    for name in ("fig", "script", "repair"):
+    for name in ("fig", "script", "repair", "scheme"):
         assert prompt(name, 1).id == f"{name}@v1"
+    assert prompt("script", 2).id == "script@v2"
     fig = prompt("fig")
     with pytest.raises(KeyError):
         fig.render(cheatsheet="x")  # rules and example missing
@@ -156,7 +158,7 @@ async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps,
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "conn:m"
-    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v1", "script": "script@v2"}
+    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v2", "script": "script@v3"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 
