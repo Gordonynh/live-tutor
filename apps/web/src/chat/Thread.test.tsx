@@ -48,6 +48,20 @@ describe('Thread', () => {
     expect(live).toHaveBeenCalledWith(host.querySelector('.thread-live'));
   });
 
+  it('a spoken question is marked 语音; its answer reads like any other', () => {
+    const spoken: ChatMessage[] = [
+      ...msgs.slice(0, 2),
+      { id: 5, role: 'user', kind: 'ask', text: '这一步为什么要移项', spoken: true, created_at: 4 },
+      { id: 6, role: 'tutor', kind: 'answer', text: '把未知数放到一边。', spoken: true, created_at: 5 },
+    ];
+    act(() => root.render(<Thread session={session()} messages={spoken} open={false} onOpen={() => {}} onClose={() => {}} liveRef={() => {}} />));
+    const qa = [...host.querySelectorAll<HTMLElement>('.qa')];
+    expect(qa.map((p) => [p.dataset.spoken, p.textContent])).toEqual([
+      ['1', '语音这一步为什么要移项'],
+      ['1', '把未知数放到一边。'],
+    ]);
+  });
+
   it('an open lesson offers 收起课堂', () => {
     const onClose = vi.fn();
     act(() => root.render(<Thread session={session()} messages={msgs} open onOpen={() => {}} onClose={onClose} liveRef={() => {}} />));

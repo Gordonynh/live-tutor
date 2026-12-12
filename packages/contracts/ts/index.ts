@@ -453,7 +453,8 @@ export interface CapsUpdate {
 
 /**
  * One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
- * the lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer.
+ *     the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
+ * was asked aloud (its recognised text) and the answer is the one given to it; never audio.
  */
 export interface ChatMessage {
   id: number;
@@ -462,14 +463,19 @@ export interface ChatMessage {
   text?: string;
   material_id?: string | null;
   lesson_id?: string | null;
+  spoken?: boolean;
   created_at: number;
 }
 
-/** ``POST /api/sessions/{id}/messages``: a typed question or the answer to it. */
+/**
+ * ``POST /api/sessions/{id}/messages``: a question (typed, or the recognised text of a spoken one) or the answer
+ * to it; ``spoken`` marks a spoken exchange.
+ */
 export interface ChatMessageCreate {
   role: "user" | "tutor";
   kind: "ask" | "answer";
   text: string;
+  spoken?: boolean;
 }
 
 /**

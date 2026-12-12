@@ -113,7 +113,7 @@ export function failureText(reason: string, message: string): { title: string; b
       // a problem that only resembles a sample is told so (and what differs): it is not given the sample's lecture
       return {
         title: '这道题暂时讲不了',
-        body: `${NEAR_SAMPLE.test(message) ? message.replace(/[；;]\s*(v0\.1\s*)?未配置大模型。?$/, '。') : ''}还没有接入大模型，只能讲解已经备好脚本的样例题（首页的六节样例课）。题目已经入库，接入模型后可以直接备课。`,
+        body: `${NEAR_SAMPLE.test(message) ? message.replace(/[；;]\s*(v0\.1\s*)?未配置大模型。?$/, '。') : ''}还没有接入大模型，只能讲解已经备好脚本的样例题（首页输入框下方的十节样例课）。题目已经入库，接入模型后可以直接备课。`,
       };
     case 'not_found':
       return { title: '没有找到这节课', body: message || '课程不存在，可能是服务重启后备课任务丢失了。' };

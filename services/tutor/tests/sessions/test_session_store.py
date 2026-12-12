@@ -74,6 +74,29 @@ def test_add_message_and_search(tmp_path):
     assert len(store.list("  ")) == 2
 
 
+def test_spoken_messages_and_old_databases(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "data" / "sessions.db"
+    db.parent.mkdir(parents=True)
+    with sqlite3.connect(db) as conn:  # a database from before spoken questions were kept
+        conn.executescript(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', title_set INTEGER NOT NULL"
+            " DEFAULT 0, lesson_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL, preferences_json TEXT"
+            " DEFAULT '{}');"
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES"
+            " sessions(id) ON DELETE CASCADE, role TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL DEFAULT"
+            " '', material_id TEXT, lesson_id TEXT, created_at REAL NOT NULL);"
+            "INSERT INTO sessions VALUES ('sold', '旧题', 0, 'lo', 1, 1, '{}');"
+            "INSERT INTO messages (session_id, role, kind, content, created_at) VALUES ('sold', 'user', 'ask', '旧问题', 1);"
+        )
+    store = make_store(tmp_path)
+    assert [m["spoken"] for m in store.messages("sold")] == [False]
+    store.add_message("sold", "user", "ask", "这一步为什么要移项", spoken=True)
+    store.add_message("sold", "tutor", "answer", "为了把未知数放到一边。", spoken=True)
+    assert [(m["kind"], m["spoken"]) for m in store.messages("sold")] == [("ask", False), ("ask", True), ("answer", True)]
+
+
 def test_delete_cascades(tmp_path):
     store = make_store(tmp_path)
     a = store.create("la", text="甲")

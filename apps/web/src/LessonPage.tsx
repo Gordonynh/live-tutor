@@ -18,6 +18,7 @@ import { Dock, DOCK_CSS } from './lesson/Dock';
 import { MicCard, watchMicPermit, type PermitQuery } from './lesson/MicCard';
 import { MIC_HINT_MS, UNHEARD_MS, dockModel, hasDockVoice, legacyMic, type DockVoice, type MicFrame, type MicPermit, type MicView } from './lesson/dockModel';
 import { LocalVoice } from './localVoice';
+import { qaCapture, type QaCapture } from './chat/qaCapture';
 import { hasPollVoice, type PageEvent, type PollVoice } from './voice/machine';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
@@ -236,8 +237,9 @@ export interface LessonEmbed {
   composer: HTMLElement | null;
   /** the panel's close button */
   onClose: () => void;
-  /** a typed question the tutor took up, and the answer to it once the turn ends (the thread persists them) */
-  onQa?: (kind: 'ask' | 'answer', text: string) => void;
+  /** a question the tutor took up and its answer, to be kept in the thread (chat/qaCapture.ts decides which, in
+   *  order): typed ones as they happen, a spoken one (`spoken`) once its answer is complete */
+  onQa?: (kind: 'ask' | 'answer', text: string, spoken: boolean) => void;
   /** start playing once loaded (the learner clicked 「开始听课」) */
   autoplay?: boolean;
   /** a question typed in the session composer before the lesson was open: asked once the voice layer is up */
@@ -247,8 +249,9 @@ export interface LessonEmbed {
 export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   const embedRef = useRef(embed);
   embedRef.current = embed;
-  /** a question typed (or a chip) waiting to be taken up: only typed questions and their answers are persisted */
-  const typedRef = useRef<string | null>(null);
+  /** the questions and answers the session thread keeps (typed and spoken; no audio) */
+  const qaRef = useRef<QaCapture | null>(null);
+  qaRef.current ??= qaCapture((kind, text, spoken) => embedRef.current?.onQa?.(kind, text, spoken));
   /** chat client: 「先读一遍题目」 (`lt.pref.readFirst`, default off) */
   const [readFirst, setReadFirst] = useState(() => readReadFirst());
   const boardRef = useRef<HTMLDivElement>(null);
@@ -742,13 +745,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         // while that cannot be reached (FailoverVoice); fixtures only have the branches.
         let spoken = false;
         let vadOn = false;
-        /** chat client: the answer to a typed question, collected sentence by sentence until its turn ends */
-        let qaTurn: string[] | null = null;
-        const endQa = (): void => {
-          const text = qaTurn?.join('').trim();
-          qaTurn = null;
-          if (text) embedRef.current?.onQa?.('answer', text);
-        };
+        /** chat client: what the thread keeps of each question and answer */
+        const qa = qaRef.current!;
         const onVoice = (e: PageEvent): void => {
           switch (e.type) {
             case 'phase':
@@ -802,7 +800,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               player.dropPending();
               break;
             case 'resume':
-              typedRef.current = null; // a typed question that was not taken up is not kept
+              qa.resume(); // a typed question that was not taken up is not kept
               setVol(1);
               // after the last sentence there is nothing to go on with (play() would start over); a poll keeps waiting
               if (player.state !== 'ended') player.play();
@@ -812,12 +810,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               setHeard(e.text);
               break;
             case 'commit':
-              endQa();
-              if (typedRef.current) {
-                embedRef.current?.onQa?.('ask', typedRef.current);
-                qaTurn = [];
-              }
-              typedRef.current = null;
+              qa.commit(e.text, e.qa);
               say('me', e.text);
               setTally((t) => ({ ...t, asked: t.asked + 1, branches: t.branches + (e.qa ? 1 : 0) }));
               setVol(1);
@@ -827,7 +820,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
             case 'live':
               if (SHOW_VET && e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
-              qaTurn?.push(e.utt.say);
+              qa.utt(e.utt.say);
               // a late sentence of an older turn is dropped by the player (§5.4)
               player.appendUtt(e.utt, turnOf(e), e.stream ?? null);
               break;
@@ -839,7 +832,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               player.liveSealed(e.utt, e.dur);
               break;
             case 'turn.end':
-              endQa();
+              qa.turnEnd();
               player.endAnswer(e.resume, turnOf(e));
               break;
             // ---- v0.6 (a bridge that speaks it; see voice/machine.ts PageEvent)
@@ -1097,7 +1090,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
     }
     // the bridge is not up yet (first moments after loading): it keeps the question and asks it then
     if (voice.phase === 'off') setLog((l) => [...l.slice(-40), { who: 'sys', text: '正在连接，连上后马上回答这个问题。' }]);
-    typedRef.current = text.trim();
+    qaRef.current?.typed(text);
     voice.ask(text);
     setDraft('');
   };

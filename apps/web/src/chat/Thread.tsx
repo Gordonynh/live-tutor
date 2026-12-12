@@ -139,7 +139,12 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef }: Th
         if (m.kind === 'problem') return <ProblemMessage key={m.id} msg={m} />;
         if (m.kind === 'lesson') return <LessonCard key={m.id} session={session} lessonId={m.lesson_id ?? session.lesson_id ?? null} open={open} onOpen={onOpen} onClose={onClose} />;
         return (
-          <p key={m.id} className={`bubble ${m.role === 'user' ? 'me' : 'tutor'} qa`} data-kind={m.kind}>
+          <p key={m.id} className={`bubble ${m.role === 'user' ? 'me' : 'tutor'} qa`} data-kind={m.kind} data-spoken={m.spoken ? '1' : undefined}>
+            {m.spoken && m.kind === 'ask' && (
+              <span className="qa-spoken" title="语音提问（只存文字）">
+                语音
+              </span>
+            )}
             {m.text}
           </p>
         );

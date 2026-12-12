@@ -214,12 +214,14 @@ export function ChatApp() {
     }
   };
 
+  /** one append at a time, so a question is stored before its answer */
+  const qaChain = useRef<Promise<unknown>>(Promise.resolve());
   const onQa = useCallback(
-    (kind: 'ask' | 'answer', text: string): void => {
+    (kind: 'ask' | 'answer', text: string, spoken: boolean): void => {
       const sid = panel?.session;
       if (!sid) return;
-      void sessionsApi
-        .append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text })
+      qaChain.current = qaChain.current
+        .then(() => sessionsApi.append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text, ...(spoken ? { spoken } : {}) }))
         .then(() => void refresh())
         .catch(() => {});
     },

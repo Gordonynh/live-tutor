@@ -1,6 +1,6 @@
 {
   "additionalProperties": false,
-  "description": "``POST /api/sessions/{id}/messages``: a typed question or the answer to it.",
+  "description": "``POST /api/sessions/{id}/messages``: a question (typed, or the recognised text of a spoken one) or the answer\nto it; ``spoken`` marks a spoken exchange.",
   "properties": {
     "kind": {
       "enum": [
@@ -17,6 +17,11 @@
       ],
       "title": "Role",
       "type": "string"
+    },
+    "spoken": {
+      "default": false,
+      "title": "Spoken",
+      "type": "boolean"
     },
     "text": {
       "maxLength": 4000,

@@ -2,7 +2,7 @@
   "$defs": {
     "ChatMessage": {
       "additionalProperties": false,
-      "description": "One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:\nthe lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer.",
+      "description": "One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:\n    the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question\nwas asked aloud (its recognised text) and the answer is the one given to it; never audio.",
       "properties": {
         "created_at": {
           "title": "Created At",
@@ -53,6 +53,11 @@
           ],
           "title": "Role",
           "type": "string"
+        },
+        "spoken": {
+          "default": false,
+          "title": "Spoken",
+          "type": "boolean"
         },
         "text": {
           "default": "",

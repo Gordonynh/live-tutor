@@ -29,7 +29,7 @@ export const sessionsApi = {
     call<ChatSession>('/api/sessions', json('POST', body)),
   patch: (id: string, body: { title?: string; pinned?: boolean }): Promise<ChatSession> => call<ChatSession>(at(id), json('PATCH', body)),
   remove: (id: string): Promise<void> => call<void>(at(id), { method: 'DELETE' }),
-  append: (id: string, body: { role: 'user' | 'tutor'; kind: 'ask' | 'answer'; text: string }): Promise<ChatMessage> =>
+  append: (id: string, body: { role: 'user' | 'tutor'; kind: 'ask' | 'answer'; text: string; spoken?: boolean }): Promise<ChatMessage> =>
     call<ChatMessage>(`${at(id)}/messages`, json('POST', body)),
 };
 

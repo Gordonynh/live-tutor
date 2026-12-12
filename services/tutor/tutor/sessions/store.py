@@ -9,7 +9,8 @@ workspaces, soft delete or edit branches); a session points at one lesson; synch
 lazy start; a one-time import of the lessons prepared before sessions existed.
 
 What is stored (the users are minors, so only what the feature needs): the problem text or the uploaded material's
-id, the lesson id, the typed questions and the tutor's answers to them, titles and timestamps. Never audio. Nothing
+id, the lesson id, the questions (typed, or the recognised text of spoken ones) and the tutor's answers to them, titles
+and timestamps. Never audio. Nothing
 here logs message or problem text. Deleting a session deletes its messages.
 """
 
@@ -110,6 +111,7 @@ class SessionStore:
                     content TEXT NOT NULL DEFAULT '',
                     material_id TEXT,
                     lesson_id TEXT,
+                    spoken INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(session_id, created_at, id);
@@ -117,6 +119,10 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 """
             )
+            # databases made before spoken questions were kept
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            if "spoken" not in cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0")
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -208,6 +214,7 @@ class SessionStore:
             "text": row["content"],
             "material_id": row["material_id"],
             "lesson_id": row["lesson_id"],
+            "spoken": bool(row["spoken"]),
             "created_at": row["created_at"],
         }
 
@@ -317,16 +324,17 @@ class SessionStore:
                                 (session_id,)).fetchall()
         return [self._message(r) for r in rows]
 
-    def add_message(self, session_id: str, role: str, kind: str, text: str) -> dict[str, Any] | None:
-        """Appends a typed question or an answer; None when there is no such session. Counts as use."""
+    def add_message(self, session_id: str, role: str, kind: str, text: str, spoken: bool = False) -> dict[str, Any] | None:
+        """Appends a question (typed, or ``spoken``: its recognised text) or an answer; None when there is no such
+        session. Counts as use."""
         now = time.time()
         with self._db() as conn:
             if conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
                 return None
             cur = conn.execute(
-                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
-                " VALUES (?, ?, ?, ?, NULL, NULL, ?)",
-                (session_id, role, kind, text, now),
+                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, spoken, created_at)"
+                " VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
+                (session_id, role, kind, text, int(spoken), now),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()

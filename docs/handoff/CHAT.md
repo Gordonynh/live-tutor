@@ -33,7 +33,8 @@ lesson is ready. Opening a lesson shows it as a large panel beside the session's
 * **Questions**: in an open lesson the composer area *is* the lesson's question box (chips + input, drawn there by
   LessonPage through a portal), and the lesson's live chat lines are drawn at the end of the thread — the existing Q&A
   path (local matches, the model, voice interruptions) is unchanged. Typed questions (and chips) and their answers are
-  saved to the session; spoken Q&A shows live but is not saved. With the lesson closed, the composer is 「有问题直接问，会
+  saved to the session as they happen; a spoken question is saved (its recognised text, marked `spoken`, shown with a
+  「语音」 tag) together with its answer once the answer turn ends (`chat/qaCapture.ts`). With the lesson closed, the composer is 「有问题直接问，会
   打开课堂来回答」: sending opens the lesson and asks the question once it is ready.
 * **「先读一遍题目」** (`lt.pref.readFirst` in localStorage, default off): when off, the lesson panel starts at the stanza
   after the reading stanza `b0` (client side only, `startStanza` in `lesson/prefs.ts`; the lesson data is unchanged and
@@ -60,7 +61,7 @@ lesson is ready. Opening a lesson shows it as a large panel beside the session's
 | `apps/web/src/chat/chat.css` (new) | all chat styles, only the tokens of `app.css` (light and dark), plus the `.app.embed` rules for the panel. |
 | `apps/web/src/Home.tsx` | deleted (replaced by `ChatApp`). |
 | `apps/web/src/App.tsx` | `/` renders `ChatApp`. |
-| `apps/web/src/LessonPage.tsx` | optional `embed` prop (`LessonEmbed`: thread / composer slots, `onClose`, `onQa`, `autoplay`, `firstAsk`). In embed: no brand, a ✕ button, the chat log and the ask box are portalled into the chat, starts at `startStanza`, reports typed Q&A through `onQa`. Without `embed` nothing changes. The prep progress code moved to `lesson/prepInfo.tsx`. |
+| `apps/web/src/LessonPage.tsx` | optional `embed` prop (`LessonEmbed`: thread / composer slots, `onClose`, `onQa`, `autoplay`, `firstAsk`). In embed: no brand, a ✕ button, the chat log and the ask box are portalled into the chat, starts at `startStanza`, reports typed and spoken Q&A through `onQa(kind, text, spoken)` (which ones: `chat/qaCapture.ts`). Without `embed` nothing changes. The prep progress code moved to `lesson/prepInfo.tsx`. |
 | `apps/web/src/lesson/prepInfo.tsx` (new) | `STEP_TEXT`, `usePrep`, `prepLine`, `PrepLine`, `PrepInfo` (moved from LessonPage, shared with the lesson card). |
 | `apps/web/src/lesson/prefs.ts` | `READ_FIRST_KEY`, `readReadFirst`, `writeReadFirst`, `startStanza`. |
 | `apps/web/src/lesson/Menu.tsx` | optional 「先读一遍题目」 switch (`readFirst`, `onReadFirst`). |
@@ -81,7 +82,7 @@ POST   /api/sessions             ChatSessionCreate {lesson_id, text?, material_i
 GET    /api/sessions/{id}        → ChatSessionDetail {session, messages: ChatMessage[]}
 PATCH  /api/sessions/{id}        ChatSessionPatch {title?, pinned?} → ChatSession   (pinning does not move it in time)
 DELETE /api/sessions/{id}        → 204; its messages go with it (ON DELETE CASCADE); the lesson files are left to the prune
-POST   /api/sessions/{id}/messages   ChatMessageCreate {role: user|tutor, kind: ask|answer, text (1–4000)} → ChatMessage
+POST   /api/sessions/{id}/messages   ChatMessageCreate {role: user|tutor, kind: ask|answer, text (1–4000), spoken?} → ChatMessage
 ```
 
 `ChatSession`: `id, title, lesson_id, pinned, created_at, updated_at` (epoch seconds), `status` (`preparing` | `ready` |
@@ -95,12 +96,13 @@ The voice router's `/api/sessions/{sid}/audio/{name}` (spoken answers) is a diff
 
 ```
 sessions(id TEXT PK, title, title_set INT, lesson_id, created_at REAL, updated_at REAL, preferences_json)   -- pinned in preferences
-messages(id INTEGER PK, session_id → sessions ON DELETE CASCADE, role, kind, content, material_id, lesson_id, created_at)
+messages(id INTEGER PK, session_id → sessions ON DELETE CASCADE, role, kind, content, material_id, lesson_id, spoken, created_at)
 meta(key PK, value)                                                                                       -- imported_lessons
 ```
 
-Stored: problem text or material id, lesson id, typed questions and answers, titles, timestamps. Not stored: audio,
-spoken Q&A, poll replies. Nothing logs problem, question or answer text. On first start the store imports every ready
+Stored: problem text or material id, lesson id, typed questions and answers, the recognised text of answered spoken
+questions and their answers (`spoken = 1`; the column is added to older databases on start), titles, timestamps. Not
+stored: audio, spoken turns without an answer, poll replies. Nothing logs problem, question or answer text. On first start the store imports every ready
 user lesson (`l…` with `lesson.json`) as a session, once (meta key `imported_lessons`): on this machine that made 21
 sessions, including the 八面体 lesson `lb85c40b0f2` and many 「四棱锥二面角」 copies left by earlier e2e runs (they can
 be deleted from the sidebar).
@@ -108,11 +110,11 @@ be deleted from the sidebar).
 ## Tests
 
 * pytest: `services/tutor/tests/sessions/test_session_store.py` (titles, create / get / messages, file mode, order, pin,
-  rename, auto title, search, cascade, one-time import) and `services/tutor/tests/prep/test_sessions_api.py` (lifecycle
+  rename, auto title, search, spoken messages on an older database, cascade, one-time import) and `services/tutor/tests/prep/test_sessions_api.py` (lifecycle
   with the p01 replay, unknown ids, samples, failed prep reason, the prune keeps session lessons).
 * vitest: `chat/groups.test.ts` (calendar days, a DST change, grouping), `chat/Sidebar.test.tsx` (groups, marks, select,
   new, search, rename, pin, delete with confirmation, loading / empty), `chat/Thread.test.tsx` (card states, failure text,
-  photo problem, live slot), `chat/ChatApp.test.ts` (`newlyReady`, tab title, the readFirst pref, `startStanza`).
+  photo problem, live slot, the 语音 tag), `chat/qaCapture.test.ts` (which typed / spoken Q&A is kept), `chat/ChatApp.test.ts` (`newlyReady`, tab title, the readFirst pref, `startStanza`).
 * e2e: `e2e/chat.spec.ts` (new): send P01 → 备课中 (the session API answers are held at preparing by `page.route`, the p01
   replay is otherwise too fast to see) → second session meanwhile → the first turns 可以听了 and the title is `(1) …` →
   open → 开始听课 → the panel plays from the stanza after `b0` (the p01 lesson's first stanza is served as `b0` for this) →
@@ -123,7 +125,9 @@ be deleted from the sidebar).
 
 ## Not done / known limits
 
-* Spoken questions and poll answers are not saved to the thread (only typed ones). Sessions are per machine, no accounts.
+* Spoken questions are saved only once answered: a spoken turn that is cancelled, answered by the lesson's `_fallback`
+  branch, cut off by the next question or ended without a sentence saves nothing (not even the question). Poll answers
+  are not saved. Audio is never stored. Sessions are per machine, no accounts.
 * Sending the same problem twice gives two sessions sharing one lesson; the tutor re-runs that lesson's prep, so the
   older session shows 备课中 again for a moment (it does not count as 「可以听了」 news).
 * Search is literal (`INSTR`), no ranking. No archive, folders or export.

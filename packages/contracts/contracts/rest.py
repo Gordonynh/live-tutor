@@ -122,7 +122,8 @@ class ChatSession(Model):
 
 class ChatMessage(Model):
     """One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
-    the lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer."""
+    the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
+was asked aloud (its recognised text) and the answer is the one given to it; never audio."""
 
     id: int
     role: Literal["user", "tutor"]
@@ -130,6 +131,7 @@ class ChatMessage(Model):
     text: str = ""
     material_id: str | None = None
     lesson_id: str | None = None
+    spoken: bool = False
     created_at: float
 
 
@@ -162,8 +164,10 @@ class ChatSessionPatch(Model):
 
 
 class ChatMessageCreate(Model):
-    """``POST /api/sessions/{id}/messages``: a typed question or the answer to it."""
+    """``POST /api/sessions/{id}/messages``: a question (typed, or the recognised text of a spoken one) or the answer
+    to it; ``spoken`` marks a spoken exchange."""
 
     role: Literal["user", "tutor"]
     kind: Literal["ask", "answer"]
     text: str = Field(min_length=1, max_length=4000)
+    spoken: bool = False

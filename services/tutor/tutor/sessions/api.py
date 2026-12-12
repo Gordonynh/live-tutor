@@ -5,7 +5,7 @@
     GET    /api/sessions/{id}          the session and its messages
     PATCH  /api/sessions/{id}          rename / pin (ChatSessionPatch)
     DELETE /api/sessions/{id}          the session and its messages
-    POST   /api/sessions/{id}/messages a typed question or its answer (ChatMessageCreate)
+    POST   /api/sessions/{id}/messages a question (typed or spoken) or its answer (ChatMessageCreate)
 
 A session's ``status`` is read from its lesson every time (prep runs as a server task whether a page watches or
 not); a ready lesson names the session unless the user renamed it. Nothing here logs problem or message text.
@@ -95,7 +95,7 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore) -> APIRou
     @router.post("/{session_id}/messages")
     def add_message(session_id: str, body: ChatMessageCreate) -> ChatMessage:
         found(session_id)
-        msg = sessions.add_message(session_id, body.role, body.kind, body.text.strip() or body.text)
+        msg = sessions.add_message(session_id, body.role, body.kind, body.text.strip() or body.text, spoken=body.spoken)
         if msg is None:
             raise HTTPException(404, detail="no such session")
         return ChatMessage(**msg)
