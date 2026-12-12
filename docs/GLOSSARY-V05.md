@@ -111,7 +111,7 @@
 | 换一页板 | `page`（`k:"page"`） | 清板 | — | — | — | — | — | 全部 `erase` | v0.6 |
 | 控件状态 | 会话状态（`poll.result` 画到卡片上），不是 op | `panel_state` | `gadgetState` | `set_control` | `amend` | — | — | `panel_state` | v0.6 |
 | 颜色 | `BoardTheme` 的键：`ink` / `accent` / `red` / `blue` / `green` / `amber` / `dim` | `hue`（`pencil` / `signal` / …） | 主题色板 | `look` | — | — | — | `hue` | v0.6 |
-| 题卡 | 不引入；左栏原题照片 + `mat.mark` 精确引文标注 | 卡片口吻 | `slab*` | — | — | — | 参考题侧栏 | 题卡口吻 | 不引入 |
+| 题卡 | 不引入；原题照片（v0.8 之后是画布上第 0 栏左边的原题卡片 `.lt-matcard`，之前在左栏）+ `mat.mark` 精确引文标注 | 卡片口吻 | `slab*` | — | — | — | 参考题侧栏 | 题卡口吻 | 不引入 |
 | 纠错签 | 不引入 | `fixtag` | `fixTag` | `fixTag` | — | — | — | `fixtag` | 不引入 |
 | 学生手写 | 不引入 | `scribble` | `scribble` | `scribble` | — | — | — | 学生手写 | 不引入 |
 

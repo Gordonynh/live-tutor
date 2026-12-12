@@ -22,14 +22,22 @@ Specs followed: `UI-FLOW.md` §18, `BOARD-RENDER.md` §7, §8, §9 and the const
 ## How the camera behaves
 
 * **World**: screen = world × z + (x, y). Column n at x = n × (560 + 48); the material card at x = −(w + 48), y = 16, one
-  column wide at most (portrait pages: as tall as a column), the page's own aspect ratio.
+  column wide at most (portrait pages: as tall as a column), the page's own aspect ratio. A typed problem (a `kind:
+  "text"` material, no page image) is drawn by `textPage` (`material.ts`): a line longer than the wrap width (about
+  2.4 : 1 for the whole text, at least 20 cells) wraps onto further rows, closing punctuation never starts a row and a
+  short letter / digit token (`II-1`, `aa`) is not split; so a one-line problem is a block, not a long thin strip. The
+  tutor service still places quotes in the unwrapped layout (line i of n in the i-th band); `TextPage.remap` maps each
+  quad onto the wrapped rows it runs over (`MaterialView`: underlines and rings follow each row, a frame stays one box
+  round them, a `mat.view` focuses the box round the mapped quads).
 * **Default zoom** (`canvasGeom`): two columns + margins across the board when that leaves z ≥ 0.72, else one column
   across; never above 800/560. Column height (layout `pageH`) = the view's height at that zoom, as `pageHeight`
   (clamp(H − 48, 560, 1600), rounded down to 8).
 * **Start**: column 0 with the card before it, centred, at the default zoom (the card alone, fitted, when both do not fit).
 * **Following** (`trackingGoal`): the newest started op decides. A `mat.view` fits the card's band of the quad at the
   card's full width (never cuts the stem left / right) — the problem shows large while it is read. A `mat.mark` leaves the
-  camera alone while the card is in view at ≥ 60 % of its fit zoom, else fits the card. Anything else follows the block
+  camera alone while the card is in view at ≥ 45 % of its fit zoom, else fits the card. The card beside column 0 at the
+  default zoom is about half its fit zoom, so a mark there is drawn where the card is: the camera does not zoom onto
+  the card and back out a few seconds later (at 0.6 it did, for every mark, and the board kept lurching). Anything else follows the block
   being written (or the live answer box) by column: no sideways move while the column is fully on screen; else the column
   with the one before it (or the card before column 0) centred when both fit; else the column alone; vertically the
   column from its top when the item fits that way, else the item's bottom kept above min(85 %, view − cover − 12 px) and
@@ -57,7 +65,7 @@ zoom [0.1, 8] · τ 87 ms · fling decay 140 ms, stop 0.005 px/ms · step cap 10
 16 px · fit margin 48, zoom [0.25, 2] · cover gap 12 px, max 45 % · follow min zoom 0.5, reading zoom [0.5, 2] · quiet
 300 ms, momentum 250 ms · key zoom 1.25 · wheel zoom 0.01, units 1 / 8 / 24 · fling < 80 ms and > 0.05 px/ms · overview
 hold 450 ms · column 560, gap 48, margin 24, two-column min zoom 0.72, max default zoom 800/560 · card top 16, max width
-560, mark readable 0.6.
+560, mark readable 0.45.
 
 ## Not done / known gaps
 
@@ -69,5 +77,9 @@ hold 450 ms · column 560, gap 48, margin 24, two-column min zoom 0.72, max defa
   (the camera follows it there). After the answer the main-track layout is unchanged, as before.
 * The pen of a live answer: unchanged behaviour (once the answer's ops are written the pen may rest on the paused
   main-track op).
+* The camera's `mat.view` band (`BoardView.followGoal`) takes the op's quad as the service sent it, not remapped: on a
+  typed problem with several source lines that wrap, the band is the unwrapped line's share of the card's height, so it
+  can be off by a row or two (the card's own focus inside `MaterialView` does use the remapped box). A one-line typed
+  problem is unaffected (its quad spans the whole height).
 * Pre-existing e2e failures not touched: `demo.spec.ts` p02 (expects 「接入大模型」 in the fallback answer) and the three
   `v05-general.spec.ts` stubbed-lesson tests (texts changed earlier); they failed before this change too.
