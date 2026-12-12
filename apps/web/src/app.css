@@ -41,6 +41,8 @@
   --lt-veil: rgba(255, 254, 251, 0.94);
   --lt-follow-edge: #cbd5e1;
   --lt-follow-bg: #ffffffee;
+  --lt-grid-dot: #e4dfd2; /* v0.8 canvas: the dot grid under the board */
+  --lt-card-edge: #e3ddcf; /* v0.8 canvas: the frame of the material card */
   color: var(--ink);
   font-family: -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   font-size: 15px;
@@ -75,10 +77,9 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .pill.answering { background: var(--accent-soft); color: var(--accent); }
 .pill.listening { background: var(--warm-soft); color: var(--warm); }
 
-.stage { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; padding: 0 22px; min-height: 0; }
+/* v0.8 canvas: a slim column for the outline and the chat; the board (with the problem on it) takes the rest */
+.stage { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 16px; padding: 0 22px; min-height: 0; }
 .left { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-.material-card { padding: 10px; flex: none; }
-.material { width: 100%; max-height: 46vh; border-radius: 8px; background: var(--sunk); }
 .chat { flex: 1; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; }
 .log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 6px; display: flex; flex-direction: column; gap: 8px; }
 .hint { margin: auto 0; color: var(--muted); text-align: center; }
@@ -100,13 +101,19 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
    block above them through data-lt-cover) */
 .board-card > .slider-bars { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 6; width: min(520px, calc(100% - 24px));
   padding: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(31, 42, 68, 0.14); }
-.board { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--lt-board-scroll) transparent;
-  /* the board paints its own paper: BoardView sets --lt-board-bg on this element from its BoardTheme */
-  background: var(--lt-board-bg); }
-.board .lt-col { max-width: 800px; margin: 0 auto; padding-bottom: 28px; }
-/* lines scroll under the pinned figure: fade them out instead of cutting them */
-.board .lt-fig::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 18px; pointer-events: none; border-top: 1px dashed var(--lt-fig-rule); background: linear-gradient(var(--lt-board-bg), var(--lt-fade)); }
-.board .lt-live { max-width: 800px; margin: 0 auto; background: var(--lt-live-bg); border-top: 2px solid var(--lt-live-edge); box-shadow: 0 -8px 18px var(--lt-live-glow); }
+/* v0.8 canvas: the board is a viewport onto a canvas the camera moves (BoardView: drag, wheel / pinch, ⌘ + − 0).
+   It paints its own paper (BoardView sets --lt-board-bg from its BoardTheme) with a dot grid that moves and scales with
+   the camera (--lt-grid-size / -x / -y, set by BoardView). */
+.board { flex: 1; min-width: 0; position: relative; overflow: hidden; overscroll-behavior: contain; cursor: grab;
+  background-color: var(--lt-board-bg);
+  background-image: radial-gradient(circle, var(--lt-grid-dot) 1.1px, transparent 1.5px);
+  background-size: var(--lt-grid-size, 64px) var(--lt-grid-size, 64px);
+  background-position: var(--lt-grid-x, 0) var(--lt-grid-y, 0); }
+.board:active { cursor: grabbing; }
+/* a column is paper on the dots; the problem card is a photo on the board */
+.board .lt-page { background: var(--lt-board-bg); border-radius: 12px; }
+.board .lt-matcard { border-radius: 12px; background: var(--sunk); box-shadow: var(--shadow); outline: 1px solid var(--lt-card-edge); }
+.board .lt-live { margin-top: 12px; padding: 2px 0 4px; border-radius: 10px; background: var(--lt-live-bg); border: 1px solid var(--lt-live-edge); box-shadow: 0 6px 18px var(--lt-live-glow); }
 .veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: var(--lt-veil); padding: 24px; }
 .spinner { color: var(--muted); }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 10px; color: var(--muted); }
@@ -163,18 +170,24 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .veil .prep-progress { margin: 12px auto 0; text-align: center; color: var(--muted); font-size: 13px; max-width: 460px; }
 .failure .settings-link { font-weight: 600; }
 
-/* v0.6 board: the "back to the current line" button the board shows after the student scrolled away (board.ts) */
+/* v0.8 canvas: 「回到书写处」, the pill the board shows top centre once the student moved it (canvas.ts), and 「全图」 */
 .board .lt-follow {
   font: inherit;
   font-size: 13px;
-  padding: 4px 12px;
+  padding: 5px 14px 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--lt-follow-edge);
   background: var(--lt-follow-bg);
   color: var(--ink);
   box-shadow: 0 1px 4px #0002;
   cursor: pointer;
+  animation: lt-pill-in 160ms ease-out;
 }
+.board .lt-follow:hover { border-color: var(--accent); color: var(--accent); }
+@keyframes lt-pill-in { from { opacity: 0; translate: 0 4px; } }
+.board .lt-fit { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--lt-follow-edge); background: var(--lt-follow-bg); color: var(--muted); cursor: pointer; }
+.board .lt-fit:hover { color: var(--ink); border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .board .lt-follow { animation: none; } }
 
 /* ---------- v0.8 dark theme (WP8-I; docs/V05-ARCH.md §9.4, RENDER §25) ----------
    On only while <html data-lt-theme="dark">: board-runtime's `applyPageTheme` sets it from the learner's choice
@@ -224,6 +237,8 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
   --lt-veil: rgba(30, 33, 39, 0.94);
   --lt-follow-edge: #3c414b;
   --lt-follow-bg: #262a31ee;
+  --lt-grid-dot: #2f333b;
+  --lt-card-edge: #3a3f49;
   /* poll cards, the poll timer, the poll chips of the scheme rail */
   --poll-bg: #23262d;
   --poll-edge: #4a4536;
@@ -243,9 +258,9 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
   --poll-off-bg: #2c3038;
   --edge-strong: #4a4f5a; /* hover borders, empty dots */
 }
-:root[data-lt-theme="dark"] .material { filter: brightness(0.9); } /* photos stay photos, a little dimmer */
+:root[data-lt-theme="dark"] .lt-matcard img { filter: brightness(0.9); } /* photos stay photos, a little dimmer */
 /* a typed problem (no photo) is set in the light ink: it keeps a page of the light paper, like a photo (integration) */
-:root[data-lt-theme="dark"] .material .lt-typed { background: #fffefb; }
+:root[data-lt-theme="dark"] .lt-matcard .lt-typed { background: #fffefb; }
 
 /* The board. Lines take their colours from DARK_THEME; what the renderers still draw with light-theme constants (figures,
    tables, picture cards, the old SVG poll card) sits on a light card of the light theme's paper, inside which the
@@ -263,7 +278,6 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
   background: var(--lt-board-bg);
   border-radius: 10px;
 }
-:root[data-lt-theme="dark"] .board .lt-fig::after { background: linear-gradient(#1e2127, rgba(30, 33, 39, 0)); }
 /* vet marks: 「已核验」 tick in the theme's green, 「未核验」 in its dim (marks.ts draws them in fixed light colours) */
 :root[data-lt-theme="dark"] .board [data-vet="ok"] path { stroke: var(--lt-green); }
 :root[data-lt-theme="dark"] .board [data-vet="open"] text { fill: var(--lt-dim); }

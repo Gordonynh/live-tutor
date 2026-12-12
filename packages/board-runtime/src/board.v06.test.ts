@@ -182,18 +182,23 @@ describe('swap, wipe and page', () => {
     expect(block('b1.u1.2').style.display).toBe('block');
   });
 
-  it('turns the page: the old one slides out, then goes; seeking back brings it back', () => {
+  it('starts a new column at a page op: the old one stays on the canvas to its left; seeking back hides the new one', () => {
     const v = view();
     const done = [...first, 'b2.u1.1', 'b2.u1.2'];
+    const col = (n: number) => root.querySelector<HTMLElement>(`.lt-page[data-page="${n}"]`)!;
     v.render(at({ 'b2.u1.3': 0.5 }, done), new Map(), []);
-    expect(block('b1.u1.1').style.transform).toMatch(/^translateX\(-\d/);
-    v.render(at({ 'b2.u1.4': 0.5 }, [...done, 'b2.u1.3']), new Map(), []);
-    expect(block('b1.u1.1').style.display).toBe('none');
-    expect(block('b1.u1.3').style.display).toBe('none');
-    expect(block('b2.u1.4').style.display).toBe('block');
-    v.render(at({}, done), new Map(), []);
-    expect(block('b1.u1.1').style.display).toBe('block');
+    // v0.8 canvas: nothing slides; both columns are on the board, column 1 one column to the right
     expect(block('b1.u1.1').style.transform).toBe('');
+    expect(block('b1.u1.1').style.display).toBe('block');
+    expect(col(1).style.display).toBe('block');
+    expect(col(1).style.left).toBe('608px');
+    v.render(at({ 'b2.u1.4': 0.5 }, [...done, 'b2.u1.3']), new Map(), []);
+    expect(block('b1.u1.1').style.display).toBe('block');
+    expect(block('b2.u1.4').style.display).toBe('block');
+    expect(v.camera()).toMatchObject({ column: 1, columns: 2, focus: 'block:b2.u1.4' });
+    v.render(at({}, first), new Map(), []);
+    expect(col(1).style.display).toBe('none');
+    expect(v.camera().column).toBe(0);
   });
 });
 
@@ -218,10 +223,12 @@ describe('screen reader, theme, following', () => {
   it('stops following when the user scrolls and resumes on the button', () => {
     const v = view();
     expect(v.tracking).toBe(true);
-    root.dispatchEvent(new Event('wheel'));
+    const wheel = new Event('wheel', { cancelable: true });
+    Object.defineProperty(wheel, 'deltaY', { value: 40 });
+    root.dispatchEvent(wheel);
     expect(v.tracking).toBe(false);
     const btn = root.querySelector<HTMLButtonElement>('.lt-follow')!;
-    expect(btn.style.display).toBe('block');
+    expect(btn.style.display).toBe('inline-flex');
     btn.click();
     expect(v.tracking).toBe(true);
     expect(btn.style.display).toBe('none');

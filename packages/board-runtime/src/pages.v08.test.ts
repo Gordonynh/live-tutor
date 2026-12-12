@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // v0.8 pages (WP8-F; V05-ARCH §4.2 「列流、翻页、两列并排」, RENDER §7, §8.4, §8.6, UI §18): the page arrangement of a board
-// (`pageGeom`), the pages on screen (`pageWindow`), the golden lessons laid out in pages (snapshots), and the board:
-// two pages side by side, one page turned sideways, figures pinned again on every page, the pen on the newest copy,
-// turning back and following again, a resize, and generated picture cards drawn by `picRenderer()`.
+// (`pageGeom`), the pages on screen (`pageWindow`), the golden lessons laid out in pages (snapshots), and the board as a
+// canvas (docs/handoff/CANVAS.md): the pages are columns left to right, a pinned copy only where its figure is not beside
+// it, the material card left of column 0, the camera following by column, the student's hand stopping it and new content
+// bringing it back, 「全图」, a resize, and generated picture cards drawn by `picRenderer()`.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnyFig, Lesson, Op, Utt } from '@lt/contracts';
-import { BoardView, PAGE_TURN, sizeItems } from './board';
+import { BoardView, MAT_CARD, sizeItems } from './board';
+import { CAM, CANVAS, laneX } from './camera';
 import { layoutDigest } from './digest';
 import type { FigOp } from './figs';
 import { picGenRenderer } from './figs/pic';
@@ -172,79 +174,68 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-describe('the board in pages', () => {
-  it('puts every block into its page element, the pinned figure at the top of page 1', () => {
+const settle = (v: BoardView) => {
+  v.settleCamera();
+  return v.camera();
+};
+
+describe('the board as a canvas', () => {
+  it('puts every block into its column element, the columns left to right, the pinned figure at the top of column 1', () => {
     size(700, 900);
     view();
-    const pages = [...root.querySelectorAll<HTMLElement>('.lt-col > .lt-page')];
+    const pages = [...root.querySelectorAll<HTMLElement>('.lt-world > .lt-col > .lt-page')];
     expect(pages.map((e) => e.dataset.page)).toEqual(['0', '1', '2']);
+    expect(pages.map((e) => e.style.left)).toEqual(['0px', `${laneX(1)}px`, `${laneX(2)}px`]);
+    expect(laneX(1)).toBe(COLUMN_W + 48);
+    expect(pageEl(1).style.width).toBe(`${COLUMN_W}px`);
     expect([...pageEl(0).children].map((e) => (e as HTMLElement).dataset.id)).toEqual(['fig:N', 'b1.u1.2', 'b1.u1.3']);
     expect([...pageEl(1).children].map((e) => (e as HTMLElement).dataset.id)).toEqual(['pin:N:1', 'b2.u1.2', 'b2.u1.4']);
-    // a pinned copy: `.lt-fig` still names the one figure of the lesson
+    // a pinned copy: `.lt-fig` still names the one figure of the lesson; nothing is sticky on a canvas
     expect(block('pin:N:1').className).toBe('lt-block lt-pin lt-pin-line1d');
     expect(root.querySelectorAll('.lt-fig')).toHaveLength(1);
-    expect(block('pin:N:1').style.position).toBe('sticky');
-    expect(root.dataset.ltCols).toBe('1');
+    expect(block('pin:N:1').style.position).toBe('relative');
+    // the column height is the view's height at the default zoom
+    const cam = view().camera();
+    expect(pageEl(0).style.height).toBe(`${cam.pageH}px`);
+    expect(cam.pageH).toBe(Math.floor(Math.min(1600, Math.max(560, 900 / cam.z0 - 48)) / 8) * 8);
   });
 
-  it('shows two pages side by side on a wide board: n − 1 and n', () => {
+  it('shows every column the lesson has reached and none after it; nothing slides', () => {
     size(1400, 900);
     const v = view();
-    expect(root.dataset.ltCols).toBe('2');
-    const col = root.querySelector<HTMLElement>('.lt-col')!;
-    expect(col.style.maxWidth).toBe(`${2 * PAGE_MAX_W + PAGE_GAP}px`);
-    expect(pageEl(0).style.width).toContain('calc(');
+    expect(v.camera().cols).toBe(2);
     draw(v, { 'b1.u1.3': 0.5 });
     expect(onScreen()).toEqual([0]);
     draw(v, { 'b2.u1.2': 0.5 });
     expect(onScreen()).toEqual([0, 1]);
-    expect(block('b1.u1.2').style.display).toBe('block');
-    expect(block('b2.u1.2').style.display).toBe('block');
-    // the figure is on both pages: where it was placed, and pinned at the top of page 1
-    expect(block('fig:N').style.display).toBe('block');
-    expect(block('pin:N:1').style.display).toBe('block');
-    expect(pageEl(1).style.transform).toBe('');
-    expect(v.pageInfo()).toMatchObject({ cols: 2, count: 3, n: 1, from: 0, to: 1, browse: null });
-  });
-
-  it('turns two pages: the left one slides out, the others move one place, then the left one goes', () => {
-    size(1400, 900);
-    const v = view();
-    draw(v, { 'b3.u1.1': 0.5 });
-    expect(onScreen()).toEqual([0, 1, 2]);
-    expect(pageEl(0).style.position).toBe('absolute');
-    expect(block('b1.u1.2').style.transform).toMatch(/^translateX\(-\d/);
-    expect(Number(block('b1.u1.2').style.opacity)).toBeLessThan(1);
-    expect(pageEl(1).style.transform).toMatch(/^translateX\(calc\([\d.]+% \+ [\d.]+px\)\)$/);
-    expect(pageEl(2).style.transform).toBe(pageEl(1).style.transform);
     draw(v, { 'b3.u1.2': 0.5 });
-    expect(onScreen()).toEqual([1, 2]);
-    expect(pageEl(0).style.position).toBe('');
-    expect(pageEl(1).style.transform).toBe('');
-    expect(block('b1.u1.2').style.display).toBe('none');
-    // seeking back brings page 0 back
-    draw(v, { 'b2.u1.4': 0.5 });
-    expect(onScreen()).toEqual([0, 1]);
+    expect(onScreen()).toEqual([0, 1, 2]);
     expect(block('b1.u1.2').style.display).toBe('block');
     expect(block('b1.u1.2').style.transform).toBe('');
+    expect(pageEl(2).style.transform).toBe('');
+    // seeking back: the later columns leave the board
+    draw(v, { 'b1.u1.3': 0.5 });
+    expect(onScreen()).toEqual([0]);
+    expect(v.camera()).toMatchObject({ column: 0, columns: 3 });
   });
 
-  it('turns one page sideways on a narrow board: the old one out to the left, the new one in from the right', () => {
-    size(700, 900);
+  it('shows a pinned copy only when its figure is not beside it on screen', () => {
+    size(1400, 900);
     const v = view();
-    draw(v, { 'b2.u1.1': 0.5 });
-    expect(onScreen()).toEqual([0, 1]);
-    expect(pageEl(0).style.position).toBe('absolute');
-    expect(block('b1.u1.2').style.transform).toMatch(/^translateX\(-\d/);
-    expect(pageEl(1).style.transform).toMatch(/^translateX\(calc\([\d.]+% \+ 0px\)\)$/);
-    // the pinned figure comes in with its page
+    draw(v, { 'b2.u1.3': 0.5 });
+    // two columns side by side: the figure itself is in column 0, right beside column 1
+    expect(block('fig:N').style.display).toBe('block');
+    expect(block('pin:N:1').style.display).toBe('none');
+    expect(v.pen()).toMatchObject({ id: 'b2.u1.3', block: 'fig:N' });
+    // one column at a time: the copy is the only one on screen
+    size(700, 900);
+    const w = view();
+    draw(w, { 'b2.u1.3': 0.5 });
     expect(block('pin:N:1').style.display).toBe('block');
-    draw(v, { 'b2.u1.2': 0.5 });
-    expect(onScreen()).toEqual([1]);
-    expect(v.pageInfo()).toMatchObject({ cols: 1, n: 1, from: 1, to: 1 });
+    expect(w.pen()).toMatchObject({ id: 'b2.u1.3', block: 'pin:N:1' });
   });
 
-  it('breaks pages by the board height and turns a page without a page op in 400 ms of its first block', () => {
+  it('breaks columns by the board height', () => {
     size(700, 420);
     const lines = Array.from({ length: 24 }, (_, i) => ({ k: 'text' as const, role: 'derive' as const, runs: [tx(`第 ${i + 1} 行：一段足够长的推导文字`)] }));
     const long = lesson([[utt('b1.u1', lines)]]);
@@ -252,157 +243,200 @@ describe('the board in pages', () => {
     const pages = [...root.querySelectorAll<HTMLElement>('.lt-page')];
     expect(pages.length).toBeGreaterThan(1);
     const first = pages[1]!.firstElementChild as HTMLElement;
-    const id = first.dataset.id!;
-    const dur = allOps(long).find((o) => o.id === id)!.dur;
-    // 200 ms into the first block of page 1: half way through the turn
-    draw(v, { [id]: 200 / dur }, long);
+    draw(v, { [first.dataset.id!]: 0.1 }, long);
     expect(onScreen()).toEqual([0, 1]);
-    expect(pages[1]!.style.transform).toMatch(/^translateX\(calc\([\d.]+% \+ 0px\)\)$/);
-    draw(v, { [id]: PAGE_TURN.ms / dur }, long);
-    expect(onScreen()).toEqual([1]);
-    expect(pages[1]!.style.transform).toBe('');
+    expect(v.camera().column).toBe(1);
   });
 
-  it('lays out with no automatic page breaks while the board is not measured', () => {
+  it('lays out with no automatic column breaks while the board is not measured', () => {
     const lines = Array.from({ length: 40 }, (_, i) => ({ k: 'text' as const, role: 'derive' as const, runs: [tx(`第 ${i + 1} 行`)] }));
     view(lesson([[utt('b1.u1', lines)]]));
     expect(root.querySelectorAll('.lt-page')).toHaveLength(1);
   });
-
-  it('puts the pen on the copy of a figure on the newest page on screen', () => {
-    size(1400, 900);
-    const v = view();
-    draw(v, { 'b2.u1.3': 0.5 });
-    expect(v.pen()).toMatchObject({ id: 'b2.u1.3', block: 'pin:N:1' });
-  });
 });
 
-describe('turning back and following again', () => {
+describe('the camera', () => {
   const now = (t: number) => vi.spyOn(performance, 'now').mockReturnValue(t);
-  const key = (k: string) => root.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+  const wheel = (dx: number, dy: number, mods: Partial<WheelEvent> = {}) => {
+    const e = new Event('wheel', { cancelable: true });
+    for (const [k, val] of Object.entries({ deltaX: dx, deltaY: dy, deltaMode: 0, clientX: 300, clientY: 200, ...mods })) Object.defineProperty(e, k, { value: val });
+    root.dispatchEvent(e);
+  };
+  const transform = () => root.querySelector<HTMLElement>('.lt-world')!.style.transform;
 
-  it('shows the page before on ←, stops following, and comes back on → or the button', () => {
-    size(700, 900);
-    now(1000);
-    const v = view();
-    draw(v, { 'b3.u1.2': 0.5 });
-    expect(onScreen()).toEqual([2]);
-    key('ArrowLeft');
-    expect(onScreen()).toEqual([1]);
-    expect(v.tracking).toBe(false);
-    expect(v.pageInfo().browse).toBe(1);
-    const btn = root.querySelector<HTMLButtonElement>('.lt-follow')!;
-    expect(btn.style.display).toBe('block');
-    key('ArrowLeft');
-    expect(onScreen()).toEqual([0]);
-    key('ArrowLeft');
-    expect(onScreen()).toEqual([0]);
-    key('ArrowRight');
-    expect(onScreen()).toEqual([1]);
-    key('ArrowRight');
-    expect(onScreen()).toEqual([2]);
-    expect(v.tracking).toBe(true);
-    key('ArrowLeft');
-    btn.click();
-    expect(onScreen()).toEqual([2]);
-    expect(v.pageInfo().browse).toBeNull();
-    expect(btn.style.display).toBe('none');
+  it('starts with column 0 and the material card before it, centred at the default zoom', () => {
+    size(1400, 900);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: false });
+    v.setMaterialPage({ w: 1600, h: 900 });
+    v.setLesson(L, collectItems(uttsOf(L)));
+    const cam = v.camera();
+    expect(cam.card).toEqual({ x: -(MAT_CARD.maxW + CANVAS.gap), y: MAT_CARD.top, w: MAT_CARD.maxW, h: (MAT_CARD.maxW * 900) / 1600 });
+    const span = 2 * COLUMN_W + CANVAS.gap;
+    expect(cam.z).toBeCloseTo(cam.z0, 6);
+    expect(cam.x).toBeCloseTo((1400 - span * cam.z0) / 2 + (MAT_CARD.maxW + CANVAS.gap) * cam.z0, 4);
+    expect(cam.y).toBe(CAM.topPx);
+    const card = root.querySelector<HTMLElement>('.lt-world > .lt-matcard')!;
+    expect(card.style.display).toBe('block');
+    expect(card.style.left).toBe(`${-(MAT_CARD.maxW + CANVAS.gap)}px`);
+    expect(transform()).toMatch(/^translate\([\d.]+px, ?16px\) scale\([\d.]+\)$/);
   });
 
-  it('never shows a page the lesson has not reached; two pages side by side turn back by one', () => {
+  it('follows by column: the current column with the one before it, centred', () => {
+    size(1400, 900);
+    const v = view();
+    draw(v, { 'b3.u1.2': 0.5 });
+    const cam = settle(v);
+    expect(cam.focus).toBe('block:b3.u1.2');
+    const span = 2 * COLUMN_W + CANVAS.gap;
+    expect(cam.x).toBeCloseTo((1400 - span * cam.z) / 2 - laneX(1) * cam.z, 4);
+    expect(cam.y).toBe(CAM.topPx);
+  });
+
+  it('moves the camera onto the material card while a mat op is the newest one, and back to the column after', () => {
+    size(1400, 900);
+    const M = lesson([[utt('b1.u1', [{ k: 'mat.view', mat: 'D1', page: 0, quad: [0, 0, 1, 0, 1, 1, 0, 1] }, { k: 'mat.mark', mat: 'D1', page: 0, style: 'ring', quads: [[0.1, 0.1, 0.3, 0.1, 0.3, 0.2, 0.1, 0.2]], src: 'q1.L1[0:2]', coarse: false }, { k: 'text', role: 'derive', runs: [tx('第一行')] }])]]);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    v.setMaterialPage({ w: 1600, h: 900 });
+    v.setLesson(M, collectItems(uttsOf(M)));
+    const matOp = M.stanzas[0]!.utts[0]!.ops[0]! as Extract<Op, { k: 'mat.view' }>;
+    v.render((id) => (id === 'b1.u1.1' ? 0.5 : 0), new Map(), [], [[matOp, 0.5]]);
+    let cam = v.camera();
+    expect(cam.focus).toBe('mat:b1.u1.1');
+    // the card's whole width in view, larger than the reading zoom
+    const card = cam.card!;
+    expect(cam.z).toBeGreaterThan(cam.z0);
+    expect(card.x * cam.z + cam.x).toBeGreaterThanOrEqual(0);
+    expect((card.x + card.w) * cam.z + cam.x).toBeLessThanOrEqual(1400);
+    // a mark while the card is in view does not move it
+    const before = { x: cam.x, y: cam.y, z: cam.z };
+    v.render((id) => (id === 'b1.u1.1' ? 1 : id === 'b1.u1.2' ? 0.5 : 0), new Map(), [], [[matOp, 1]]);
+    cam = v.camera();
+    expect(cam.focus).toBe('mat:b1.u1.2');
+    expect({ x: cam.x, y: cam.y, z: cam.z }).toEqual(before);
+    // the first line: back to the reading zoom, column 0 with the card before it
+    v.render((id) => (id === 'b1.u1.3' ? 0.5 : 1), new Map(), [], [[matOp, 1]]);
+    cam = v.camera();
+    expect(cam.focus).toBe('block:b1.u1.3');
+    expect(cam.z).toBeCloseTo(cam.z0, 6);
+  });
+
+  it('stops following when the student pans or zooms; the pill brings it back', () => {
     size(1400, 900);
     now(1000);
     const v = view();
     draw(v, { 'b2.u1.2': 0.5 });
-    key('ArrowRight');
-    key('ArrowLeft'); // pages 0 and 1 are both on screen already
-    expect(onScreen()).toEqual([0, 1]);
+    const z = settle(v).z;
+    wheel(0, 50);
+    expect(v.tracking).toBe(false);
+    const pill = root.querySelector<HTMLButtonElement>('.lt-follow')!;
+    expect(pill.style.display).toBe('inline-flex');
+    expect(pill.textContent).toBe('回到书写处');
+    expect(v.camera().y).toBe(CAM.topPx - 50);
+    // ctrl + wheel zooms about the pointer: the world point under it stays put
+    const c = v.camera();
+    const wx = (300 - c.x) / c.z;
+    wheel(0, -100, { ctrlKey: true });
+    const d = v.camera();
+    expect(d.z).toBeCloseTo(z * Math.exp(1), 6);
+    expect((300 - d.x) / d.z).toBeCloseTo(wx, 6);
+    pill.click();
     expect(v.tracking).toBe(true);
-    draw(v, { 'b3.u1.2': 0.5 });
-    expect(onScreen()).toEqual([1, 2]);
-    key('ArrowLeft');
-    expect(onScreen()).toEqual([0, 1]);
+    expect(pill.style.display).toBe('none');
   });
 
-  it('follows again when new content appears after the student has let go for 300 ms', () => {
-    size(700, 900);
+  it('follows again when new content starts after the student has let go for 300 ms', () => {
+    size(1400, 900);
     const t = now(1000);
     const v = view();
-    draw(v, { 'b3.u1.2': 0.5 });
-    key('ArrowLeft');
+    draw(v, { 'b2.u1.2': 0.5 });
+    wheel(0, 50);
     t.mockReturnValue(1100);
-    draw(v, { 'b3.u1.3': 0.2 }); // new content, but only 100 ms after the key
-    expect(onScreen()).toEqual([1]);
+    draw(v, { 'b2.u1.4': 0.2 }); // new content, but only 100 ms after the wheel
     expect(v.tracking).toBe(false);
     t.mockReturnValue(1500);
-    draw(v, { 'b3.u1.3': 0.6 }); // same block: nothing new
-    expect(onScreen()).toEqual([1]);
-    draw(v, { 'b3.u1.2': 0.5 }); // seeking back changes the active block: new content for the board
-    expect(onScreen()).toEqual([2]);
+    draw(v, { 'b2.u1.4': 0.6 }); // the same item: following resumes now that the student has let go
     expect(v.tracking).toBe(true);
-  });
-
-  it('turns pages with a sideways swipe or wheel, one per gesture', () => {
-    size(700, 900);
-    const t = now(1000);
-    const v = view();
-    draw(v, { 'b3.u1.2': 0.5 });
-    const touch = (type: string, x: number, y: number) => {
-      const e = new Event(type);
-      Object.defineProperty(e, type === 'touchend' ? 'changedTouches' : 'touches', { value: [{ clientX: x, clientY: y }] });
-      root.dispatchEvent(e);
-    };
-    touch('touchstart', 100, 100);
-    touch('touchend', 260, 110); // to the right: the page before
-    expect(onScreen()).toEqual([1]);
-    touch('touchstart', 100, 100);
-    touch('touchend', 120, 300); // mostly down: a scroll, not a turn
-    expect(onScreen()).toEqual([1]);
+    wheel(0, 50);
     t.mockReturnValue(2000);
-    const wheel = (dx: number) => {
-      const e = new Event('wheel');
-      Object.defineProperty(e, 'deltaX', { value: dx });
-      Object.defineProperty(e, 'deltaY', { value: 0 });
-      root.dispatchEvent(e);
-    };
-    wheel(-30);
-    expect(onScreen()).toEqual([1]);
-    wheel(-40); // 70 px to the left in all: the page before
-    expect(onScreen()).toEqual([0]);
-    wheel(80); // within the same gesture: no second turn
-    expect(onScreen()).toEqual([0]);
-    t.mockReturnValue(3000);
-    wheel(80);
-    expect(onScreen()).toEqual([1]);
+    draw(v, { 'b2.u1.4': 0.7 }); // nothing new: stays where the student put it
+    expect(v.tracking).toBe(false);
   });
 
-  it('keeps the active block of the right page in view when two pages stand side by side', () => {
+  it('zooms with the keyboard, fits everything with 0 and 全图, pans with the arrows', () => {
+    size(1400, 900);
+    now(1000);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    v.setMaterialPage({ w: 1600, h: 900 });
+    v.setLesson(L, collectItems(uttsOf(L)));
+    draw(v, { 'b3.u1.2': 0.5 });
+    const z = v.camera().z;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', metaKey: true, cancelable: true }));
+    expect(v.camera().z).toBeCloseTo(z * CAM.keyZoom, 6);
+    expect(v.tracking).toBe(false);
+    expect(v.camera().followZ).toBeCloseTo(z * CAM.keyZoom, 6);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true }));
+    const all = v.camera();
+    // three columns and the card, side by side (jsdom has no layout: the columns are as tall as the card here)
+    const w = laneX(2) + COLUMN_W + MAT_CARD.maxW + CANVAS.gap;
+    const h = all.card!.y + all.card!.h;
+    expect(all.z).toBeCloseTo(Math.max(CAM.fitMin, Math.min(1400 / (w + CAM.fitMargin), 900 / (h + CAM.fitMargin))), 6);
+    const x = all.x;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    expect(v.camera().x).toBeCloseTo(x - laneX(1) * all.z, 6);
+    root.querySelector<HTMLButtonElement>('.lt-fit')!.click();
+    expect(v.camera().x).toBeCloseTo(x, 6);
+    // typing never moves the board
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true }));
+    expect(v.camera().z).toBeCloseTo(all.z, 6);
+  });
+
+  it('keeps the item above what floats over the bottom of the board', () => {
     size(1400, 400);
-    const v = view();
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    v.setLesson(L, collectItems(uttsOf(L)));
+    const cover = document.createElement('div');
+    cover.setAttribute('data-lt-cover', '');
+    document.body.append(cover);
+    const box = (top: number, h: number, left = 0, w = 1400) => ({ top, left, right: left + w, bottom: top + h, width: w, height: h, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(box(0, 400));
+    vi.spyOn(cover, 'getBoundingClientRect').mockReturnValue(box(300, 100, 400, 600));
+    // the item: 60 px tall, 240 world px down the column (the world's origin is where the camera puts it)
+    const world = root.querySelector<HTMLElement>('.lt-world')!;
     const target = block('b2.u1.4');
-    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ top: 0, left: 0, right: 1400, bottom: 400, width: 1400, height: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
-    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 700, left: 724, right: 1400, bottom: 760, width: 676, height: 60, x: 724, y: 700, toJSON: () => ({}) } as DOMRect);
+    vi.spyOn(world, 'getBoundingClientRect').mockImplementation(() => {
+      const c = v.camera();
+      return box(c.y, 0, c.x, 0);
+    });
+    vi.spyOn(target, 'getBoundingClientRect').mockImplementation(() => {
+      const c = v.camera();
+      return box(c.y + 240 * c.z, 60 * c.z, c.x + laneX(1) * c.z, COLUMN_W * c.z);
+    });
     draw(v, { 'b2.u1.4': 0.5 });
-    // bottom 760 must come above 85 % of the 400 px view
-    expect(root.scrollTop).toBeGreaterThan(0);
-    expect(root.scrollTop).toBeCloseTo(760 - 400 * 0.85, 0);
+    const c = v.camera();
+    // bottom of the item at most at min(85 %, 400 − cover 104 − 12)
+    const bottom = Math.min(0.85 * 400, 400 - 104 - CAM.occGap);
+    expect((240 + 60) * c.z + c.y).toBeLessThanOrEqual(bottom + 0.01);
+    expect((240 + 60) * c.z + c.y).toBeGreaterThan(bottom - 1);
   });
 });
 
 describe('resize', () => {
-  it('lays the lesson out again for a new arrangement and redraws the last frame', () => {
-    size(700, 900);
+  it('lays the lesson out again for a new column height and redraws the last frame', () => {
+    size(1400, 900);
     const v = view();
     draw(v, { 'b2.u1.2': 0.5 });
-    expect(onScreen()).toEqual([1]);
-    size(1400, 900);
+    const h = v.camera().pageH;
+    size(1400, 600);
     v.resize();
-    expect(root.dataset.ltCols).toBe('2');
+    expect(v.camera().pageH).toBeLessThan(h);
+    expect(pageEl(0).style.height).toBe(`${v.camera().pageH}px`);
     expect(onScreen()).toEqual([0, 1]);
     expect(block('b2.u1.2').style.display).toBe('block');
-    // the same arrangement and page height: nothing is laid out again
+    // the same column height: nothing is laid out again
     const before = pageEl(0);
-    size(1404, 902);
+    size(1404, 602);
     v.resize();
     expect(pageEl(0)).toBe(before);
   });

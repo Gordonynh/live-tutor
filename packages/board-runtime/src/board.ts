@@ -16,30 +16,35 @@
 //   screen reader   a visually hidden <ol aria-live="polite"> lists every block once it is fully written
 //   theme           `BoardTheme` colours, also set as CSS custom properties on the root
 //   reduced motion  a block with progress > 0 is shown whole; no mask, no pen
-//   follow          the active block is kept between 15 % and 85 % of the view (minus what `[data-lt-cover]`
-//                   elements hide); the user's own scrolling stops that until new content appears and they
-//                   have let go for 300 ms; a 「回到当前」 button brings it back at once
+//   follow          see v0.8 canvas below
 //
-// v0.8 (V05-ARCH §4.2 「列流、翻页、两列并排」, §9.4 WP8-F; RENDER §7, §8.4, §8.6; UI §18):
-//   pages           the column is laid out in pages as tall as the board (`pageGeom`: clamp(view − 48, 560, 1600)
-//                   column px); each page is its own element (`.lt-page`) and starts with the figures it refers to
-//                   pinned on top (the layout's `pin` blocks, sticky like every figure)
-//   two pages       a board at least 2 × 560 + 48 px wide shows pages n − 1 and n side by side; when the lesson turns
-//                   to page n + 1 the left page slides out, the right one moves left and the new one comes in
-//   one page        a narrower board shows page n alone and turns it sideways (the old page slides out to the left,
-//                   the new one comes in from the right); a page break without a `page` op turns in 400 ms of the
-//                   writing of its first block, so it stays a pure function of op progress
-//   turning back    ← / → (and a sideways swipe or wheel) show earlier pages; like scrolling, that stops following
-//                   until new content appears and the student has let go for 300 ms, or 「回到当前」
-//   resize          a change of the arrangement or of the page height lays the lesson out again and redraws the
-//                   last frame
+// v0.8 canvas (docs/handoff/CANVAS.md; RENDER §7, §8, §9; UI §18): the board is one world surface (`.lt-world`) that a
+// camera pans and zooms (a CSS transform; `camera.ts` is the math, `canvas.ts` the input and the frames):
+//   columns         the layout's pages (`layoutColumn(…, { pageH })`, pageH = the view's height at the default zoom)
+//                   are columns left to right, column n at x = n × (560 + 48); a column is on the board once the
+//                   lesson has reached it; nothing turns or slides any more — the camera moves instead
+//   material        the problem photo / typed problem is the first card on the canvas, left of column 0, one column
+//                   wide (its natural aspect ratio; a portrait page is as tall as a column); `MaterialView` draws it
+//                   and its marks; a `mat.view` / `mat.mark` that is the latest op brings the camera onto the card
+//   pinned figures  a figure pinned again at the top of a later column shows only when its own column is not beside
+//                   it on screen (two columns side by side: the copy waits until the original is two columns back)
+//   follow          the item being written is kept in view by column (the current one with the one before it, or
+//                   with the material card before column 0); the camera moves only when it leaves the 15 % – 85 %
+//                   safe box (less what `[data-lt-cover]` elements hide + 12 px), smoothed (87 ms); the student's own
+//                   drag / wheel / pinch / keys stop that (the pill 「回到书写处」 brings it back; a new item does after
+//                   300 ms of quiet); 「全图」 shows the whole board
+//   live answers    are written on the canvas below the last line of the current column, and followed
+//   resize          a change of the column height lays the lesson out again and redraws the last frame
 //   pic gen         a generated picture's card is drawn by `picRenderer()` (`figs/registry.ts`) at its reserved height
 import type { AnyFig, FigTable, Lesson, Material, Op, OpLineMark, Page, Run, TabStyle, TextRole } from '@lt/contracts';
 import { cellProgress, figPlaced, figRenderer, picRenderer, tabHeight, tabSvg, tableHeight, tableSvg, type FigOp, type FigRenderer, type GridOp, type PicGenOp, type PicRenderer } from './figs';
 import { ROUGH, readTip, sketchLine, sketchRect, sketchSvg, type Stroke } from './figs/sketch';
 import { pollCardHeight, pollCardSvg } from './figs/tab';
 import { BOARD_FONT } from './font';
-import { COLUMN_W, DEFAULT_LAYOUT, PAGE_GAP, PAGE_MAX_W, TERM, VET_ROW, estimateMeasurer, layoutColumn, lineMetrics, glossSpot, pageGeom, pageWindow, picBox, tableItemId, vetSpot, type Block, type BoardItem, type Line, type Measurer, type PageGeom } from './layout';
+import { COLUMN_W, DEFAULT_LAYOUT, TERM, VET_ROW, estimateMeasurer, layoutColumn, lineMetrics, glossSpot, picBox, tableItemId, vetSpot, type Block, type BoardItem, type Line, type Measurer } from './layout';
+import { CAM, CANVAS, canvasGeom, inView, laneX, overviewGoal, trackingGoal, unionRect, type Rect, type View } from './camera';
+import { CanvasCamera } from './canvas';
+import type { MatOp } from './materialView';
 import { emphasisColor, inlineAnnots, lineMarkGeom, markPathsSvg, vetMarkSvg, type Annot, type LineMarkGeom } from './marks';
 import { PEN, penAt, penPath, penSprite, type PenPath, type PenSeg, type PenTip } from './pen';
 import { sweepD, sweepFront, sweepRow, textUnits, type Sweep, type SweepRow, type SweepUnit } from './sweep';
@@ -65,16 +70,13 @@ function blockSvg(h: number): SVGSVGElement {
   return svg;
 }
 
-/** px: a block cut by the pinned figure is scrolled out whole when that takes no more than this */
-const SNAP_MAX = 140;
-/** follow band (share of the view) and the user's grace period (RENDER §8.4, §8.6) */
-export const FOLLOW = { top: 0.15, bottom: 0.85, idleMs: 300, coverPollMs: 250 } as const;
+/** follow safe box (share of the view) and the student's quiet period (RENDER §8.4, §8.6); see `CAM` for the rest */
+export const FOLLOW = { top: CAM.safeLo, bottom: CAM.safeHi, idleMs: CAM.quietMs, coverPollMs: 250 } as const;
 /**
- * v0.8 page turns: ms a turn takes when no `page` op times it (a page that starts because the last one is full turns
- * in this much of the writing of its first block); px of sideways swipe / wheel that turns one page; ms before the
- * next sideways gesture turns another
+ * v0.8 canvas: world y of the top of the material card; most a card is wide (one column); a `mat.mark` leaves the camera
+ * alone while the card is in view at least this share of the zoom that fits it to the view
  */
-export const PAGE_TURN = { ms: 400, swipePx: 48, wheelPx: 60, gestureMs: 400 } as const;
+export const MAT_CARD = { top: 16, maxW: CANVAS.colW, readable: 0.6 } as const;
 
 /** What a written block needs to draw itself: a layout block, or a swap's content over it. */
 type LineSpec = Pick<Block, 'id' | 'kind' | 'role' | 'size' | 'lines' | 'scale' | 'right' | 'h' | 'vet' | 'vet_why' | 'card' | 'tag' | 'marks' | 'glosses' | 'units'>;
@@ -656,11 +658,13 @@ class FigBlock {
     // name the one figure of the lesson
     this.el.className = block.pin ? `lt-block lt-pin lt-pin-${fig.kind}` : `lt-block lt-fig lt-fig-${fig.kind}`;
     this.el.dataset.id = block.id;
-    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none;position:sticky;top:0;z-index:2;background:var(--lt-board-bg,${opts.theme.paper});user-select:none`;
+    // v0.8 canvas: no longer sticky (nothing scrolls under it); a figure that turns takes the pointer itself
+    this.el.style.cssText = `aspect-ratio:${COLUMN_W}/${block.h};display:none;position:relative;z-index:2;background:var(--lt-board-bg,${opts.theme.paper});user-select:none`;
     this.svg = blockSvg(block.h);
     this.el.append(this.svg);
     if (renderer.drag !== 'rotate') return;
     this.el.title = '拖动旋转，双击复位';
+    this.el.dataset.ltDrag = 'rotate';
     this.el.style.cursor = 'grab';
     this.el.style.touchAction = 'none';
     let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
@@ -1045,26 +1049,36 @@ export interface BoardViewOptions {
   picGenUrl?: PicGenUrl;
 }
 
-/** v0.8: where the board is in its pages (for a page indicator; changes only with `render`). */
-export interface BoardPages {
-  /** pages side by side */
+/** v0.8 canvas: where the camera is and what it follows (tests, the `__lt` debugging hook). */
+export interface BoardCamera {
+  /** the view as applied: pan (CSS px of the world origin) and zoom */
+  x: number;
+  y: number;
+  z: number;
+  /** where it is going */
+  goal: View;
+  /** whether it follows the writing */
+  tracking: boolean;
+  /** the default zoom, whether two columns fit side by side at it, the column height (world units) */
+  z0: number;
   cols: 1 | 2;
-  /** number of pages of the lesson */
-  count: number;
-  /** page the lesson is on */
-  n: number;
-  /** first and last page on screen */
-  from: number;
-  to: number;
-  /** page the student turned back to; null while the board shows the current one */
-  browse: number | null;
+  pageH: number;
+  /** the reading zoom following uses */
+  followZ: number;
+  /** column the lesson is on, and how many columns the lesson has */
+  column: number;
+  columns: number;
+  /** what the camera follows: `block:<id>`, `live:<op>`, `mat:<op>`, or '' (nothing written yet) */
+  focus: string;
+  /** the material card (world), null without one */
+  card: Rect | null;
 }
 
 type LiveBlock = LineBlock | TabBlock | PollBlock;
 type AnyView = LineBlock | FigBlock | TableBlock | TabBlock | PicBlock | PicGenBlock | PollBlock;
 type CardView = TabBlock | PicBlock | PicGenBlock | PollBlock;
 
-/** The pen as last drawn, in column coordinates (560 wide), with the block it is on. */
+/** The pen as last drawn, in world coordinates (columns 560 wide from x = 0), with the block it is on. */
 export interface BoardPen extends PenTip {
   block: string;
 }
@@ -1078,6 +1092,9 @@ interface PenOp {
   before?: FigOp[];
 }
 
+/** What the camera follows: a block of the columns, the live answer, or the material card (a `mat.*` op). */
+type Focus = { key: string; kind: 'block'; id: string } | { key: string; kind: 'live' } | { key: string; kind: 'mat'; op: MatOp } | null;
+
 const uttOf = (id: string): string => id.slice(0, id.lastIndexOf('.'));
 const PEN_KINDS = new Set(['text', 'math', 'tab', 'poll', 'fig.show', 'fig.mark', 'fig.grid', 'line.mark', 'swap', 'pic']);
 
@@ -1087,18 +1104,23 @@ function spokenRuns(runs: readonly Run[], spoken?: string): string {
   return runs.map((r) => (r.t === 'math' ? ` 公式 ${r.s} ` : r.s)).join('').replace(/\s+/g, ' ').trim();
 }
 
-const ceil8 = (v: number): number => (v > 0 ? Math.ceil(v / 8) * 8 : 0);
+type MatList = readonly (readonly [MatOp, number])[];
 
 export class BoardView {
+  /** the canvas: everything the camera moves */
+  private readonly world: HTMLDivElement;
+  /** the columns (world origin) */
   private readonly col: HTMLDivElement;
+  /** v0.8 canvas: the material card, left of column 0 (`MaterialView` draws into it) */
+  private readonly matHost: HTMLDivElement;
   private readonly liveBox: HTMLDivElement;
   private readonly penEl: HTMLDivElement;
-  /** clips the pen sprite to the column, so a tip at the right edge never widens the scroll area */
+  /** screen-space layer of the pen: the sprite stays 24 px whatever the zoom */
   private readonly penLayer: HTMLDivElement;
   private readonly srList: HTMLOListElement;
-  private readonly followBtn: HTMLButtonElement;
+  private readonly cam: CanvasCamera;
   private lines = new Map<string, LineBlock>();
-  /** figure name → its blocks (a figure pinned again on a later page has more than one) */
+  /** figure name → its blocks (a figure pinned again on a later column has more than one) */
   private figs = new Map<string, FigBlock[]>();
   private tables = new Map<string, TableBlock>();
   /** v0.5 script tables, picture cards and v0.6 choice cards, by block id */
@@ -1110,9 +1132,11 @@ export class BoardView {
   /** v0.6: per tag, the swap op ids in lesson order, and the wipe ops */
   private swapsOf = new Map<string, string[]>();
   private wipesOf = new Map<string, Op[]>();
-  /** v0.6: page of every block, the pages (op that opens each, first block), the figures referred to on each */
+  /** v0.6: column of every block, the columns (op that opens each, first block) */
   private pageOf = new Map<string, number>();
   private pages: { op: string | null; first: string | null }[] = [{ op: null, first: null }];
+  /** v0.8: column where each figure is placed first (its pinned copies are on later ones) */
+  private figHome = new Map<string, number>();
   /** v0.5: block id -> the row wrapper it shares with other term cards */
   private rows = new Map<string, HTMLDivElement>();
   /** block ids in column order (top to bottom), with their views */
@@ -1125,43 +1149,50 @@ export class BoardView {
   private penOps: PenOp[] = [];
   private lastPen: BoardPen | null = null;
   private srKey = '';
-  /** follow: whether the board keeps the active block in view; when the user last scrolled */
-  private trackingOn = true;
-  private userAt = -Infinity;
-  private cover = 0;
-  private coverAt = -Infinity;
   private readonly now: () => number;
-  /** v0.8: one element per page of the layout, in order; how the board shows them */
+  /** v0.8: one element per column of the layout, in order */
   private pageEls: HTMLDivElement[] = [];
-  private geom: PageGeom = pageGeom(0, 0);
-  /** v0.8: page the lesson is on (as last drawn); page the student turned back to (null: the current one) */
+  private geom = canvasGeom(0, 0);
+  /** v0.8: column the lesson is on (as last drawn) */
   private curPage = 0;
-  private browseAt: number | null = null;
-  private pageState: BoardPages = { cols: 1, count: 1, n: 0, from: 0, to: 0, browse: null };
   private picGenUrl: PicGenUrl | undefined;
   /** v0.8: what `setLesson` was given (laid out again on resize) and the arguments of the last `render` (redrawn) */
-  private given: { lesson: Lesson; items: BoardItem[] } | null = null;
+  private given: { lesson: Lesson; items: BoardItem[]; ops?: readonly Op[] } | null = null;
   private lastFrame: Parameters<BoardView['render']> | null = null;
-  /** v0.8 sideways gestures: when the last one turned a page, the wheel's sideways sum, where a touch began */
-  private gestureAt = -Infinity;
-  private wheelX = 0;
-  private touch: { x: number; y: number } | null = null;
   private resizeObs: { disconnect(): void } | null = null;
+  /** v0.8 canvas: the material page size (null: no card), whether the camera has been placed for the first time */
+  private matSize: { w: number; h: number } | null = null;
+  private homed = false;
+  /** the main track's ops in timeline order (what was started last decides what the camera follows) */
+  private mainOrder: Op[] = [];
+  private focusNow: Focus = null;
+  private focusKey = '';
 
   constructor(readonly root: HTMLElement, private readonly opts: BoardViewOptions) {
     root.classList.add('lt-board');
+    if (!root.style.position) root.style.position = 'relative';
+    root.style.overflow = 'hidden';
+    // clip, not a scroll container: nothing (focus, find in page) can scroll the board under the camera
+    root.style.overflow = 'clip';
+    root.style.touchAction = 'none';
+    root.style.userSelect = 'none';
     this.picUrl = opts.picUrl;
     this.theme = makeTheme(opts.theme);
     this.reduced = opts.reducedMotion ?? (typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)').matches : false);
     this.now = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
+    this.world = document.createElement('div');
+    this.world.className = 'lt-world';
+    this.world.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0';
     this.col = document.createElement('div');
     this.col.className = 'lt-col';
-    // v0.8: the pages are flex items side by side; what slides out sideways is clipped, without making the column a
-    // scroll container (a pinned figure stays sticky to the board)
-    this.col.style.cssText = 'position:relative;display:flex;align-items:flex-start;overflow-x:clip';
+    this.col.style.cssText = 'position:absolute;left:0;top:0';
+    this.matHost = document.createElement('div');
+    this.matHost.className = 'lt-matcard';
+    this.matHost.style.cssText = 'position:absolute;display:none;overflow:hidden';
+    this.world.append(this.matHost, this.col);
     this.liveBox = document.createElement('div');
     this.liveBox.className = 'lt-live';
-    this.liveBox.style.cssText = 'position:sticky;bottom:0;z-index:3;display:none';
+    this.liveBox.style.cssText = 'position:relative;display:none';
     this.penEl = document.createElement('div');
     this.penEl.className = 'lt-pen';
     this.penEl.setAttribute('aria-hidden', 'true');
@@ -1176,48 +1207,26 @@ export class BoardView {
     this.srList.setAttribute('aria-live', 'polite');
     this.srList.setAttribute('aria-label', '板书内容');
     this.srList.style.cssText = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0';
-    this.followBtn = document.createElement('button');
-    this.followBtn.type = 'button';
-    this.followBtn.className = 'lt-follow';
-    this.followBtn.textContent = '回到当前';
-    this.followBtn.style.cssText = 'position:sticky;bottom:12px;display:none;margin:0 12px 0 auto;z-index:4';
-    this.followBtn.addEventListener('click', () => this.setTracking(true));
-    this.applyTheme();
-    root.replaceChildren(this.col, this.liveBox, this.followBtn, this.srList);
-    // the user's own scrolling stops the board from following (RENDER §8.6)
-    const user = (): void => {
-      this.userAt = this.now();
-      if (this.trackingOn) this.setTracking(false);
-    };
-    root.addEventListener('wheel', (e) => {
-      user();
-      // v0.8: a sideways wheel (two-finger swipe on a trackpad) turns pages
-      const w = e as WheelEvent;
-      if (!(Math.abs(w.deltaX ?? 0) > Math.abs(w.deltaY ?? 0))) return;
-      this.wheelX += w.deltaX;
-      if (Math.abs(this.wheelX) >= PAGE_TURN.wheelPx) this.gesture(this.wheelX > 0 ? 1 : -1);
-    }, { passive: true });
-    root.addEventListener('touchmove', user, { passive: true });
-    root.addEventListener('touchstart', (e) => {
-      const t = (e as TouchEvent).touches?.[0];
-      this.touch = t ? { x: t.clientX, y: t.clientY } : null;
-    }, { passive: true });
-    root.addEventListener('touchend', (e) => {
-      const t = (e as TouchEvent).changedTouches?.[0];
-      const from = this.touch;
-      this.touch = null;
-      if (!t || !from) return;
-      const [dx, dy] = [t.clientX - from.x, t.clientY - from.y];
-      // a sideways swipe: to the left shows the next page, to the right the one before
-      if (Math.abs(dx) >= PAGE_TURN.swipePx && Math.abs(dx) > 1.5 * Math.abs(dy)) this.gesture(dx < 0 ? 1 : -1);
-    }, { passive: true });
-    root.addEventListener('keydown', (e) => {
-      const key = (e as KeyboardEvent).key;
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(key)) user();
-      else if (key === 'ArrowLeft' || key === 'ArrowRight') this.browse(key === 'ArrowLeft' ? -1 : 1);
+    this.cam = new CanvasCamera(root, this.world, {
+      now: this.now,
+      reduced: () => this.reduced,
+      bounds: () => this.bounds(),
+      focus: () => this.focusRect(this.focusNow),
+      follow: () => this.follow(),
+      onApply: (v) => {
+        this.placePen();
+        // the dot grid under the canvas moves and scales with it (64 world px; none when the dots would crowd)
+        const size = 64 * v.z;
+        const st = this.root.style;
+        st.setProperty('--lt-grid-size', size >= 12 ? `${f2(size)}px` : '0px');
+        st.setProperty('--lt-grid-x', `${f2(v.x)}px`);
+        st.setProperty('--lt-grid-y', `${f2(v.y)}px`);
+      },
     });
+    this.applyTheme();
+    root.replaceChildren(this.world, this.penLayer, this.cam.followBtn, this.cam.fitBtn, this.srList);
     this.picGenUrl = opts.picGenUrl;
-    // v0.8: a new size may change the arrangement or the page height
+    // v0.8: a new size may change the column height (and the default zoom)
     const RO = (globalThis as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } }).ResizeObserver;
     if (typeof RO === 'function') {
       const obs = new RO(() => this.resize());
@@ -1226,86 +1235,81 @@ export class BoardView {
     }
   }
 
-  /** v0.8: one sideways gesture turns at most one page per `PAGE_TURN.gestureMs`. */
-  private gesture(dir: 1 | -1): void {
-    this.wheelX = 0;
-    const now = this.now();
-    if (now - this.gestureAt < PAGE_TURN.gestureMs) return;
-    this.gestureAt = now;
-    this.browse(dir);
-  }
-
-  /**
-   * v0.8: show the page before (−1) or after (+1) the ones on screen, never past the page the lesson is on. Turning
-   * back stops following like scrolling does; coming back to the current page follows again.
-   */
-  browse(delta: number): void {
-    const n = this.curPage;
-    const lo = Math.min(n, this.geom.cols - 1);
-    const at = this.browseAt ?? n;
-    const to = Math.max(lo, Math.min(n, at + (delta < 0 ? -1 : delta > 0 ? 1 : 0)));
-    this.userAt = this.now();
-    if (to >= n) {
-      if (this.browseAt !== null) this.setTracking(true);
-      return;
-    }
-    if (to === this.browseAt) return;
-    this.browseAt = to;
-    if (this.trackingOn) this.setTracking(false, false, false);
-    this.root.scrollTop = 0;
-    this.redraw();
-  }
-
-  /** v0.8: draw the last frame again (after a resize, a page turned back, or a figure that changed outside the clock). */
+  /** v0.8: draw the last frame again (after a resize, or a figure that changed outside the clock). */
   redraw(): void {
     if (this.lastFrame) this.render(...this.lastFrame);
   }
 
-  /** v0.8: measure the board again; a new arrangement or page height lays the lesson out again and redraws it. */
+  /** v0.8: measure the board again; a new column height lays the lesson out again and redraws it. */
   resize(): void {
-    const g = this.measure();
+    this.cam.measure();
+    const g = canvasGeom(this.root.clientWidth, this.root.clientHeight);
+    const own = this.homed && Math.abs(this.cam.followZ - this.geom.z) > 1e-6; // the student chose a reading zoom
+    if (!own) this.cam.followZ = g.z;
     if (g.cols === this.geom.cols && g.pageH === this.geom.pageH) {
       this.geom = g;
-      return;
-    }
-    if (!this.given) {
+      this.placeCard();
+    } else if (!this.given) {
       this.geom = g;
-      this.applyGeom();
-      return;
+      this.placeCard();
+    } else {
+      const frame = this.lastFrame;
+      this.setLesson(this.given.lesson, this.given.items, this.given.ops);
+      this.lastFrame = frame;
+      this.redraw();
     }
-    const frame = this.lastFrame;
-    this.setLesson(this.given.lesson, this.given.items);
-    this.lastFrame = frame;
-    this.redraw();
+    this.home();
+    if (this.cam.tracking) this.follow();
   }
 
-  /** v0.8: stop watching the board's size. */
+  /** v0.8: stop watching the board's size and the student's input. */
   dispose(): void {
     this.resizeObs?.disconnect();
     this.resizeObs = null;
+    this.cam.dispose();
   }
 
-  /** v0.8: where the board is in its pages. */
-  pageInfo(): BoardPages {
-    return this.pageState;
+  /** v0.8 canvas: the element the material card is drawn in (give it to `MaterialView`). */
+  get materialHost(): HTMLElement {
+    return this.matHost;
+  }
+
+  /** v0.8 canvas: size of the material page (image px, or the typed problem's virtual page); null hides the card. */
+  setMaterialPage(size: { w: number; h: number } | null): void {
+    this.matSize = size && size.w > 0 && size.h > 0 ? { w: size.w, h: size.h } : null;
+    this.placeCard();
+    if (this.homed && this.cam.tracking) this.follow();
+  }
+
+  /** v0.8 canvas: where the camera is. */
+  camera(): BoardCamera {
+    const v = this.cam.view;
+    return { x: v.x, y: v.y, z: v.z, goal: this.cam.lens.goal, tracking: this.cam.tracking, z0: this.geom.z, cols: this.geom.cols, pageH: this.geom.pageH, followZ: this.cam.followZ, column: this.curPage, columns: this.pageEls.length, focus: this.focusKey, card: this.cardRect() };
+  }
+
+  /** v0.8 canvas: the whole board in view (as 「全图」 does; following stops). */
+  fitAll(animate = true): void {
+    this.cam.setTracking(false);
+    this.cam.fitAll(animate);
+  }
+
+  /** v0.8 canvas: bring an element of the board into view (fitted, no larger than the reading zoom); following stops. */
+  lookAt(el: HTMLElement, animate = true): void {
+    if (!this.world.contains(el)) return;
+    this.cam.setTracking(false);
+    const g = overviewGoal(this.worldRect(el), this.cam.lens.frame, CAM.fitMargin, [CAM.fitMin, this.cam.followZ]);
+    if (animate) this.cam.aim(g);
+    else this.cam.snap(g);
+  }
+
+  /** v0.8 canvas: the camera straight to where it is going (tests, screenshots). */
+  settleCamera(): void {
+    this.cam.settle();
   }
 
   /** v0.8: generated pictures' URLs; takes effect at the next `setLesson`. */
   setPicGenUrl(url: PicGenUrl | undefined): void {
     this.picGenUrl = url;
-  }
-
-  private measure(): PageGeom {
-    return pageGeom(this.root.clientWidth, this.root.clientHeight);
-  }
-
-  /** v0.8: the column as one page or two side by side. */
-  private applyGeom(): void {
-    const two = this.geom.cols === 2;
-    this.root.dataset.ltCols = String(this.geom.cols);
-    this.col.style.maxWidth = two ? `${2 * PAGE_MAX_W + PAGE_GAP}px` : '';
-    this.col.style.gap = two ? `${PAGE_GAP}px` : '';
-    for (const el of this.pageEls) el.style.width = two ? `calc((100% - ${PAGE_GAP}px) / 2)` : '100%';
   }
 
   /** v0.5: where picture cards load material pages from; takes effect at the next `setLesson`. */
@@ -1319,7 +1323,7 @@ export class BoardView {
     this.applyTheme();
   }
 
-  /** v0.6: reduced motion on / off; takes effect at the next `setLesson`. */
+  /** v0.6: reduced motion on / off; takes effect at the next `setLesson` (the camera's at once). */
   setReducedMotion(on: boolean): void {
     this.reduced = on;
   }
@@ -1333,9 +1337,9 @@ export class BoardView {
     return { theme: this.theme, reduced: this.reduced };
   }
 
-  /** Whether the board follows the lesson (false after the user scrolled, until it resumes). */
+  /** Whether the board follows the lesson (false after the student moved the board, until it resumes). */
   get tracking(): boolean {
-    return this.trackingOn;
+    return this.cam.tracking;
   }
 
   /** The pen as last drawn; null when hidden. */
@@ -1343,7 +1347,162 @@ export class BoardView {
     return this.lastPen;
   }
 
-  setLesson(lesson: Lesson, items: BoardItem[]): void {
+  // ---------- canvas geometry ----------
+
+  /** World rect of column `n`: one column wide, as tall as a column (its content when columns have no height). */
+  private colRect(n: number): Rect {
+    return { x: laneX(n), y: 0, w: COLUMN_W, h: this.geom.pageH || Math.max(CANVAS.colW, this.contentH(n)) };
+  }
+
+  /** Bottom of what is shown in column `n` (world units, layout px; 0 when nothing is). */
+  private contentH(n: number): number {
+    const el = this.pageEls[n];
+    if (!el || el.style.display === 'none') return 0;
+    let h = 0;
+    for (const c of Array.from(el.children) as HTMLElement[]) if (c.style.display !== 'none') h = Math.max(h, c.offsetTop + c.offsetHeight);
+    return h ? h + DEFAULT_LAYOUT.padTop : 0;
+  }
+
+  /** The material card (world): one column wide at most, its page's aspect ratio, no taller than a column. */
+  private cardRect(): Rect | null {
+    const s = this.matSize;
+    if (!s) return null;
+    const maxH = Math.max(240, (this.geom.pageH || 800) - 2 * MAT_CARD.top);
+    let w: number = MAT_CARD.maxW;
+    let h = (w * s.h) / s.w;
+    if (h > maxH) {
+      h = maxH;
+      w = (h * s.w) / s.h;
+    }
+    return { x: -(w + CANVAS.gap), y: MAT_CARD.top, w, h };
+  }
+
+  private placeCard(): void {
+    const r = this.cardRect();
+    const st = this.matHost.style;
+    if (!r) {
+      st.display = 'none';
+      return;
+    }
+    st.display = 'block';
+    st.left = `${f2(r.x)}px`;
+    st.top = `${f2(r.y)}px`;
+    st.width = `${f2(r.w)}px`;
+    st.height = `${f2(r.h)}px`;
+  }
+
+  /** Everything on the board (world): the card and the columns the lesson has reached, as far down as they are written. */
+  private bounds(): Rect | null {
+    const rs: Rect[] = [];
+    const card = this.cardRect();
+    if (card) rs.push(card);
+    for (let k = 0; k <= Math.min(this.curPage, this.pageEls.length - 1); k++) {
+      rs.push({ x: laneX(k), y: 0, w: COLUMN_W, h: Math.max(this.contentH(k), k === 0 && !card ? 400 : 1) });
+    }
+    return unionRect(rs);
+  }
+
+  /** World rect of an element of the world, from the boxes on screen and the zoom as applied. */
+  private worldRect(el: HTMLElement): Rect {
+    const z = this.cam.view.z || 1;
+    const a = el.getBoundingClientRect();
+    const w = this.world.getBoundingClientRect();
+    return { x: (a.left - w.left) / z, y: (a.top - w.top) / z, w: a.width / z, h: a.height / z };
+  }
+
+  private focusRect(f: Focus): Rect | null {
+    if (!f) return null;
+    if (f.kind === 'mat') return this.cardRect();
+    const el = f.kind === 'live' ? this.liveBox : this.elOf(f.id);
+    return el ? this.worldRect(el) : null;
+  }
+
+  /**
+   * Where the camera starts: column 0 with the material card before it at the reading zoom, centred, when both fit;
+   * else the card alone (fitted, no larger than the reading zoom); else column 0.
+   */
+  private homeGoal(): View {
+    const f = this.cam.lens.frame;
+    const z = this.cam.followZ;
+    const col0 = this.colRect(0);
+    const card = this.cardRect();
+    const aw = Math.max(1, f.w - f.left);
+    const span = card ? unionRect([card, col0])! : col0;
+    if (span.w * z <= aw || !card) return { x: f.left + (aw - span.w * z) / 2 - span.x * z, y: CAM.topPx, z };
+    return overviewGoal(card, f, CAM.fitMargin, [CAM.fitMin, z]);
+  }
+
+  /** The first time the board has a size: the camera at its starting place. */
+  private home(): void {
+    if (this.homed || !(this.cam.lens.w > 0) || !this.given) return;
+    this.homed = true;
+    this.cam.snap(this.homeGoal());
+  }
+
+  /** The view that shows what the camera follows (null: leave it). */
+  private followGoal(f: Focus): View | null {
+    const lens = this.cam.lens;
+    const frame = lens.frame;
+    if (!(frame.w > 0) || !(frame.h > 0)) return null;
+    if (!f) return this.homeGoal();
+    if (f.kind === 'mat') {
+      const card = this.cardRect();
+      if (!card) return null;
+      if (f.op.k === 'mat.view') {
+        // the quad's band of the card, the card's whole width (a stem is never cut left and right)
+        const q = f.op.quad;
+        const ys = [q[1], q[3], q[5], q[7]].map((v) => clamp01(v));
+        const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+        return overviewGoal({ x: card.x, y: card.y + y0 * card.h, w: card.w, h: Math.max(1, (y1 - y0) * card.h) }, frame);
+      }
+      // a mark: the card as the camera reads it — left alone while it is in view and large enough to read (at least
+      // `MAT_CARD.readable` of the size that fits the view), else fitted
+      const fit = overviewGoal(card, frame);
+      return inView(lens.goal, card, frame) && lens.goal.z >= MAT_CARD.readable * fit.z ? null : fit;
+    }
+    const lane = f.kind === 'live' ? this.curPage : (this.pageOf.get(f.id) ?? 0);
+    const el = f.kind === 'live' ? this.liveBox : this.elOf(f.id);
+    if (!el) return null;
+    const prev = lane > 0 ? this.colRect(lane - 1) : this.cardRect();
+    return trackingGoal(lens.goal, { rect: this.worldRect(el), col: this.colRect(lane), ...(prev ? { prev } : {}), zoom: this.cam.followZ }, frame);
+  }
+
+  /** Aim the camera at what it follows (while it follows). */
+  private follow(): void {
+    if (!this.cam.tracking || this.cam.holding) return;
+    const g = this.followGoal(this.focusNow);
+    if (g) this.cam.aim(g);
+  }
+
+  /**
+   * What the camera follows now: the live answer's newest op (the card for a `mat.*` op, else the answer's box);
+   * else the main track's newest started op — the card for a `mat.*` op, else the block being worked on.
+   */
+  private focusOf(progress: (opId: string) => number, live: (readonly [Op, number])[], active: string): Focus {
+    let lastLive: Op | null = null;
+    for (const [op, p] of live) if (p > 0) lastLive = op;
+    if (lastLive) {
+      if ('mat' in lastLive && this.matSize) return { key: `mat:${lastLive.id}`, kind: 'mat', op: lastLive as MatOp };
+      if (this.live.blocks.length && this.liveBox.style.display !== 'none') return { key: `live:${this.live.ops[this.live.ops.length - 1]!.id}`, kind: 'live' };
+    }
+    let last: Op | null = null;
+    for (const op of this.mainOrder) if (progress(op.id) > 0) last = op;
+    if (last && 'mat' in last && this.matSize) return { key: `mat:${last.id}`, kind: 'mat', op: last as MatOp };
+    return active ? { key: `block:${active}`, kind: 'block', id: active } : null;
+  }
+
+  /** A pinned copy shows only when its figure's own column is not beside it (two columns on screen: two back). */
+  private pinShown(view: FigBlock, k: number): boolean {
+    const home = this.figHome.get(view.block.fig ?? '');
+    return home === undefined || this.geom.cols < 2 || k - home >= 2;
+  }
+
+  /**
+   * @param lesson the lesson (figures, materials, ops)
+   * @param items  the board items of the main track, in order
+   * @param ops    v0.8 canvas: the main track's ops in timeline order (default: the lesson's stanzas in order)
+   */
+  setLesson(lesson: Lesson, items: BoardItem[], ops?: readonly Op[]): void {
     const tableOf = (fig: string, table: string): FigTable | undefined => {
       const f = lesson.figs[fig];
       return f && 'tables' in f ? f.tables[table] : undefined;
@@ -1351,9 +1510,12 @@ export class BoardView {
     const used = figUse(lesson);
     const sized = sizeItems(lesson, items, used);
     const byId = new Map(sized.map((it) => [it.id, it]));
-    this.given = { lesson, items };
-    this.geom = this.measure();
-    const layout = layoutColumn(sized, this.opts.measurer, { pageH: this.geom.pageH });
+    this.given = { lesson, items, ...(ops ? { ops } : {}) };
+    this.cam.measure();
+    const g = canvasGeom(this.root.clientWidth, this.root.clientHeight);
+    if (!this.homed || Math.abs(this.cam.followZ - this.geom.z) < 1e-6) this.cam.followZ = g.z;
+    this.geom = g;
+    const layout = layoutColumn(sized, this.opts.measurer, { pageH: g.pageH });
     const bo = this.bopts;
     const roles = roleColors(this.theme);
     this.lines.clear();
@@ -1366,17 +1528,18 @@ export class BoardView {
     this.swapsOf.clear();
     this.wipesOf.clear();
     this.pageOf.clear();
+    this.figHome.clear();
     this.active = '';
     this.order = [];
     this.lastPen = null;
     this.srKey = '';
-    // v0.8: one element per page; a block goes into its page's
+    // v0.8 canvas: one element per column, left to right; a block goes into its column's
     const pages = layout.pages?.length ? layout.pages : [{ n: 0 }];
     this.pageEls = pages.map((pg) => {
       const el = document.createElement('div');
       el.className = 'lt-page';
       el.dataset.page = String(pg.n);
-      el.style.cssText = 'flex:none;min-width:0;display:none';
+      el.style.cssText = `position:absolute;left:${laneX(pg.n)}px;top:0;width:${COLUMN_W}px;${g.pageH ? `height:${g.pageH}px;` : ''}display:none`;
       return el;
     });
     const els = (b: Block): HTMLDivElement => this.pageEls[Math.min(this.pageEls.length - 1, b.page ?? 0)]!;
@@ -1430,6 +1593,7 @@ export class BoardView {
         }
       }
       this.pageOf.set(b.id, b.page ?? 0);
+      if (view instanceof FigBlock && !b.pin && b.fig && !this.figHome.has(b.fig)) this.figHome.set(b.fig, b.page ?? 0);
       this.order.push({ id: b.id, view });
       const gap = b.above ?? (i === 0 ? DEFAULT_LAYOUT.padTop : DEFAULT_LAYOUT.gap);
       const margin = `${f2((gap / COLUMN_W) * 100)}%`;
@@ -1472,48 +1636,44 @@ export class BoardView {
             figBefore.set(op.fig, prior);
           } else this.penOps.push({ op, utt: utt.id });
         }
-    this.col.replaceChildren(...this.pageEls, this.penLayer);
-    this.applyGeom();
-    if (this.browseAt !== null) this.browseAt = Math.min(this.browseAt, this.pageEls.length - 1);
+    this.mainOrder = ops ? [...ops] : lesson.stanzas.flatMap((st) => st.utts.flatMap((u) => u.ops));
+    this.focusNow = null;
+    this.focusKey = '';
+    this.col.replaceChildren(...this.pageEls);
+    this.placeCard();
     this.lastFrame = null;
-    this.root.scrollTop = 0;
     this.live = { key: '', blocks: [], ops: [] };
     this.liveBox.replaceChildren();
     this.liveBox.style.display = 'none';
+    this.home();
   }
 
-  /** The current page: the last one whose opening op has started (or whose first block is on the board). */
-  private currentPage(progress: (opId: string) => number, shown: (id: string) => boolean): { n: number; slide: number } {
+  /** v0.8 canvas: the main track's ops in timeline order, when they changed without new blocks (poll steps). */
+  setOpOrder(ops: readonly Op[]): void {
+    this.mainOrder = [...ops];
+    if (this.given) this.given.ops = ops;
+  }
+
+  /** The current column: the last one whose opening op has started (or whose first block is on the board). */
+  private currentPage(progress: (opId: string) => number, shown: (id: string) => boolean): number {
     let n = 0;
-    let slide = 1;
     this.pages.forEach((pg, k) => {
       if (k === 0) return;
       const p = pg.op ? progress(pg.op) : pg.first && shown(pg.first) ? 1 : 0;
-      if (p > 0) {
-        n = k;
-        slide = this.reduced ? 1 : pg.op ? p : this.firstTurn(pg.first!, progress);
-      }
+      if (p > 0) n = k;
     });
-    return { n, slide };
-  }
-
-  /**
-   * v0.8: how far a page opened because the last one was full has turned: `PAGE_TURN.ms` of the writing of its first
-   * block (whole at once when that block is not written by an op of its own, e.g. a figure).
-   */
-  private firstTurn(first: string, progress: (opId: string) => number): number {
-    const op = this.opById(first);
-    if (!op || !(op.dur > 0)) return 1;
-    return clamp01((progress(first) * op.dur) / PAGE_TURN.ms);
+    return n;
   }
 
   /**
    * @param progress progress of a main-track op by id
    * @param figOps   per figure, the fig ops with progress > 0 in timeline order (main track, then live)
    * @param live     text / math ops of the live answer with their progress
+   * @param mat      v0.8 canvas: the material ops with progress > 0 (main track, then live); a `mat.*` op that is the
+   *                 newest op brings the camera onto the material card
    */
-  render(progress: (opId: string) => number, figOps: Map<string, (readonly [FigOp, number])[]>, live: (readonly [Op, number])[]): void {
-    this.lastFrame = [progress, figOps, live];
+  render(progress: (opId: string) => number, figOps: Map<string, (readonly [FigOp, number])[]>, live: (readonly [Op, number])[], mat: MatList = []): void {
+    this.lastFrame = [progress, figOps, live, mat];
     const shown = new Map<string, boolean>();
     const done = new Map<string, boolean>();
     // v0.5: live marks on main-track blocks
@@ -1571,59 +1731,30 @@ export class BoardView {
     }
     // a row of term cards is on the board as soon as one of its cards is
     const visible = (id: string): boolean => shown.get(id) ?? false;
-    const page = this.currentPage(progress, visible);
-    this.curPage = page.n;
-    // the lowest block of the current page that is on the board is the one being worked on (whatever is on screen)
+    const page = (this.curPage = this.currentPage(progress, visible));
+    // the lowest block of the current column that is on the board is the one being worked on (whatever is on screen)
     let active = '';
-    for (const { id } of this.order) if (visible(id) && (this.pageOf.get(id) ?? 0) === page.n && (wiped.get(id) ?? 0) < 1) active = id;
-    // new content after the student has let go for a while: follow again (this also comes back to the current page)
-    if (active !== this.active && !this.trackingOn && this.now() - this.userAt >= FOLLOW.idleMs) this.setTracking(true, false, false);
-    if (this.browseAt !== null && this.browseAt >= page.n) this.browseAt = null;
-    // v0.8: the pages on screen; while a turn runs, the page that leaves slides out to the left and the others move
-    // one place after it (the new one comes in from the right)
-    const win = pageWindow(page.n, page.slide, this.geom.cols, this.browseAt);
-    const e = easeOut(win.turn);
-    const leaving = win.shift ? win.from : -1;
-    const gap = this.geom.cols === 2 ? PAGE_GAP : 0;
+    for (const { id, view } of this.order)
+      if (visible(id) && (this.pageOf.get(id) ?? 0) === page && (wiped.get(id) ?? 0) < 1 && !(view instanceof FigBlock && view.block.pin && !this.pinShown(view, page))) active = id;
+    // v0.8 canvas: every column the lesson has reached is on the board
     this.pageEls.forEach((el, k) => {
-      const inWin = k >= win.from && k <= win.to;
-      const disp = inWin ? 'block' : 'none';
-      const pos = k === leaving ? 'absolute' : '';
-      // one place = a page and the gap after it
-      const transform = inWin && win.shift && k !== leaving && e < 1 ? `translateX(calc(${f2(100 * (1 - e))}% + ${f2(gap * (1 - e))}px))` : '';
+      const disp = k <= page ? 'block' : 'none';
       if (el.style.display !== disp) el.style.display = disp;
-      if (el.style.position !== pos) {
-        el.style.position = pos;
-        el.style.left = pos ? '0' : '';
-        el.style.top = pos ? '0' : '';
-      }
-      if (el.dataset.turn !== transform) {
-        el.dataset.turn = transform;
-        el.style.transform = transform;
-      }
     });
     const on = new Map<string, HTMLElement>();
     for (const { id, view } of this.order) {
       const k = this.pageOf.get(id) ?? 0;
-      let show = visible(id);
-      let transform = '';
-      let opacity = '';
-      if (k < win.from || k > win.to) show = false;
-      else if (k === leaving && show) {
-        // the old page slides out while the turn runs
-        transform = `translateX(${f2(-100 * e)}%)`;
-        opacity = f2(1 - e);
-      }
+      let show = visible(id) && k <= page;
+      if (show && view instanceof FigBlock && view.block.pin && !this.pinShown(view, k)) show = false;
       const w = wiped.get(id) ?? 0;
-      if (w > 0) opacity = f2(Math.min(opacity === '' ? 1 : Number(opacity), 1 - clamp01(w)));
+      const opacity = w > 0 ? f2(1 - clamp01(w)) : '';
       const el = view.el;
       const disp = show ? 'block' : 'none';
       if (el.style.display !== disp) el.style.display = disp;
-      if (el.style.transform !== transform) el.style.transform = transform;
       if (el.style.opacity !== opacity) el.style.opacity = opacity;
       const vis = w >= 1 ? 'hidden' : '';
       if (el.style.visibility !== vis) el.style.visibility = vis;
-      if (show && w < 1 && !transform) on.set(id, el);
+      if (show && w < 1) on.set(id, el);
     }
     for (const [id, wrap] of this.rows) {
       const any = [...wrap.children].some((c) => (c as HTMLElement).style.display !== 'none');
@@ -1633,11 +1764,19 @@ export class BoardView {
     this.renderLive(live, liveMarks);
     this.renderPen(progress, live, figOps);
     this.renderSr(done, on);
-    this.pageState = { cols: this.geom.cols, count: this.pageEls.length, n: page.n, from: win.from, to: win.to, browse: this.browseAt };
-    if (active !== this.active) {
-      this.active = active;
-      if (this.trackingOn) this.follow(active ? this.elOf(active) : null);
+    // the camera: what it follows, and following again when new content appears after the student let go
+    this.active = active;
+    const focus = this.focusOf(progress, live, active);
+    this.focusNow = focus;
+    const key = focus?.key ?? '';
+    if (key !== this.focusKey) {
+      this.focusKey = key;
+      if (key) this.cam.freshItem();
     }
+    this.cam.probeSoon();
+    this.cam.maybeResume();
+    this.home();
+    if (this.cam.tracking) this.follow();
   }
 
   /** The element that stands for a block in the column: its row of term cards, or its own. */
@@ -1694,6 +1833,9 @@ export class BoardView {
       this.liveBox.replaceChildren(...blocks.map((b) => b.el));
       this.liveBox.style.display = blocks.length ? 'block' : 'none';
     }
+    // v0.8 canvas: the answer is written below the last line of the column the lesson is on
+    const host = this.pageEls[Math.min(this.curPage, this.pageEls.length - 1)];
+    if (host && (this.liveBox.parentElement !== host || host.lastElementChild !== this.liveBox)) host.append(this.liveBox);
     const prog = new Map(shown.map(([op, p]) => [op.id, p]));
     this.live.blocks.forEach((b, i) => {
       const p = prog.get(this.live.ops[i]!.id) ?? 0;
@@ -1703,24 +1845,14 @@ export class BoardView {
     });
   }
 
-  /** v0.8: CSS px per column px: a page's width on screen / 560 (1 before the board is measured). */
-  private scale(): number {
-    for (const el of this.pageEls) if (el.style.display !== 'none' && !el.style.position && el.clientWidth > 0) return el.clientWidth / COLUMN_W;
-    return this.col.clientWidth > 0 ? this.col.clientWidth / COLUMN_W : 1;
+
+  /** Where an element is in the world (= column coordinates: column 0 starts at x = 0), and `ke`, its own scale. */
+  private offsetOf(el: HTMLElement): { x: number; y: number; ke: number } {
+    const r = this.worldRect(el);
+    return { x: r.x, y: r.y, ke: r.w > 0 ? r.w / COLUMN_W : 1 };
   }
 
-  /**
-   * Where an element is in the column, in column units at the board's scale `k`: its offset, and `ke`, its own
-   * scale (a page and the answer box below the pages may be drawn at different widths).
-   */
-  private offsetOf(el: HTMLElement): { x: number; y: number; k: number; ke: number } {
-    const k = this.scale();
-    const a = el.getBoundingClientRect();
-    const c = this.col.getBoundingClientRect();
-    return { x: (a.left - c.left) / k, y: (a.top - c.top) / k, k, ke: a.width > 0 ? a.width / COLUMN_W / k : 1 };
-  }
-
-  /** The path of a pen op in column units, and the element it is drawn in; null when it draws no stroke. */
+  /** The path of a pen op in world units, and the element it is drawn in; null when it draws no stroke. */
   private penSource(p: PenOp, liveIdx = -1): { path: PenPath; el: HTMLElement; block: string; size: number } | null {
     const op = p.op;
     let local: PenPath | null = null;
@@ -1749,7 +1881,7 @@ export class BoardView {
       const v = this.tables.get(tableItemId(op.fig, op.table));
       if (v) [local, el, block] = [v.penPath(op), v.el, v.block.id];
     } else if ('fig' in op) {
-      // a figure pinned again on a later page: the pen draws on the one of the newest page on screen
+      // a figure pinned again on a later column: the pen draws on the newest copy on the board
       const list = this.figs.get(op.fig) ?? [];
       const on = list.filter((f) => f.el.style.display !== 'none');
       const v = on[on.length - 1] ?? list[0];
@@ -1776,14 +1908,20 @@ export class BoardView {
       if (!tip) tip = this.penOf(this.penOps, progress, false);
     }
     this.lastPen = tip;
+    this.placePen();
+  }
+
+  /** The pen sprite on screen: the tip (world) through the camera as applied; 24 px whatever the zoom. */
+  private placePen(): void {
+    const tip = this.lastPen;
     if (!tip) {
       if (this.penEl.style.display !== 'none') this.penEl.style.display = 'none';
       return;
     }
-    const k = this.scale();
+    const v = this.cam.view;
     this.penEl.style.display = 'block';
     this.penEl.style.opacity = tip.alpha >= 1 ? '' : f2(tip.alpha);
-    this.penEl.style.transform = `translate(${f2(tip.x * k - PEN.tipX)}px,${f2(tip.y * k - PEN.tipY)}px)`;
+    this.penEl.style.transform = `translate(${f2(tip.x * v.z + v.x - PEN.tipX)}px,${f2(tip.y * v.z + v.y - PEN.tipY)}px)`;
   }
 
   private penOf(ops: readonly PenOp[], progress: (id: string) => number, live: boolean): BoardPen | null {
@@ -1850,88 +1988,10 @@ export class BoardView {
     return '选择题';
   }
 
-  /**
-   * Follow on / off; on: back to the current page (v0.8) and bring the active block into view now. `redraw`: draw the
-   * last frame again when that changes the pages on screen (false from inside `render`).
-   */
-  setTracking(on: boolean, follow = true, redraw = true): void {
-    this.trackingOn = on;
-    this.followBtn.style.display = on ? 'none' : 'block';
-    if (on && this.browseAt !== null) {
-      this.browseAt = null;
-      if (redraw) this.redraw();
-    }
-    if (on && follow && this.active) {
-      const el = this.elOf(this.active);
-      if (el) this.follow(el);
-    }
-  }
 
-  /** px at the bottom of the board hidden by elements marked `data-lt-cover` (the answer box, the dock). */
-  private coverBottom(): number {
-    const now = this.now();
-    if (now - this.coverAt < FOLLOW.coverPollMs) return this.cover;
-    this.coverAt = now;
-    const r = this.root.getBoundingClientRect();
-    let bottom = 0;
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-lt-cover]'))) {
-      const c = el.getBoundingClientRect();
-      if (c.width <= 0 || c.height <= 0 || c.right <= r.left || c.left >= r.right) continue;
-      bottom = Math.max(bottom, r.bottom - c.top);
-    }
-    return (this.cover = Math.min(ceil8(bottom), Math.floor(this.root.clientHeight * 0.45)));
-  }
-
-  /** Keep the line being written between 15 % and 85 % of the view (minus what covers it). */
-  private follow(el: HTMLElement | null): void {
-    const root = this.root;
-    if (!el) {
-      root.scrollTop = 0;
-      return;
-    }
-    this.col.style.paddingBottom = '';
-    const view = Math.max(1, root.clientHeight - this.coverBottom());
-    // v0.8: from the boxes, not offsetTop (a page that moves sideways, two pages side by side)
-    const r = el.getBoundingClientRect();
-    const top = r.top - root.getBoundingClientRect().top + root.scrollTop;
-    const bottom = top + r.height;
-    if (bottom > root.scrollTop + view * FOLLOW.bottom) root.scrollTop = Math.max(0, Math.min(top - view * FOLLOW.top, bottom - view * FOLLOW.bottom));
-    else if (top < root.scrollTop) root.scrollTop = Math.max(0, top - view * FOLLOW.top);
-    this.snap(el);
-  }
-
-  /**
-   * A figure that is on the board stays pinned to the top and the lines scroll away under it. The
-   * scroll position that shows the active line usually leaves one line half under the figure. Scroll
-   * that line out whole (FIX3 §12), as long as the active block stays in view; at the end of the lesson
-   * the column gets the room for it. Only when the board follows the lesson.
-   */
-  private snap(active: HTMLElement): void {
-    const root = this.root;
-    const top = root.getBoundingClientRect().top;
-    // v0.8: only the figures and lines of the active block's own page (two pages may stand side by side)
-    const scope: HTMLElement = (active.closest('.lt-page') as HTMLElement | null) ?? this.col;
-    let cut = 0;
-    for (const list of this.figs.values())
-      for (const fig of list) {
-        if (fig.el === active || fig.el.style.display === 'none' || !scope.contains(fig.el)) continue;
-        const r = fig.el.getBoundingClientRect();
-        if (r.height > 0 && r.top - top < 1 && r.bottom - top > cut) cut = r.bottom - top;
-      }
-    if (cut <= 0) return;
-    const at = active.getBoundingClientRect().top - top;
-    for (const child of Array.from(scope.children) as HTMLElement[]) {
-      if (child === active || child.classList.contains('lt-fig') || child.classList.contains('lt-pin') || child === this.penLayer) continue;
-      const r = child.getBoundingClientRect();
-      const [a, b] = [r.top - top, r.bottom - top];
-      if (r.height <= 0 || a >= cut - 1 || b <= cut + 1) continue;
-      const more = b - cut + 2;
-      if (more > SNAP_MAX || at - more < cut) return;
-      const short = root.scrollTop + more - (root.scrollHeight - root.clientHeight);
-      if (short > 0) this.col.style.paddingBottom = `${Math.ceil(short + parseFloat(getComputedStyle(this.col).paddingBottom || '0'))}px`;
-      root.scrollTop += more;
-      return;
-    }
+  /** Follow on / off; on: from far away the camera shows everything first, then follows the item being written. */
+  setTracking(on: boolean): void {
+    this.cam.setTracking(on);
   }
 }
 

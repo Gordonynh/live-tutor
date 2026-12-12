@@ -206,6 +206,11 @@ test.describe('golden-p06: molecules', () => {
     // v0.8: the last page with the molecules on it (the original or the copy pinned at its top; the copy turns too)
     expect(await seekFigShown(page, ':is(.lt-fig-mol3d, .lt-pin-mol3d)')).toBe(true);
     const fig = page.locator(':is(.lt-fig-mol3d, .lt-pin-mol3d):visible').first();
+    // v0.8 canvas: the molecules may be in a column the camera has left; bring them into view
+    await fig.evaluate((el) => {
+      const board = (window as unknown as { __lt: { player: { board: { lookAt(el: HTMLElement, animate?: boolean): void } } } }).__lt.player.board;
+      board.lookAt(el as HTMLElement, false);
+    });
     const still = await fig.innerHTML();
     const z0 = await depths(fig.locator('[data-mol="CO2"]'));
     const box = (await fig.boundingBox())!;
@@ -255,14 +260,22 @@ for (const [w, h] of [[1024, 768], [1280, 800]] as const) {
             p.seek((e.start + e.end) / 2);
             await new Promise((r) => requestAnimationFrame(r));
             over = Math.max(over, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+            // v0.8 canvas: the board is a viewport the camera moves; it never scrolls itself (overflow: clip)
             const board = document.querySelector('[data-testid="board"]')!;
-            over = Math.max(over, board.scrollWidth - board.clientWidth);
+            over = Math.max(over, board.scrollLeft, board.scrollTop);
           }
           return over;
         });
         expect(worst).toBe(0);
-        // v0.8: the last page with the figure (or its pinned copy) on it
-        expect(await seekFigShown(page, ':is(.lt-fig, .lt-pin)')).toBe(true);
+        // the whole figure is inside the board card while it is drawn (v0.8 canvas: the camera follows the figure's
+        // first `fig.show`, and settles there)
+        await page.evaluate(() => {
+          const p = (window as unknown as { __lt: Hook }).__lt.player;
+          const e = p.track.entries.find((x) => x.utt.ops.some((o) => o.k === 'fig.show'))!;
+          const op = e.utt.ops.find((o) => o.k === 'fig.show')!;
+          p.seek(e.start + op.t + Math.min(300, op.dur / 2));
+          (p as unknown as { board: { settleCamera(): void } }).board.settleCamera();
+        });
         const fig = await page.locator(':is(.lt-fig, .lt-pin):visible').first().boundingBox();
         const card = await page.locator('.board-card').boundingBox();
         expect(fig!.x).toBeGreaterThanOrEqual(card!.x);

@@ -24,8 +24,10 @@ export { DIAGRAM_MIN_H, DIAGRAM_PAD, LABEL_GAP, LABEL_SIZE, LINE_H, PAIR_COL, PA
 export { FLASH_DRAW, MOL_H, PED_PAD, PED_ROW, cellProgress, chemRenderer, figPlaced, figRenderer, flashBasis, mol3dRenderer, pedigreeHeight, pedigreeRenderer, plot2dRenderer, registerFigRenderer, solid3dRenderer, tableHeight, tableSvg, type FigBox, type FigKind, type FigOf, type FigOps, type FigRenderer, type GridOp } from './figs';
 export { MARK_COLORS, fitPage, focusPage, lerpTransform, markPaths, markSvg, textPage, type MarkPath, type PageTransform } from './material';
 export { BOARD_FONT, BoardView, FOLLOW, ROLE_COLOR, sizeItems, type BoardPen, type BoardViewOptions, type PicUrl } from './board';
-// v0.8 (WP8-F): two pages side by side / one page turned sideways
-export { PAGE_TURN, type BoardPages, type PicGenUrl } from './board';
+// v0.8 canvas (docs/handoff/CANVAS.md): the board as a movable canvas with a camera
+export { MAT_CARD, type BoardCamera, type PicGenUrl } from './board';
+export { CAM, CANVAS, Lens, canvasGeom, clampZoom, inView, laneX, overviewGoal, sameView, trackingGoal, unionRect, zoomAround, type FollowTarget, type Frame, type Rect, type View } from './camera';
+export { CanvasCamera, type CanvasCameraOptions } from './canvas';
 export { PAGE_GAP, PAGE_H_STEP, PAGE_MAX_W, TWO_PAGES_W, pageGeom, pageWindow, type PageGeom, type PageWindow } from './layout';
 // v0.6 (WP6-G): handwritten reveal — sweep masks, the pen tip, theme, sketch strokes
 export { SWEEP, cjkJitter, letterPeak, sweepArc, sweepD, sweepFront, sweepPlan, sweepPoint, sweepRow, sweepState, textUnits, type Sweep, type SweepPlan, type SweepRow, type SweepState, type SweepUnit } from './sweep';

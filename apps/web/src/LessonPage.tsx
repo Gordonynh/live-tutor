@@ -304,7 +304,6 @@ const FALLBACK_WHY: Record<string, string> = {
 
 export function LessonPage({ id }: { id: string }) {
   const boardRef = useRef<HTMLDivElement>(null);
-  const matRef = useRef<HTMLDivElement>(null);
   const saidRef = useRef<HTMLSpanElement>(null);
   const restRef = useRef<HTMLSpanElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
@@ -337,7 +336,6 @@ export function LessonPage({ id }: { id: string }) {
   const [typeIt, setTypeIt] = useState(false);
   const [log, setLog] = useState<Msg[]>([]);
   const [draft, setDraft] = useState('');
-  const [page, setPage] = useState<{ w: number; h: number } | null>(null);
   const [failedMaterial, setFailedMaterial] = useState<{ url: string; text: string } | null>(null);
   // ---- v0.6
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs());
@@ -436,7 +434,8 @@ export function LessonPage({ id }: { id: string }) {
           if (dead) return;
         }
         const theme = themeOf(readThemeMode(), systemDark());
-        const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer(), ringUrl, theme, vetMarks: SHOW_VET });
+        // v0.8 canvas: no material container: the problem is the first card on the board's canvas
+        const player = new Player({ board: boardRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer(), ringUrl, theme, vetMarks: SHOW_VET });
         playerRef.current = player;
         cleanup.push(() => player.destroy());
         applySync(player.clock, prefsRef.current.syncMs);
@@ -694,7 +693,6 @@ export function LessonPage({ id }: { id: string }) {
         await player.load(src.lesson, src.baseUrl, { materialUrl: src.materialUrl, more: streaming });
         if (dead) return;
         setLesson(src.lesson);
-        setPage(player.pageSize);
         const pos = player.position();
         if (pos.stanza) setRailStanza(pos.stanza);
         setCapOpen(!!pos.utt && openUtts.has(pos.utt));
@@ -1203,11 +1201,8 @@ export function LessonPage({ id }: { id: string }) {
 
       <main className="stage">
         <section className="left">
+          {/* v0.8 canvas: the outline and the chat; the problem itself is the first card on the board */}
           {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
-          <div className="card material-card" style={{ display: (ready && !page) || load.phase === 'failed' ? 'none' : undefined }}>
-            {/* with the scheme rail above it the problem gets less height, so the chat keeps its room */}
-            <div className="material" ref={matRef} style={{ aspectRatio: page ? `${page.w} / ${page.h}` : '16 / 9', maxHeight: withRail ? '27vh' : undefined }} />
-          </div>
           {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
           <div className="card chat">
             <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">
@@ -1256,6 +1251,7 @@ export function LessonPage({ id }: { id: string }) {
         </section>
 
         <section className="card board-card">
+          {/* v0.8 canvas: drag to move, wheel / pinch to zoom; BoardView adds 「回到书写处」 and 「全图」 */}
           <div className="board" ref={boardRef} data-testid="board" />
           {lesson && (
             // v0.8 (WP8-E): a figure's parameter slider switches the drawing locally: no request, no recompile. It floats

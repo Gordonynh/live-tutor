@@ -58,9 +58,12 @@ export interface FrameCadencePort {
 }
 
 export interface PlayerOptions {
-  /** scroll container for the board column */
+  /** v0.8 canvas: the board's viewport (the camera moves the canvas inside it) */
   board: HTMLElement;
-  /** container for the material page; omit when the lesson has none */
+  /**
+   * container for the material page outside the board; omitted (v0.8 canvas): the material is the first card on the
+   * board's canvas; null: no material at all
+   */
   material?: HTMLElement | null;
   /** default: an AudioContext clock with audio; it follows the wall clock while the context is suspended, stalled or missing */
   clock?: Clock;
@@ -225,6 +228,8 @@ export class Player {
   readonly clock: Clock;
   private readonly boardView: BoardView;
   private readonly matView: MaterialView | null;
+  /** v0.8 canvas: the material is drawn on the board (not in a container of the host's) */
+  private readonly matOnBoard: boolean;
   private readonly audio: AudioEngine | null = null;
   private readonly ctx: AudioContext | null = null;
   private baseUrl = '';
@@ -281,7 +286,9 @@ export class Player {
       } else this.clock = new PerfClock();
     }
     this.boardView = new BoardView(opts.board, { measurer: opts.measurer ?? estimateMeasurer, onChange: () => this.render(), ...(opts.theme ? { theme: opts.theme } : {}) });
-    this.matView = opts.material ? new MaterialView(opts.material) : null;
+    // v0.8 canvas: without a container of its own the material page is a card on the board's canvas
+    this.matOnBoard = opts.material === undefined;
+    this.matView = opts.material === undefined ? new MaterialView(this.boardView.materialHost) : opts.material ? new MaterialView(opts.material) : null;
     this.cadence = opts.cadence === undefined ? new FrameCadence() : opts.cadence;
     this.perfNow = opts.perfNow ?? (() => performance.now());
     if (opts.stream !== undefined) {
@@ -325,9 +332,12 @@ export class Player {
     // v0.8: generated pictures (`pic gen`, ready) live in the lesson package: `pics/gen.<n>.png` next to lesson.json
     this.boardView.setPicGenUrl((img) => resolveUrl(img, baseUrl));
     this.itemKey = '';
-    this.layout(lesson);
     const [alias, mat] = Object.entries(lesson.materials)[0] ?? [];
-    await this.matView?.setMaterial(mat ?? null, (page) => urlOf(alias!, mat!, page));
+    const shown = this.matView?.setMaterial(mat ?? null, (page) => urlOf(alias!, mat!, page));
+    // v0.8 canvas: the card's size comes from the page (known before the image arrives); the board does not wait for it
+    if (this.matOnBoard) this.boardView.setMaterialPage(this.matView?.pageSize ?? null);
+    this.layout(lesson);
+    if (!this.matOnBoard) await shown;
     this.preloadLesson(lesson);
     this.render();
   }
@@ -412,9 +422,10 @@ export class Player {
   private layout(lesson: Lesson): void {
     const items = collectItems(this.main.entries.map((e) => e.utt));
     const key = JSON.stringify(items.map((it) => it.id));
-    if (key === this.itemKey) return;
+    const ops = this.mainOps.map((m) => m.op);
+    if (key === this.itemKey) return this.boardView.setOpOrder(ops);
     this.itemKey = key;
-    this.boardView.setLesson(lesson, items);
+    this.boardView.setLesson(lesson, items, ops);
   }
 
   private preloadLesson(lesson: Lesson): void {
@@ -493,6 +504,11 @@ export class Player {
   get audioLive(): boolean {
     return this.audio?.live ?? false;
   }
+  /** v0.8 canvas: the board view (its camera: `board.camera()`, `board.fitAll()`, `board.setTracking(true)`). */
+  get board(): BoardView {
+    return this.boardView;
+  }
+
   /** Size of the material page on screen, for the host's layout; null without a material. */
   get pageSize(): { w: number; h: number } | null {
     return this.matView?.pageSize ?? null;
@@ -1019,7 +1035,7 @@ export class Player {
           collect(op, p);
         }
     }
-    this.boardView.render((id) => prog.get(id) ?? 0, figOps, live);
+    this.boardView.render((id) => prog.get(id) ?? 0, figOps, live, matOps);
     this.matView?.render(matOps);
 
     // v0.8: while a streamed sentence drives the clock there is no file audio to schedule
@@ -1083,6 +1099,7 @@ export class Player {
     this.audio?.stop();
     this.forgetStreams();
     this.matView?.destroy();
+    this.boardView.dispose();
     void this.ctx?.close();
     this.lesson = null;
   }

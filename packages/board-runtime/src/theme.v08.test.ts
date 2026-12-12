@@ -71,7 +71,9 @@ describe('the board in the dark page (app.css)', () => {
     expect(dark('--lt-board-bg')).toBe(DARK_THEME.paper);
     expect(LIGHT['--lt-board-bg']).toBe(LIGHT_THEME.paper);
     for (const k of KEYS) expect(CARD[THEME_VARS[k]], k).toBe(LIGHT_THEME[k]);
-    expect(CSS).toContain(`.board .lt-fig::after { background: linear-gradient(${DARK_THEME.paper}, `);
+    // v0.8 canvas: the problem card keeps its photo a photo (a little dimmer) and a typed problem on light paper
+    expect(CSS).toContain(':root[data-lt-theme="dark"] .lt-matcard img { filter: brightness(0.9); }');
+    expect(CSS).toContain(`:root[data-lt-theme="dark"] .lt-matcard .lt-typed { background: ${LIGHT_THEME.paper}; }`);
   });
 
   it('re-colours the vet marks: tick ≥ 3:1, 「未核验」 ≥ 4.5:1', () => {

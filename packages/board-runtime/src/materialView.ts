@@ -22,7 +22,7 @@ export class MaterialView {
     root.style.position ||= 'relative';
     root.style.overflow = 'hidden';
     this.pageEl = document.createElement('div');
-    this.pageEl.className = 'lt-page';
+    this.pageEl.className = 'lt-matpage';
     this.pageEl.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform';
     this.img = document.createElement('img');
     this.img.alt = '题目原图';
