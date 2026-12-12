@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "description": "``PATCH /api/sessions/{id}``: rename (a title the user set is kept) and pin / unpin.",
+  "properties": {
+    "pinned": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pinned"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "maxLength": 100,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Title"
+    }
+  },
+  "title": "ChatSessionPatch",
+  "type": "object"
+}

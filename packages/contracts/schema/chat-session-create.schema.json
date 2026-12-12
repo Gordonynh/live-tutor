@@ -1,0 +1,53 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).\nAlso used for a sample lesson (``lesson_id`` p01 …, no text).",
+  "properties": {
+    "lesson_id": {
+      "title": "Lesson Id",
+      "type": "string"
+    },
+    "material_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Material Id"
+    },
+    "text": {
+      "anyOf": [
+        {
+          "maxLength": 20000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Text"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "maxLength": 100,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Title"
+    }
+  },
+  "required": [
+    "lesson_id"
+  ],
+  "title": "ChatSessionCreate",
+  "type": "object"
+}

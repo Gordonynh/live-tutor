@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "ChatMessage": {
+      "additionalProperties": false,
+      "description": "One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:\nthe lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer.",
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "problem",
+            "lesson",
+            "ask",
+            "answer"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material Id"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "tutor"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "kind",
+        "created_at"
+      ],
+      "title": "ChatMessage",
+      "type": "object"
+    },
+    "ChatSession": {
+      "additionalProperties": false,
+      "description": "One row of ``GET /api/sessions``. ``status`` is read from the lesson (not stored): ``missing`` = the lesson\nfolder is gone (deleted by the uploaded-lesson TTL, or never existed).",
+      "properties": {
+        "created_at": {
+          "description": "seconds since the epoch",
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "search only: a short excerpt around the first match in the thread",
+          "title": "Match"
+        },
+        "pinned": {
+          "default": false,
+          "title": "Pinned",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed: LessonState.reason",
+          "title": "Reason"
+        },
+        "status": {
+          "enum": [
+            "preparing",
+            "ready",
+            "failed",
+            "missing"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "title": {
+          "description": "the lesson title once ready (unless renamed), else the start of the problem text",
+          "title": "Title",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "seconds since the epoch; the list is ordered by it (pinned first)",
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "created_at",
+        "updated_at",
+        "status"
+      ],
+      "title": "ChatSession",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/sessions/{id}``.",
+  "properties": {
+    "messages": {
+      "items": {
+        "$ref": "#/$defs/ChatMessage"
+      },
+      "title": "Messages",
+      "type": "array"
+    },
+    "session": {
+      "$ref": "#/$defs/ChatSession"
+    }
+  },
+  "required": [
+    "session",
+    "messages"
+  ],
+  "title": "ChatSessionDetail",
+  "type": "object"
+}

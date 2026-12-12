@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react';
-import type { Lesson, LessonState, LessonStatus, Poll, PollResult, PrepProgress, StanzaReady } from '@lt/contracts';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import type { Lesson, LessonState, LessonStatus, Poll, PollResult, StanzaReady } from '@lt/contracts';
 import { FakeClock, Player, applyPageTheme, boardText, canvasMeasurer, loadBoardFont, readThemeMode, slideTo, systemDark, themeOf, watchSystemTheme, writeThemeMode, type Clock, type PlayerState, type Position, type ThemeMode } from '@lt/board-runtime';
 import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
+import { PrepLine, usePrep } from './lesson/prepInfo';
+export { GENERAL_TIER_TEXT } from './lesson/prepInfo';
 import { SchemeRail, hasScheme } from './lesson/SchemeRail';
 import { VetLegend } from './lesson/VetLegend';
 import { Menu } from './lesson/Menu';
@@ -9,7 +12,7 @@ import { SliderBars } from './lesson/SliderBar';
 import { NoticeStack, dropNotice, pushNotice, type NoticeItem } from './lesson/NoticeStack';
 import { PollCard, RAIL_CSS, RAIL_TEXT, cardWritten, pollOfUtt, railMark, type RailMark } from './lesson/PollCard';
 import { POLL_PROMPT, PollTimer, freezeCountdown, remainingOf, startCountdown, thawCountdown, type Countdown } from './lesson/PollTimer';
-import { readPrefs, writePref, type Prefs, type Speed } from './lesson/prefs';
+import { readPrefs, readReadFirst, startStanza, writePref, writeReadFirst, type Prefs, type Speed } from './lesson/prefs';
 import { openness, withOpened } from './lesson/opened';
 import { Dock, DOCK_CSS } from './lesson/Dock';
 import { MicCard, watchMicPermit, type PermitQuery } from './lesson/MicCard';
@@ -194,91 +197,10 @@ async function probeSpeeds(id: string): Promise<Map<Speed, Lesson>> {
   return out;
 }
 
-// ---- prep progress (v0.4 finer status; v0.5 adds the scheme and vet steps and the general-tier sentence) ----
-
-const STEP_TEXT: Record<PrepProgress['step'], string> = {
-  vision: '读题图',
-  fig: '建立图形',
-  scheme: '写课纲',
-  script: '写讲稿',
-  repair: '修改讲稿',
-  compile: '检查讲稿',
-  vet: '核验',
-  tts: '配音',
-  align: '字幕对时',
-};
-
-/** Said while a general-tier lesson is prepared (docs/V05-ARCH.md §8). */
-export const GENERAL_TIER_TEXT = '这道题不在模板里，用通用讲法。';
 /** The vet marks (✓ 已核验 / 未核验, the legend, the caption dot) are bookkeeping of preparation, not for the student:
  *  hidden unless the page is opened with `?vet=1` (for checking a lesson). */
 export const SHOW_VET = typeof location !== 'undefined' && new URLSearchParams(location.search).get('vet') === '1';
 
-interface PrepInfo {
-  progress: PrepProgress | null;
-  model: string | null;
-  tier: LessonState['tier'];
-  /** every step seen so far, in order (a quick prep step may show for a moment only) */
-  seen: PrepProgress['step'][];
-}
-
-/** The lesson's SSE stream (`/api/lessons/{id}/events`, one LessonState per change) while it prepares. */
-function usePrep(id: string, active: boolean): PrepInfo {
-  const [info, setInfo] = useState<PrepInfo>({ progress: null, model: null, tier: null, seen: [] });
-  useEffect(() => {
-    if (!active || id.startsWith('golden-') || typeof EventSource === 'undefined') return;
-    const es = new EventSource(`/api/lessons/${encodeURIComponent(id)}/events`);
-    es.onmessage = (e: MessageEvent<string>) => {
-      try {
-        const s = JSON.parse(e.data) as LessonState;
-        const step = s.progress?.step;
-        setInfo((old) => ({
-          progress: s.progress ?? null,
-          model: s.model ?? null,
-          tier: s.tier ?? old.tier,
-          seen: step && STEP_TEXT[step] && old.seen[old.seen.length - 1] !== step ? [...old.seen, step] : old.seen,
-        }));
-        if (s.status === 'ready' || s.status === 'failed') es.close();
-      } catch {
-        /* not a LessonState */
-      }
-    };
-    // the page's own polling reports failures; the stream is only a nicety
-    es.onerror = () => es.close();
-    return () => es.close();
-  }, [id, active]);
-  return info;
-}
-
-function prepLine(p: PrepProgress | null, model: string | null): string {
-  const parts: string[] = [];
-  if (p) {
-    const n = p.max_attempts ?? 1;
-    parts.push(`${STEP_TEXT[p.step] ?? '备课'}${n > 1 ? `（第 ${p.attempt ?? 1}/${n} 次）` : ''}`);
-    if (p.detail) parts.push(p.detail);
-  }
-  if (model && model !== 'replay') parts.push(`模型：${model}`);
-  return parts.join(' · ');
-}
-
-function PrepLine({ info }: { info: PrepInfo }) {
-  const text = prepLine(info.progress, info.model);
-  const seen = [...new Set(info.seen.map((s) => STEP_TEXT[s]))].join(' ');
-  return (
-    <>
-      {text && (
-        <p className="prep-progress" data-testid="prep-progress" data-seen={seen}>
-          {text}
-        </p>
-      )}
-      {info.tier === 'general' && (
-        <p className="prep-progress" data-testid="prep-general">
-          {GENERAL_TIER_TEXT}
-        </p>
-      )}
-    </>
-  );
-}
 
 /**
  * Lesson warnings said in the chat. Codes from the prep pipeline become a sentence: `fig_fallback`
@@ -302,7 +224,33 @@ const FALLBACK_WHY: Record<string, string> = {
   unsupported: '模板表达不了这道题',
 };
 
-export function LessonPage({ id }: { id: string }) {
+/**
+ * The lesson inside the chat client (docs/handoff/CHAT.md): the board, the player controls, the stanza nav and the outline
+ * stay in the lesson panel; the chat lines, the suggestion chips and the question box are drawn into the session's
+ * thread and composer (portals), so the thread replaces the page's own chat column.
+ */
+export interface LessonEmbed {
+  /** where the lesson's chat lines go (the end of the session thread) */
+  thread: HTMLElement | null;
+  /** where the chips and the question box go (the session composer) */
+  composer: HTMLElement | null;
+  /** the panel's close button */
+  onClose: () => void;
+  /** a typed question the tutor took up, and the answer to it once the turn ends (the thread persists them) */
+  onQa?: (kind: 'ask' | 'answer', text: string) => void;
+  /** start playing once loaded (the learner clicked 「开始听课」) */
+  autoplay?: boolean;
+  /** a question typed in the session composer before the lesson was open: asked once the voice layer is up */
+  firstAsk?: string | null;
+}
+
+export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
+  const embedRef = useRef(embed);
+  embedRef.current = embed;
+  /** a question typed (or a chip) waiting to be taken up: only typed questions and their answers are persisted */
+  const typedRef = useRef<string | null>(null);
+  /** chat client: 「先读一遍题目」 (`lt.pref.readFirst`, default off) */
+  const [readFirst, setReadFirst] = useState(() => readReadFirst());
   const boardRef = useRef<HTMLDivElement>(null);
   const saidRef = useRef<HTMLSpanElement>(null);
   const restRef = useRef<HTMLSpanElement>(null);
@@ -697,6 +645,12 @@ export function LessonPage({ id }: { id: string }) {
         if (pos.stanza) setRailStanza(pos.stanza);
         setCapOpen(!!pos.utt && openUtts.has(pos.utt));
         src.lesson.warnings.forEach((w) => say('sys', warningText(w)));
+        // chat client: start after the reading stanza unless the learner wants the problem read first (the lesson data is
+        // unchanged and the stanza nav still jumps back to it)
+        if (embedRef.current && !streaming) {
+          const first = startStanza(src.lesson.stanzas, readReadFirst());
+          if (first) player.seekStanza(first);
+        }
 
         // ---- v0.6 §3.5 边备边播: more stanzas (and their polls) arrive while the first ones play
         const warned = new Set(src.lesson.warnings);
@@ -788,6 +742,13 @@ export function LessonPage({ id }: { id: string }) {
         // while that cannot be reached (FailoverVoice); fixtures only have the branches.
         let spoken = false;
         let vadOn = false;
+        /** chat client: the answer to a typed question, collected sentence by sentence until its turn ends */
+        let qaTurn: string[] | null = null;
+        const endQa = (): void => {
+          const text = qaTurn?.join('').trim();
+          qaTurn = null;
+          if (text) embedRef.current?.onQa?.('answer', text);
+        };
         const onVoice = (e: PageEvent): void => {
           switch (e.type) {
             case 'phase':
@@ -841,6 +802,7 @@ export function LessonPage({ id }: { id: string }) {
               player.dropPending();
               break;
             case 'resume':
+              typedRef.current = null; // a typed question that was not taken up is not kept
               setVol(1);
               // after the last sentence there is nothing to go on with (play() would start over); a poll keeps waiting
               if (player.state !== 'ended') player.play();
@@ -850,6 +812,12 @@ export function LessonPage({ id }: { id: string }) {
               setHeard(e.text);
               break;
             case 'commit':
+              endQa();
+              if (typedRef.current) {
+                embedRef.current?.onQa?.('ask', typedRef.current);
+                qaTurn = [];
+              }
+              typedRef.current = null;
               say('me', e.text);
               setTally((t) => ({ ...t, asked: t.asked + 1, branches: t.branches + (e.qa ? 1 : 0) }));
               setVol(1);
@@ -859,6 +827,7 @@ export function LessonPage({ id }: { id: string }) {
             case 'live':
               if (SHOW_VET && e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
+              qaTurn?.push(e.utt.say);
               // a late sentence of an older turn is dropped by the player (§5.4)
               player.appendUtt(e.utt, turnOf(e), e.stream ?? null);
               break;
@@ -870,6 +839,7 @@ export function LessonPage({ id }: { id: string }) {
               player.liveSealed(e.utt, e.dur);
               break;
             case 'turn.end':
+              endQa();
               player.endAnswer(e.resume, turnOf(e));
               break;
             // ---- v0.6 (a bridge that speaks it; see voice/machine.ts PageEvent)
@@ -934,7 +904,7 @@ export function LessonPage({ id }: { id: string }) {
         if (dead) return;
         setLoad({ phase: 'ready' });
         window.__lt.ready = true;
-        if (params.get('autoplay') === '1' || streaming) player.play();
+        if (params.get('autoplay') === '1' || streaming || embedRef.current?.autoplay) player.play();
       } catch (e) {
         if (dead) return;
         const failure = e instanceof LessonFailed ? e : new LessonFailed('load_error', String(e));
@@ -956,8 +926,12 @@ export function LessonPage({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-  }, [log]);
+    const el = logRef.current;
+    if (!el) return;
+    // in the chat client the thread scrolls (the log is part of it)
+    if (embedRef.current) el.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
+    else el.scrollTo({ top: el.scrollHeight });
+  }, [log, embed?.thread]);
 
   // v0.8: "follow the system" follows a change of the system's colour scheme while the page is open
   useEffect(() => {
@@ -1123,9 +1097,19 @@ export function LessonPage({ id }: { id: string }) {
     }
     // the bridge is not up yet (first moments after loading): it keeps the question and asks it then
     if (voice.phase === 'off') setLog((l) => [...l.slice(-40), { who: 'sys', text: '正在连接，连上后马上回答这个问题。' }]);
+    typedRef.current = text.trim();
     voice.ask(text);
     setDraft('');
   };
+  // chat client: a question typed before the panel opened is asked once the voice layer is up
+  const firstAsked = useRef(false);
+  useEffect(() => {
+    const q = embedRef.current?.firstAsk;
+    if (!q || firstAsked.current || load.phase !== 'ready' || !session) return;
+    firstAsked.current = true;
+    ask(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the lesson and its voice layer are up
+  }, [load.phase, session]);
   const onSubmit = (e: FormEvent): void => {
     e.preventDefault();
     ask(draft);
@@ -1172,16 +1156,60 @@ export function LessonPage({ id }: { id: string }) {
   const ended = state === 'ended' && !pollUi;
   const speedLocked = !ready;
 
+  const logLines: ReactNode = (
+    <>
+      {log.map((m, i) => (
+        <p key={i} className={`msg ${m.who}`}>
+          {m.text}
+        </p>
+      ))}
+      {listening && (
+        <p className="msg me heard" data-testid="heard">
+          {heard || (typeIt ? (pollUi ? '没有听到声音。请输入答案。' : '没有听到声音。请输入问题，或者按空格接着讲。') : session?.spoken ? '在听，请说…' : pollUi ? '请输入你的答案…' : '请输入你的问题…')}
+        </p>
+      )}
+      {ended && <LessonTally tally={tally} />}
+    </>
+  );
+  const chips: ReactNode = suggestions.length > 0 && !pollUi && (
+    <div className="chips">
+      {suggestions.map((q) => (
+        <button key={q.id} disabled={!ready} onClick={() => ask(q.triggers[0]!)}>
+          {q.triggers[0]}
+        </button>
+      ))}
+    </div>
+  );
+  const askForm: ReactNode = (
+    <form className="ask" onSubmit={onSubmit}>
+      <input
+        ref={inputRef}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onInputKey}
+        placeholder={polling ? '输入你的答案，回车发送' : embed ? '有听不懂的地方，在这里问' : '输入问题，回车发送'}
+        disabled={!ready || (!!pollUi && !polling)}
+        aria-label={polling ? '回答' : '提问'}
+        data-testid="ask-input"
+      />
+      <button type="submit" disabled={!ready || !draft.trim() || (!!pollUi && !polling)}>
+        {polling ? '回答' : '提问'}
+      </button>
+    </form>
+  );
+
   return (
     // a clicked button must not keep the focus, or the next space bar would press it again instead of interrupting
-    <div className="app" data-state={state} data-phase={phase} data-polling={polling ? '1' : undefined} onClick={(e) => (e.target as HTMLElement).closest('button')?.blur()}>
+    <div className={embed ? 'app embed' : 'app'} data-state={state} data-phase={phase} data-polling={polling ? '1' : undefined} onClick={(e) => (e.target as HTMLElement).closest('button')?.blur()}>
       <style href="lt-lesson-v06" precedence="default">
         {RAIL_CSS + PAGE_CSS + DOCK_CSS}
       </style>
       <header className="top">
-        <a className="brand" href="/">
-          巧课利
-        </a>
+        {!embed && (
+          <a className="brand" href="/">
+            巧课利
+          </a>
+        )}
         <h1 className="title">{lesson?.title ?? (load.phase === 'failed' ? '' : '正在准备…')}</h1>
         <nav className="stanzas" ref={navRef}>
           {lesson?.stanzas.map((b, i) => (
@@ -1195,60 +1223,69 @@ export function LessonPage({ id }: { id: string }) {
         <span className={`pill ${listening ? 'listening' : polling ? 'polling' : state}`} data-testid="status" role="status">
           {statusLabel(state, phase, polling, thinking)}
         </span>
-        <Menu prefs={prefs} speeds={speeds} speedLocked={speedLocked} onSpeed={onPrefs.speed} onVolume={onPrefs.volume} onSyncMs={onPrefs.syncMs} theme={themeMode} onTheme={onPrefs.theme} />
+        <Menu
+          prefs={prefs}
+          speeds={speeds}
+          speedLocked={speedLocked}
+          onSpeed={onPrefs.speed}
+          onVolume={onPrefs.volume}
+          onSyncMs={onPrefs.syncMs}
+          theme={themeMode}
+          onTheme={onPrefs.theme}
+          {...(embed ? { readFirst, onReadFirst: (on: boolean) => setReadFirst(writeReadFirst(on)) } : {})}
+        />
+        {embed && (
+          <button type="button" className="panel-close" onClick={embed.onClose} aria-label="收起课堂" title="收起课堂" data-testid="lesson-close">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
+            </svg>
+          </button>
+        )}
       </header>
       <NoticeStack items={notices} onClose={(nid) => setNotices((l) => dropNotice(l, nid))} />
 
-      <main className="stage">
-        <section className="left">
-          {/* v0.8 canvas: the outline and the chat; the problem itself is the first card on the board */}
-          {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
-          {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
-          <div className="card chat">
-            <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">
-              {log.length === 0 && (
-                <p className="hint">
-                  听不懂的地方随时问：按<kbd>空格</kbd>打断，或者直接在下面输入问题。
-                </p>
-              )}
-              {log.map((m, i) => (
-                <p key={i} className={`msg ${m.who}`}>
-                  {m.text}
-                </p>
-              ))}
-              {listening && (
-                <p className="msg me heard" data-testid="heard">
-                  {heard || (typeIt ? (pollUi ? '没有听到声音。请输入答案。' : '没有听到声音。请输入问题，或者按空格接着讲。') : session?.spoken ? '在听，请说…' : pollUi ? '请输入你的答案…' : '请输入你的问题…')}
-                </p>
-              )}
-              {ended && <LessonTally tally={tally} />}
-            </div>
-            {suggestions.length > 0 && !pollUi && (
-              <div className="chips">
-                {suggestions.map((q) => (
-                  <button key={q.id} disabled={!ready} onClick={() => ask(q.triggers[0]!)}>
-                    {q.triggers[0]}
-                  </button>
-                ))}
+      <main className={embed && !(lesson && withRail) && view.card === 'none' ? 'stage solo' : 'stage'}>
+        {embed ? (
+          (lesson && withRail) || view.card !== 'none' ? (
+            <section className="left">
+              {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
+              {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
+            </section>
+          ) : null
+        ) : (
+          <section className="left">
+            {/* v0.8 canvas: the outline and the chat; the problem itself is the first card on the board */}
+            {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
+            {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
+            <div className="card chat">
+              <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">
+                {log.length === 0 && (
+                  <p className="hint">
+                    听不懂的地方随时问：按<kbd>空格</kbd>打断，或者直接在下面输入问题。
+                  </p>
+                )}
+                {logLines}
               </div>
-            )}
-            <form className="ask" onSubmit={onSubmit}>
-              <input
-                ref={inputRef}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={onInputKey}
-                placeholder={polling ? '输入你的答案，回车发送' : '输入问题，回车发送'}
-                disabled={!ready || (!!pollUi && !polling)}
-                aria-label={polling ? '回答' : '提问'}
-                data-testid="ask-input"
-              />
-              <button type="submit" disabled={!ready || !draft.trim() || (!!pollUi && !polling)}>
-                {polling ? '回答' : '提问'}
-              </button>
-            </form>
-          </div>
-        </section>
+              {chips}
+              {askForm}
+            </div>
+          </section>
+        )}
+        {embed?.thread &&
+          createPortal(
+            <div className="lesson-live" ref={logRef} role="log" aria-live="polite" aria-label="课堂对话" data-testid="chat-log">
+              {logLines}
+            </div>,
+            embed.thread,
+          )}
+        {embed?.composer &&
+          createPortal(
+            <div className="lesson-ask">
+              {chips}
+              {askForm}
+            </div>,
+            embed.composer,
+          )}
 
         <section className="card board-card">
           {/* v0.8 canvas: drag to move, wheel / pinch to zoom; BoardView adds 「回到书写处」 and 「全图」 */}

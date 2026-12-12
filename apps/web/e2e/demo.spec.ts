@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { FakeClock, Player } from '@lt/board-runtime';
+import { dropSessions, lessonUrl, remember, sendAndOpen, sendProblem } from './chat';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const DEMO = `${ROOT}docs/demo/`;
@@ -27,6 +28,7 @@ test.describe.configure({ mode: 'serial' });
 test.setTimeout(120_000);
 
 let errors: string[] = [];
+test.afterEach(({ request }) => dropSessions(request));
 test.beforeEach(async ({ page, request }) => {
   const lessons = await request.get('/api/lessons').then((r) => (r.ok() ? (r.json() as Promise<string[]>) : []), () => [] as string[]);
   const ingest = await request.get(`${INGEST}/health`).then((r) => r.ok(), () => false);
@@ -510,9 +512,7 @@ for (const [photo, title, fig, name] of [
   ['d6.png', '分子的空间结构与键角', '.lt-fig-mol3d', 'upload-9-molecule-photo-ready'],
 ] as const) {
   test(`upload ${photo} on the home page: the lesson is prepared from the photo`, async ({ page }) => {
-    await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles(`${ROOT}fixtures/golden/${photo}`);
-    await page.getByRole('button', { name: '开始备课' }).click();
+    await sendAndOpen(page, { file: `${ROOT}fixtures/golden/${photo}` });
     await page.waitForURL(/lesson=l[0-9a-f]+&material=m[0-9a-f]+/);
     await ready(page);
     await expect(page.locator('.title')).toHaveText(title);
@@ -550,6 +550,13 @@ test('upload d1.png on the home page: ingest, ReplayModel, compile, TTS, then a 
   await shot(page, 'upload-1-home');
   const t0 = Date.now();
   await page.getByRole('button', { name: '开始备课' }).click();
+  await expect(page).toHaveURL(/[?&]s=s[0-9a-f]{12}/);
+  remember(new URL(page.url()).searchParams.get('s')!);
+  const card = page.getByTestId('lesson-card');
+  await expect(card).toHaveAttribute('data-lesson', /^l[0-9a-f]{10}$/);
+  const sid = new URL(page.url()).searchParams.get('s')!;
+  const detail = (await (await page.request.get(`/api/sessions/${sid}`)).json()) as { messages: { kind: string; material_id?: string | null }[] };
+  await page.goto(lessonUrl({ session: sid, lesson: (await card.getAttribute('data-lesson'))!, material: detail.messages[0]!.material_id ?? null }));
   await page.waitForURL(/lesson=l[0-9a-f]+&material=m[0-9a-f]+/);
   // the progress list is only on screen while the TTS runs (a warm cache makes it too short to catch)
   const done = ready(page);
@@ -568,9 +575,7 @@ test('upload d1.png on the home page: ingest, ReplayModel, compile, TTS, then a 
 });
 
 test('typing the p01 problem text finds the same lesson', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('textbox').fill(P01_TEXT);
-  await page.getByRole('button', { name: '开始备课' }).click();
+  await sendAndOpen(page, { text: P01_TEXT });
   await page.waitForURL(/lesson=l[0-9a-f]+/);
   await ready(page);
   await expect(page.locator('.title')).toHaveText('四棱锥二面角');
@@ -579,13 +584,12 @@ test('typing the p01 problem text finds the same lesson', async ({ page }) => {
 
 test('a problem one letter away from a sample is refused, not given the sample\'s lecture', async ({ page }) => {
   test.skip(await bound(page, 'lesson_writer'), 'a lesson_writer model is configured: this problem would really be prepared');
-  await page.goto('/');
-  await page.getByRole('textbox').fill(P05_NEAR_TEXT);
-  await page.getByRole('button', { name: '开始备课' }).click();
-  await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
+  const { lesson: id } = await sendProblem(page, { text: P05_NEAR_TEXT });
+  // the chat card says why; the sidebar marks the session 没讲成
+  await expect(page.getByTestId('lesson-card')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await expect(page.getByTestId('failure')).toContainText('和样例 p05 很像，但不是同一道题');
   await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
-  const id = new URL(page.url()).searchParams.get('lesson')!;
+  await expect(page.locator('.sb-item.on .sb-mark')).toHaveText('没讲成');
   const state = (await (await page.request.get(`/api/lessons/${id}`)).json()) as { status: string; reason: string; message: string };
   expect([state.status, state.reason]).toEqual(['failed', 'model_not_configured']);
   expect(state.message).toContain('aa');
@@ -598,23 +602,18 @@ test('a problem one letter away from a sample is refused, not given the sample\'
 test('an unknown problem (photo or text) is stored and reported as model_not_configured', async ({ page }) => {
   test.skip(await bound(page, 'lesson_writer'), 'a lesson_writer model is configured: this problem would really be prepared');
   expect(existsSync(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)))).toBe(true);
-  await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)));
-  await page.getByRole('button', { name: '开始备课' }).click();
-  await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
+  const { lesson: id } = await sendProblem(page, { file: fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)) });
+  await expect(page.getByTestId('lesson-card')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
   const img = page.getByAltText('上传的题目');
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
-  const id = new URL(page.url()).searchParams.get('lesson')!;
   const state = (await (await page.request.get(`/api/lessons/${id}`)).json()) as { status: string; reason: string };
   expect([state.status, state.reason]).toEqual(['failed', 'model_not_configured']);
   await shot(page, 'upload-4-unknown-photo-model-not-configured');
 
-  await page.goto('/');
-  await page.getByRole('textbox').fill(P07_TEXT);
-  await page.getByRole('button', { name: '开始备课' }).click();
-  await expect(page.getByTestId('failure')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
+  await sendProblem(page, { text: P07_TEXT });
+  await expect(page.getByTestId('lesson-card')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await shot(page, 'upload-5-unknown-text-model-not-configured');
   // the only console errors allowed are none: a failed lesson is a normal state, not a crash
   expect(errors).toEqual([]);

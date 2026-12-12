@@ -141,6 +141,14 @@ from .lesson import (
 from .ports import (KernelPort, StreamSttPort, StreamTtsPort, SttPort, SttResult, SttStream, TtsPort, TtsResult, TtsWord,
                     VetPort)  # TtsChunk (v0.8) is Python-only: import it from contracts.ports
 from .rest import (
+    ChatMessage,
+    ChatMessageCreate,
+    ChatSession,
+    ChatSessionCreate,
+    ChatSessionDetail,
+    ChatSessionList,
+    ChatSessionPatch,
+    ChatStatus,
     LessonCreate,
     LessonCreated,
     LessonState,

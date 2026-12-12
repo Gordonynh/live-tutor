@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { Lesson, LessonState, Op } from '@lt/contracts';
 import type { FakeClock, Player } from '@lt/board-runtime';
+import { dropSessions, lessonUrl, sendProblem } from './chat';
 
 type Hook = { player: Player; clock: FakeClock | null; ready: boolean };
 
@@ -279,10 +280,9 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
 
       // ---- home: paste the problem; the prep progress names the two new steps
       await recordPrep(page);
-      await page.goto('/');
-      await page.getByPlaceholder('把题目文字粘贴到这里，或者在下面选一张照片 / PDF').fill(problem);
       const asked = Date.now();
-      await page.getByRole('button', { name: '开始备课' }).click();
+      // the chat home makes a session and does not open the lesson; open it as the home page used to (first playable)
+      await page.goto(lessonUrl(await sendProblem(page, { text: problem })));
       await expect(page).toHaveURL(/\?lesson=l[0-9a-f]{10}/);
       const lessonId = new URL(page.url()).searchParams.get('lesson')!;
       await ready(page, 120_000);
@@ -338,3 +338,5 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
     }
   });
 });
+
+test.afterEach(({ request }) => dropSessions(request));

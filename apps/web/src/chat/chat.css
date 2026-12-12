@@ -1,0 +1,173 @@
+/* The chat client (docs/handoff/CHAT.md). Colours only through the tokens of app.css, so the light and dark themes both
+   apply; nothing here names a colour. */
+
+.chat-app { height: 100%; display: flex; min-width: 0; background: var(--bg); }
+.chat-main { flex: 1; min-width: 0; display: flex; }
+
+/* ---------- sidebar ---------- */
+.sb { flex: none; width: 264px; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 10px; background: var(--card); border-right: 1px solid var(--line); min-height: 0; }
+.sb-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 4px 6px; }
+.sb-head .brand { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; }
+.sb-head .brand-en { font-weight: 500; color: var(--muted); font-size: 0.72em; letter-spacing: 0.01em; }
+.sb-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); flex: none; }
+.sb-icon:hover { background: var(--hover); color: var(--ink); }
+.sb-new { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 12px; color: var(--ink); font-weight: 600; }
+.sb-new:hover { background: var(--hover); }
+.sb-search { border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; background: var(--field); outline: none; font-size: 14px; }
+.sb-search:focus { border-color: var(--accent); background: var(--field-on); }
+.sb-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.sb-empty { color: var(--muted); font-size: 13px; text-align: center; margin: 24px 0; }
+.sb-group h3 { margin: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.sb-group ul { list-style: none; margin: 0; padding: 0; }
+.sb-item { position: relative; display: flex; align-items: center; border-radius: 9px; }
+.sb-item:hover, .sb-item.menu-open { background: var(--hover); }
+.sb-item.on { background: var(--accent-soft); }
+.sb-item.sending { padding: 7px 10px; gap: 8px; }
+.sb-open { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; border: 0; background: transparent; padding: 7px 4px 7px 10px; text-align: left; color: var(--ink); }
+.sb-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.sb-item.on .sb-title { font-weight: 600; }
+.sb-pin { display: inline-block; vertical-align: -1px; margin-right: 4px; color: var(--muted); }
+.sb-match { flex-basis: 100%; order: 3; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-mark { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.sb-mark.prep { color: var(--accent); background: var(--accent-soft); }
+.sb-mark.ready { color: var(--ok-ink); background: var(--ok-soft); }
+.sb-mark.bad { color: var(--muted); background: var(--pill-bg); }
+.sb-more { position: relative; flex: none; opacity: 0; }
+.sb-item:hover .sb-more, .sb-item.on .sb-more, .sb-item.menu-open .sb-more, .sb-more:focus-within { opacity: 1; }
+.sb-more .sb-icon { width: 28px; height: 28px; }
+.sb-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; min-width: 140px; padding: 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.sb-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 8px; font-size: 14px; }
+.sb-menu button:hover { background: var(--hover); }
+.sb-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.sb-menu .danger, .modal .danger { color: var(--bad); }
+.sb-rename { flex: 1; min-width: 0; margin: 3px 4px; border: 1px solid var(--accent); border-radius: 8px; padding: 5px 8px; background: var(--field-on); outline: none; font-size: 14px; }
+.sb-foot { border-top: 1px solid var(--line); padding-top: 8px; }
+.sb-foot .settings-link { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; color: var(--muted); text-decoration: none; font-size: 14px; }
+.sb-foot .settings-link:hover { background: var(--hover); color: var(--ink); }
+.sb-scrim { display: none; }
+.spin { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.6px solid currentColor; border-right-color: transparent; animation: lt-spin 0.8s linear infinite; }
+@keyframes lt-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+
+/* ---------- delete confirmation ---------- */
+.modal-scrim { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 28%, transparent); padding: 20px; }
+.modal { width: min(380px, 100%); background: var(--card); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px 16px; }
+.modal h2 { margin: 0 0 6px; font-size: 17px; }
+.modal p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-actions button { border: 1px solid var(--line); background: var(--card); border-radius: 9px; padding: 6px 16px; }
+.modal-actions .danger { border-color: var(--bad); }
+
+/* ---------- thread column ---------- */
+.thread-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.tc-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 10px 16px 6px; }
+.tc-title { margin: 0 0 0 6px; font-size: 15px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 16px; }
+.tc-loading { color: var(--muted); text-align: center; margin-top: 18vh; }
+.thread-msgs { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+.thread-live { display: contents; }
+.bubble { margin: 0; padding: 9px 14px; border-radius: 14px; max-width: 86%; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.bubble.me { align-self: flex-end; background: var(--accent-soft); color: var(--ink); border-bottom-right-radius: 5px; }
+.bubble.tutor { align-self: flex-start; background: var(--card); box-shadow: var(--shadow-sm); border-bottom-left-radius: 5px; }
+.problem { display: flex; flex-direction: column; gap: 8px; }
+.problem-text { margin: 0; max-height: 15.5em; overflow-y: auto; }
+.problem-text.muted { color: var(--muted); }
+.problem-img { display: block; width: 420px; max-width: 100%; height: auto; max-height: 300px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: var(--sunk); }
+
+/* the lesson card */
+.lesson-card { width: min(520px, 100%); white-space: normal; padding: 14px 16px; }
+.lc-head { display: flex; align-items: center; gap: 9px; }
+.lc-head strong { font-size: 15.5px; }
+.lc-avatar { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--sunk); color: var(--ink); flex: none; }
+.lc-steps { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--muted); }
+.lc-steps li { padding: 3px 11px; border-radius: 999px; background: var(--step-bg); }
+.lc-steps li.done { background: var(--ok-soft); color: var(--ok-ink); }
+.lc-steps li.on { background: var(--accent-soft); color: var(--accent); animation: breathe 1.2s ease-in-out infinite; }
+.lc-line { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.lc-remark { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.lc-actions { margin-top: 12px; display: flex; gap: 8px; }
+.lc-primary { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 10px; padding: 8px 18px; background: var(--ink); color: var(--on-ink); font-weight: 600; }
+.lc-secondary { border: 1px solid var(--line); border-radius: 10px; padding: 7px 16px; background: var(--card); }
+.lc-failure { max-width: none; text-align: left; }
+.lc-failure p { margin: 8px 0; font-size: 14px; color: var(--muted); }
+.lc-failure .settings-link { color: var(--accent); font-size: 14px; }
+
+/* the lesson's live chat lines inside the thread (LessonPage portal) */
+.lesson-live { display: flex; flex-direction: column; gap: 10px; }
+.lesson-live .msg { max-width: 86%; padding: 8px 13px; border-radius: 14px; line-height: 1.6; }
+.lesson-live .msg.me { background: var(--accent-soft); color: var(--ink); }
+.lesson-live .msg.me.heard { background: var(--warm-soft); color: var(--warm); }
+.lesson-live .msg.tutor { background: var(--card); box-shadow: var(--shadow-sm); }
+
+/* ---------- composers ---------- */
+.tc-composer { flex: none; padding: 6px 20px 16px; }
+.tc-composer > * { max-width: 760px; margin: 0 auto; }
+.composer { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow-sm); padding: 8px 8px 8px 14px; }
+.composer:focus-within { border-color: var(--accent); }
+.composer textarea { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: transparent; padding: 6px 0; line-height: 1.55; max-height: 40vh; }
+.composer.big { flex-direction: column; align-items: stretch; padding: 12px 12px 10px 16px; border-radius: 20px; }
+.composer.big textarea { min-height: 84px; }
+.cp-row { display: flex; align-items: center; gap: 12px; }
+.cp-attach { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13.5px; cursor: pointer; padding: 5px 8px; border-radius: 8px; }
+.cp-attach:hover { background: var(--hover); color: var(--ink); }
+.cp-attach input { display: none; }
+.cp-check { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13.5px; cursor: pointer; }
+.cp-check input { accent-color: var(--accent); margin: 0; }
+.cp-send { margin-left: auto; flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--ink); color: var(--on-ink); }
+.cp-send:disabled { opacity: 0.3; }
+.cp-file { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 6px 4px 10px; border-radius: 8px; background: var(--sunk); }
+.cp-file button { border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
+.cp-error { margin: 0; color: var(--bad); font-size: 14px; }
+
+/* the lesson's question box drawn into the composer area (LessonPage portal) */
+.composer-slot .lesson-ask { display: flex; flex-direction: column; gap: 6px; }
+.composer-slot .chips { padding: 0 2px; }
+.composer-slot .ask { padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow-sm); }
+.composer-slot .ask:focus-within { border-color: var(--accent); }
+.composer-slot .ask input { border: 0; background: transparent; padding: 7px 0; }
+.composer-slot .ask input:focus { background: transparent; }
+.composer-slot .ask button { border-radius: 999px; padding: 0 16px; }
+
+/* ---------- welcome (new chat) ---------- */
+.welcome { max-width: 720px; margin: 0 auto; padding: 9vh 0 32px; display: flex; flex-direction: column; align-items: center; }
+.welcome h2 { margin: 14px 0 4px; font-size: 26px; font-weight: 650; }
+.welcome-sub { margin: 0 0 22px; color: var(--muted); }
+.welcome .composer { align-self: stretch; }
+.welcome-hint { align-self: stretch; margin: 8px 6px 0; color: var(--muted); font-size: 13px; }
+.welcome-h { align-self: stretch; margin: 30px 4px 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.welcome .demos { align-self: stretch; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.welcome .demo { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
+.welcome .demo:hover { border-color: var(--accent); }
+.welcome .demo strong { font-size: 14px; }
+.welcome .demo span { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.welcome .demo .tag { font-size: 11.5px; color: var(--accent); }
+
+/* ---------- the lesson panel (LessonPage with `embed`) ---------- */
+.chat-app.with-lesson .thread-col { flex: 0 0 min(400px, 34%); border-right: 1px solid var(--line); }
+.chat-app.with-lesson .tc-scroll, .chat-app.with-lesson .tc-composer { padding-left: 14px; padding-right: 14px; }
+.chat-app.with-lesson .bubble, .chat-app.with-lesson .lesson-live .msg { max-width: 94%; }
+.lesson-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.app.embed { flex: 1; min-height: 0; }
+.app.embed .top { padding: 10px 16px 8px; gap: 12px; }
+.app.embed .stage { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); padding: 0 16px; gap: 12px; }
+.app.embed .stage.solo { grid-template-columns: minmax(0, 1fr); }
+.app.embed .bottom { padding: 10px 16px 14px; gap: 12px; }
+.app.embed .left .scheme-rail { max-height: none; flex: 0 1 auto; }
+.panel-close { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+.panel-close:hover { color: var(--ink); }
+
+/* ---------- narrow screens: the sidebar is a drawer, the lesson covers the thread ---------- */
+@media (max-width: 760px) {
+  .sb { position: fixed; inset: 0 auto 0 0; z-index: 80; width: min(300px, 86vw); box-shadow: var(--shadow); }
+  .sb-scrim { display: block; position: fixed; inset: 0; z-index: 79; background: color-mix(in srgb, var(--ink) 28%, transparent); }
+  .tc-scroll { padding: 4px 12px 12px; }
+  .tc-composer { padding: 6px 12px 12px; }
+  .welcome { padding-top: 4vh; }
+}
+@media (max-width: 900px) {
+  .chat-app.with-lesson .chat-main { flex-direction: column-reverse; }
+  .chat-app.with-lesson .thread-col { flex: 0 0 36vh; border-right: 0; border-top: 1px solid var(--line); }
+  .chat-app.with-lesson .tc-head { display: none; }
+  .app.embed .stage { grid-template-columns: minmax(0, 1fr); }
+  .app.embed .stage .left { display: none; }
+}

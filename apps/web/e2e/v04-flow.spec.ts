@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { dropSessions, lessonUrl, sendProblem } from './chat';
 
 const MOCK = (process.env.LT_E2E_MOCK_URL ?? 'http://127.0.0.1:7871').replace(/\/$/, '');
 const MOCK_FOR_TUTOR = (process.env.LT_E2E_MOCK_FROM_TUTOR ?? MOCK).replace(/\/$/, '');
@@ -92,11 +93,11 @@ test.beforeEach(async ({ page, request }) => {
 test.afterEach(() => expect(errors).toEqual([]));
 
 async function paste(page: Page, text: string): Promise<string> {
-  await page.goto('/');
-  await page.getByPlaceholder('把题目文字粘贴到这里，或者在下面选一张照片 / PDF').fill(text);
-  await page.getByRole('button', { name: '开始备课' }).click();
+  // the chat home makes a session; the lesson page is opened as the home page used to open it
+  const s = await sendProblem(page, { text });
+  await page.goto(lessonUrl(s));
   await expect(page).toHaveURL(/\?lesson=l[0-9a-f]{10}/);
-  return new URL(page.url()).searchParams.get('lesson')!;
+  return s.lesson;
 }
 
 async function addConnection(page: Page, opts: { preset: string; name: string; url: string }): Promise<void> {
@@ -208,3 +209,5 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     }
   }
 });
+
+test.afterEach(({ request }) => dropSessions(request));

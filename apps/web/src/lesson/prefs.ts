@@ -105,3 +105,33 @@ export function syncLabel(ms: number): string {
 export function speedLabel(s: number): string {
   return `${s}×`;
 }
+
+// ---- chat client (docs/handoff/CHAT.md): 「先读一遍题目」. Lessons start with the reading stanza `b0` (读题); off (the
+// default) opens a lesson in the chat panel at the first stanza after it. Only "1" means on.
+//
+//   lt.pref.readFirst  "1" | "0"   read the problem aloud first
+
+export const READ_FIRST_KEY = 'lt.pref.readFirst';
+
+export function readReadFirst(store: PrefStore | null = defaultStore()): boolean {
+  try {
+    return store?.getItem(READ_FIRST_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeReadFirst(on: boolean, store: PrefStore | null = defaultStore()): boolean {
+  try {
+    store?.setItem(READ_FIRST_KEY, on ? '1' : '0');
+  } catch {
+    /* blocked storage: applies to this page only */
+  }
+  return on;
+}
+
+/** The stanza a lesson starts at: after the reading stanza `b0` unless the learner wants it read first. */
+export function startStanza(stanzas: readonly { id: string }[], readFirst: boolean): string | null {
+  if (readFirst || stanzas[0]?.id !== 'b0' || stanzas.length < 2) return null;
+  return stanzas[1]!.id;
+}

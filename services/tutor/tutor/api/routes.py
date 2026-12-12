@@ -184,11 +184,12 @@ def sse_event(kind: str, item) -> dict:
 
 
 def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson_ttl_days: float | None = None,
-                 stream: bool = True, speeds: tuple[float, ...] = EXTRA_SPEEDS) -> APIRouter:
+                 stream: bool = True, speeds: tuple[float, ...] = EXTRA_SPEEDS,
+                 keep: Callable[[], set[str]] | None = None) -> APIRouter:
     """``get_deps`` is called on first use, so importing the app does not load the kernel.
     ``lesson_ttl_days``: None reads ``LT_LESSON_TTL_DAYS`` (see ``prep.config``). v0.6: ``stream`` (prepare a
     model-written lesson while it plays) and ``speeds`` (playback speeds to voice besides 1) for the jobs started
-    here."""
+    here. ``keep``: lessons the TTL must not delete (the chat sessions' lessons, docs/handoff/CHAT.md)."""
     jobs: dict[str, asyncio.Task] = {}
     feed = PrepFeed()
 
@@ -314,7 +315,7 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
         lesson_id = lesson_id_for(body.material_id, body.text)
         if lesson_id not in jobs:  # else: the same request is being prepared, join it
             start(lesson_id, body.material_id, body.text)
-            await asyncio.to_thread(prune, set(jobs))
+            await asyncio.to_thread(prune, set(jobs) | (keep() if keep is not None else set()))
         return LessonCreated(lesson_id=lesson_id)
 
     @router.get("/lessons")

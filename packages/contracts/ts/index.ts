@@ -286,6 +286,8 @@ export type NoticeCode = "model_fallback" | "vet_cut" | "tts_silent" | "stt_degr
 
 export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "failed";
 
+export type ChatStatus = "preparing" | "ready" | "failed" | "missing";
+
 export type ConnKind = "anthropic" | "openai";
 
 export type Capability = "chat" | "vision" | "tts" | "stt" | "stt_words" | "embedding" | "image_gen";
@@ -447,6 +449,75 @@ export interface Camera {
 export interface CapsUpdate {
   t: "caps.update";
   caps: ClientCaps;
+}
+
+/**
+ * One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
+ * the lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer.
+ */
+export interface ChatMessage {
+  id: number;
+  role: "user" | "tutor";
+  kind: "problem" | "lesson" | "ask" | "answer";
+  text?: string;
+  material_id?: string | null;
+  lesson_id?: string | null;
+  created_at: number;
+}
+
+/** ``POST /api/sessions/{id}/messages``: a typed question or the answer to it. */
+export interface ChatMessageCreate {
+  role: "user" | "tutor";
+  kind: "ask" | "answer";
+  text: string;
+}
+
+/**
+ * One row of ``GET /api/sessions``. ``status`` is read from the lesson (not stored): ``missing`` = the lesson
+ * folder is gone (deleted by the uploaded-lesson TTL, or never existed).
+ */
+export interface ChatSession {
+  id: string;
+  /** the lesson title once ready (unless renamed), else the start of the problem text */
+  title: string;
+  lesson_id?: string | null;
+  pinned?: boolean;
+  /** seconds since the epoch */
+  created_at: number;
+  /** seconds since the epoch; the list is ordered by it (pinned first) */
+  updated_at: number;
+  status: ChatStatus;
+  /** failed: LessonState.reason */
+  reason?: string | null;
+  /** search only: a short excerpt around the first match in the thread */
+  match?: string | null;
+}
+
+/**
+ * ``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).
+ * Also used for a sample lesson (``lesson_id`` p01 …, no text).
+ */
+export interface ChatSessionCreate {
+  lesson_id: string;
+  text?: string | null;
+  material_id?: string | null;
+  title?: string | null;
+}
+
+/** ``GET /api/sessions/{id}``. */
+export interface ChatSessionDetail {
+  session: ChatSession;
+  messages: ChatMessage[];
+}
+
+export interface ChatSessionList {
+  sessions: ChatSession[];
+}
+
+/** ``PATCH /api/sessions/{id}``: rename (a title the user set is kept) and pin / unpin. */
+export interface ChatSessionPatch {
+  title?: string | null;
+  pinned?: boolean | null;
 }
 
 export interface CheckDecl {

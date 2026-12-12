@@ -48,6 +48,12 @@ ROOTS: dict[str, Any] = {
     "lesson-scheme": c.LessonScheme,
     # v0.6 named SSE event of the prep stream (docs/V05-ARCH.md §3.5)
     "stanza-ready": c.StanzaReady,
+    # chat sessions (docs/handoff/CHAT.md)
+    "chat-session-list": c.ChatSessionList,
+    "chat-session-detail": c.ChatSessionDetail,
+    "chat-session-create": c.ChatSessionCreate,
+    "chat-session-patch": c.ChatSessionPatch,
+    "chat-message-create": c.ChatMessageCreate,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -74,6 +80,7 @@ ALIASES: dict[str, Any] = {
     "PollPlay": c.PollPlay,
     "NoticeCode": c.NoticeCode,
     "LessonStatus": c.LessonStatus,
+    "ChatStatus": c.ChatStatus,
     "ConnKind": c.ConnKind,
     "Capability": c.Capability,
     "Role": c.Role,

@@ -93,3 +93,77 @@ class StanzaReady(Model):
 
     stanza: str = Field(description='id of the stanza that just became playable, "b0", "b1", …')
     lesson: Lesson = Field(description="the playable part of the lesson, without poll answers")
+
+
+# ---------------------------------------------------------------- chat sessions (docs/handoff/CHAT.md)
+# The web app is a chat client: each problem the student sends is a session (left sidebar) whose thread holds the
+# problem, the lesson card and the typed questions and answers asked while the lesson was open. Stored by the tutor
+# in data/sessions.db (``tutor.sessions``). Only what the feature needs: problem text or material id, lesson id,
+# typed Q&A text, titles, timestamps; never audio.
+
+ChatStatus = Literal["preparing", "ready", "failed", "missing"]
+
+
+class ChatSession(Model):
+    """One row of ``GET /api/sessions``. ``status`` is read from the lesson (not stored): ``missing`` = the lesson
+    folder is gone (deleted by the uploaded-lesson TTL, or never existed)."""
+
+    id: str
+    title: str = Field(description="the lesson title once ready (unless renamed), else the start of the problem text")
+    lesson_id: str | None = None
+    pinned: bool = False
+    created_at: float = Field(description="seconds since the epoch")
+    updated_at: float = Field(description="seconds since the epoch; the list is ordered by it (pinned first)")
+    status: ChatStatus
+    reason: str | None = Field(default=None, description="failed: LessonState.reason")
+    match: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                              description="search only: a short excerpt around the first match in the thread")
+
+
+class ChatMessage(Model):
+    """One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
+    the lesson card (``lesson_id``); ``ask`` / ``answer``: a typed question and the tutor's answer."""
+
+    id: int
+    role: Literal["user", "tutor"]
+    kind: Literal["problem", "lesson", "ask", "answer"]
+    text: str = ""
+    material_id: str | None = None
+    lesson_id: str | None = None
+    created_at: float
+
+
+class ChatSessionList(Model):
+    sessions: list[ChatSession]
+
+
+class ChatSessionDetail(Model):
+    """``GET /api/sessions/{id}``."""
+
+    session: ChatSession
+    messages: list[ChatMessage]
+
+
+class ChatSessionCreate(Model):
+    """``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).
+    Also used for a sample lesson (``lesson_id`` p01 …, no text)."""
+
+    lesson_id: str
+    text: str | None = Field(default=None, max_length=20000)
+    material_id: str | None = None
+    title: str | None = Field(default=None, max_length=100)
+
+
+class ChatSessionPatch(Model):
+    """``PATCH /api/sessions/{id}``: rename (a title the user set is kept) and pin / unpin."""
+
+    title: str | None = Field(default=None, max_length=100)
+    pinned: bool | None = None
+
+
+class ChatMessageCreate(Model):
+    """``POST /api/sessions/{id}/messages``: a typed question or the answer to it."""
+
+    role: Literal["user", "tutor"]
+    kind: Literal["ask", "answer"]
+    text: str = Field(min_length=1, max_length=4000)

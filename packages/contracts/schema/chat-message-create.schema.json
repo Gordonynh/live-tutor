@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/sessions/{id}/messages``: a typed question or the answer to it.",
+  "properties": {
+    "kind": {
+      "enum": [
+        "ask",
+        "answer"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "user",
+        "tutor"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "role",
+    "kind",
+    "text"
+  ],
+  "title": "ChatMessageCreate",
+  "type": "object"
+}

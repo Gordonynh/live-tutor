@@ -1,0 +1,358 @@
+// The chat client (docs/handoff/CHAT.md): the session sidebar, the thread of the open session (or the new-chat
+// composer), and the lesson panel beside the thread. Routing stays `location`-based: `/?s=<session id>`; the other
+// query parameters of the page (mic=0, clock=fake, …) are kept, the lesson panel reads them as the lesson page does.
+//
+// A problem is sent, its session appears at once and the prep runs on the server; the student is not taken into the
+// lesson and can open other sessions or start new ones meanwhile. The list is polled while something is being prepared;
+// a session that becomes ready while it is not open gets the 可以听了 mark and counts in the tab title. Nothing plays by
+// itself: the lesson starts when the student clicks 「开始听课」.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChatSession, ChatSessionDetail, ChatStatus } from '@lt/contracts';
+import { LessonPage, type LessonEmbed } from '../LessonPage';
+import { LessonFailed } from '../lessonSource';
+import { Logo } from '../Logo';
+import { readReadFirst, writeReadFirst } from '../lesson/prefs';
+import { sendProblem, sessionsApi } from './api';
+import { AskComposer, ProblemComposer } from './Composer';
+import { Sidebar } from './Sidebar';
+import { Thread } from './Thread';
+import { GENERAL_HINT, SAMPLES } from './samples';
+import './chat.css';
+
+export const APP_TITLE = '巧课利 Chalkwise';
+/** The tab title: the number of sessions that became ready while not open, then the product name. */
+export const tabTitle = (unread: number): string => (unread > 0 ? `(${unread}) ${APP_TITLE}` : APP_TITLE);
+
+const NARROW = '(max-width: 760px)';
+const narrow = (): boolean => typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches;
+const POLL_BUSY_MS = 2000;
+const POLL_IDLE_MS = 30_000;
+
+/** Statuses that will still change by themselves. */
+const moving = (s: ChatStatus): boolean => s === 'preparing';
+
+/**
+ * The ids that went from preparing to ready between two lists, other than the open one. A session that was ready before
+ * in this page and is prepared again (another session sent the same problem: they share the lesson) is not news.
+ */
+export function newlyReady(before: ReadonlyMap<string, ChatStatus>, after: readonly ChatSession[], open: string | null, wasReady: ReadonlySet<string> = new Set()): string[] {
+  return after.filter((s) => s.status === 'ready' && s.id !== open && before.get(s.id) === 'preparing' && !wasReady.has(s.id)).map((s) => s.id);
+}
+
+function urlFor(id: string | null): string {
+  const p = new URLSearchParams(location.search);
+  p.delete('lesson');
+  if (id) p.set('s', id);
+  else p.delete('s');
+  const q = p.toString();
+  return q ? `/?${q}` : '/';
+}
+
+interface Panel {
+  session: string;
+  lessonId: string;
+  ask: string | null;
+  key: number;
+}
+
+export function ChatApp() {
+  const [active, setActive] = useState<string | null>(() => new URLSearchParams(location.search).get('s'));
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const [all, setAll] = useState<ChatSession[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<ChatSession[] | null>(null);
+  const [detail, setDetail] = useState<ChatSessionDetail | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [unread, setUnread] = useState<Set<string>>(() => new Set());
+  const [sending, setSending] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [readFirst, setReadFirst] = useState(() => readReadFirst());
+  const [sbOpen, setSbOpen] = useState(() => !narrow());
+  const sbBefore = useRef<boolean | null>(null);
+  const [threadSlot, setThreadSlot] = useState<HTMLDivElement | null>(null);
+  const [composerSlot, setComposerSlot] = useState<HTMLDivElement | null>(null);
+  const [hosted, setHosted] = useState<string[]>([]);
+  const statuses = useRef(new Map<string, ChatStatus>());
+  const wasReady = useRef(new Set<string>());
+
+  // ---------------------------------------------------------------- the list, polled while something prepares
+  const refresh = useCallback(async (): Promise<void> => {
+    let list: ChatSession[];
+    try {
+      list = await sessionsApi.list();
+    } catch {
+      setAll((a) => a ?? []);
+      return;
+    }
+    const fresh = newlyReady(statuses.current, list, document.hidden ? null : activeRef.current, wasReady.current);
+    statuses.current = new Map(list.map((s) => [s.id, s.status]));
+    for (const s of list) if (s.status === 'ready') wasReady.current.add(s.id);
+    if (fresh.length) setUnread((u) => new Set([...u, ...fresh]));
+    setAll(list);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const onFocus = (): void => void refresh();
+    window.addEventListener('focus', onFocus);
+    fetch('/api/lessons')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((ids: unknown) => Array.isArray(ids) && setHosted(ids as string[]))
+      .catch(() => {});
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refresh]);
+
+  const busy = !!sending || !!all?.some((s) => moving(s.status));
+  useEffect(() => {
+    const timer = setInterval(() => void refresh(), busy ? POLL_BUSY_MS : POLL_IDLE_MS);
+    return () => clearInterval(timer);
+  }, [busy, refresh]);
+
+  // search: titles and thread text, on the server
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) return setFound(null);
+    let dead = false;
+    const timer = setTimeout(() => {
+      sessionsApi
+        .list(q)
+        .then((r) => !dead && setFound(r))
+        .catch(() => !dead && setFound([]));
+    }, 220);
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  // the tab title counts what became ready meanwhile
+  useEffect(() => {
+    document.title = tabTitle(unread.size);
+  }, [unread]);
+
+  // ---------------------------------------------------------------- routing
+  const go = useCallback((id: string | null, replace = false): void => {
+    const url = urlFor(id);
+    if (url !== location.pathname + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', url);
+    activeRef.current = id;
+    setActive(id);
+    setPanel(null);
+    if (id)
+      setUnread((u) => {
+        if (!u.has(id)) return u;
+        const n = new Set(u);
+        n.delete(id);
+        return n;
+      });
+    if (narrow()) setSbOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const onPop = (): void => {
+      activeRef.current = new URLSearchParams(location.search).get('s');
+      setActive(activeRef.current);
+      setPanel(null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const loadDetail = useCallback(
+    async (id: string): Promise<void> => {
+      try {
+        const d = await sessionsApi.get(id);
+        if (activeRef.current === id) setDetail(d);
+      } catch (e) {
+        if (activeRef.current !== id) return;
+        if (e instanceof LessonFailed && e.reason === 'not_found') go(null, true);
+      }
+    },
+    [go],
+  );
+  useEffect(() => {
+    setDetail(null);
+    if (active) void loadDetail(active);
+  }, [active, loadDetail]);
+
+  // the panel closes on narrow screens' drawer etc.; restoring the sidebar the panel folded away
+  const closePanel = useCallback((): void => {
+    setPanel(null);
+    if (sbBefore.current !== null) setSbOpen(sbBefore.current);
+    sbBefore.current = null;
+    const id = activeRef.current;
+    if (id) void loadDetail(id);
+  }, [loadDetail]);
+
+  // ---------------------------------------------------------------- actions
+  const send = async (input: { text?: string; file?: File }): Promise<void> => {
+    setError('');
+    setSending(input.file ? input.file.name : (input.text ?? '').trim().slice(0, 20) || '新的题目');
+    try {
+      const s = await sendProblem(input);
+      statuses.current.set(s.id, s.status);
+      setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
+      go(s.id);
+      void refresh();
+    } catch (err) {
+      setError(err instanceof LessonFailed && err.message ? err.message : '连不上讲题服务。先运行 pnpm dev，或者直接看下面的样例。');
+    } finally {
+      setSending(null);
+    }
+  };
+
+  const session = useMemo(() => all?.find((s) => s.id === active) ?? detail?.session ?? null, [all, active, detail]);
+  const lessonId = session?.lesson_id ?? null;
+
+  const openLesson = (ask: string | null = null): void => {
+    if (!active || !lessonId) return;
+    setPanel({ session: active, lessonId, ask, key: Date.now() });
+    // like an artifact: the lesson takes the room, the sidebar folds away (it comes back when the lesson closes)
+    if (!narrow() && sbOpen) {
+      sbBefore.current = true;
+      setSbOpen(false);
+    }
+  };
+
+  const onQa = useCallback(
+    (kind: 'ask' | 'answer', text: string): void => {
+      const sid = panel?.session;
+      if (!sid) return;
+      void sessionsApi
+        .append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text })
+        .then(() => void refresh())
+        .catch(() => {});
+    },
+    [panel?.session, refresh],
+  );
+
+  const rename = (id: string, title: string): void =>
+    void sessionsApi
+      .patch(id, { title })
+      .then(() => refresh())
+      .catch(() => {});
+  const pin = (id: string, pinned: boolean): void =>
+    void sessionsApi
+      .patch(id, { pinned })
+      .then(() => refresh())
+      .catch(() => {});
+  const remove = (id: string): void =>
+    void sessionsApi
+      .remove(id)
+      .catch(() => {})
+      .then(() => {
+        if (activeRef.current === id) go(null, true);
+        setAll((a) => a?.filter((s) => s.id !== id) ?? a);
+        setFound((f) => f?.filter((s) => s.id !== id) ?? f);
+        void refresh();
+      });
+
+  const onReadFirst = (on: boolean): void => setReadFirst(writeReadFirst(on));
+
+  // search results carry the statuses of the latest list
+  const shown = useMemo(() => {
+    if (!found) return all;
+    const by = new Map((all ?? []).map((s) => [s.id, s]));
+    return found.map((f) => ({ ...f, status: by.get(f.id)?.status ?? f.status }));
+  }, [all, found]);
+
+  const panelOpen = !!panel && panel.session === active;
+  const embed: LessonEmbed | undefined = panelOpen
+    ? { thread: threadSlot, composer: composerSlot, onClose: closePanel, onQa, autoplay: true, firstAsk: panel.ask }
+    : undefined;
+
+  const expand = (
+    <>
+      <button type="button" className="sb-icon" onClick={() => setSbOpen(true)} aria-label="展开侧栏" title="展开侧栏">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M9.5 4.5v15" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+      </button>
+      <button type="button" className="sb-icon" onClick={() => go(null)} aria-label="新建" title="新建">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </button>
+    </>
+  );
+
+  return (
+    <div className={`chat-app${sbOpen ? '' : ' sb-closed'}${panelOpen ? ' with-lesson' : ''}`}>
+      {sbOpen && (
+        <>
+          <Sidebar
+            sessions={shown}
+            activeId={active}
+            unread={unread}
+            sending={sending}
+            query={query}
+            onQuery={setQuery}
+            onSelect={(id) => go(id)}
+            onNew={() => go(null)}
+            onRename={rename}
+            onPin={pin}
+            onDelete={remove}
+            onCollapse={() => setSbOpen(false)}
+          />
+          <div className="sb-scrim" onClick={() => setSbOpen(false)} aria-hidden="true" />
+        </>
+      )}
+      <main className="chat-main">
+        <section className="thread-col">
+          <header className="tc-head">
+            {!sbOpen && expand}
+            <h1 className="tc-title">{active ? (session?.title ?? '') : ''}</h1>
+          </header>
+          <div className="tc-scroll">
+            {active ? (
+              detail && session ? (
+                <Thread session={session} messages={detail.messages} open={panelOpen} onOpen={() => openLesson()} onClose={closePanel} liveRef={setThreadSlot} />
+              ) : (
+                <p className="tc-loading">加载中…</p>
+              )
+            ) : (
+              <div className="welcome">
+                <Logo size={48} />
+                <h2>今天想弄懂哪道题？</h2>
+                <p className="welcome-sub">发来题目，老师在后台备课；备好了再听，不用干等。</p>
+                <ProblemComposer busy={!!sending} error={error} onSend={(i) => void send(i)} readFirst={readFirst} onReadFirst={onReadFirst} />
+                <p className="welcome-hint" data-testid="general-hint">
+                  {GENERAL_HINT}
+                </p>
+                <h3 className="welcome-h">样例课</h3>
+                <div className="demos">
+                  {SAMPLES.map((d) => (
+                    <a key={d.id} className="demo" href={`/?lesson=${hosted.includes(d.id) ? d.id : `golden-${d.id}`}`}>
+                      <strong>{d.title}</strong>
+                      <span>{d.blurb}</span>
+                      <span className="tag">{hosted.includes(d.id) ? '有配音 · 可打断提问' : '无声样例（讲题服务未就绪）'}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          {active && session && (
+            <div className="tc-composer">
+              {panelOpen ? (
+                <div className="composer-slot" ref={setComposerSlot} />
+              ) : (
+                <AskComposer
+                  enabled={session.status === 'ready'}
+                  placeholder={session.status === 'ready' ? '有问题直接问，会打开课堂来回答' : session.status === 'preparing' ? '备好课以后可以在这里提问' : '这节课没讲成'}
+                  onAsk={(q) => openLesson(q)}
+                />
+              )}
+            </div>
+          )}
+        </section>
+        {panelOpen && embed && (
+          <section className="lesson-panel" aria-label="课堂">
+            <LessonPage key={panel.key} id={panel.lessonId} embed={embed} />
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

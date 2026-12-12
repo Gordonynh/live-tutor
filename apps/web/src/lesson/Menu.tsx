@@ -19,6 +19,9 @@ export interface MenuProps {
   /** v0.8: the colour theme the learner chose (`lt.pref.theme`); omitted = no theme section */
   theme?: ThemeMode;
   onTheme?: (m: ThemeMode) => void;
+  /** chat client: 「先读一遍题目」 (`lt.pref.readFirst`); omitted = no such row */
+  readFirst?: boolean;
+  onReadFirst?: (on: boolean) => void;
 }
 
 /** v0.8 (WP8-I): the three theme choices of the menu, in order */
@@ -64,7 +67,7 @@ const keepKeys = (e: KeyboardEvent): void => {
   if (SLIDER_KEYS.has(e.key) || e.key.length === 1) e.stopPropagation();
 };
 
-export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs, theme, onTheme }: MenuProps) {
+export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs, theme, onTheme, readFirst, onReadFirst }: MenuProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -190,6 +193,15 @@ export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs, 
                   </button>
                 ))}
               </div>
+            </section>
+          )}
+          {readFirst !== undefined && onReadFirst && (
+            <section>
+              <label className="row" style={{ fontSize: 13 }}>
+                <input type="checkbox" checked={readFirst} onChange={(e) => onReadFirst(e.target.checked)} data-testid="menu-read-first" />
+                先读一遍题目
+              </label>
+              <p className="help">下次打开课时生效；也可以随时点第 1 段回去听。</p>
             </section>
           )}
           <section>

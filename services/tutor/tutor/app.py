@@ -21,6 +21,7 @@ from .prep.tts import load_tts
 from .prep.wiring import default_deps
 from .providers import ProviderHub
 from .providers.api import build_settings_router
+from .sessions import SessionStore, build_session_router
 from .voice import create_router
 from .voice.api import build_voice_router
 from .voice.clips import SessionClips
@@ -41,7 +42,13 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "tutor"}
 
-    app.include_router(build_router(get_deps, store))
+    # chat sessions (docs/handoff/CHAT.md): data/sessions.db, opened (and the earlier lessons imported once) at startup;
+    # their lessons are kept by the TTL prune
+    sessions = SessionStore(settings.data_dir / "sessions.db", settings.lessons_dir)
+    sessions.open()
+    app.state.sessions = sessions
+    app.include_router(build_router(get_deps, store, keep=sessions.lesson_ids))
+    app.include_router(build_session_router(sessions, store))
     tts_name = "none" if settings.tts in ("silent", "none") else f"edge-tts:{settings.tts_voice}"
     engine: list = []  # v0.3 engine for live answers when no tts role is set; built from these settings on first use
 

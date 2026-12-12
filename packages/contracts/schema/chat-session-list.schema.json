@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "ChatSession": {
+      "additionalProperties": false,
+      "description": "One row of ``GET /api/sessions``. ``status`` is read from the lesson (not stored): ``missing`` = the lesson\nfolder is gone (deleted by the uploaded-lesson TTL, or never existed).",
+      "properties": {
+        "created_at": {
+          "description": "seconds since the epoch",
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "search only: a short excerpt around the first match in the thread",
+          "title": "Match"
+        },
+        "pinned": {
+          "default": false,
+          "title": "Pinned",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed: LessonState.reason",
+          "title": "Reason"
+        },
+        "status": {
+          "enum": [
+            "preparing",
+            "ready",
+            "failed",
+            "missing"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "title": {
+          "description": "the lesson title once ready (unless renamed), else the start of the problem text",
+          "title": "Title",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "seconds since the epoch; the list is ordered by it (pinned first)",
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "created_at",
+        "updated_at",
+        "status"
+      ],
+      "title": "ChatSession",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "sessions": {
+      "items": {
+        "$ref": "#/$defs/ChatSession"
+      },
+      "title": "Sessions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "sessions"
+  ],
+  "title": "ChatSessionList",
+  "type": "object"
+}

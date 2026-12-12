@@ -41,6 +41,12 @@ rows are added whenever code is copied (v0.4: docs/handoff/V04.md §4).
 | `services/tutor/tutor/voice/api.py` | `deeptutor/services/voice/discovery.py` | MiniMax voice listing request and response groups, documented-voices-only rule |
 | `apps/web/src/settings/VoicePanels.tsx` | `web/components/settings/VoicePreviewPanel.tsx` | keyed preview request invalidated by a new choice, abort on unmount, object-URL release |
 | `apps/web/src/settings/shared.tsx` | `web/components/settings/RegistryControls.tsx` | the probe result line (status class and role on one element) |
+| `services/tutor/tutor/sessions/store.py` | `deeptutor/services/session/sqlite_store.py`, `deeptutor/services/session/organization.py` | sessions / messages tables with `ON DELETE CASCADE`, commit-and-close connection wrapper, preferences JSON merge (pinning), literal `INSTR(LOWER(..))` search (reduced: no turns, events, workspaces, soft delete) |
+| `services/tutor/tutor/sessions/search.py` | `deeptutor/services/session/search.py` | query normalisation and bounded excerpt around the match |
+| `services/tutor/tutor/sessions/api.py` | `deeptutor/api/routers/sessions.py` | list / get / rename / delete route shape, 404 for unknown sessions |
+| `apps/web/src/chat/groups.ts` | `web/lib/relative-time.ts`, `web/lib/session-organization.ts`, `web/components/SessionList.tsx` | local calendar-day buckets on a UTC axis (daylight-saving safe), pinned first then by recency |
+| `apps/web/src/chat/groups.test.ts` | `web/tests/session-calendar-groups.test.ts` | the daylight-saving day-bucket cases |
+| `apps/web/src/chat/Sidebar.tsx` | `web/components/SessionList.tsx`, `web/components/sessions/OrganizedSessionList.tsx`, `web/components/sessions/SessionActionsMenu.tsx` | day-bucket headings, inline rename (Enter / blur commits, Escape cancels), one row menu at a time, rename / pin / delete items, delete confirmation |
 
 DeepTutor's own `THIRD_PARTY_NOTICES.md` lists three third-party sources (CSSwitch, MIT —
 Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinking-orbs, MIT —

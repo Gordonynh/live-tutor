@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Home } from './Home';
+import { ChatApp } from './chat/ChatApp';
 import { LessonPage } from './LessonPage';
 
 // WP5's speaker-echo test page lives with the voice code.
@@ -26,5 +26,6 @@ export function App() {
     );
   }
   const lesson = new URLSearchParams(location.search).get('lesson');
-  return lesson ? <LessonPage id={lesson} /> : <Home />;
+  // the chat client (docs/handoff/CHAT.md); `?lesson=<id>` stays the standalone lesson page
+  return lesson ? <LessonPage id={lesson} /> : <ChatApp />;
 }
