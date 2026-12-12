@@ -37,7 +37,7 @@
 <body>
 <main>
   <h1>巧课利 Chalkwise · 标志动画</h1>
-  <p class="lead">不用字体：「巧课利」和 CHALKWISE 的每一笔都是手画的矢量笔画（同一支笔、圆角转折，和 CW 标志一个手感）。动画里先一笔写出标志，再按笔顺把三个字写出来，最后一行英文快速带过。</p>
+  <p class="lead">不用字体：「巧课利」和 CHALKWISE 的每一笔都是手画的矢量笔画（同一支笔、圆角转折，和 CW 标志一个手感）。动画里先一笔写出标志，标志落定的同时，「巧课利」和 CHALKWISE 的所有笔画一齐落笔、几乎同时写完。</p>
   <div class="bar"><button id="replay">重播</button><button id="slow">慢放 ×3</button><button id="static">看定稿</button></div>
   <div class="grid">
     <section class="card wide"><span class="tag">横排（浅色纸面）</span><div class="lockup" data-anim="row" data-size="150"></div></section>
@@ -97,10 +97,10 @@ function wordmark(host, h) {
   const svg = el('svg', { class: 'wm', viewBox: `-8 -8 ${zhW + 16} ${total + 16}`, height: h, width: (h * (zhW + 16)) / (total + 16), role: 'img', 'aria-label': '巧课利 Chalkwise' }, host);
   const zh = el('g', {}, svg);
   const en = el('g', { class: 'en' }, svg);
-  // per pen: its length and which glyph it belongs to (the timing pauses between characters)
-  const pens = (r, set) => { let i = 0; const out = []; set.glyphs.forEach((g, gi) => g.strokes.forEach(() => { const s = r.strokes[i++]; s.pen.dataset.len = s.len; s.pen.dataset.g = gi; out.push(s.pen); })); return out; };
-  const a = pens(layWord(zh, ZH, { write: true, uid: 'z' + uid }), ZH);
-  const b = pens(layWord(en, EN, { y: 100 + gap, scale: k, write: true, uid: 'e' + uid++ }), EN);
+  // per pen: its length in its own units (for the dash) and as drawn, after scaling (for the timing)
+  const pens = (r, scale) => r.strokes.map((s) => { s.pen.dataset.len = s.len; s.pen.dataset.size = s.len * scale; return s.pen; });
+  const a = pens(layWord(zh, ZH, { write: true, uid: 'z' + uid }), 1);
+  const b = pens(layWord(en, EN, { y: 100 + gap, scale: k, write: true, uid: 'e' + uid++ }), k);
   return { svg, zh: a, en: b };
 }
 
@@ -129,27 +129,17 @@ function writeMark(m, ms, gen) {
   });
 }
 
-/** Writing like a hand. A stroke is pressed (slow start), dashed through (fast middle) and set down (soft landing);
- *  its time grows with the square root of its length, so a long 横 is only a little slower than a dot.
- *  The next stroke starts while the last one is landing (`flow`); a new character waits a moment (`charGap`).
- *  `t0` = when the first stroke starts; returns the plan and when the last stroke ends. */
-const PEN = {
-  zh: { base: 46, perRoot: 9, flow: 0.62, charGap: 70, ease: 'cubic-bezier(.6,0,.18,1)' },
-  en: { base: 40, perRoot: 6, flow: 0.45, charGap: 10, ease: 'cubic-bezier(.5,0,.2,1)' },
-};
-function schedule(paths, pen, t0 = 0) {
-  let start = t0, prev = null;
-  const plan = paths.map((p) => {
-    const L = +p.dataset.len, g = p.dataset.g;
-    const dur = pen.base + pen.perRoot * Math.sqrt(L);
-    if (prev) start = prev.delay + prev.dur * pen.flow + (g === prev.g ? 0 : pen.charGap);
-    return (prev = { p, L, g, delay: start, dur, ease: pen.ease });
-  });
-  return { plan, end: Math.max(...plan.map((x) => x.delay + x.dur)) };
-}
-function run(plan) {
-  return Promise.all(plan.map(({ p, L, delay, dur, ease }) => p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }],
-    { duration: dur * speed, delay: delay * speed, easing: ease, fill: 'both' }).finished));
+/** Every stroke of the lettering, 巧课利 and CHALKWISE alike, is put down at the same moment and written in one gesture.
+ *  Each stroke is pressed (slow start), dashed through (fast middle) and set down (soft landing). The longest stroke
+ *  takes `ms`; shorter ones take a little less, `floor`..1 of it by the square root of their share of the longest,
+ *  so the short ones don't crawl and the long ones don't drag: everything lands within about a tenth of a second. */
+const WRITE = { ms: 700, floor: 0.75, ease: 'cubic-bezier(.6,0,.18,1)' };
+function write(pens) {
+  const longest = Math.max(...pens.map((p) => +p.dataset.size));
+  return Promise.all(pens.map((p) => p.animate([{ strokeDashoffset: p.dataset.len }, { strokeDashoffset: 0 }], {
+    duration: WRITE.ms * (WRITE.floor + (1 - WRITE.floor) * Math.sqrt(+p.dataset.size / longest)) * speed,
+    easing: WRITE.ease, fill: 'both',
+  }).finished));
 }
 
 const lockups = [...document.querySelectorAll('[data-anim]')].map((host) => {
@@ -175,12 +165,10 @@ async function play() {
   lockups.forEach(reset);
   if (reduced) return lockups.forEach(finish);
   await Promise.all(lockups.map(async (l) => {
-    const zh = schedule(l.w.zh, PEN.zh, 60);             // 巧课利 begins as the mark settles
-    const en = schedule(l.w.en, PEN.en, zh.end - 260);    // CHALKWISE follows under the last strokes of 利
     await writeMark(l.m, 820, gen);
     if (gen !== playing) return;
-    l.m.body.classList.add('settle');
-    await run([...zh.plan, ...en.plan]).catch(() => {}); // cancelled by a replay
+    l.m.body.classList.add('settle');                    // the lettering is put down as the mark settles
+    await write([...l.w.zh, ...l.w.en]).catch(() => {}); // cancelled by a replay
   }));
 }
 
