@@ -2349,7 +2349,7 @@ export interface SliderDecl {
  * point names (``top=A1,B1,C1``).
  */
 export interface SolidSpec {
-  template: "pyramid" | "prism" | "cube" | "cuboid";
+  template: "pyramid" | "prism" | "cube" | "cuboid" | "bipyramid";
   args: Record<string, string | Call | string[]>;
   /** 1-based source line, for diagnostics */
   line: number;

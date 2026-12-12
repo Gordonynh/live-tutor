@@ -9,6 +9,9 @@ lies on +x, the base is in z = 0 and counter-clockwise seen from above, the soli
     regtri(A,B,C; side=s)              A(0,0,0) B(s,0,0) C(s/2, s*sqrt(3)/2, 0)
 
     pyramid apex=P base=… over=A|center height=h     apex on the vertical through a base vertex / the centroid
+    bipyramid apex=E apex2=F base=… over=A|center height=h [depth=d]
+                                                     two pyramids on one base (an octahedron): F at depth d
+                                                     (default h) below the foot; 2n faces, no base face
     prism   base=… top=A1,B1,C1 height=h             right prism, top[i] above base[i]
     cuboid  base=rect|square(…) top=… height=h
     cube    base=square(…) top=…                     height = side
@@ -133,7 +136,7 @@ def build_solid(spec: SolidSpec, scalar: Scalar) -> tuple[dict[str, Vec], list[l
             raise KernelError(f"point {name} is defined twice", line)
         return name
 
-    if spec.template == "pyramid":
+    if spec.template in ("pyramid", "bipyramid"):
         apex = new_point(args.pop("apex", None))
         over = args.pop("over", None)
         if isinstance(over, str) and over in CENTER:
@@ -142,8 +145,16 @@ def build_solid(spec: SolidSpec, scalar: Scalar) -> tuple[dict[str, Vec], list[l
             foot = pts[over]
         else:
             raise KernelError("pyramid needs over=<base vertex> or over=center", line)
-        pts[apex] = canon_vec(foot + vec(0, 0, height()))
+        h = height()
+        pts[apex] = canon_vec(foot + vec(0, 0, h))
         faces += [[apex, names[i], names[(i + 1) % n]] for i in range(n)]
+        if spec.template == "bipyramid":
+            low = new_point(args.pop("apex2", None))
+            d = args.pop("depth", None)
+            depth = _positive("depth", scalar(d), line) if isinstance(d, str) else h
+            pts[low] = canon_vec(foot - vec(0, 0, depth))
+            faces = faces[1:]  # the shared base is inside the solid
+            faces += [[low, names[(i + 1) % n], names[i]] for i in range(n)]
     else:
         kind = spec.args["base"].fn
         if spec.template == "cube" and kind != "square":

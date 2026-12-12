@@ -314,10 +314,7 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
         mark = DualMark(name, fact, dual, agreed.exact if dual == "agree" and agreed is not None else None)  # type: ignore[arg-type]
     kinds = fig_kinds(fig_src)
     ex = example(job.examples_dir, "line1d" if "line1d" in kinds else "calc")
-    extra = ""
-    if dual in ("differ", "skipped"):
-        extra = (f"\n\n<answer_check>注意：所求 {{={answer}}} 没有被第二次独立读题确认，它会显示「未核验」。"
-                 "讲稿里说到它时留余地，不要说成定论。</answer_check>")
+    extra = ""  # no hedging instruction when the second reading differed (see generate.write_general)
     run = _Run(job, "general", fig_src, results, scheme, ex, extra, mark, False, on_unit)
     outcome = await run.go()
     outcome.written.dual = compiled_dual(outcome.written.compiled, mark) if mark is not None else None

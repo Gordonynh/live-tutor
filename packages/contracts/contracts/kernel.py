@@ -44,7 +44,7 @@ class SolidSpec(Model):
     """``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of
     point names (``top=A1,B1,C1``)."""
 
-    template: Literal["pyramid", "prism", "cube", "cuboid"]
+    template: Literal["pyramid", "prism", "cube", "cuboid", "bipyramid"]
     args: dict[str, Union[str, Call, list[str]]]
     line: int = Field(description="1-based source line, for diagnostics")
 

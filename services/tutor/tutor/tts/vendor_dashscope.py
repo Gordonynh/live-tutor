@@ -40,13 +40,16 @@ import asyncio
 import contextlib
 import json
 import logging
+import base64
 import math
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
+import httpx
 
 from contracts.ports import SttResult, TtsChunk, TtsResult, TtsWord
 from contracts.session import STREAM_RATE
@@ -54,7 +57,8 @@ from contracts.session import STREAM_RATE
 from ..providers.base import ProviderError, ResolvedConnection
 from .base import PcmTo24k, TtsError, typed_stream
 from .openai_compat import tts_name
-from .speech_http import speech_error, tts_call
+from .speech_http import auth_headers as http_auth_headers
+from .speech_http import send_with_retry, speech_error, transport_error, tts_call
 from .wav import audio_ms, wav_info
 
 log = logging.getLogger("tutor.voice")
@@ -70,12 +74,35 @@ def _is_dashscope(conn: ResolvedConnection) -> bool:
     return conn.preset == "dashscope" or host.endswith("aliyuncs.com")
 
 
+# Qwen-Audio TTS (qwen-audio-3.1-tts-plus / -flash / -next) speaks the CosyVoice WebSocket protocol.
+_QWEN_AUDIO_TTS = re.compile(r"^qwen-audio-[\d.]+-tts")
+# Realtime recognisers on the WebSocket: Paraformer / Fun-ASR realtime, Qwen-Audio ASR "-streaming".
+_WS_ASR = re.compile(r"^(paraformer-realtime|fun-asr-realtime|qwen-audio-[\d.]+-asr[\w.-]*-streaming)")
+# Short-clip recognisers on the HTTP multimodal-generation endpoint (not -filetrans / -message / -streaming).
+_HTTP_ASR = re.compile(r"^(qwen-audio-[\d.]+-asr-flash|fun-asr-flash)(-\d{4}-\d{2}-\d{2})?$")
+
+
 def is_dashscope_tts(conn: ResolvedConnection, model: str) -> bool:
-    return _is_dashscope(conn) and model.lower().startswith("cosyvoice-")
+    m = model.lower()
+    return _is_dashscope(conn) and (m.startswith("cosyvoice-") or bool(_QWEN_AUDIO_TTS.match(m)))
 
 
 def is_dashscope_asr(conn: ResolvedConnection, model: str) -> bool:
-    return _is_dashscope(conn) and model.lower().startswith(("paraformer-realtime", "fun-asr-realtime"))
+    return _is_dashscope(conn) and bool(_WS_ASR.match(model.lower()))
+
+
+def is_dashscope_http_asr(conn: ResolvedConnection, model: str) -> bool:
+    return _is_dashscope(conn) and bool(_HTTP_ASR.match(model.lower()))
+
+
+def http_asr_url(base_url: str) -> str:
+    """``https://dashscope.aliyuncs.com/compatible-mode/v1`` →
+    ``https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation``."""
+    p = urlsplit((base_url or "").strip())
+    if not p.netloc:
+        raise speech_error("invalid_url", public="没有填写地址")
+    scheme = "http" if p.scheme == "http" else "https"
+    return f"{scheme}://{p.netloc}/api/v1/services/aigc/multimodal-generation/generation"
 
 
 def ws_url(base_url: str) -> str:
@@ -426,6 +453,62 @@ class DashScopeStt:
                 raise speech_error("invalid_response", detail="bad event") from None
             raise
         return DashScopeStream(http, ws, task_id, language=lang, close_timeout_s=self.timeout_s)
+
+
+class DashScopeHttpStt:
+    """Qwen-Audio ASR Flash / Fun-ASR Flash: one short clip (≤ 5 min) over the HTTP
+    ``multimodal-generation`` endpoint, audio as a base64 data URI. Word times always come back."""
+
+    def __init__(self, conn: ResolvedConnection, model: str, *, language: str | None = "zh",
+                 timeout_s: float = 30.0) -> None:
+        self.conn, self.model, self.language = conn, model, language
+        self.timeout_s = timeout_s
+        self.name = f"{conn.id}:{model}"
+
+    async def transcribe(self, audio: bytes, mime: str, *, language: str | None = "zh",
+                         words: bool = False) -> SttResult:
+        lang = language or self.language
+        info = wav_info(audio)
+        fmt = "wav" if info is not None else (mime.split("/")[-1].split(";")[0] or "wav")
+        media = "audio/wav" if fmt == "wav" else ("audio/mpeg" if fmt in ("mp3", "mpeg") else mime.split(";")[0])
+        params: dict[str, Any] = {"format": "mp3" if fmt == "mpeg" else fmt}
+        if info is not None:
+            params["sample_rate"] = str(info[1])
+        if lang:
+            params["language_hints"] = [lang]
+        body = {"model": self.model,
+                "input": {"messages": [{"role": "user", "content": [
+                    {"type": "input_audio",
+                     "input_audio": {"data": f"data:{media};base64," + base64.b64encode(audio).decode()}}]}]},
+                "parameters": params}
+        headers = {**http_auth_headers(self.conn), "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                resp = await send_with_retry(lambda: client.post(http_asr_url(self.conn.base_url),
+                                                                 headers=headers, json=body))
+            data = resp.json()
+        except ProviderError:
+            raise
+        except httpx.HTTPError as exc:
+            raise transport_error(exc) from None
+        except ValueError:
+            raise speech_error("invalid_response", detail="not json") from None
+        out = data.get("output") if isinstance(data, dict) else None
+        if isinstance(out, dict) and isinstance(out.get("output"), dict):
+            out = out["output"]  # observed: the service nests ``output`` twice
+        if not isinstance(out, dict):
+            raise speech_error("invalid_response", detail="no output")
+        raw = out.get("sentences", out.get("sentence"))
+        sentences = [s for s in (raw if isinstance(raw, list) else [raw]) if isinstance(s, dict)]
+        text = out.get("text") if isinstance(out.get("text"), str) else "".join(
+            str(s.get("text") or "") for s in sentences)
+        ms = info[0] if info is not None else None
+        res = SttResult(text=text.strip(), dur=ms, language=lang)
+        if words:
+            res.words = _monotonic([w for s in sentences for w in _sentence_words(s)], ms)
+            if res.text and not res.words:
+                raise speech_error("unsupported", public="识别服务没有返回字级时间戳")
+        return res
 
 
 def _ordered(found: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:

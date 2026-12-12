@@ -90,6 +90,17 @@ def test_classify_openrouter_and_dashscope_metadata():
     assert model_services({"capabilities": ["TG"]}) == ["llm"]
 
 
+def test_classify_dashscope_native_uses_model_code_not_display_name():
+    # The native catalog has a callable code in ``model`` and a display name in ``name``;
+    # calling the display name ("Qwen4-Max", "决策模型") is a 404 upstream.
+    for code, name in (("qwen4-max", "Qwen4-Max"), ("decision-model", "决策模型")):
+        m = classify({"model": code, "name": name, "capabilities": ["TG"]}, "openai")
+        assert m.id == code and m.label == name
+    same = classify({"name": "llama3:latest", "model": "llama3:latest"}, "openai")
+    assert same.id == "llama3:latest" and same.label is None
+    assert classify({"name": "models/gemini-x"}, "openai").id == "models/gemini-x"
+
+
 def test_merge_models_override_add_hide():
     detected = [ModelInfo(id="a", caps=["chat"], evidence="name"), ModelInfo(id="b", caps=["chat"], evidence="name")]
     out = merge_models(detected, [ModelOverride(id="a", caps=["chat", "vision"]), ModelOverride(id="b", hidden=True),

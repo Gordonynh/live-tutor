@@ -111,6 +111,21 @@ class LiveBrain(QaBrain):
         r = self._answerer()
         return f"replay+{r.label}" if r else "replay"
 
+    @property
+    def tts_name(self) -> str:
+        """``ready.tts``: the engine of the ``tts`` role when one is set. Without it this raises AttributeError, so the
+        session falls back to the app's default name (the edge-tts / LT_TTS engine)."""
+        tts = None
+        if self.hub is not None:
+            try:
+                tts = self.hub.tts()
+            except Exception:  # noqa: BLE001
+                tts = None
+        name = getattr(tts, "name", None)
+        if not name:
+            raise AttributeError("tts_name")
+        return str(name)
+
     def _tts(self) -> TtsPort | None:
         tts = None
         if self.hub is not None:

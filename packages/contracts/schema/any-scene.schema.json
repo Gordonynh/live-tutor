@@ -1735,7 +1735,8 @@
             "pyramid",
             "prism",
             "cube",
-            "cuboid"
+            "cuboid",
+            "bipyramid"
           ],
           "title": "Template",
           "type": "string"

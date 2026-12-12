@@ -209,7 +209,10 @@ const STEP_TEXT: Record<PrepProgress['step'], string> = {
 };
 
 /** Said while a general-tier lesson is prepared (docs/V05-ARCH.md §8). */
-export const GENERAL_TIER_TEXT = '这道题不在模板里，用通用讲法：能核验的步骤会标 ✓，其余标『未核验』';
+export const GENERAL_TIER_TEXT = '这道题不在模板里，用通用讲法。';
+/** The vet marks (✓ 已核验 / 未核验, the legend, the caption dot) are bookkeeping of preparation, not for the student:
+ *  hidden unless the page is opened with `?vet=1` (for checking a lesson). */
+export const SHOW_VET = typeof location !== 'undefined' && new URLSearchParams(location.search).get('vet') === '1';
 
 interface PrepInfo {
   progress: PrepProgress | null;
@@ -291,7 +294,7 @@ export function warningText(w: string): string {
   if (m[1] === 'prep_tail') return '这节课只备到这里：后面的步骤没能通过检查，先讲到这里。';
   if (m[1] === 'poll_dropped') return '有一道课堂提问没能通过检查，这次先不问了。';
   const why = m[2] ? (FALLBACK_WHY[m[2]] ?? '') : '';
-  return `图形模板没能讲好这道题${why ? `（${why}）` : ''}，这节课改用通用讲法：能核验的步骤标 ✓，其余标「未核验」。`;
+  return `图形模板没能讲好这道题${why ? `（${why}）` : ''}，这节课改用通用讲法。`;
 }
 
 const FALLBACK_WHY: Record<string, string> = {
@@ -433,7 +436,7 @@ export function LessonPage({ id }: { id: string }) {
           if (dead) return;
         }
         const theme = themeOf(readThemeMode(), systemDark());
-        const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer(), ringUrl, theme });
+        const player = new Player({ board: boardRef.current!, material: matRef.current!, clock: clock ?? undefined, measurer: canvasMeasurer(), ringUrl, theme, vetMarks: SHOW_VET });
         playerRef.current = player;
         cleanup.push(() => player.destroy());
         applySync(player.clock, prefsRef.current.syncMs);
@@ -685,7 +688,7 @@ export function LessonPage({ id }: { id: string }) {
         cleanup.push(() => clearInterval(tick));
 
         const markOpen = (l: Lesson): void => {
-          for (const u of [...l.stanzas, ...l.qas].flatMap((x) => x.utts)) if (u.vet === 'open') openUtts.add(u.id);
+          for (const u of [...l.stanzas, ...l.qas].flatMap((x) => x.utts)) if (SHOW_VET && u.vet === 'open') openUtts.add(u.id);
         };
         markOpen(src.lesson);
         await player.load(src.lesson, src.baseUrl, { materialUrl: src.materialUrl, more: streaming });
@@ -856,7 +859,7 @@ export function LessonPage({ id }: { id: string }) {
               player.beginAnswer({ filler: true, turn: turnOf(e) });
               break;
             case 'live':
-              if (e.utt.vet === 'open') openUtts.add(e.utt.id);
+              if (SHOW_VET && e.utt.vet === 'open') openUtts.add(e.utt.id);
               say('tutor', e.utt.say);
               // a late sentence of an older turn is dropped by the player (§5.4)
               player.appendUtt(e.utt, turnOf(e), e.stream ?? null);
@@ -1067,6 +1070,27 @@ export function LessonPage({ id }: { id: string }) {
     else playerRef.current?.toggle();
   }, []);
 
+  // Safari starts audio only inside a user gesture's own handler, and a lesson that autoplays after loading
+  // (streamed prep, ?autoplay=1) has none: its AudioContext stays suspended and the lesson plays silently.
+  // Any click / key / touch on the page unlocks it; meanwhile a button says the sound is blocked.
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  useEffect(() => {
+    const unlock = (): void => playerRef.current?.unlockAudio();
+    const opts = { capture: true, passive: true } as const;
+    for (const t of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(t, unlock, opts);
+    let misses = 0;
+    const timer = window.setInterval(() => {
+      const p = playerRef.current;
+      const blocked = !!p && p.state === 'playing' && !p.audioLive && !document.hidden;
+      misses = blocked ? misses + 1 : 0;
+      setSoundBlocked(misses >= 2);
+    }, 500);
+    return () => {
+      for (const t of ['pointerdown', 'keydown', 'touchend'] as const) window.removeEventListener(t, unlock, opts);
+      window.clearInterval(timer);
+    };
+  }, []);
+
   // v0.6 shortcuts (§8): P play / pause, T to the answer box; v0.7 M mutes; the space bar is the voice layer's
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -1169,7 +1193,7 @@ export function LessonPage({ id }: { id: string }) {
             </button>
           ))}
         </nav>
-        {lesson && <VetLegend lesson={lesson} />}
+        {SHOW_VET && lesson && <VetLegend lesson={lesson} />}
         <span className={`pill ${listening ? 'listening' : polling ? 'polling' : state}`} data-testid="status" role="status">
           {statusLabel(state, phase, polling, thinking)}
         </span>
@@ -1299,6 +1323,11 @@ export function LessonPage({ id }: { id: string }) {
       </main>
 
       <footer className="bottom">
+        {soundBlocked && (
+          <button className="sound-blocked" onClick={() => playerRef.current?.unlockAudio()} data-testid="sound-blocked">
+            🔇 浏览器暂停了声音，点这里开启
+          </button>
+        )}
         <button className="play" onClick={togglePlay} disabled={!ready} aria-label={playing ? '暂停' : '播放'} title={playing ? '暂停（P）' : '播放（P）'} data-testid="play">
           {playing ? (
             <svg viewBox="0 0 24 24" width="22" height="22"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>

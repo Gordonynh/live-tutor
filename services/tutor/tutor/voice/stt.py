@@ -155,6 +155,8 @@ def make_stt(conn: ResolvedConnection, binding: RoleBinding) -> SttPort:
 
     if vendor_dashscope.is_dashscope_asr(conn, binding.model):
         return vendor_dashscope.DashScopeStt(conn, binding.model, language=language)
+    if vendor_dashscope.is_dashscope_http_asr(conn, binding.model):
+        return vendor_dashscope.DashScopeHttpStt(conn, binding.model, language=language)
     return OpenAICompatStt(conn, binding.model, language=language)
 
 

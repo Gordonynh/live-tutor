@@ -69,13 +69,18 @@ export function fitPage(pageW: number, pageH: number, cw: number, ch: number): P
   return { s, x: (cw - pageW * s) / 2, y: 0 };
 }
 
-/** Transform that brings `quad` into view: zoom until it fills the box (at most `maxZoom` × the fit), never showing blank edges. */
+/**
+ * Transform that brings `quad` into view: zoom until it fills the box (at most `maxZoom` × the fit), never showing
+ * blank edges. The zoom never goes past the page's full width: problem text runs across the page, and a view that
+ * crops it left and right leaves the student with half-lines (a portrait page still zooms in up to its width).
+ */
 export function focusPage(quad: Quad, pageW: number, pageH: number, cw: number, ch: number, maxZoom = 1.8): PageTransform {
   const fit = fitPage(pageW, pageH, cw, ch);
   const xs = [quad[0], quad[2], quad[4], quad[6]].map((v) => v * pageW);
   const ys = [quad[1], quad[3], quad[5], quad[7]].map((v) => v * pageH);
   const [qx0, qx1, qy0, qy1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const s = clamp(Math.min(cw / ((qx1 - qx0) * 1.06 || 1), ch / ((qy1 - qy0) * 1.06 || 1)), fit.s, fit.s * maxZoom);
+  const top = Math.max(fit.s, Math.min(fit.s * maxZoom, cw / pageW));
+  const s = clamp(Math.min(cw / ((qx1 - qx0) * 1.06 || 1), ch / ((qy1 - qy0) * 1.06 || 1)), fit.s, top);
   const place = (c: number, page: number, box: number): number => {
     const size = page * s;
     return size <= box ? (box - size) / 2 : clamp(box / 2 - c * s, box - size, 0);

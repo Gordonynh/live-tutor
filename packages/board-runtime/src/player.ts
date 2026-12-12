@@ -81,6 +81,23 @@ export interface PlayerOptions {
   stream?: StreamClip | null;
   /** v0.8: board colours (`themeOf(readThemeMode(), systemDark())` for the dark theme); default light */
   theme?: Partial<BoardTheme>;
+  /**
+   * Draw the vet marks (已核验 tick / 未核验) on the board; default true. False strips `vet` / `vet_why` from
+   * every lesson and utterance the player is given: the checks still ran in preparation, the student just
+   * does not see their bookkeeping.
+   */
+  vetMarks?: boolean;
+}
+
+/** A copy of `v` without the `vet` / `vet_why` keys at any depth (lesson ops, utterances, live answers). */
+export function withoutVet<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(withoutVet) as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k !== 'vet' && k !== 'vet_why') out[k] = withoutVet(x);
+    return out as T;
+  }
+  return v;
 }
 
 /** v0.8: the playback the echo gate measures and dips (main-track audio and streamed answers together). */
@@ -246,8 +263,13 @@ export class Player {
   /** v0.8: the streamed sentence the clock follows */
   private playing: Streamed | null = null;
   private listeners: { [K in keyof PlayerEvents]?: Set<(e: PlayerEvents[K]) => void> } = {};
+  private readonly vetMarks: boolean;
+  private plain<T>(v: T): T {
+    return this.vetMarks ? v : withoutVet(v);
+  }
 
   constructor(opts: PlayerOptions) {
+    this.vetMarks = opts.vetMarks ?? true;
     if (opts.clock) this.clock = opts.clock;
     else {
       const Ctx = typeof AudioContext !== 'undefined' ? AudioContext : null;
@@ -278,6 +300,7 @@ export class Player {
 
   /** Lays the lesson out and shows its first frame. Audio is fetched in the background. */
   async load(lesson: Lesson, baseUrl: string, opts: LoadOptions = {}): Promise<void> {
+    lesson = this.plain(lesson);
     this.stopLoop();
     this.clock.stop();
     this.clock.set(0);
@@ -315,6 +338,7 @@ export class Player {
    * the track goes on. `more = false` once the lesson is complete. False when `lesson` is another lesson.
    */
   extend(lesson: Lesson, opts: { more?: boolean } = {}): boolean {
+    lesson = this.plain(lesson);
     if (!this.lesson || lesson.id !== this.lesson.id) return false;
     const held = this.wantPlay && !this.answer && !this.polling && !this.clock.running;
     this.preparing = !!opts.more;
@@ -336,6 +360,7 @@ export class Player {
    * a live answer, a poll being waited on and what the polls have played stay. False for another lesson.
    */
   setSpeed(lesson: Lesson): boolean {
+    lesson = this.plain(lesson);
     if (!this.lesson || lesson.id !== this.lesson.id) return false;
     this.lesson = lesson;
     this.audio?.stop();
@@ -473,6 +498,14 @@ export class Player {
     return this.matView?.pageSize ?? null;
   }
 
+  /**
+   * Resume a suspended or interrupted AudioContext. Call it from a user gesture: Safari starts audio only
+   * inside the gesture's own handler, so a lesson that autoplays after loading stays silent until then.
+   */
+  unlockAudio(): void {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') void this.ctx.resume().catch(() => {});
+  }
+
   play(): void {
     if (!this.lesson) return;
     void this.ctx?.resume();
@@ -582,6 +615,7 @@ export class Player {
    * replaces the streamed one.
    */
   appendUtt(utt: Utt, turn?: number | null, stream?: number | null): boolean {
+    utt = this.plain(utt);
     const a = this.answer;
     if (!a || a.ended) return false;
     if (turn != null) {
@@ -723,6 +757,7 @@ export class Player {
    * seeking back and forth shows it as it was. False for an unknown poll or one that is over.
    */
   pollResult(r: Pick<PollResult, 'poll' | 'outcome' | 'play'> & { utts?: Utt[] | null }): boolean {
+    r = this.plain(r);
     const poll = this.lesson?.polls?.find((p) => p.id === r.poll);
     const gate = this.main.polls.find((p) => p.id === r.poll);
     if (!poll || !gate || !gate.open) return false;

@@ -123,7 +123,9 @@ def _model_name(entry: object) -> str | None:
     if isinstance(entry, str):
         return entry
     if isinstance(entry, dict):
-        for key in ("id", "name", "model"):
+        # ``model`` before ``name``: DashScope's native catalog puts the callable code in ``model``
+        # ("qwen4-max") and a display name in ``name`` ("Qwen4-Max", "决策模型"); Ollama has both equal.
+        for key in ("id", "model", "name"):
             value = entry.get(key)
             if isinstance(value, str) and value:
                 return value
@@ -226,6 +228,8 @@ def classify(item: object, kind: ConnKind) -> ModelInfo | None:
         return None
     entry = item if isinstance(item, dict) else {}
     label = entry.get("display_name") if isinstance(entry.get("display_name"), str) else None
+    if label is None and isinstance(entry.get("name"), str) and entry["name"] not in ("", mid):
+        label = entry["name"]  # DashScope native catalog: display name beside the ``model`` code
     caps_meta = entry.get("capabilities")
     if kind == "anthropic" or _anthropic_caps(caps_meta):
         if _anthropic_caps(caps_meta):  # Anthropic Models API (platform.claude.com/docs/en/api/models-list)

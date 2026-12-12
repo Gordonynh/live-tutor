@@ -215,6 +215,25 @@ def public_detail(diag: str, problem: str, limit: int = 200) -> str:
 # ---------------------------------------------------------------- checks
 
 
+DRAWN_KINDS = TEMPLATE_KINDS | {"diagram"}  # figure kinds that draw the problem's picture (calc / line1d do not)
+
+
+def has_figure(bundle: MaterialBundle, problem: str) -> bool:
+    """The problem comes with a picture: the OCR found a figure block, or the text says 如图 / 见图."""
+    return any(b.kind == "figure" for b in bundle.index.blocks) or bool(re.search(r"[如见下右左]图", problem or ""))
+
+
+def figure_missing(fig_src: str, bundle: MaterialBundle, problem: str) -> str | None:
+    """A diagnostic when the problem has a picture and the model layer draws none (only calc / line1d): a
+    geometry lesson without its figure on the board cannot point at anything."""
+    if not has_figure(bundle, problem) or DRAWN_KINDS & set(fig_kinds(fig_src)):
+        return None
+    return ("第1行 [规则F] 这道题有图（如图），模型层必须把图画出来，不能只写 calc。立体几何用 solid3d："
+            "两个共底面的棱锥（八面体）写 solid bipyramid apex=E apex2=F base=square(A,B,C,D; side=2) "
+            "over=center height=h 和 param h > 0；其他模板之外的立体用模板加 let 点拼出来；长度未知就用 param。"
+            "平面图形用 plane2d；实在画不了就加一个 diagram 示意图。calc 块可以保留，和图一起写。")
+
+
 def check_figs(toolchain: Toolchain, fig_src: str, bundle: MaterialBundle, problem: str,
                strict: bool) -> dict[str, KernelResult]:
     """Compile the model layer alone (with a throw-away presentation layer) and solve it. Raises
@@ -226,6 +245,9 @@ def check_figs(toolchain: Toolchain, fig_src: str, bundle: MaterialBundle, probl
     if not _FIG_LINE.search(fig_src):
         raise ScriptError(["第1行 没有 fig 块：请写出模型层（fig <名> <种类> 和缩进的语句），"
                            "模板和 calc 都表达不了这道题就输出一行 !unsupported <原因>"])
+    missing = figure_missing(fig_src, bundle, problem)
+    if missing:
+        raise ScriptError([missing])
     results: dict[str, KernelResult] = {}
     try:
         results = dict(toolchain.compile(fig_src.rstrip() + _PROBE, {ALIAS: bundle}, problem_text=problem,
@@ -460,12 +482,11 @@ async def write_general(job: _Job, *, fig: Step | None = None, reason: str | Non
     ex = example(job.examples_dir, "line1d" if "line1d" in kinds else "calc")
     extra = ""
     if reason is not None:
-        extra = "\n\n<why_general>模板图表达不了这道题，改用通用讲法（没有内核算好的量：板上的式子都要经过核验）。</why_general>"
+        extra = "\n\n<why_general>模板图表达不了这道题，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
     elif fallback_from == "fig_failed":
-        extra = "\n\n<why_general>模板图没能写对，改用通用讲法（没有内核算好的量：板上的式子都要经过核验）。</why_general>"
-    if dual in ("differ", "skipped"):
-        extra += (f"\n\n<answer_check>注意：所求 {{={answer}}} 没有被第二次独立读题确认，它会显示「未核验」。"
-                 "讲稿里说到它时留余地，不要说成定论。</answer_check>")
+        extra = "\n\n<why_general>模板图没能写对，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
+    # A second reading that did not agree is the checker's business, not the student's: the script is not told
+    # to hedge (a tutor that says 「不一定」「不能保证」 teaches nothing); the vet layer still sends wrong steps back.
     # FIX5 #3: after a checked model layer the script step may not bring fig blocks of its own
     script, compiled, cut = await _write_script(job, "general", fig_src, results, scheme, ex, extra=extra, dual=mark,
                                                 keep_figs=fig is None)

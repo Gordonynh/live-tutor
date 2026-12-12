@@ -152,6 +152,21 @@ def test_reading_skips_figures_and_cuts_long_lines():
     assert reading.reading_script(empty) is None
 
 
+def test_reading_skips_loose_text_beside_the_question():
+    # a photo that caught the last options of the question above: the OCR puts them in a "text" block
+    bundle = text_material("C.AB•CB=9\n11.如图，正四棱锥的底面边长为2")
+    q = bundle.index.blocks[0]
+    stray = q.model_copy(update={"id": "t1", "kind": "text", "lines": [
+        q.lines[0].model_copy(update={"id": "t1.L1"})]})
+    question = q.model_copy(update={"lines": q.lines[1:]})
+    index = bundle.index.model_copy(update={"blocks": [stray, question]})
+    lines = reading.reading_lines(index)
+    assert not any("t1" in ln for ln in lines) and not any("AB•CB" in ln for ln in lines)
+    assert any(ln.startswith("@0 view D1 focus=q1") for ln in lines)
+    only_text = index.model_copy(update={"blocks": [stray]})  # no question found: read what there is
+    assert any("t1.L1" in ln for ln in reading.reading_lines(only_text))
+
+
 # ---------------------------------------------------------------- cutting the stream
 
 
@@ -471,3 +486,15 @@ def test_fix6_a_poll_of_a_lesson_still_being_prepared_is_judged(tmp_path, toolch
                 break
             time.sleep(0.05)
         assert store.get(lesson_id).status == "ready"
+
+
+def test_a_problem_with_a_figure_must_get_one_drawn():
+    from tutor.prep.generate import figure_missing
+
+    calc_only = "lesson t 题\nuse D1\nfig W calc\n  ask x = 1\n"
+    drawn = calc_only + "fig F solid3d\n  solid cube base=square(A,B,C,D; side=2) top=A1,B1,C1,D1\n"
+    with_fig = text_material("11.如图，两个共底面的正四棱锥组成一个八面体，AB=2")
+    assert "[规则F]" in (figure_missing(calc_only, with_fig, "11.如图，两个共底面的正四棱锥组成一个八面体，AB=2") or "")
+    assert figure_missing(drawn, with_fig, "11.如图，……") is None
+    plain = text_material("已知等差数列的首项为2，公差为3，求第十项")
+    assert figure_missing(calc_only, plain, "已知等差数列的首项为2，公差为3，求第十项") is None

@@ -422,8 +422,9 @@ class BoardScriptToolchain:
                 materials={alias: b.material for alias, b in materials.items()},
                 strict_checks=strict,
                 strict_quotes=True,  # FIX3 §1: a script that quotes Aa where the material says aa is not this problem's
-                # FIX5 #10: rule G4 (too many open claims) is an error in the early rounds, a warning in the last
-                open_rule="error" if strict else "warn",
+                # Rule G4 (too many open claims) is only a warning: as an error it pushed the writer to turn every
+                # spoken step into a checkable formula, a lesson that reads like a form. Wrong steps (bad) still fail.
+                open_rule="warn",
                 **extra,
             )
         except boardscript.ScriptError as e:

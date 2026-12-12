@@ -29,7 +29,7 @@ const V08_DEMOS = [
 ];
 
 /** What happens to a problem none of the templates fits (v0.5): said under the form. */
-export const GENERAL_HINT = '模板之外的题也能讲：用通用讲法，能自动核对的步骤标 ✓，其余标「未核验」，请自己检查。';
+export const GENERAL_HINT = '模板之外的题也能讲：用通用讲法讲解。';
 
 export function Home() {
   const [text, setText] = useState('');

@@ -37,6 +37,17 @@ def test_square_pyramid_over_vertex(scene):
     outward_and_planar(r)
 
 
+def test_bipyramid_is_an_octahedron_with_eight_outward_faces(scene):
+    r = evaluate(scene("solid bipyramid apex=E apex2=F base=square(A,B,C,D; side=2) over=center height=1"))
+    assert r.pts_exact["E"] == ("1", "1", "1") and r.pts_exact["F"] == ("1", "1", "-1")
+    assert len(r.fig.faces) == 8 and ["A", "D", "C", "B"] not in r.fig.faces  # the shared base is inside
+    assert r.fig.convex
+    outward_and_planar(r)
+    deep = evaluate(scene("solid bipyramid apex=E apex2=F base=square(A,B,C,D; side=2) over=center height=1 depth=2"))
+    assert deep.pts_exact["F"] == ("1", "1", "-2")
+    outward_and_planar(deep)
+
+
 def test_regular_pyramid_over_center(scene):
     r = evaluate(scene("""
         solid pyramid apex=P base=regtri(A,B,C; side=2) over=center height=1

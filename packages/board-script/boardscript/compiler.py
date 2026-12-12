@@ -836,7 +836,7 @@ class _Compiler:
         for key, val in sc.solid.args.items():
             if isinstance(val, Call):
                 pts.update(a for a in val.args if isinstance(a, str) and split_points(a))
-            elif isinstance(val, list) or key == "apex":
+            elif isinstance(val, list) or key in ("apex", "apex2"):
                 pts.update([val] if isinstance(val, str) else val)
         names = {p.name for p in sc.params} | {"pi"}
 

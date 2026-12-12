@@ -39,8 +39,8 @@ FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "calc",
 TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "plane2d"})
 TIERS = ("exact", "general")  # v0.5 header `tier <name>`; exact when absent
 
-TEMPLATES = {"pyramid", "prism", "cube", "cuboid"}
-SOLID_KEYS = {"apex", "base", "over", "height", "top"}
+TEMPLATES = {"pyramid", "prism", "cube", "cuboid", "bipyramid"}
+SOLID_KEYS = {"apex", "apex2", "base", "over", "height", "depth", "top"}
 BASES = {"square", "rect", "rtri", "regtri"}
 CONSTRUCTORS = {"mid", "foot", "meet", "divide"}
 MEASURES = {"len", "ang", "dihedral", "line_plane", "line_line", "dist", "volume", "area", "cos", "sin", "tan"}

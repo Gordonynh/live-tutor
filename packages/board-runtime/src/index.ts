@@ -37,7 +37,7 @@ export { BOWING, ROUGH, SKETCH, exactStroke, itemStrokes, pollCardGeom, pollCard
 export { MaterialView, type MatOp } from './materialView';
 export { AudioEngine, DIP_HOLD_S, DIP_LEVEL, ENVELOPE_MS, FADE_S, GainLine, VOLUME_RAMP_S, envelopeAt, rmsEnvelope, type AudioEngineOptions } from './audio';
 export { boardText, canvasMeasurer, contextMeasurer, fontsReady, loadBoardFont, type TextContext } from './measure';
-export { ANSWER_TAIL_MS, Player, SPEEDS, type FrameCadencePort, type LoadOptions, type PlayerEvents, type PlayerOptions, type PlayerState, type Position } from './player';
+export { ANSWER_TAIL_MS, Player, SPEEDS, withoutVet, type FrameCadencePort, type LoadOptions, type PlayerEvents, type PlayerOptions, type PlayerState, type Position } from './player';
 // v0.8 (WP8-B): streamed live answers — frames, the ring, the resampler, re-timing on live.times
 export { PEN_FLY_MS, PEN_KINDS, cueTime, retimeOps, type PlaybackPort } from './player';
 export { OfflineRing, STREAM_HEADER_BYTES, STREAM_MAX_PAYLOAD, STREAM_RATE, StreamClip, packStreamFrame, ringPort, unpackStreamFrame, type PlayedSource, type RingPort, type StreamClipOptions, type StreamFrame } from './streamClip';

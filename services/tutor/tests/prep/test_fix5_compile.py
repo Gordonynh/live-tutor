@@ -173,10 +173,12 @@ def test_correct_narration_keeps_no_dot():
 # ---------------------------------------------------------------- #10 G4 in prep, #13 titles
 
 
-def test_g4_is_an_error_in_the_strict_rounds_and_a_warning_in_the_last():
+def test_g4_is_only_a_warning_even_in_the_strict_rounds():
+    # G4 as an error pushed the writer to turn every spoken step into a checkable formula; prep keeps it a warning
     extra = "\n".join(f"@1 eq := T_{{{k}}}=3\\times{k}" for k in range(11, 30))
     old = "@1 jot headline := 通项公式 → 代入求项 → 求和公式"
-    assert any("[规则G4]" in d for d in errors("g01", old, old + "\n" + extra))
+    diags = errors("g01", old, old + "\n" + extra)  # strict: only the pacing rules object to 20 writes on one cue
+    assert diags and not any("[规则G4]" in d for d in diags)
     lenient = compile_case("g01", old, old + "\n" + extra, strict=False)
     assert any("[规则G4]" in w for w in lenient.lesson.warnings)
 

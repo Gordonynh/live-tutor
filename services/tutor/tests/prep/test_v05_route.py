@@ -489,7 +489,7 @@ async def test_dual_differ_marks_the_answer_open(v05):
     cited = [op for op in ops(final.lesson) if "155" in (getattr(op, "tex", "") or op.runs[0].s)]
     assert cited and all((op.vet, op.vet_why) == ("open", "model") for op in cited)
     script_req = model.texts[-1]
-    assert "没有被第二次独立读题确认" in script_req
+    assert "没有被第二次独立读题确认" not in script_req and "留余地" not in script_req  # no hedging instruction
 
 
 async def test_a_second_reading_that_does_not_compile_is_skipped(v05):

@@ -56,15 +56,19 @@ describe('page transform', () => {
   it('fits the page and zooms to a region without blank edges', () => {
     const fit = fitPage(1600, 900, 640, 500);
     expect(fit).toEqual({ s: 0.4, x: 0, y: 0 });
-    const f = focusPage(quad, 1600, 900, 640, 500);
-    expect(f.s).toBeCloseTo(0.72); // capped at 1.8 × fit
-    expect(f.x).toBeLessThanOrEqual(0);
-    expect(f.x).toBeGreaterThanOrEqual(640 - 1600 * f.s);
+    // a landscape page that already fills the width: no zoom, lines are never cut left and right
+    expect(focusPage(quad, 1600, 900, 640, 500)).toEqual(fit);
+    // a portrait page zooms in, capped at 1.8 × fit and at the page width
+    const tall = fitPage(900, 1600, 640, 500);
+    const f = focusPage(quad, 900, 1600, 640, 500);
+    expect(f.s).toBeCloseTo(Math.min(tall.s * 1.8, 640 / 900));
+    expect(900 * f.s).toBeLessThanOrEqual(640 + 1e-9);
     expect(f.y).toBeLessThanOrEqual(0);
+    expect(f.y).toBeGreaterThanOrEqual(500 - 1600 * f.s);
     const whole = focusPage([0, 0, 1, 0, 1, 1, 0, 1], 1600, 900, 640, 500);
     expect(whole.s).toBeCloseTo(0.4);
-    expect(lerpTransform(fit, f, 0)).toEqual(fit);
-    expect(lerpTransform(fit, f, 1)).toEqual(f);
+    expect(lerpTransform(tall, f, 0)).toEqual(tall);
+    expect(lerpTransform(tall, f, 1)).toEqual(f);
   });
 });
 

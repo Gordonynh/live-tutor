@@ -80,8 +80,13 @@ def _sentences(text: str) -> list[str]:
 def reading_lines(index: AnchorIndex, alias: str = ALIAS) -> list[str]:
     """The narration and action lines of stanza b0 (without its header)."""
     out = [f"> {OPENING}"]
+    # A photo usually catches the edge of the neighbouring questions (the last options of the one above):
+    # once the OCR found a question block, loose text blocks outside it are not read out.
+    has_question = any(b.kind == "question" and b.lines for b in index.blocks)
     for block in index.blocks:
         if block.kind == "figure" or not block.lines:
+            continue
+        if has_question and block.kind != "question":
             continue
         first = True
         for line in block.lines:
