@@ -95,7 +95,7 @@ export function lerpTransform(a: PageTransform, b: PageTransform, p: number): Pa
 
 /** Closing punctuation never starts a row; it stays on the row before (that row may run one cell over). */
 const NO_ROW_START = new Set([...'，。、；：？！）》」』”’,.;:?!)]}%']);
-/** Letters, digits and signs that read as one token (II-1, aa, 2√3): a row does not break inside a short run. */
+/** Letters, digits and operators that read as one token (II-1, aa, 2√3): a row does not break inside a short run. */
 const TOKEN = /[A-Za-z0-9\-+=^_.′'√]/;
 
 /** Fewest cells a row gets before a line wraps: shorter lines keep their own row, as written. */
