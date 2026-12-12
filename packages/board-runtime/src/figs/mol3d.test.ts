@@ -6,6 +6,7 @@ import type { Mol, MolFig, Vec3 } from '@lt/contracts';
 import { project } from '../fig3d';
 import { goldenMol } from '../golden';
 import { MOL_H, mol3dRenderer, molCells, parseMolEnt, type FigOp, type FigOps } from './index';
+import { drawnMol } from './mol3d';
 
 const op = (o: Record<string, unknown>): FigOp => ({ id: 'x.1', at: 0, t: 0, dur: 500, fig: 'M', ...o }) as unknown as FigOp;
 const show = (...ents: string[]): FigOp => op({ k: 'fig.show', ents });
@@ -277,5 +278,45 @@ describe('mol3d lone pairs, angles and outlines', () => {
       expect(svgOf(fig, [...base, [pulse(ent), 1]]), ent).toBe(still);
     }
     expect(mol3dRenderer.basis!(fig, ['lp(CH4)', 'shape(CO2)', 'CO2'])).toEqual(['mol(CO2)', 'shape(CO2)']);
+  });
+});
+
+describe('mol3d crowded molecules', () => {
+  // the electron-pair templates of the kernel (services/kernel/kernel/mol_data.py TEMPLATES (5, 0) and (6, 0))
+  const [c15, s15, h] = [Math.cos(Math.PI / 12), Math.sin(Math.PI / 12), Math.SQRT1_2];
+  const PCL5 = axn('PCl5', 'P', 'Cl', [[0, 0, 1], [c15, s15, 0], [-h, h, 0], [-s15, -c15, 0], [0, 0, -1]]);
+  const SF6K = axn('SF6', 'S', 'F', [[0, 0, 1], [h, -h, 0], [h, h, 0], [-h, h, 0], [-h, -h, 0], [0, 0, -1]]);
+  /** the balls as drawn: centre px, depth px, radius px; [0] is the central atom */
+  const balls = (fig: MolFig, dyaw: number, dpitch: number): { x: number; y: number; z: number; r: number }[] => {
+    const { scale } = molCells(fig, { w: W, h: MOL_H })[0]!;
+    const s = svgOf(fig, [[show(`mol(${fig.mols[0]!.id})`), 1]], dyaw, dpitch);
+    return [...s.matchAll(/data-atom="[^:"]+:(\d+)"[^>]*data-z="(-?[\d.]+)" transform="translate\((-?[\d.]+) (-?[\d.]+)\)"><circle r="([\d.]+)"/g)]
+      .sort((a, b) => Number(a[1]) - Number(b[1]))
+      .map((m) => ({ x: Number(m[3]), y: Number(m[4]), z: Number(m[2]) * scale, r: Number(m[5]) }));
+  };
+  // the kernel's camera (yaw -20°, pitch 18°) and turns of it that see every ball (at the kernel's sizes none of them does)
+  const turns: [number, number][] = [[0, 0], [0, 10], [0, -40], [10, -40], [-50, 10], [-60, 15], [-120, 10], [-170, 10]];
+
+  for (const mol of [PCL5, SF6K]) {
+    it(`draws the balls of ${mol.id} clear of each other, in space and on the board`, () => {
+      const fig = figOf(mol);
+      for (const [dy, dp] of turns) {
+        const b = balls(fig, dy, dp);
+        expect(b).toHaveLength(mol.atoms.length);
+        for (let i = 0; i < b.length; i++)
+          for (let j = i + 1; j < b.length; j++) {
+            const [p, q] = [b[i]!, b[j]!];
+            const flat = Math.hypot(p.x - q.x, p.y - q.y);
+            if (i > 0) expect(Math.hypot(flat, p.z - q.z), `${mol.id} ${dy}/${dp}: ${i}-${j} in space`).toBeGreaterThan(p.r + q.r);
+            expect(flat, `${mol.id} ${dy}/${dp}: ${i}-${j} on the board`).toBeGreaterThan(p.r + q.r);
+          }
+      }
+    });
+  }
+
+  it('keeps the ball sizes of molecules with four atoms round the centre or fewer', () => {
+    const fig = goldenMol();
+    expect(fig.mols.map(drawnMol)).toEqual(fig.mols);
+    expect(drawnMol(PCL5).atoms.map((a) => a.r)).toEqual(PCL5.atoms.map((a) => a.r * 0.6));
   });
 });

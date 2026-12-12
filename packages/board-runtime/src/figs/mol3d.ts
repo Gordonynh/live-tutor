@@ -43,6 +43,23 @@ const ARC_R = 0.52;
 const LOBE_LEN = 0.9;
 const LOBE_W = 0.22;
 
+/**
+ * Five or six atoms round a centre (PCl₅, SF₆): at the kernel's ball sizes the balls in front cover
+ * the ones behind them whichever way the model is turned. Such a model is drawn with every ball this
+ * much smaller (the centre too, so the elements keep their sizes relative to each other); then the
+ * usual camera sees each ball clear of the others. Smaller molecules keep their sizes.
+ */
+const CROWDED = 5;
+const CROWDED_BALL = 0.6;
+const sizedMols = new WeakMap<Mol, Mol>();
+/** The molecule with the ball radii it is drawn at. */
+export function drawnMol(mol: Mol): Mol {
+  if (mol.atoms.length - 1 < CROWDED) return mol;
+  let out = sizedMols.get(mol);
+  if (!out) sizedMols.set(mol, (out = { ...mol, atoms: mol.atoms.map((a) => ({ ...a, r: a.r * CROWDED_BALL })) }));
+  return out;
+}
+
 export type MolEnt = { t: 'mol' | 'lp' | 'ang' | 'cage' | 'shape'; m: number };
 
 /** Parses an entity string against the figure; null for a molecule it does not have, and for the lobes of one that has none. */
@@ -75,7 +92,7 @@ export interface MolCell {
 export function molCells(fig: MolFig, box: { w: number; h: number }): MolCell[] {
   const n = Math.max(1, fig.mols.length);
   const cw = box.w / n;
-  const far = Math.max(1, ...fig.mols.flatMap((m) => [...m.atoms.map((a) => Math.hypot(...a.pos) + a.r), ...m.cage.pts.map((q) => Math.hypot(...q)), ...m.lobes.map((l) => Math.hypot(...(m.atoms[l.at]?.pos ?? [0, 0, 0])) + LOBE_LEN)]));
+  const far = Math.max(1, ...fig.mols.map(drawnMol).flatMap((m) => [...m.atoms.map((a) => Math.hypot(...a.pos) + a.r), ...m.cage.pts.map((q) => Math.hypot(...q)), ...m.lobes.map((l) => Math.hypot(...(m.atoms[l.at]?.pos ?? [0, 0, 0])) + LOBE_LEN)]));
   const below = FORMULA_DROP + SHAPE_DROP + 10;
   const scale = Math.min(SCALE_MAX, (cw / 2 - 7) / far, (box.h - below - 12) / 2 / far);
   const reach = far * scale;
@@ -190,7 +207,8 @@ export function molSvg(fig: MolFig, ops: FigOps, box: FigBox): string {
   const used = new Set<string>();
   const out: string[] = [];
 
-  fig.mols.forEach((mol, mi) => {
+  fig.mols.forEach((kmol, mi) => {
+    const mol = drawnMol(kmol);
     const sh = st.shown[mi]!;
     const pulses = st.pulses.filter((x) => x.ent.m === mi);
     if (sh.mol <= 0 && sh.lp <= 0 && sh.ang <= 0 && sh.cage <= 0 && sh.shape <= 0 && !pulses.length) return;
