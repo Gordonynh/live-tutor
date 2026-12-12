@@ -131,18 +131,18 @@ function writeMark(m, ms, gen) {
 
 /** Writing like a hand. A stroke is pressed (slow start), dashed through (fast middle) and set down (soft landing);
  *  its time grows with the square root of its length, so a long 横 is only a little slower than a dot.
- *  The next stroke starts while the last one is landing (`flow`); a new character waits a beat (`beat`).
+ *  The next stroke starts while the last one is landing (`flow`); a new character waits a moment (`charGap`).
  *  `t0` = when the first stroke starts; returns the plan and when the last stroke ends. */
 const PEN = {
-  zh: { base: 46, perRoot: 9, flow: 0.62, beat: 70, ease: 'cubic-bezier(.6,0,.18,1)' },
-  en: { base: 40, perRoot: 6, flow: 0.45, beat: 10, ease: 'cubic-bezier(.5,0,.2,1)' },
+  zh: { base: 46, perRoot: 9, flow: 0.62, charGap: 70, ease: 'cubic-bezier(.6,0,.18,1)' },
+  en: { base: 40, perRoot: 6, flow: 0.45, charGap: 10, ease: 'cubic-bezier(.5,0,.2,1)' },
 };
 function schedule(paths, pen, t0 = 0) {
   let start = t0, prev = null;
   const plan = paths.map((p) => {
     const L = +p.dataset.len, g = p.dataset.g;
     const dur = pen.base + pen.perRoot * Math.sqrt(L);
-    if (prev) start = prev.delay + prev.dur * pen.flow + (g === prev.g ? 0 : pen.beat);
+    if (prev) start = prev.delay + prev.dur * pen.flow + (g === prev.g ? 0 : pen.charGap);
     return (prev = { p, L, g, delay: start, dur, ease: pen.ease });
   });
   return { plan, end: Math.max(...plan.map((x) => x.delay + x.dur)) };
