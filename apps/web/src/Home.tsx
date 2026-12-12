@@ -69,7 +69,7 @@ export function Home() {
         <a className="settings-link" href="/settings">
           模型设置
         </a>
-        <h1>讲题导师</h1>
+        <h1>巧课利 <span className="brand-en">Chalkwise</span></h1>
         <p>上传一道题，听老师边讲边写、边画图；听不懂随时打断。</p>
       </header>
       <form className="card upload" onSubmit={(e) => void submit(e)}>

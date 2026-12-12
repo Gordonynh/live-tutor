@@ -55,12 +55,22 @@ async function ask(page: Page, text: string): Promise<void> {
   await page.getByLabel('提问').press('Enter');
 }
 
+/** True when the running tutor has a model for the role (the developer's own settings): the tests that expect
+ *  「还没有接入大模型」 then skip instead of preparing a real lesson on that model (and spending its quota). */
+const bound = async (page: Page, role: string): Promise<boolean> => {
+  const r = await page.request.get('/api/settings/providers').catch(() => null);
+  if (!r?.ok()) return false;
+  const roles = ((await r.json()) as { roles?: { role: string; binding: unknown }[] }).roles ?? [];
+  return !!roles.find((x) => x.role === role)?.binding;
+};
+
 test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed question is answered and the sentence replays', async ({ page }) => {
   await page.goto('/?lesson=p01&mic=0');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答'); // a live session (not the local fallback); mic=0, so questions are typed
   await expect(page.locator('.lt-material img')).toHaveJSProperty('complete', true);
-  expect(await page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  // the canvas card does not wait for the photo before the lesson is ready: wait for it to decode
+  await expect.poll(() => page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
 
   // 1. plays on the audible clock; the underline / ring / highlight follow the voice
   await page.getByTestId('play').click();
@@ -117,6 +127,12 @@ test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed qu
 });
 
 test('p02: fake clock, the prism, a matched answer and the fallback answer both return to the sentence start', async ({ page }) => {
+  // with a model bound to the answerer role (the developer's own settings) the off-topic question is answered by
+  // that model; only without one the fixed fallback says the model is not connected
+  const providers = await page.request.get('/api/settings/providers').then((r) => (r.ok() ? r.json() : null), () => null);
+  const answerer = (providers as { roles?: { role: string; binding: unknown }[] } | null)?.roles?.find((r) => r.role === 'answerer');
+  const fallbackSay: string | RegExp = answerer?.binding ? /\S/ : '接入大模型';
+  if (answerer?.binding) test.setTimeout(180_000);
   await page.goto('/?lesson=p02&mic=0&clock=fake');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答');
@@ -139,14 +155,16 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
   await shot(page, 'p02-2-prism-dashed-edges');
 
   /** Asks while b3.u2 is playing; steps the clock through the answer; returns where the lesson resumed. */
-  const round = async (question: string, expectSay: string, name: string): Promise<void> => {
+  const round = async (question: string, expectSay: string | RegExp, name: string): Promise<void> => {
     await seek(start + 2000);
     await page.getByTestId('play').click();
     await ask(page, question);
     await expect(page.getByTestId('status')).toHaveText('回答中');
     await expect(page.locator('.msg.tutor').last()).toContainText(expectSay);
     let answering = false;
-    for (let i = 0; i < 600; i++) {
+    // a real answerer takes real seconds to reply: step the lesson clock until it has (the filler plays meanwhile)
+    const until = Date.now() + (answerer?.binding ? 90_000 : 0);
+    for (let i = 0; i < 600 || Date.now() < until; i++) {
       await step(100);
       const p = await pos(page);
       if (p.state === 'answering' && p.utt?.startsWith('qa.') && !p.utt.startsWith('qa._filler') && !answering) {
@@ -165,7 +183,7 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
     await expect(page.getByTestId('status')).toHaveText('已暂停');
   };
   await round('为什么角A1MA是线面角', '射影', 'p02-3-answering');
-  await round('今天天气怎么样', '接入大模型', 'p02-4-fallback-answer');
+  await round('今天天气怎么样', fallbackSay, 'p02-4-fallback-answer');
 
   await seek(1e9);
   await expect(page.locator('.stanza.on')).toContainText('计算');
@@ -540,7 +558,7 @@ test('upload d1.png on the home page: ingest, ReplayModel, compile, TTS, then a 
   console.log(`[demo] upload → ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await expect(page.locator('.title')).toHaveText('四棱锥二面角');
   expect(await page.locator('.lt-material img').getAttribute('src')).toMatch(/^\/api\/materials\/m[0-9a-f]+\/pages\/0\.png$/);
-  expect(await page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  await expect.poll(() => page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
   await page.getByTestId('play').click();
   await page.waitForFunction(() => (window as unknown as { __lt: Hook }).__lt.player.time > 6500);
   await expect.poll(() => marks(page).count()).toBeGreaterThanOrEqual(3); // quotes resolved on the uploaded photo
@@ -560,6 +578,7 @@ test('typing the p01 problem text finds the same lesson', async ({ page }) => {
 });
 
 test('a problem one letter away from a sample is refused, not given the sample\'s lecture', async ({ page }) => {
+  test.skip(await bound(page, 'lesson_writer'), 'a lesson_writer model is configured: this problem would really be prepared');
   await page.goto('/');
   await page.getByRole('textbox').fill(P05_NEAR_TEXT);
   await page.getByRole('button', { name: '开始备课' }).click();
@@ -577,6 +596,7 @@ test('a problem one letter away from a sample is refused, not given the sample\'
 });
 
 test('an unknown problem (photo or text) is stored and reported as model_not_configured', async ({ page }) => {
+  test.skip(await bound(page, 'lesson_writer'), 'a lesson_writer model is configured: this problem would really be prepared');
   expect(existsSync(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)))).toBe(true);
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)));

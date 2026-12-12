@@ -129,10 +129,19 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await page.screenshot({ path: test.info().outputPath('v05-rail.png') });
   });
 
-  test('the vet legend counts the marks of lesson.json and says the answer was not confirmed', async ({ page }) => {
+  test('students see no vet marks: no legend, no dot (the marks are a teacher view, ?vet=1)', async ({ page }) => {
+    await page.goto('/?lesson=golden-v05-general&clock=fake');
+    await ready(page);
+    await expect(page.getByTestId('scheme-rail')).toBeVisible();
+    await expect(page.getByTestId('vet-legend')).toHaveCount(0);
+    await seek(page, (await startOf(page, { utt: OPEN_UTT })) + 300);
+    await expect(page.getByTestId('caption-open')).toHaveCount(0);
+  });
+
+  test('the vet legend (?vet=1) counts the marks of lesson.json and says the answer was not confirmed', async ({ page }) => {
     expect(marks.ok).toBeGreaterThan(0);
     expect(marks.open).toBeGreaterThan(0);
-    await page.goto('/?lesson=golden-v05-general&clock=fake');
+    await page.goto('/?lesson=golden-v05-general&clock=fake&vet=1');
     await ready(page);
     const legend = page.getByTestId('vet-legend');
     await expect(legend).toHaveAttribute('data-ok', String(marks.ok));
@@ -147,8 +156,8 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await expect(legend.locator('.explain')).toContainText('没能自动核对，请自己检查');
   });
 
-  test('a sentence marked open gets a faint dot after its caption, the others do not', async ({ page }) => {
-    await page.goto('/?lesson=golden-v05-general&clock=fake');
+  test('with ?vet=1 a sentence marked open gets a faint dot after its caption, the others do not', async ({ page }) => {
+    await page.goto('/?lesson=golden-v05-general&clock=fake&vet=1');
     await ready(page);
     await seek(page, (await startOf(page, { utt: OPEN_UTT })) + 300);
     await expect(page.getByTestId('caption-open')).toBeVisible();
@@ -190,7 +199,7 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await page.route('**/api/materials/**', (r) => r.fulfill({ path: `${ROOT}fixtures/golden/${new URL(r.request().url()).pathname.split('/').pop()}` }));
 
     await page.goto(`/?lesson=${id}&voice=local&clock=fake`);
-    await expect(page.getByTestId('prep-general')).toHaveText('这道题不在模板里，用通用讲法：能核验的步骤会标 ✓，其余标『未核验』');
+    await expect(page.getByTestId('prep-general')).toHaveText('这道题不在模板里，用通用讲法。');
     await expect(page.getByTestId('prep-progress')).toContainText('配音');
     await expect(page.getByTestId('prep-progress')).toHaveAttribute('data-seen', /建立图形 写课纲 写讲稿 核验 配音/);
     const seen = await prepSeen(page);
@@ -199,7 +208,8 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     open = true;
     await ready(page);
     await expect(page.getByTestId('scheme-aim')).toHaveText(AIM);
-    await expect(page.getByTestId('vet-legend')).toHaveAttribute('data-ok', String(marks.ok));
+    // students see no vet legend (a teacher view, ?vet=1)
+    await expect(page.getByTestId('vet-legend')).toHaveCount(0);
   });
 });
 

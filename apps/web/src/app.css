@@ -358,3 +358,6 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 :root[data-lt-theme="dark"] .st-tag.src-settings { background: var(--ok-soft); color: var(--ok-ink); }
 :root[data-lt-theme="dark"] .st-models th, :root[data-lt-theme="dark"] .st-sub { background: var(--kbd-bg); }
 :root[data-lt-theme="dark"] .st-words li { background: var(--card); }
+
+/* product name: 巧课利 with the English name beside it, quieter */
+.home h1 .brand-en { font-weight: 500; color: var(--muted); font-size: 0.6em; margin-left: 6px; letter-spacing: 0.01em; }

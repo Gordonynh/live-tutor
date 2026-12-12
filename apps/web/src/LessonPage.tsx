@@ -1180,7 +1180,7 @@ export function LessonPage({ id }: { id: string }) {
       </style>
       <header className="top">
         <a className="brand" href="/">
-          讲题导师
+          巧课利
         </a>
         <h1 className="title">{lesson?.title ?? (load.phase === 'failed' ? '' : '正在准备…')}</h1>
         <nav className="stanzas" ref={navRef}>

@@ -28,7 +28,7 @@ export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { ap
   }, [api]);
 
   useEffect(() => {
-    document.title = '模型设置 · 讲题导师';
+    document.title = '模型设置 · 巧课利';
     void reload();
   }, [reload]);
 
@@ -45,7 +45,7 @@ export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { ap
     <div className="st-page">
       <header className="st-top">
         <a className="brand" href="/">
-          讲题导师
+          巧课利
         </a>
         <h1>模型设置</h1>
         <a href="/" className="st-link">
