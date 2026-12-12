@@ -142,6 +142,17 @@ class Chart:
             self._groups = {i: members for members in groups.values() for i in members}
         return self._groups[who]
 
+    def lineage(self, who: str) -> list[str]:
+        """``who`` and all of their ancestors on the chart, in chart order."""
+        seen, todo = {who}, [who]
+        while todo:
+            p = self.people[todo.pop()]
+            for q in (p.father, p.mother) if not p.founder else ():
+                if q not in seen:
+                    seen.add(q)
+                    todo.append(q)
+        return [i for i in self.order if i in seen]
+
     def components(self) -> list[list[str]]:
         seen: dict[int, list[str]] = {}
         for i in self.order:

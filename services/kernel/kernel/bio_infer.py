@@ -6,10 +6,19 @@ gives no prior for them, so none is assumed: every combination of founder genoty
 allows is a hypothesis, a probability is computed under each one, and it is an answer only when
 all hypotheses agree.
 
+Which evidence a probability uses follows the school convention (高中生物): what the whole chart
+makes *certain* counts (a normal parent of an affected child is Aa, wherever that child stands),
+but the odds of a person's states are worked out from their ancestors down to them and their own
+phenotype only. Brothers, sisters, children or a spouse shown on the chart do not reweight the
+answer: a normal child of two Aa parents is Aa with probability 2/3 even when the chart also
+shows that this person already has a normal child, and their next child's risk is computed from
+that 2/3. A problem that means otherwise states the genotype (``geno=``) or ``carrier=``.
+
 How it is computed: the candidates of everybody are first cut down by constraint propagation over
 the father-mother-child triples; then the people of one connected family are summed out one by
 one (variable elimination on integer weights, eighths per birth), keeping the person asked about
-and the founders that still have more than one candidate. The table that is left holds, for every
+and the founders that still have more than one candidate; for a probability only the person and
+their ancestors take part, with the candidates the propagation over the whole chart left them. The table that is left holds, for every
 hypothesis, the weight of each state of that person; ratios of its entries are the exact
 probabilities. People with a single candidate are constants and cut a family into independent
 parts, so cost grows with the number of open founders linked to the person asked about, not with
@@ -119,6 +128,8 @@ class Inference:
         one per open founder), the weight of each state of ``who`` (states of weight zero left
         out). Never empty on a consistent chart.
 
+        Only ``who`` and their ancestors take part (the school convention, see the module
+        docstring); what the rest of the chart makes certain is already in everybody's candidates.
         Somebody with a single candidate is a constant, and constants cut the family apart: only
         the people still linked to ``who`` through undecided relatives take part, and only the
         open founders among them are hypotheses."""
@@ -127,7 +138,7 @@ class Inference:
             if len(dom[who]) == 1:
                 self._tables[who] = ([], {(): {dom[who][0]: 1}})
                 return self._tables[who]
-            factors = self._factors(self.chart.component(who))
+            factors = self._factors(self.chart.lineage(who))
             reach, grown = {who}, True
             while grown:
                 grown = False

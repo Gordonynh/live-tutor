@@ -709,11 +709,13 @@ def test_a_large_chart_is_fast_and_right():
 
 def test_a_large_chart_with_open_spouses_is_refused_quickly_and_names_who_matters():
     t0 = time.perf_counter()
-    line, msg = line_of(big(""), "e=prob(III8, carrier)")
+    line, msg = line_of(big(""), "f=prob(IV5, carrier)")
     assert time.perf_counter() - t0 < 1.0
-    assert line == 27 and "(of III9)" in msg and "3/5, 2/3" in msg  # 2/3 if she is AA, 3/5 if Aa (their son is normal)
-    r = solve(big(""), "a=prob(II6, carrier); d=geno(II7)")  # what does not hang on them is still answered
-    assert exact(r, "a", "d") == ["1", "Aa"]
+    assert line == 27 and "(of III9)" in msg and "1/3, 3/5" in msg  # 1/3 if his mother is AA, 3/5 if Aa
+    # What does not hang on them is still answered. III8 is Aa with probability 2/3 whatever his
+    # wife is: by the school convention their normal son does not reweight it.
+    r = solve(big(""), "a=prob(II6, carrier); d=geno(II7); e=prob(III8, carrier)")
+    assert exact(r, "a", "d", "e") == ["1", "Aa", "2/3"]
 
 
 def test_branches_behind_a_decided_ancestor_do_not_count():
@@ -731,18 +733,20 @@ def test_branches_behind_a_decided_ancestor_do_not_count():
     assert time.perf_counter() - t0 < 1.0
     assert exact(r, "a", "b") == ["2/3", "1/3"]
     check_layout(r.fig.model_dump(mode="json"))
-    line, msg = line_of(text, "c=prob(II3, carrier)")
+    line, msg = line_of(text, "c=prob(III2, carrier)")
     assert line == 53 and "(of II4)" in msg
+    assert exact(solve(text, "c=prob(II3, carrier)"), "c") == ["2/3"]  # his wife and son do not count
 
 
 def test_too_many_open_founders_is_an_error_not_a_hang():
-    """Nothing fixes the first couple here, so every spouse stays linked to every other."""
-    rows = ["ind I1 male normal", "ind I2 female normal"]
-    for n in range(15):
-        rows += [f"ind II{2 * n + 1} male normal of=I1,I2", f"ind II{2 * n + 2} female normal"]
-    rows += [f"ind III{n + 1} male normal of=II{2 * n + 1},II{2 * n + 2}" for n in range(15)]
-    rows.append("mode AR")
+    """V1's whole ancestry, nobody affected: sixteen open founders in row I (2^16 combinations)
+    behind undecided relatives."""
+    rows = [f"ind I{n + 1} {'female' if n % 2 else 'male'} normal" for n in range(16)]
+    for g, row in enumerate(("II", "III", "IV"), 1):
+        up = ("I", "II", "III")[g - 1]
+        rows += [f"ind {row}{n + 1} {'female' if n % 2 else 'male'} normal of={up}{2 * n + 1},{up}{2 * n + 2}" for n in range(16 >> g)]
+    rows += ["ind V1 unknown unknown of=IV1,IV2", "mode AR"]
     t0 = time.perf_counter()
-    line, msg = line_of("\n".join(rows), "c=prob(II1, carrier)")
+    line, msg = line_of("\n".join(rows), "c=prob(V1, carrier)")
     assert time.perf_counter() - t0 < 1.0
-    assert line == 50 and "too many founders" in msg
+    assert line == 34 and "too many founders" in msg

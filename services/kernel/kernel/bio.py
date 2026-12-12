@@ -18,7 +18,10 @@ What happens to a scene:
 Beyond the letter of §4.1 (see docs/handoff/V03-kernel-bio.md): a couple must be two neighbours
 of one row, since the chart could not be drawn otherwise; ``genotype()`` about a founder the
 problem leaves open is ``unknown`` instead of an error; ``autosomal()`` quotes a 口诀 only when
-the chart also decides dominance; a chart that fits no mode adds a warning.
+the chart also decides dominance; a chart that fits no mode adds a warning. A probability follows
+the school convention: the whole chart decides what is certain, but the odds come from the person's
+ancestors and their own phenotype only (siblings, a spouse and children already born do not
+reweight them; bio_infer.py).
 
 Contract (called by ``kernel.engine.Kernel``): bad input raises ``KernelError(msg, line)``;
 probabilities are exact (integers and ``fractions.Fraction``), never floats; nothing from the

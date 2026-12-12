@@ -6,7 +6,9 @@ written next to the chart; the test then checks them three ways:
 
 1. the kernel gives exactly the hand value;
 2. an independent brute-force enumeration in this file (its own genetics, plain strings and
-   ``Fraction``, no kernel code) gives the same value for every probability;
+   ``Fraction``, no kernel code) gives the same value for every probability, with the school
+   convention: what the whole chart makes certain counts, the odds come from a person's ancestors
+   and their own phenotype only (``school``; ``brute`` conditions on the whole chart);
 3. the set of modes the chart allows, read off the kernel's ``excluded()`` proofs, is the hand set.
 """
 
@@ -149,6 +151,41 @@ def brute(scene: dict, mode: str, who: str, events: list[str], givens: list[str]
                 num += w if all(t(a[who]) for t in ev) else 0
         if total:
             assert den, "the condition has probability zero"
+            values.add(num / den)
+    return values
+
+
+def school(scene: dict, mode: str, who: str, events: list[str], givens: list[str] = ()) -> set[Fraction]:
+    """The same probability by the school convention: every person keeps only the states some
+    assignment of the whole chart gives them; then only ``who`` and their ancestors are enumerated,
+    one value per combination of the founders among them."""
+    inds = sorted(scene["inds"], key=lambda d: ROMAN.index(re.match(r"[IV]+", d["id"]).group()))
+    by, sex = {d["id"]: d for d in inds}, {d["id"]: d["sex"] for d in inds}
+    possible = {d["id"]: {s for s in _states(mode, d["sex"]) if brute(scene, mode, d["id"], [s[1]]) - {0}} for d in inds}
+    line, todo = {who}, [who]
+    while todo:
+        for q in by[todo.pop()]["parents"] or ():
+            if q not in line:
+                line.add(q)
+                todo.append(q)
+    founders = [i for i in by if i in line and not by[i]["parents"]]
+    others = [i for i in by if i in line and by[i]["parents"]]
+    ev = [_test(mode, w) for w in events]
+    gv = [_test(mode, w) for w in givens]
+    values: set[Fraction] = set()
+    for combo in product(*(sorted(possible[i]) for i in founders)):
+        base = dict(zip(founders, combo))
+        num = den = Fraction(0)
+        for rest in product(*(sorted(possible[i]) for i in others)):
+            a = {**base, **dict(zip(others, rest))}
+            w = Fraction(1)
+            for i in others:
+                pa, pb = sorted(by[i]["parents"], key=lambda q: sex[q] != "male")
+                w *= _child(mode, a[pa][1], a[pb][1]).get(a[i], 0)
+            if w and all(t(a[who]) for t in gv):
+                den += w
+                num += w if all(t(a[who]) for t in ev) else 0
+        if den:
             values.add(num / den)
     return values
 
@@ -312,8 +349,9 @@ ind IV1 unknown unknown of=III2,III1
 """, {"XR"}, {"prob(II2, carrier)": "1/2", "prob(III1, carrier)": "1/4", "geno(III1)": "XAXA:3/4,XAXa:1/4",
               "prob(IV1, affected)": "1/16", "cond(IV1, affected, male)": "1/8", "prob(IV1, affected, female)": "0"},
         {"recessive()": "proved", "xlinked()": "proved", "mode(XR)": "proved", "autosomal()": "refuted"}),
-    # 16. 已有一个正常儿子：携带者的概率由 ½ 降到 (½·½)/(½·½+½) = ⅓；下一个孩子患病 ⅓ × ¼ = 1/12。
-    "xr_a_normal_son_lowers_the_risk": ("""
+    # 16. 已有一个正常儿子：照课本的算法，Ⅱ-2 是携带者仍是 ½（已生的孩子不改变它），下一个孩子患病
+    #     ½ × ¼ = ⅛，是男孩时患病 ½ × ½ = ¼。用上全图的后验会是 ⅓、1/12、⅙（见 test_the_school_convention）。
+    "xr_a_normal_son_keeps_the_risk": ("""
 ind I1 male normal
 ind I2 female normal
 ind II1 male affected of=I1,I2
@@ -322,7 +360,7 @@ ind II3 male normal
 ind III1 male normal of=II3,II2
 ind III2 unknown unknown of=II3,II2
 mode XR
-""", {"AR", "XR"}, {"prob(II2, carrier)": "1/3", "prob(III2, affected)": "1/12", "cond(III2, affected, male)": "1/6"}, {}),
+""", {"AR", "XR"}, {"prob(II2, carrier)": "1/2", "prob(III2, affected)": "1/8", "cond(III2, affected, male)": "1/4"}, {}),
     # 17. 外公患病，母亲不携带者不可能：外公 → 女儿（携带者）→ 外孙患病 ½。
     "xr_grandfather_to_grandson": ("""
 ind I1 male affected
@@ -436,9 +474,9 @@ ind II2 male normal of=I1,I2
 ind II3 female normal of=I3,I4
 ind III1 unknown unknown of=II2,II3
 """, {"AR"}, {"geno(II3)": "Aa", "prob(III1, affected)": "1/6", "cond(III1, Aa, normal)": "3/5"}, {}),
-    # 29. 已有一个正常孩子（母亲是患者）：Ⅱ-2 是 Aa 的概率由 ⅔ 变成 (⅔·½)/(⅓+⅔·½) = ½，下一个孩子患病 ½ × ½ = ¼。
-    #     课本上常见的算法不看已有的孩子，会写 ⅔ × ½ = ⅓；内核按规格用上图中的全部表现型（docs/V03-ARCH.md §4.1）。
-    "ar_a_normal_child_lowers_the_risk": ("""
+    # 29. 已有一个正常孩子（母亲是患者）：照课本的算法，Ⅱ-2 是 Aa 仍是 ⅔，下一个孩子患病 ⅔ × ½ = ⅓。
+    #     用上全图的后验会是 (⅔·½)/(⅓+⅔·½) = ½ 和 ¼（见 test_the_school_convention）。
+    "ar_a_normal_child_keeps_the_risk": ("""
 ind I1 male normal
 ind I2 female normal
 ind II1 female affected of=I1,I2
@@ -446,7 +484,31 @@ ind II2 male normal of=I1,I2
 ind II3 female affected
 ind III1 male normal of=II2,II3
 ind III2 unknown unknown of=II2,II3
-""", {"AR"}, {"geno(II2)": "AA:1/2,Aa:1/2", "prob(III2, affected)": "1/4", "geno(III1)": "Aa"}, {}),
+""", {"AR"}, {"geno(II2)": "AA:1/3,Aa:2/3", "prob(III2, affected)": "1/3", "geno(III1)": "Aa"}, {}),
+    # 30. 配偶是携带者，已有两个正常孩子：Ⅱ-2 仍是 ⅔ Aa；Ⅲ-1 是携带者看双亲（⅗），不看正常的妹妹；
+    #     下一个孩子患病 ⅔ × ¼ = ⅙。用上全图会是 9/17、10/17、9/68。
+    "ar_normal_children_with_a_carrier_spouse": ("""
+ind I1 male normal
+ind I2 female normal
+ind II1 female affected of=I1,I2
+ind II2 male normal of=I1,I2
+ind II3 female normal carrier=yes
+ind III1 male normal of=II2,II3
+ind III2 female normal of=II2,II3
+ind III3 unknown unknown of=II2,II3
+""", {"AR"}, {"prob(II2, carrier)": "2/3", "prob(III1, carrier)": "3/5", "prob(III3, affected)": "1/6",
+              "geno(III3)": "AA:1/3,Aa:1/2,aa:1/6"}, {}),
+    # 31. 有患病的孩子时仍然用上：正常的 Ⅱ-2 生过患病孩子，一定是 Aa（这是确定的，不是改概率），
+    #     下一个孩子患病 ½。
+    "ar_an_affected_child_still_decides": ("""
+ind I1 male normal
+ind I2 female normal
+ind II1 female affected of=I1,I2
+ind II2 male normal of=I1,I2
+ind II3 female affected
+ind III1 male affected of=II2,II3
+ind III2 unknown unknown of=II2,II3
+""", {"AR"}, {"geno(II2)": "Aa", "prob(III2, affected)": "1/2"}, {}),
 }
 
 
@@ -488,19 +550,40 @@ def test_against_brute_force(name):
     for ask, want in asks.items():
         c = _call(ask)
         if c["fn"] == "prob":
-            got = brute(scene, mode, c["args"][0], c["args"][1:])
+            got = school(scene, mode, c["args"][0], c["args"][1:])
         elif c["fn"] == "cond":
-            got = brute(scene, mode, c["args"][0], c["args"][1:2], c["args"][2:])
+            got = school(scene, mode, c["args"][0], c["args"][1:2], c["args"][2:])
         else:  # geno(): each listed genotype has the listed probability, and they add up to 1
             parts = [p.split(":") for p in want.split(",")] if ":" in want else [[want, "1"]]
             assert sum(Fraction(p) for _, p in parts) == 1
             for g, p in parts:
-                assert brute(scene, mode, c["args"][0], [g]) == {Fraction(p)}, (ask, g)
+                assert school(scene, mode, c["args"][0], [g]) == {Fraction(p)}, (ask, g)
             checked += 1
             continue
         assert got == {Fraction(want)}, ask
         checked += 1
     assert checked == len(asks)
+
+
+@pytest.mark.parametrize("name, who, event, full, kept", [
+    ("ar_a_normal_child_keeps_the_risk", "II2", "carrier", "1/2", "2/3"),
+    ("ar_a_normal_child_keeps_the_risk", "III2", "affected", "1/4", "1/3"),
+    ("xr_a_normal_son_keeps_the_risk", "II2", "carrier", "1/3", "1/2"),
+    ("xr_a_normal_son_keeps_the_risk", "III2", "affected", "1/12", "1/8"),
+    ("ar_normal_children_with_a_carrier_spouse", "II2", "carrier", "9/17", "2/3"),
+    ("ar_normal_children_with_a_carrier_spouse", "III1", "carrier", "10/17", "3/5"),
+    ("ar_normal_children_with_a_carrier_spouse", "III3", "affected", "9/68", "1/6"),
+])
+def test_the_school_convention(name, who, event, full, kept):
+    """Where conditioning on the whole chart and the school convention part, the kernel gives the
+    school answer (the one in textbooks and 教辅): children, brothers and sisters already born only
+    count when they make a genotype certain."""
+    scene = ped(CASES[name][0])
+    mode = scene["mode"]["mode"] if scene["mode"] else next(iter(CASES[name][1]))
+    assert brute(scene, mode, who, [event]) == {Fraction(full)}
+    assert school(scene, mode, who, [event]) == {Fraction(kept)}
+    r = Kernel().evaluate(ped(CASES[name][0], [f"prob({who}, {event})"]))
+    assert r.facts["q0"].exact == kept
 
 
 def test_there_are_enough_cases():
