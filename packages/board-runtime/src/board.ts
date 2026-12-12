@@ -36,7 +36,7 @@
 //   live answers    are written on the canvas below the last line of the current column, and followed
 //   resize          a change of the column height lays the lesson out again and redraws the last frame
 //   pic gen         a generated picture's card is drawn by `picRenderer()` (`figs/registry.ts`) at its reserved height
-import type { AnyFig, FigTable, Lesson, Material, Op, OpLineMark, Page, Run, TabStyle, TextRole } from '@lt/contracts';
+import type { AnyFig, FigTable, Lesson, Material, Op, OpLineMark, Page, Quad, Run, TabStyle, TextRole } from '@lt/contracts';
 import { cellProgress, figPlaced, figRenderer, picRenderer, tabHeight, tabSvg, tableHeight, tableSvg, type FigOp, type FigRenderer, type GridOp, type PicGenOp, type PicRenderer } from './figs';
 import { ROUGH, readTip, sketchLine, sketchRect, sketchSvg, type Stroke } from './figs/sketch';
 import { pollCardHeight, pollCardSvg } from './figs/tab';
@@ -74,9 +74,13 @@ function blockSvg(h: number): SVGSVGElement {
 export const FOLLOW = { top: CAM.safeLo, bottom: CAM.safeHi, idleMs: CAM.quietMs, coverPollMs: 250 } as const;
 /**
  * v0.8 canvas: world y of the top of the material card; most a card is wide (one column); a `mat.mark` leaves the camera
- * alone while the card is in view at least this share of the zoom that fits it to the view
+ * alone while the card is in view at least `readable` of the zoom that fits it to the view, or, once something is
+ * written on the board, at least `beside` of it. The card beside a column at the reading zoom is about half of the fit:
+ * while the lesson writes, a mark there is drawn where the card is, instead of zooming onto it and back out a few seconds
+ * later (which, a mark every twenty seconds, kept the board lurching); before anything is written the card is all
+ * there is to read, and a mark brings it up to a size the problem can be read at.
  */
-export const MAT_CARD = { top: 16, maxW: CANVAS.colW, readable: 0.6 } as const;
+export const MAT_CARD = { top: 16, maxW: CANVAS.colW, readable: 0.6, beside: 0.45 } as const;
 
 /** What a written block needs to draw itself: a layout block, or a swap's content over it. */
 type LineSpec = Pick<Block, 'id' | 'kind' | 'role' | 'size' | 'lines' | 'scale' | 'right' | 'h' | 'vet' | 'vet_why' | 'card' | 'tag' | 'marks' | 'glosses' | 'units'>;
@@ -1162,6 +1166,8 @@ export class BoardView {
   private resizeObs: { disconnect(): void } | null = null;
   /** v0.8 canvas: the material page size (null: no card), whether the camera has been placed for the first time */
   private matSize: { w: number; h: number } | null = null;
+  /** a `mat.view` quad as it falls on the card (a typed problem wraps its lines; `MaterialView.viewQuad`) */
+  private matQuad: (q: Quad) => Quad = (q) => q;
   private homed = false;
   /** the main track's ops in timeline order (what was started last decides what the camera follows) */
   private mainOrder: Op[] = [];
@@ -1274,9 +1280,13 @@ export class BoardView {
     return this.matHost;
   }
 
-  /** v0.8 canvas: size of the material page (image px, or the typed problem's virtual page); null hides the card. */
-  setMaterialPage(size: { w: number; h: number } | null): void {
+  /**
+   * v0.8 canvas: size of the material page (image px, or the typed problem's virtual page); null hides the card.
+   * `viewQuad` maps a `mat.view` quad onto the page as drawn (`MaterialView.viewQuad`: a typed problem's wrapped rows).
+   */
+  setMaterialPage(size: { w: number; h: number } | null, viewQuad?: (q: Quad) => Quad): void {
     this.matSize = size && size.w > 0 && size.h > 0 ? { w: size.w, h: size.h } : null;
+    this.matQuad = viewQuad ?? ((q) => q);
     this.placeCard();
     if (this.homed && this.cam.tracking) this.follow();
   }
@@ -1450,15 +1460,16 @@ export class BoardView {
       if (!card) return null;
       if (f.op.k === 'mat.view') {
         // the quad's band of the card, the card's whole width (a stem is never cut left and right)
-        const q = f.op.quad;
+        const q = this.matQuad(f.op.quad);
         const ys = [q[1], q[3], q[5], q[7]].map((v) => clamp01(v));
         const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
         return overviewGoal({ x: card.x, y: card.y + y0 * card.h, w: card.w, h: Math.max(1, (y1 - y0) * card.h) }, frame);
       }
       // a mark: the card as the camera reads it — left alone while it is in view and large enough to read (at least
-      // `MAT_CARD.readable` of the size that fits the view), else fitted
+      // `MAT_CARD.readable` of the size that fits the view; `MAT_CARD.beside` once the board has writing), else fitted
       const fit = overviewGoal(card, frame);
-      return inView(lens.goal, card, frame) && lens.goal.z >= MAT_CARD.readable * fit.z ? null : fit;
+      const share = this.active ? MAT_CARD.beside : MAT_CARD.readable;
+      return inView(lens.goal, card, frame) && lens.goal.z >= share * fit.z ? null : fit;
     }
     const lane = f.kind === 'live' ? this.curPage : (this.pageOf.get(f.id) ?? 0);
     const el = f.kind === 'live' ? this.liveBox : this.elOf(f.id);

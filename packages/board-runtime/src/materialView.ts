@@ -46,6 +46,11 @@ export class MaterialView {
     }
   }
 
+  /** A `mat.view` quad as it falls on the page shown: a typed problem's wrapped rows boxed, else the quad itself. */
+  viewQuad(q: Quad): Quad {
+    return this.remap ? (quadsBox(this.remap(q)) ?? q) : q;
+  }
+
   /** Size of the page being shown (image pixels, or the virtual page of a typed problem). */
   get pageSize(): { w: number; h: number } | null {
     return this.page && { w: this.page.w, h: this.page.h };
@@ -91,8 +96,7 @@ export class MaterialView {
     for (const [op, p] of ops) {
       if (p <= 0 || op.page !== page.n) continue;
       if (op.k === 'mat.view') {
-        const quad = this.remap ? (quadsBox(this.remap(op.quad)) ?? op.quad) : op.quad;
-        t = lerpTransform(t, focusPage(quad, page.w, page.h, cw, ch), p);
+        t = lerpTransform(t, focusPage(this.viewQuad(op.quad), page.w, page.h, cw, ch), p);
       } else {
         let paths = this.paths.get(op.id);
         if (!paths) {

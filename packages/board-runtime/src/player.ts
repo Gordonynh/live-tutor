@@ -335,7 +335,10 @@ export class Player {
     const [alias, mat] = Object.entries(lesson.materials)[0] ?? [];
     const shown = this.matView?.setMaterial(mat ?? null, (page) => urlOf(alias!, mat!, page));
     // v0.8 canvas: the card's size comes from the page (known before the image arrives); the board does not wait for it
-    if (this.matOnBoard) this.boardView.setMaterialPage(this.matView?.pageSize ?? null);
+    if (this.matOnBoard) {
+      const mv = this.matView;
+      this.boardView.setMaterialPage(mv?.pageSize ?? null, mv ? (q) => mv.viewQuad(q) : undefined);
+    }
     this.layout(lesson);
     if (!this.matOnBoard) await shown;
     this.preloadLesson(lesson);

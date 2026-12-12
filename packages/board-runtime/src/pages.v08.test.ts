@@ -5,10 +5,12 @@
 // it, the material card left of column 0, the camera following by column, the student's hand stopping it and new content
 // bringing it back, 「全图」, a resize, and generated picture cards drawn by `picRenderer()`.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AnyFig, Lesson, Op, Utt } from '@lt/contracts';
+import type { AnyFig, Lesson, Material, Op, Quad, Utt } from '@lt/contracts';
 import { BoardView, MAT_CARD, sizeItems } from './board';
 import { CAM, CANVAS, laneX } from './camera';
 import { layoutDigest } from './digest';
+import { quadsBox, textPage } from './material';
+import { MaterialView } from './materialView';
 import type { FigOp } from './figs';
 import { picGenRenderer } from './figs/pic';
 import { golden } from './golden';
@@ -318,6 +320,59 @@ describe('the camera', () => {
     cam = v.camera();
     expect(cam.focus).toBe('block:b1.u1.3');
     expect(cam.z).toBeCloseTo(cam.z0, 6);
+  });
+
+  it('leaves the camera alone for a mark while the card is beside the column at the reading zoom', () => {
+    size(1400, 900);
+    const M = lesson([[utt('b1.u1', [{ k: 'text', role: 'derive', runs: [tx('第一行')] }, { k: 'mat.mark', mat: 'D1', page: 0, style: 'ring', quads: [[0.1, 0.1, 0.3, 0.1, 0.3, 0.2, 0.1, 0.2]], src: 'q1.L1[0:2]', coarse: false }])]]);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    v.setMaterialPage({ w: 1600, h: 900 });
+    v.setLesson(M, collectItems(uttsOf(M)));
+    const mark = M.stanzas[0]!.utts[0]!.ops[1]! as Extract<Op, { k: 'mat.mark' }>;
+    v.render((id) => (id === 'b1.u1.1' ? 0.5 : 0), new Map(), [], []);
+    const before = v.camera();
+    expect(before.z).toBeCloseTo(before.z0, 6);
+    v.render((id) => (id === 'b1.u1.1' ? 1 : id === 'b1.u1.2' ? 0.5 : 0), new Map(), [], [[mark, 0.5]]);
+    const cam = v.camera();
+    expect(cam.focus).toBe('mat:b1.u1.2');
+    expect({ x: cam.x, y: cam.y, z: cam.z }).toEqual({ x: before.x, y: before.y, z: before.z });
+  });
+
+  it('brings the card up for a mark before anything is written, though it is beside column 0 at the reading zoom', () => {
+    size(1400, 900);
+    const M = lesson([[utt('b1.u1', [{ k: 'mat.mark', mat: 'D1', page: 0, style: 'ring', quads: [[0.1, 0.1, 0.3, 0.1, 0.3, 0.2, 0.1, 0.2]], src: 'q1.L1[0:2]', coarse: false }, { k: 'text', role: 'derive', runs: [tx('第一行')] }])]]);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    v.setMaterialPage({ w: 1600, h: 900 });
+    v.setLesson(M, collectItems(uttsOf(M)));
+    const mark = M.stanzas[0]!.utts[0]!.ops[0]! as Extract<Op, { k: 'mat.mark' }>;
+    v.render(() => 0, new Map(), [], []);
+    const home = v.camera();
+    expect(home.z).toBeCloseTo(home.z0, 6);
+    v.render((id) => (id === 'b1.u1.1' ? 0.5 : 0), new Map(), [], [[mark, 0.5]]);
+    const cam = v.camera();
+    expect(cam.focus).toBe('mat:b1.u1.1');
+    expect(cam.z).toBeGreaterThan(home.z / MAT_CARD.readable);
+  });
+
+  it('aims a mat.view at the rows a typed problem wraps the quoted line onto', () => {
+    size(1400, 900);
+    const text = `${'甲'.repeat(60)}\n乙乙乙乙\n丙丙丙丙`;
+    const q: Quad = [0, 2 / 3, 4 / 60, 2 / 3, 4 / 60, 1, 0, 1]; // the service's quad of line 3 (unwrapped layout)
+    const M = lesson([[utt('b1.u1', [{ k: 'mat.view', mat: 'D1', page: 0, quad: q }])]]);
+    const v = new BoardView(root, { measurer: estimateMeasurer, reducedMotion: true });
+    const mv = new MaterialView(v.materialHost);
+    void mv.setMaterial({ pages: [], text } as unknown as Material, () => '');
+    v.setMaterialPage(mv.pageSize, (x) => mv.viewQuad(x));
+    v.setLesson(M, collectItems(uttsOf(M)));
+    const op = M.stanzas[0]!.utts[0]!.ops[0]! as Extract<Op, { k: 'mat.view' }>;
+    v.render((id) => (id === 'b1.u1.1' ? 0.5 : 0), new Map(), [], [[op, 0.5]]);
+    const cam = v.camera();
+    const card = cam.card!;
+    const tp = textPage(text);
+    const band = quadsBox(tp.remap(q))!;
+    expect(band[1]).not.toBeCloseTo(q[1], 2); // the wrapped rows are not where the service put the line
+    const mid = (band[1] + band[5]) / 2;
+    expect((card.y + mid * card.h) * cam.z + cam.y).toBeCloseTo(450, 0);
   });
 
   it('stops following when the student pans or zooms; the pill brings it back', () => {
