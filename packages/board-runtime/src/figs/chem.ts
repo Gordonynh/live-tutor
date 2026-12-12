@@ -26,6 +26,12 @@ const PAD_X = 14;
 const MAX_SIZE = 22;
 /** an equation that would have to be written smaller than this to fit on one line is broken into lines */
 const MIN_SIZE = 17;
+/**
+ * the same for an equation with electron-transfer bridges: broken, its bridges can no longer all
+ * run above and below it as in the textbook, so it is written smaller first (still the size of a
+ * gloss under a formula, the board's smallest running text)
+ */
+const MIN_SIZE_BRIDGED = 15;
 /** sizes relative to the formula size */
 const OX_K = 0.62;
 const TAG_K = 0.8;
@@ -47,6 +53,8 @@ const OX_CLEAR = 7;
 const OX_GAP = 3;
 /** px: between two lines of a broken equation */
 const LINE_GAP = 8;
+/** px: from the end of the longest line to the innermost run of a bridge down the side of a broken equation */
+const SIDE_GAP = 8;
 
 interface PartBox {
   m: MathSvg;
@@ -92,28 +100,49 @@ interface LineBox {
   down: number;
 }
 
+type Side = 'up' | 'down';
+/** a band of bridge levels: above or below the formula of one line */
+interface Zone {
+  line: number;
+  side: Side;
+  level: number;
+}
+
 interface BridgeBox {
   b: ChemBridge;
-  /** it runs above (`up`) or below (`down`) the formula of `line`, on this level (1 = nearest) */
+  /** its label runs above (`up`) or below (`down`) the formula of `line`, on this level (1 = nearest) */
   line: number;
-  side: 'up' | 'down';
+  side: Side;
   level: number;
+  /** every band it runs in: one, or for a bridge between two lines of a broken equation the one above the upper line and the one below the lower */
+  zones: Zone[];
   /** leg x at the source and at the destination */
   xs: number;
   xd: number;
-  /** y where the legs leave the formula at the source (`y0`) and at the destination (`yd`), and y of the horizontal line */
+  /** y where the legs leave the formula at the source (`y0`) and at the destination (`yd`); y of the horizontal line at the source end (`y1`) and at the destination end (`y2`, the same unless it changes lines) */
   y0: number;
   yd: number;
   y1: number;
+  y2: number;
+  /** x of the run down the side of the equation that joins `y1` and `y2`, for a bridge between two lines; null otherwise */
+  xm: number | null;
   /** +1: the head points down into the destination atom, -1: up */
   head: 1 | -1;
   /** label: left end, baseline */
   lx: number;
   ly: number;
   color: string;
-  /** px it reaches beyond the room the block keeps (a level above the first line or below the last that the lesson never uses) */
+  /** px it reaches beyond the room the block keeps (a level above the first line or below the last that the lesson never uses): above, below, the larger */
+  overUp: number;
+  overDown: number;
   over: number;
 }
+
+/** The stroke of a bridge: out of the source atom, along its band(s), and into the destination. */
+export const bridgePath = (bx: BridgeBox): Pt[] =>
+  bx.xm == null
+    ? [[bx.xs, bx.y0], [bx.xs, bx.y1], [bx.xd, bx.y1], [bx.xd, bx.yd]]
+    : [[bx.xs, bx.y0], [bx.xs, bx.y1], [bx.xm, bx.y1], [bx.xm, bx.y2], [bx.xd, bx.y2], [bx.xd, bx.yd]];
 
 export interface ChemLayout {
   size: number;
@@ -157,13 +186,22 @@ function tagPieces(tag: string): { w: number; pieces: TagBox['pieces'] } {
 
 const layouts = new WeakMap<ChemFig, Map<string, ChemLayout>>();
 
+/** Whether two axis-parallel segments cross inside both (a horizontal one through a vertical one). */
+function crosses(p: Pt, q: Pt, r: Pt, t: Pt): boolean {
+  const flat = (a: Pt, b: Pt): boolean => Math.abs(a[1] - b[1]) < 1e-6;
+  if (flat(p, q) === flat(r, t)) return false;
+  const [[h0, h1], [v0, v1]] = flat(p, q) ? [[p, q], [r, t]] : [[r, t], [p, q]];
+  const [x, y] = [v0[0], h0[1]];
+  return x > Math.min(h0[0], h1[0]) + 1e-6 && x < Math.max(h0[0], h1[0]) - 1e-6 && y > Math.min(v0[1], v1[1]) + 1e-6 && y < Math.max(v0[1], v1[1]) - 1e-6;
+}
+
 /**
  * Where the equation is broken: `out[i]` is the line of term i. One line when it fits at
- * `MIN_SIZE` or larger; otherwise as few lines as bring it back to that size, broken in front of
+ * `min` or larger; otherwise as few lines as bring it back to that size, broken in front of
  * a `+` or the arrow so that the longest line is as short as possible, at the arrow when that
  * does as well as anything else.
  */
-function breakLines(widths: { sep: number; body: number }[], arrowAt: number, avail: number): { line: number[]; em: number } {
+function breakLines(widths: { sep: number; body: number }[], arrowAt: number, avail: number, min: number): { line: number[]; em: number } {
   const n = widths.length;
   const measure = (breaks: number[]): number => {
     let [best, cur] = [0, 0];
@@ -178,7 +216,7 @@ function breakLines(widths: { sep: number; body: number }[], arrowAt: number, av
   };
   const lineOf = (breaks: number[]): number[] => widths.map((_, i) => breaks.filter((b) => b <= i).length);
   let pick = { breaks: [] as number[], em: measure([]) };
-  for (let k = 1; k < n && avail / pick.em < MIN_SIZE; k++) {
+  for (let k = 1; k < n && avail / pick.em < min; k++) {
     let [best, bestAtArrow]: ({ breaks: number[]; em: number } | null)[] = [null, null];
     const walk = (from: number, breaks: number[]): void => {
       if (breaks.length === k) {
@@ -193,7 +231,7 @@ function breakLines(widths: { sep: number; body: number }[], arrowAt: number, av
     const [b, a] = [best as { breaks: number[]; em: number } | null, bestAtArrow as { breaks: number[]; em: number } | null];
     if (!b) break;
     // the arrow is the natural place to break: take it when the equation is as large there, or large enough
-    pick = a && (a.em <= b.em + 1e-9 || avail / a.em >= MIN_SIZE) ? a : b;
+    pick = a && (a.em <= b.em + 1e-9 || avail / a.em >= min) ? a : b;
   }
   return { line: lineOf(pick.breaks), em: pick.em };
 }
@@ -222,8 +260,17 @@ export function chemLayout(fig: ChemFig, w: number = COLUMN, used?: ReadonlySet<
     return { sep, coef, parts, tag, state, body: coef + parts + tag + state };
   });
   const arrowAt = fig.terms.findIndex((t, i) => i > 0 && t.side !== fig.terms[i - 1]!.side);
-  const { line: lineOf, em } = breakLines(widths, arrowAt, w - 2 * PAD_X);
-  const size = Math.min(MAX_SIZE, (w - 2 * PAD_X) / (em || 1));
+  const min = fig.bridges.length ? MIN_SIZE_BRIDGED : MIN_SIZE;
+  let pad = PAD_X;
+  let { line: lineOf, em } = breakLines(widths, arrowAt, w - 2 * pad, min);
+  // broken with bridges between its lines: they run down the side of the equation, so it keeps
+  // room there for one run beside the other
+  const changing = (lo: number[]): number => fig.bridges.filter((b) => lo[b.src[0]] !== lo[b.dst[0]]).length;
+  if (changing(lineOf) > 1) {
+    pad = Math.max(PAD_X, SIDE_GAP + 3 + (changing(lineOf) - 1) * LEG_GAP);
+    ({ line: lineOf, em } = breakLines(widths, arrowAt, w - 2 * pad, min));
+  }
+  const size = Math.min(MAX_SIZE, (w - 2 * pad) / (em || 1));
   const nLines = (lineOf[lineOf.length - 1] ?? 0) + 1;
 
   // pass 2: x positions in px. A broken equation is set flush left (as wide as its longest line,
@@ -260,60 +307,102 @@ export function chemLayout(fig: ChemFig, w: number = COLUMN, used?: ReadonlySet<
     return { line, x: x0, w: x - x0, coef, parts, tag, state, plus };
   });
 
-  // bridges: which band each runs in. Both ends on one line: above or below that line, the
-  // single-line bridge one level beyond a double one that runs there too. Ends on two lines:
-  // between the lines, just above the lower one, each such bridge on a level of its own beyond
-  // those, in the order that makes the fewest legs cross a line.
+  // bridges: the bands each runs in. Both ends on one line: above or below that line (as the
+  // lesson says), the single-line bridge one level beyond a double one that runs there too. Ends
+  // on two lines of a broken equation: as in the textbook, outside the equation rather than
+  // through the gap between its lines: up out of the upper line over it, down the side of the
+  // equation, under the lower line and up into its atom (or the other way round); its label over
+  // the upper line for a bridge drawn above, under the lower one for a bridge drawn below. In each
+  // band such bridges run beyond the double bridges of that line and inside the single-line one;
+  // which side each takes and how they nest is the way that makes the fewest strokes cross.
   const lineAt = (at: readonly [number, number]): number => terms[at[0]]?.line ?? 0;
   const anchor = (at: readonly [number, number]): number => terms[at[0]]?.parts[at[1]]?.cx ?? 0;
-  const routes = fig.bridges.map((b) => {
+  const right = left + em * size;
+  const cross = fig.bridges.map((_, i) => i).filter((i) => lineAt(fig.bridges[i]!.src) !== lineAt(fig.bridges[i]!.dst));
+  const zoneOf = (i: number): { line: number; side: Side }[] => {
+    const b = fig.bridges[i]!;
     const [ls, ld] = [lineAt(b.src), lineAt(b.dst)];
-    if (ls === ld) return { line: ls, side: b.above ? ('up' as const) : ('down' as const), level: 1, cross: false };
-    return { line: Math.max(ls, ld), side: 'up' as const, level: 0, cross: true };
-  });
-  routes.forEach((r, i) => {
-    const doubles = routes.some((o, k) => !o.cross && o.line === r.line && o.side === r.side && fig.bridges[k]!.style !== 'single');
-    if (!r.cross && fig.bridges[i]!.style === 'single' && doubles) r.level = 2;
-  });
-  for (let line = 1; line < nLines; line++) {
-    const cross = routes.map((r, i) => i).filter((i) => routes[i]!.cross && routes[i]!.line === line);
-    if (!cross.length) continue;
-    const first = Math.max(0, ...routes.filter((o) => !o.cross && o.line === line && o.side === 'up').map((o) => o.level)) + 1;
-    // the leg of the end on this line runs down through the levels below its bridge, the leg of
-    // the end on the line above through the levels over it
-    const ends = (i: number): { lower: number; upper: number; lo: number; hi: number } => {
-      const b = fig.bridges[i]!;
-      const [xs, xd] = [anchor(b.src), anchor(b.dst)];
-      const srcLower = lineAt(b.src) === line;
-      return { lower: srcLower ? xs : xd, upper: srcLower ? xd : xs, lo: Math.min(xs, xd), hi: Math.max(xs, xd) };
+    if (ls === ld) return [{ line: ls, side: b.above ? 'up' : 'down' }];
+    return [{ line: Math.min(ls, ld), side: 'up' }, { line: Math.max(ls, ld), side: 'down' }];
+  };
+  const same = (a: { line: number; side: Side }, z: { line: number; side: Side }): boolean => a.line === z.line && a.side === z.side;
+  const isCross = (i: number): boolean => cross.includes(i);
+  const doubleIn = (z: { line: number; side: Side }): number =>
+    fig.bridges.some((b, k) => !isCross(k) && b.style !== 'single' && same(zoneOf(k)[0]!, z)) ? 1 : 0;
+  const crossIn = (z: { line: number; side: Side }): number[] => cross.filter((k) => zoneOf(k).some((o) => same(o, z)));
+  /** run down the left (`l`) or the right side; `k`-th from the equation */
+  const sideX = (s: 'l' | 'r', k: number): number => clamp(s === 'l' ? left - SIDE_GAP - k * LEG_GAP : right + SIDE_GAP + k * LEG_GAP, 2, w - 2);
+  const marginOf = (i: number, rank: number[], sides: Map<number, 'l' | 'r'>): number => {
+    const s = sides.get(i)!;
+    return sideX(s, cross.filter((k) => sides.get(k) === s && rank.indexOf(k) < rank.indexOf(i)).length);
+  };
+  /**
+   * Levels of bridge i for a nesting of the bridges between lines (`rank`: inside out) and the
+   * sides they run down. One between lines runs beyond those inside it whose line in that band it
+   * would overlap (one going off to the left and one to the right can share a level).
+   */
+  const zonesFor = (i: number, rank: number[], sides: Map<number, 'l' | 'r'>): Zone[] => {
+    const span = (k: number, z: { line: number; side: Side }): [number, number] => {
+      const b = fig.bridges[k]!;
+      const x = anchor(lineAt(b.src) === z.line ? b.src : b.dst);
+      const m = marginOf(k, rank, sides);
+      return [Math.min(x, m), Math.max(x, m)];
     };
-    const crossings = (order: number[]): number => {
+    const crossLevel = (k: number, z: { line: number; side: Side }): number => {
+      const [lo, hi] = span(k, z);
+      const inner = crossIn(z).filter((o) => rank.indexOf(o) < rank.indexOf(k) && span(o, z)[1] > lo - LEG_GAP && span(o, z)[0] < hi + LEG_GAP);
+      return Math.max(doubleIn(z), ...inner.map((o) => crossLevel(o, z))) + 1;
+    };
+    return zoneOf(i).map((z) => {
+      if (isCross(i)) return { ...z, level: crossLevel(i, z) };
+      if (fig.bridges[i]!.style !== 'single') return { ...z, level: 1 };
+      return { ...z, level: Math.max(doubleIn(z), ...crossIn(z).map((o) => crossLevel(o, z))) + 1 };
+    });
+  };
+  // pick the nesting and sides: count the crossings of the strokes in band order (each line from
+  // its upper bands down to its lower ones), then the shortest way round
+  let rank = [...cross];
+  let sides = new Map(cross.map((i) => [i, (anchor(fig.bridges[i]!.src) + anchor(fig.bridges[i]!.dst)) / 2 < (left + right) / 2 ? 'l' : 'r'] as [number, 'l' | 'r']));
+  if (cross.length && cross.length <= 4) {
+    const bandY = (z: Zone): number => z.line * 1000 + (z.side === 'up' ? -z.level : 100 + z.level);
+    const legY = (at: readonly [number, number], side: Side): number => lineAt(at) * 1000 + (side === 'up' ? 0 : 100);
+    const strokes = (rk: number[], sd: Map<number, 'l' | 'r'>): Pt[][] =>
+      fig.bridges.map((b, i) => {
+        const zs = zonesFor(i, rk, sd);
+        const [xs, xd] = [anchor(b.src), anchor(b.dst)];
+        if (!isCross(i)) {
+          const y = bandY(zs[0]!);
+          return [[xs, legY(b.src, zs[0]!.side)], [xs, y], [xd, y], [xd, legY(b.dst, zs[0]!.side)]];
+        }
+        const srcUp = lineAt(b.src) < lineAt(b.dst);
+        const [zs0, zd] = srcUp ? [zs[0]!, zs[1]!] : [zs[1]!, zs[0]!];
+        const xm = marginOf(i, rk, sd);
+        return [[xs, legY(b.src, zs0.side)], [xs, bandY(zs0)], [xm, bandY(zs0)], [xm, bandY(zd)], [xd, bandY(zd)], [xd, legY(b.dst, zd.side)]];
+      });
+    const score = (rk: number[], sd: Map<number, 'l' | 'r'>): number => {
+      const segs = strokes(rk, sd).map((p) => p.slice(1).map((q, j) => [p[j]!, q] as [Pt, Pt]));
       let n = 0;
-      order.forEach((i, li) =>
-        order.forEach((j, lj) => {
-          if (i === j) return;
-          const [a, b] = [ends(i), ends(j)];
-          const x = lj < li ? a.lower : a.upper;
-          if (x > b.lo && x < b.hi) n++;
-        }),
-      );
-      return n;
+      segs.forEach((a, i) => segs.forEach((c, j) => {
+        if (j <= i) return;
+        for (const [p, q] of a) for (const [r, t] of c) if (crosses(p, q, r, t)) n++;
+      }));
+      const len = cross.reduce((s, i) => s + Math.abs(anchor(fig.bridges[i]!.src) - marginOf(i, rk, sd)) + Math.abs(anchor(fig.bridges[i]!.dst) - marginOf(i, rk, sd)), 0);
+      return n * 1e6 + len;
     };
-    let best = cross;
-    const permute = (rest: number[], done: number[]): void => {
-      if (!rest.length) {
-        if (crossings(done) < crossings(best)) best = done;
-        return;
+    let best = score(rank, sides);
+    const perms = (rest: number[], done: number[]): number[][] => (rest.length ? rest.flatMap((i, k) => perms([...rest.slice(0, k), ...rest.slice(k + 1)], [...done, i])) : [done]);
+    for (const rk of perms(cross, []))
+      for (let m = 0; m < 1 << cross.length; m++) {
+        const sd = new Map(cross.map((i, k) => [i, m & (1 << k) ? 'r' : 'l'] as [number, 'l' | 'r']));
+        const s = score(rk, sd);
+        if (s < best - 1e-9) [best, rank, sides] = [s, rk, sd];
       }
-      rest.forEach((i, k) => permute([...rest.slice(0, k), ...rest.slice(k + 1)], [...done, i]));
-    };
-    if (cross.length <= 5) permute(cross, []);
-    best.forEach((i, k) => (routes[i]!.level = first + k));
   }
+  const routes = fig.bridges.map((_, i) => zonesFor(i, rank, sides));
   // room is always kept between two lines; above the first and below the last only for what the lesson shows
-  const levels = (line: number, side: 'up' | 'down'): number => {
+  const levels = (line: number, side: Side): number => {
     const outer = side === 'up' ? line === 0 : line === nLines - 1;
-    return Math.max(0, ...routes.map((r, i) => (r.line === line && r.side === side && (!outer || kept(fig.bridges[i]!)) ? r.level : 0)));
+    return Math.max(0, ...routes.flatMap((zs, i) => zs.filter((z) => z.line === line && z.side === side && (!outer || kept(fig.bridges[i]!))).map((z) => z.level)));
   };
 
   // vertical bands of each line, top to bottom: bridge levels above, oxidation states, the formula, bridge levels below
@@ -332,55 +421,81 @@ export function chemLayout(fig: ChemFig, w: number = COLUMN, used?: ReadonlySet<
     y = legBottom + down * LEVEL_H + (down ? 4 : 0) + LINE_GAP;
   }
   const h = Math.ceil(y - LINE_GAP + 6);
+  const bandAt = (z: Zone): number => (z.side === 'up' ? lines[z.line]!.legTop - (z.level - 1) * LEVEL_H - LEG : lines[z.line]!.legBottom + (z.level - 1) * LEVEL_H + LEG);
 
   // legs. Each end of a bridge leaves its atom upwards or downwards; legs that share an atom on
   // the same side stand LEG_GAP apart, ordered so that no line has to cross another bridge's leg
-  // there: bridges running off to the left stand left of those running off to the right, and of
-  // two running the same way the higher one stands on the outside.
+  // there: bridges running off to the left (to the other end, or to the left side of the
+  // equation) stand left of those running off to the right, and of two running the same way the
+  // higher one stands on the outside.
   const here = (e: readonly [number, number], at: readonly [number, number]): boolean => e[0] === at[0] && e[1] === at[1];
-  /** the side of its atom an end of bridge i is on: above it unless the bridge runs below the line, or comes down from this line to a lower one */
-  const sideAt = (i: number, at: readonly [number, number]): 'up' | 'down' => {
-    const r = routes[i]!;
-    return r.cross ? (lineAt(at) === r.line ? 'up' : 'down') : r.side;
+  /** the band the end of bridge i at `at` runs in */
+  const zoneAt = (i: number, at: readonly [number, number]): Zone => {
+    const zs = routes[i]!;
+    return zs.length === 1 ? zs[0]! : lineAt(at) === zs[0]!.line ? zs[0]! : zs[1]!;
   };
   const ends = (i: number): (readonly [number, number])[] => [fig.bridges[i]!.src, fig.bridges[i]!.dst];
   const spread = (i: number, at: readonly [number, number]): number => {
-    const side = sideAt(i, at);
+    const side = zoneAt(i, at).side;
     const place = (o: number): number => {
       const b = fig.bridges[o]!;
-      return anchor(here(b.src, at) ? b.dst : b.src) < anchor(at) ? -10 + routes[o]!.level : 10 - routes[o]!.level;
+      const toward = isCross(o) ? marginOf(o, rank, sides) : anchor(here(b.src, at) ? b.dst : b.src);
+      const lv = zoneAt(o, here(b.src, at) ? b.src : b.dst).level;
+      return toward < anchor(at) ? -10 + lv : 10 - lv;
     };
-    const group = fig.bridges.map((_, o) => o).filter((o) => ends(o).some((e) => here(e, at) && sideAt(o, e) === side)).sort((p, q) => place(p) - place(q));
+    const group = fig.bridges.map((_, o) => o).filter((o) => ends(o).some((e) => here(e, at) && zoneAt(o, e).side === side)).sort((p, q) => place(p) - place(q));
     return (group.indexOf(i) - (group.length - 1) / 2) * LEG_GAP;
   };
+  /** whether the label of bridge i runs along its horizontal line at the source end */
+  const labelAtSrc: boolean[] = [];
   const boxes: BridgeBox[] = fig.bridges.map((b, i) => {
-    const r = routes[i]!;
-    const ln = lines[r.line]!;
+    const zs = routes[i]!;
+    const [zs0, zd] = [zoneAt(i, b.src), zoneAt(i, b.dst)];
+    // between two lines the label goes over the upper line for a bridge drawn above, under the
+    // lower for one drawn below; on the other one when its own is too short for it and that is longer
+    let lab = zs.length === 1 ? zs[0]! : b.above ? zs[0]! : zs[1]!;
+    if (isCross(i)) {
+      const reach = (z: Zone): number => Math.abs(marginOf(i, rank, sides) - anchor(z === zs0 ? b.src : b.dst));
+      const other = lab === zs[0] ? zs[1]! : zs[0]!;
+      if (reach(lab) < measureRuns(b.label, LABEL_SIZE).w + 10 && reach(other) > reach(lab)) lab = other;
+    }
+    labelAtSrc[i] = lab === zs0;
     const [xs, xd] = [anchor(b.src) + spread(i, b.src), anchor(b.dst) + spread(i, b.dst)];
-    const leave = (at: readonly [number, number]): number => (sideAt(i, at) === 'up' ? lines[lineAt(at)]!.legTop : lines[lineAt(at)]!.legBottom);
-    const y1 = r.side === 'up' ? ln.legTop - (r.level - 1) * LEVEL_H - LEG : ln.legBottom + (r.level - 1) * LEVEL_H + LEG;
+    const leave = (at: readonly [number, number], z: Zone): number => (z.side === 'up' ? lines[lineAt(at)]!.legTop : lines[lineAt(at)]!.legBottom);
     const color = b.style === 'single' ? CHEM_COLORS.wire : b.above ? CHEM_COLORS.gain : CHEM_COLORS.loss;
-    const room = r.side === 'up' ? ln.up : ln.down;
-    return { b, line: r.line, side: r.side, level: r.level, xs, xd, y0: leave(b.src), yd: leave(b.dst), y1, head: sideAt(i, b.dst) === 'up' ? 1 : -1, lx: 0, ly: 0, color, over: Math.max(0, r.level - room) * LEVEL_H };
+    const over = (side: Side): number => Math.max(0, ...zs.filter((z) => z.side === side).map((z) => (z.level - (side === 'up' ? lines[z.line]!.up : lines[z.line]!.down)) * LEVEL_H));
+    const [overUp, overDown] = [over('up'), over('down')];
+    return {
+      b, line: lab.line, side: lab.side, level: lab.level, zones: zs,
+      xs, xd, y0: leave(b.src, zs0), yd: leave(b.dst, zd), y1: bandAt(zs0), y2: bandAt(zd), xm: isCross(i) ? marginOf(i, rank, sides) : null,
+      head: zd.side === 'up' ? 1 : -1, lx: 0, ly: 0, color, overUp, overDown, over: Math.max(overUp, overDown),
+    };
   });
-  // labels: on the far side of the line, clear of every leg that passes there (another bridge's,
-  // or its own leg coming down from the line above). Over the middle of the line when that is
-  // free, else as near to it as possible, beyond an end of the line when it is too short.
-  for (const bx of boxes) {
+  // labels: on the far side of the line that carries them, clear of every leg and side run that
+  // passes there. Over the middle of the line when that is free, else as near to it as possible,
+  // beyond an end of the line when it is too short.
+  const uprights = boxes.flatMap((o) => {
+    const p = bridgePath(o);
+    return p.slice(1).flatMap((q, j) => (Math.abs(q[0] - p[j]![0]) < 1e-6 ? [{ x: q[0], y0: Math.min(q[1], p[j]![1]), y1: Math.max(q[1], p[j]![1]) }] : []));
+  });
+  boxes.forEach((bx, i) => {
     const lb = measureRuns(bx.b.label, LABEL_SIZE);
-    bx.ly = bx.side === 'up' ? bx.y1 - 5 - lb.d : bx.y1 + 5 + lb.h;
+    const onSrc = labelAtSrc[i]!;
+    const yl = onSrc ? bx.y1 : bx.y2;
+    bx.ly = bx.side === 'up' ? yl - 5 - lb.d : yl + 5 + lb.h;
     const [top, bottom] = [bx.ly - lb.h - 2, bx.ly + lb.d + 2];
-    const [lo, hi] = [Math.min(bx.xs, bx.xd), Math.max(bx.xs, bx.xd)];
-    const legs = boxes.flatMap((o) => [[o.xs, o.y0], [o.xd, o.yd]].filter(([, ye]) => Math.min(ye!, o.y1) < bottom && Math.max(ye!, o.y1) > top).map(([xe]) => xe!));
+    const [a, c] = bx.xm == null ? [bx.xs, bx.xd] : [bx.xm, onSrc ? bx.xs : bx.xd];
+    const [lo, hi] = [Math.min(a, c), Math.max(a, c)];
+    const legs = uprights.filter((u) => u.y0 < bottom && u.y1 > top).map((u) => u.x);
     const mid = (lo + hi) / 2;
-    const free = (c: number): boolean => c - lb.w / 2 >= 4 && c + lb.w / 2 <= w - 4 && legs.every((v) => v < c - lb.w / 2 - 5 || v > c + lb.w / 2 + 5);
+    const free = (cx: number): boolean => cx - lb.w / 2 >= 4 && cx + lb.w / 2 <= w - 4 && legs.every((v) => v < cx - lb.w / 2 - 5 || v > cx + lb.w / 2 + 5);
     let cx = mid;
     for (let d = 0; d <= (hi - lo) / 2 + lb.w; d += 4) {
       if (free(mid + d)) { cx = mid + d; break; }
       if (free(mid - d)) { cx = mid - d; break; }
     }
     bx.lx = clamp(cx - lb.w / 2, 4, w - lb.w - 4);
-  }
+  });
 
   const out: ChemLayout = { size, h, lines, base: lines[0]!.base, oxBase: lines[0]!.oxBase, terms, arrow, units: unit, bridges: boxes };
   if (!layouts.has(fig)) layouts.set(fig, new Map());
@@ -569,7 +684,6 @@ export function chemSvg(fig: ChemFig, ops: FigOps, box: FigBox): string {
 
   // electron-transfer bridges: out of the source atom, across, and an arrow into the destination.
   // One that the block keeps no room for is drawn outside it; the board has grown the block (`chemExtra`).
-  const bridgePath = (bx: BridgeBox): Pt[] => [[bx.xs, bx.y0], [bx.xs, bx.y1], [bx.xd, bx.y1], [bx.xd, bx.yd]];
   const bridgeStrokes = (bx: BridgeBox) => sketchArrow(bridgePath(bx), `chem-${bx.b.id}`, { roughness: 0.55, bowing: 0.3, width: 1.6, single: true }, 7);
   for (const bx of L.bridges) {
     const p = st.bridge.get(bx.b.id) ?? 0;
@@ -626,7 +740,7 @@ export function chemSvg(fig: ChemFig, ops: FigOps, box: FigBox): string {
 function chemExtra(fig: ChemFig, ops: FigOps, box: FigBox): { top: number; bottom: number } {
   const L = chemLayout(fig, box.w, box.used);
   const st = chemState(fig, ops);
-  const need = (side: 'up' | 'down'): number => Math.max(0, ...L.bridges.map((bx) => (bx.side === side && bx.over > 0 ? bx.over * opened(st.bridge.get(bx.b.id) ?? 0) : 0)));
+  const need = (side: Side): number => Math.max(0, ...L.bridges.map((bx) => (side === 'up' ? bx.overUp : bx.overDown) * opened(st.bridge.get(bx.b.id) ?? 0)));
   return { top: need('up'), bottom: need('down') };
 }
 

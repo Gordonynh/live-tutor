@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChemFig, ChemPart, ChemTerm } from '@lt/contracts';
 import { goldenChem } from '../golden';
 import { typesetMath } from '../typeset';
-import { chemLayout, chemRenderer, partMath } from './chem';
+import { bridgePath, chemLayout, chemRenderer, partMath } from './chem';
 import type { FigOp, FigOps } from './registry';
 
 const fig = goldenChem();
@@ -225,29 +225,97 @@ describe('a long equation', () => {
     expect(chemLayout(fig).lines).toHaveLength(1);
   });
 
-  it('runs a bridge between two lines through the gap, each on its own level', () => {
+  it('runs a bridge between two lines around the outside, not through the gap', () => {
+    const gap: [number, number] = [L.lines[0]!.legBottom, L.lines[1]!.legTop];
     for (const bx of [gain, loss]) {
-      expect([bx.line, bx.side]).toEqual([1, 'up']);
-      expect(bx.y0).toBe(L.lines[0]!.legBottom); // down out of the reactant line
-      expect(bx.yd).toBe(L.lines[1]!.legTop); // and down into the product line
-      expect(bx.head).toBe(1);
-      expect(bx.y1).toBeGreaterThan(bx.y0);
-      expect(bx.y1).toBeLessThan(bx.yd);
+      expect(bx.zones.map((z) => [z.line, z.side])).toEqual([[0, 'up'], [1, 'down']]);
+      expect(bx.y0).toBe(L.lines[0]!.legTop); // up out of the reactant line
+      expect(bx.yd).toBe(L.lines[1]!.legBottom); // and up into the product line from below
+      expect(bx.head).toBe(-1);
+      expect(bx.y1).toBeLessThan(bx.y0);
+      expect(bx.y2).toBeGreaterThan(bx.yd);
       expect(bx.over).toBe(0);
+      // down the side of the equation, clear of every line, inside the block
+      expect(bx.xm).not.toBeNull();
+      const [lo, hi] = [Math.min(...L.terms.map((t) => t.coef?.x ?? t.x)), Math.max(...L.terms.map((t) => t.x + t.w))];
+      expect(bx.xm! < lo - 4 || bx.xm! > hi + 4).toBe(true);
+      expect(bx.xm!).toBeGreaterThan(0);
+      expect(bx.xm!).toBeLessThan(560);
+      // no horizontal stroke in the gap between the lines
+      const path = bridgePath(bx);
+      path.slice(1).forEach((q, j) => {
+        if (q[1] === path[j]![1]) expect(q[1] < gap[0] || q[1] > gap[1]).toBe(true);
+      });
     }
-    expect(new Set([gain.level, loss.level])).toEqual(new Set([1, 2]));
-    // no leg crosses the other bridge's line: the one ending further left runs lower
-    expect(gain.level).toBe(1);
-    expect(L.lines[1]!.up).toBe(2);
-    // the single-line bridge stays above the reactants, on the first level (no double bridge runs there)
-    expect([wire.line, wire.side, wire.level]).toEqual([0, 'up', 1]);
-    expect(L.lines[0]!.up).toBe(1);
-    // a label never sits on its own leg coming down from the line above
-    const w = 13 * (2 + 0.3 + typesetMath('2\\times 5e^-').w);
-    expect(gain.lx > gain.xs + 4 || gain.lx + w < gain.xs - 4).toBe(true);
+    // the gain runs down the left, the loss down the right: neither has to cross the other
+    expect(gain.xm!).toBeLessThan(L.terms[0]!.coef!.x);
+    expect(loss.xm!).toBeGreaterThan(L.terms[6]!.x + L.terms[6]!.w);
+    expect([gain.level, loss.level]).toEqual([1, 1]); // so they share their levels
+    expect(L.lines[0]!.up).toBe(2);
+    expect(L.lines[1]!.down).toBe(1);
+    expect(L.lines[0]!.down).toBe(0); // nothing is kept between the lines
+    expect(L.lines[1]!.up).toBe(0);
+    expect(L.lines[1]!.legTop - L.lines[0]!.legBottom).toBeLessThan(20);
+    // the single-line bridge runs beyond the gain over the reactants
+    expect([wire.line, wire.side, wire.level]).toEqual([0, 'up', 2]);
+    expect(wire.y1).toBeLessThan(gain.y1);
+    // a label never sits on a leg or on a run down the side
     const s = svg([[show('eqn', 'coefs', 'eqsign', 'bridge(Mn)', 'bridge(Fe)', 'wire'), 1]], long);
     expect(s.match(/data-bridge=/g)).toHaveLength(3);
     expect(s.match(/data-term=/g)).toHaveLength(7);
+  });
+});
+
+// the golden p04 equation (2KMnO4 + 16HCl(浓) = 2KCl + 2MnCl2 + 5Cl2↑ + 8H2O with a double bridge)
+// in narrower columns
+describe('an equation with bridges in a narrow column', () => {
+  it('is written smaller rather than broken while it stays legible', () => {
+    const one = chemLayout(fig, 480);
+    expect(one.lines).toHaveLength(1);
+    expect(one.size).toBeLessThan(17); // a bridgeless equation would be broken here
+    expect(one.size).toBeGreaterThanOrEqual(15);
+    expect(one.bridges.every((bx) => bx.xm === null && bx.zones.length === 1)).toBe(true);
+  });
+
+  for (const w of [400, 340]) {
+    it(`broken at ${w} px, draws both bridges outside the two lines`, () => {
+      const L = chemLayout(fig, w);
+      expect(L.lines).toHaveLength(2);
+      expect(L.size).toBeGreaterThanOrEqual(15);
+      const [top, bottom] = [L.lines[0]!.legBottom, L.lines[1]!.legTop];
+      const [gain, loss] = [L.bridges[0]!, L.bridges[1]!];
+      for (const bx of [gain, loss]) {
+        const path = bridgePath(bx);
+        // every point of the stroke is over the first line, under the second, or beside both
+        const [lo, hi] = [Math.min(...L.terms.map((t) => t.coef?.x ?? t.x)), Math.max(...L.terms.map((t) => t.x + t.w))];
+        path.slice(1).forEach((q, j) => {
+          const p = path[j]!;
+          const inGap = Math.max(p[1], q[1]) > top && Math.min(p[1], q[1]) < bottom;
+          if (inGap) expect(p[0] === q[0] && (p[0] < lo || p[0] > hi), `${bx.b.id} ${j}`).toBe(true);
+          expect(Math.min(p[0], q[0])).toBeGreaterThanOrEqual(0);
+          expect(Math.max(p[0], q[0])).toBeLessThanOrEqual(w);
+        });
+        expect(Math.min(...path.map((q) => q[1]))).toBeGreaterThanOrEqual(0); // inside the block
+        expect(Math.max(...path.map((q) => q[1]))).toBeLessThanOrEqual(L.h);
+      }
+      // the gain label over the first line or under the second, the loss label under the second
+      expect(loss.ly).toBeGreaterThan(L.lines[1]!.base);
+      expect(gain.ly < L.lines[0]!.oxBase - 10 || gain.ly > L.lines[1]!.base).toBe(true);
+      // the block keeps the room: its height covers the strokes and nothing is drawn outside
+      expect(chemRenderer.extra!(fig, [[show('eqn', 'bridge(Mn)', 'bridge(Cl)', 'wire'), 1]], { w, h: L.h, dyaw: 0, dpitch: 0 })).toEqual({ top: 0, bottom: 0 });
+      const s = chemRenderer.svg(fig, [[show('eqn', 'coefs', 'eqsign', 'bridge(Mn)', 'bridge(Cl)'), 1]], { w, h: L.h, dyaw: 0, dpitch: 0 });
+      expect(s.match(/data-bridge=/g)).toHaveLength(2);
+    });
+  }
+
+  it('keeps no room above the first line for a bridge between the lines the lesson never shows there', () => {
+    const used = new Set(['eqn', 'bridge(Mn)', 'bridge(Cl)']);
+    const L = chemLayout(fig, 340, used);
+    const all = chemLayout(fig, 340);
+    expect(all.h - L.h).toBe(37); // the single-line bridge's level only
+    expect(L.bridges[2]!.overUp).toBe(37);
+    expect(L.bridges[0]!.over).toBe(0);
+    expect(L.bridges[1]!.over).toBe(0);
   });
 });
 
