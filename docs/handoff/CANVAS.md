@@ -35,9 +35,12 @@ Specs followed: `UI-FLOW.md` §18, `BOARD-RENDER.md` §7, §8, §9 and the const
 * **Start**: column 0 with the card before it, centred, at the default zoom (the card alone, fitted, when both do not fit).
 * **Following** (`trackingGoal`): the newest started op decides. A `mat.view` fits the card's band of the quad at the
   card's full width (never cuts the stem left / right) — the problem shows large while it is read. A `mat.mark` leaves the
-  camera alone while the card is in view at ≥ 45 % of its fit zoom, else fits the card. The card beside column 0 at the
-  default zoom is about half its fit zoom, so a mark there is drawn where the card is: the camera does not zoom onto
-  the card and back out a few seconds later (at 0.6 it did, for every mark, and the board kept lurching). Anything else follows the block
+  camera alone while the card is in view and large enough, else fits the card. "Large enough" has two levels
+  (`MAT_CARD`): before anything is written on the board, ≥ 60 % of the card's fit zoom (`readable`), so the first marks
+  zoom the problem up to be read; once the board has content, ≥ 45 % (`beside`). The card beside column 0 at the
+  default zoom is about half its fit zoom, so a later mark is drawn where the card is: the camera does not zoom onto
+  the card and back out a few seconds later (with one 0.6 level it did, for every mark, and the board kept lurching).
+  A `mat.view` on a typed problem whose lines wrap aims at the wrapped rows (`MaterialView.viewQuad`: remap, then box). Anything else follows the block
   being written (or the live answer box) by column: no sideways move while the column is fully on screen; else the column
   with the one before it (or the card before column 0) centred when both fit; else the column alone; vertically the
   column from its top when the item fits that way, else the item's bottom kept above min(85 %, view − cover − 12 px) and
@@ -65,7 +68,7 @@ zoom [0.1, 8] · τ 87 ms · fling decay 140 ms, stop 0.005 px/ms · step cap 10
 16 px · fit margin 48, zoom [0.25, 2] · cover gap 12 px, max 45 % · follow min zoom 0.5, reading zoom [0.5, 2] · quiet
 300 ms, momentum 250 ms · key zoom 1.25 · wheel zoom 0.01, units 1 / 8 / 24 · fling < 80 ms and > 0.05 px/ms · overview
 hold 450 ms · column 560, gap 48, margin 24, two-column min zoom 0.72, max default zoom 800/560 · card top 16, max width
-560, mark readable 0.45.
+560, mark readable 0.6 before the board has content, 0.45 after (`beside`).
 
 ## Not done / known gaps
 
