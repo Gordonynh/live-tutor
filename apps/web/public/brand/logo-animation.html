@@ -92,9 +92,9 @@ function wordmark(host, h) {
   const svg = el('svg', { class: 'wm', viewBox: `-8 -8 ${zhW + 16} ${total + 16}`, height: h, width: (h * (zhW + 16)) / (total + 16), role: 'img', 'aria-label': '巧课利 Chalkwise' }, host);
   const zh = el('g', {}, svg);
   const en = el('g', { class: 'en' }, svg);
-  const a = layWord(zh, ZH).paths;
-  const b = layWord(en, EN, { y: 100 + gap, scale: k }).paths;
-  for (const p of [...a, ...b]) { const L = p.getTotalLength(); p.dataset.len = L; p.style.strokeDasharray = `${L} ${L}`; }
+  const pens = (r) => r.strokes.map((s) => { s.pen.dataset.len = s.len; return s.pen; });
+  const a = pens(layWord(zh, ZH, { write: true, uid: 'z' + uid }));
+  const b = pens(layWord(en, EN, { y: 100 + gap, scale: k, write: true, uid: 'e' + uid++ }));
   return { svg, zh: a, en: b };
 }
 
