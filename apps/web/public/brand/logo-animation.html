@@ -3,198 +3,185 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>巧课利 Chalkwise · 标志动画与字体</title>
+<title>巧课利 Chalkwise · 标志动画</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-<!-- Brand preview only. Fonts (both SIL OFL 1.1) come from public CDNs here; the product would self-host them. -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@chinese-fonts/dyh@3.0.0/dist/SmileySans-Oblique/result.css" />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;600&display=swap" />
+<script src="/brand/wordmark.js"></script>
 <style>
-  :root {
-    --paper: #f6f3ec; --ink: #1c1c1b; --muted: #77736b; --accent: #2f6fe4; --line: #e3ded3;
-    --zh: "Smiley Sans Oblique", "PingFang SC", "Noto Sans SC", sans-serif;
-    --en: "Lexend", "Avenir Next", system-ui, sans-serif;
-  }
-  .dark { --paper: #202427; --ink: #f4f1ea; --muted: #9aa0a3; --accent: #7fb0ff; --line: #343a3e; }
+  :root { --paper: #f6f3ec; --ink: #1c1c1b; --muted: #77736b; --accent: #2f6fe4; }
+  .dark { --paper: #202427; --ink: #f4f1ea; --muted: #9aa0a3; --accent: #7fb0ff; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "PingFang SC", system-ui, sans-serif; background: #ebe7de; color: #1c1c1b; }
-  main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 64px; }
-  h1 { font: 600 22px/1.3 var(--en); margin: 0 0 4px; }
-  .lead { color: #6b675f; margin: 0 0 28px; font-size: 14px; }
-  .bar { display: flex; gap: 8px; margin-bottom: 20px; }
+  main { max-width: 1080px; margin: 0 auto; padding: 36px 24px 64px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lead { color: #6b675f; margin: 0 0 22px; font-size: 14px; line-height: 1.6; }
+  .bar { display: flex; gap: 8px; margin-bottom: 18px; }
   button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 9px; border: 1px solid #d6d0c4; background: #fff; cursor: pointer; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .card { background: var(--paper); color: var(--ink); border-radius: 18px; padding: 28px; position: relative; overflow: hidden; min-height: 240px; display: flex; align-items: center; justify-content: center; }
+  .card { background: var(--paper); color: var(--ink); border-radius: 18px; padding: 40px 28px 28px; position: relative; overflow: hidden; min-height: 240px; display: flex; align-items: center; justify-content: center; }
   .card.wide { grid-column: 1 / -1; min-height: 320px; }
-  .card .tag { position: absolute; left: 18px; top: 14px; font-size: 12px; color: var(--muted); font-family: var(--en); letter-spacing: .04em; }
-
-  /* lockup: mark + 巧课利 / Chalkwise */
-  .lockup { display: flex; align-items: center; gap: 22px; }
-  .lockup.stack { flex-direction: column; gap: 14px; text-align: center; }
-  .mark { overflow: visible; display: block; }
-  .mark .ink { fill: var(--ink); }
-  .mark .nib { fill: var(--accent); }
-  .mark .dust { fill: var(--ink); opacity: 0; }
-  .words { display: flex; flex-direction: column; gap: 4px; }
-  .zh { font-family: var(--zh); font-size: 58px; line-height: 1; letter-spacing: .02em; }
-  .en { font-family: var(--en); font-weight: 400; font-size: 20px; letter-spacing: .18em; color: var(--muted); padding-left: 3px; }
-  .stack .zh { font-size: 44px; } .stack .en { font-size: 16px; }
-  /* the words are wiped in after the mark is written (see wordsIn): no sliding, no change of letter spacing,
-     so nothing around them moves */
-  .words .ch, .words .en { display: inline-block; clip-path: inset(-10% 112% -10% -12%); }
-  .words.shown .ch, .words.shown .en { clip-path: none; }
-  .settle { animation: settle .5s cubic-bezier(.3,1.6,.5,1) both; transform-origin: 50% 60%; }
-  @keyframes settle { 0% { transform: scale(1); } 40% { transform: scale(1.035); } 100% { transform: scale(1); } }
-
-  /* the small loading mark (备课中): written, then wiped, again and again */
-  .spin { display: flex; align-items: center; gap: 12px; font-size: 15px; }
-  .spin .lbl { color: var(--muted); }
-
-  .fonts { grid-column: 1 / -1; background: #fff; border-radius: 18px; padding: 24px 28px; color: #1c1c1b; }
-  .fonts h2 { font-size: 15px; margin: 0 0 14px; color: #6b675f; font-weight: 500; }
-  .row { display: grid; grid-template-columns: 180px 1fr; gap: 18px; padding: 14px 0; border-top: 1px solid #eee8dc; align-items: baseline; }
-  .row .k { font-size: 13px; color: #6b675f; line-height: 1.6; }
-  .s-zh { font-family: var(--zh); font-size: 40px; }
-  .s-en { font-family: var(--en); font-size: 34px; font-weight: 600; }
-  .s-en2 { font-family: var(--en); font-size: 18px; font-weight: 300; color: #555; margin-top: 6px; }
-  .s-body { font-family: "PingFang SC", "Noto Sans SC", sans-serif; font-size: 16px; line-height: 1.7; }
-  @media (prefers-reduced-motion: reduce) { .words .ch, .words .en { clip-path: none; } }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .zh { font-size: 44px; } }
+  .tag { position: absolute; left: 18px; top: 14px; font-size: 12px; color: var(--muted); }
+  .lockup { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 26px; max-width: 100%; }
+  .lockup.stack { flex-direction: column; gap: 18px; }
+  svg { display: block; overflow: visible; }
+  .ink { fill: var(--ink); }
+  .nib { fill: var(--accent); }
+  .dust { fill: var(--ink); }
+  .wm { color: var(--ink); }
+  .wm .en { color: var(--muted); }
+  .settle { animation: settle .5s cubic-bezier(.3,1.6,.5,1) both; transform-origin: 50% 60%; transform-box: fill-box; }
+  @keyframes settle { 40% { transform: scale(1.035); } }
+  .spin { display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--muted); }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <main>
   <h1>巧课利 Chalkwise · 标志动画</h1>
-  <p class="lead">标志像老师落笔一样一笔写出：先写 C，不抬笔接着写 W，笔尖带一点粉笔灰；写完轻轻一顿，「巧课利」和 Chalkwise 再依次出现。</p>
-  <div class="bar"><button id="replay">重播</button><button id="slow">慢放 ×3</button></div>
-
+  <p class="lead">不用字体：「巧课利」和 CHALKWISE 的每一笔都是手画的矢量笔画（同一支笔、圆角转折，和 CW 标志一个手感）。动画里先一笔写出标志，再按笔顺把三个字写出来，最后一行英文快速带过。</p>
+  <div class="bar"><button id="replay">重播</button><button id="slow">慢放 ×3</button><button id="static">看定稿</button></div>
   <div class="grid">
-    <section class="card wide" id="hero"><span class="tag">开场 / 启动页（浅色纸面）</span>
-      <div class="lockup" data-anim><svg class="mark" width="190" viewBox="246 305 475 331"></svg>
-        <div class="words"><div class="zh"><span class="ch">巧</span><span class="ch">课</span><span class="ch">利</span></div><div><span class="en">CHALKWISE</span></div></div></div>
-    </section>
-    <section class="card dark"><span class="tag">深色（黑板）</span>
-      <div class="lockup stack" data-anim><svg class="mark" width="120" viewBox="246 305 475 331"></svg>
-        <div class="words"><div class="zh"><span class="ch">巧</span><span class="ch">课</span><span class="ch">利</span></div><div><span class="en">CHALKWISE</span></div></div></div>
-    </section>
+    <section class="card wide"><span class="tag">横排（浅色纸面）</span><div class="lockup" data-anim="row" data-size="150"></div></section>
+    <section class="card dark"><span class="tag">竖排（黑板）</span><div class="lockup stack" data-anim="stack" data-size="110"></div></section>
     <section class="card"><span class="tag">备课中（循环，小尺寸）</span>
       <div style="display:flex;flex-direction:column;gap:22px">
-        <div class="spin"><svg class="mark" width="34" viewBox="246 305 475 331" data-loop></svg><span class="lbl">备课中…</span></div>
-        <div class="spin"><svg class="mark" width="20" viewBox="246 305 475 331" data-loop></svg><span class="lbl">会话列表里的小图标</span></div>
-      </div>
-    </section>
-
-    <section class="fonts">
-      <h2>字体</h2>
-      <div class="row"><div class="k">中文品牌字<br>得意黑 Smiley Sans<br>SIL OFL 1.1，可免费商用</div>
-        <div><div class="s-zh">巧课利 · 每道题，都给你讲透。</div></div></div>
-      <div class="row"><div class="k">英文品牌字<br>Lexend（SemiBold / Light）<br>SIL OFL 1.1，可免费商用</div>
-        <div><div class="s-en">Chalkwise</div><div class="s-en2">Every problem, made clear.</div></div></div>
-      <div class="row"><div class="k">界面正文<br>系统字体：苹方 / 思源黑体<br>（不变，不额外加载）</div>
-        <div class="s-body">底面 ABCD 是边长为 2 的正方形，PA ⊥ 底面 ABCD。听不懂随时打断提问。</div></div>
-    </section>
+        <div class="spin"><span data-loop="34"></span>备课中…</div>
+        <div class="spin"><span data-loop="20"></span>会话列表里的小图标</div>
+      </div></section>
   </div>
 </main>
-
 <script>
-// The mark's outline (the filled shape) and a hand-placed centre line the pen follows: along the top bar,
-// round the C, then without lifting up–down–up through the W. The outline is revealed through a mask that
-// is that centre line drawn with a thick round pen, so the edges stay the mark's own.
 const OUTLINE = 'M 425 316 L 587 316 Q 593 316 589 322 L 572 351 C 563 365 550 373 535 373 L 425 373 C 363 373 315 419 315 476 C 315 509 329 534 352 550 C 360 556 369 555 375 545 L 434 447 C 443 431 455 426 471 426 C 487 425 501 432 509 446 L 562 531 Q 566 537 571 530 L 628 435 C 636 421 650 413 663 413 L 706 413 Q 712 413 709 419 L 597 610 C 583 630 553 629 539 610 L 475 508 Q 471 502 467 509 L 405 612 C 398 625 388 626 374 623 C 307 612 257 552 257 478 C 257 389 332 316 425 316 Z';
+// the line the pen follows through the mark: along the top bar, round the C, then up–down–up through the W
 const CENTRE = 'M 600 344 L 425 344 C 348 344 286 404 286 478 C 286 530 318 574 380 588 L 471 462 L 567 578 L 700 400';
 const NS = 'http://www.w3.org/2000/svg';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let speed = 1;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * speed));
+let uid = 0;
 
-function build(svg, id) {
-  svg.innerHTML = `<defs><mask id="m${id}" maskUnits="userSpaceOnUse" x="200" y="250" width="600" height="450">
-      <path class="pen" d="${CENTRE}" fill="none" stroke="#fff" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></mask></defs>
-    <g class="body"><path class="ink" d="${OUTLINE}" mask="url(#m${id})"/></g>
-    <circle class="nib" r="9" cx="-99" cy="-99"/>`;
-  const pen = svg.querySelector('.pen');
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent?.appendChild(e);
+  return e;
+}
+
+/** The mark: its outline seen through a mask that is the centre line drawn with a thick pen. */
+function mark(host, h) {
+  const svg = el('svg', { viewBox: '246 305 475 331', height: h, width: (h * 475) / 331 }, host);
+  const id = 'm' + uid++;
+  const m = el('mask', { id, maskUnits: 'userSpaceOnUse', x: 200, y: 250, width: 600, height: 450 }, el('defs', {}, svg));
+  const pen = el('path', { d: CENTRE, fill: 'none', stroke: '#fff', 'stroke-width': 76, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, m);
+  const body = el('g', {}, svg);
+  el('path', { class: 'ink', d: OUTLINE, mask: `url(#${id})` }, body);
+  const nib = el('circle', { class: 'nib', r: 9, cx: -99, cy: -99 }, svg);
   const len = pen.getTotalLength();
   pen.style.strokeDasharray = `${len} ${len}`;
-  return { svg, pen, len, nib: svg.querySelector('.nib'), body: svg.querySelector('.body') };
+  return { svg, pen, len, body, nib };
+}
+
+/** The hand-drawn wordmark: 巧课利 on top, CHALKWISE under it at the same width. */
+function wordmark(host, h) {
+  const ZH = WORDMARK.zh, EN = WORDMARK.en;
+  const zhW = ZH.glyphs.length * ZH.advance - (ZH.advance - 100);
+  const enW0 = EN.glyphs.reduce((s, g) => s + g.w, 0) + EN.gap * (EN.glyphs.length - 1);
+  const k = zhW / enW0; // CHALKWISE as wide as 巧课利
+  const gap = 24;
+  const total = 100 + gap + 100 * k;
+  const svg = el('svg', { class: 'wm', viewBox: `-8 -8 ${zhW + 16} ${total + 16}`, height: h, width: (h * (zhW + 16)) / (total + 16), role: 'img', 'aria-label': '巧课利 Chalkwise' }, host);
+  const zh = el('g', {}, svg);
+  const en = el('g', { class: 'en' }, svg);
+  const a = layWord(zh, ZH).paths;
+  const b = layWord(en, EN, { y: 100 + gap, scale: k }).paths;
+  for (const p of [...a, ...b]) { const L = p.getTotalLength(); p.dataset.len = L; p.style.strokeDasharray = `${L} ${L}`; }
+  return { svg, zh: a, en: b };
 }
 
 function dust(m, x, y) {
   if (Math.random() > 0.35) return;
-  const c = document.createElementNS(NS, 'circle');
-  c.setAttribute('class', 'dust'); c.setAttribute('r', (1.5 + Math.random() * 3).toFixed(1));
-  c.setAttribute('cx', x + (Math.random() - 0.5) * 30); c.setAttribute('cy', y + (Math.random() - 0.5) * 30);
-  m.svg.appendChild(c);
-  c.animate([{ opacity: 0.45, transform: 'translate(0,0)' }, { opacity: 0, transform: `translate(${(Math.random() - 0.5) * 24}px, ${10 + Math.random() * 22}px)` }],
-    { duration: 700 * speed, easing: 'ease-out', fill: 'forwards' }).onfinish = () => c.remove();
+  const c = el('circle', { class: 'dust', r: (1.5 + Math.random() * 3).toFixed(1), cx: x + (Math.random() - 0.5) * 30, cy: y + (Math.random() - 0.5) * 30 }, m.svg);
+  c.animate([{ opacity: 0.4 }, { opacity: 0, transform: `translate(${(Math.random() - 0.5) * 24}px, ${10 + Math.random() * 22}px)` }], { duration: 700 * speed, easing: 'ease-out', fill: 'forwards' }).onfinish = () => c.remove();
 }
 
-/** draw from a to b (0..1 of the pen) over ms; resolves when done */
-function stroke(m, a, b, ms, withNib = true) {
+function writeMark(m, ms) {
   return new Promise((done) => {
     const t0 = performance.now();
     const frame = (now) => {
       const t = Math.min(1, (now - t0) / (ms * speed));
-      const p = a + (b - a) * ease(t);
+      const p = ease(t);
       m.pen.style.strokeDashoffset = String(m.len * (1 - p));
-      if (withNib && t < 1) {
+      if (t < 1) {
         const pt = m.pen.getPointAtLength(m.len * p);
         m.nib.setAttribute('cx', pt.x); m.nib.setAttribute('cy', pt.y); m.nib.style.opacity = 1;
         dust(m, pt.x, pt.y);
-      } else m.nib.style.opacity = 0;
-      t < 1 ? requestAnimationFrame(frame) : done();
+        requestAnimationFrame(frame);
+      } else { m.nib.style.opacity = 0; done(); }
     };
     requestAnimationFrame(frame);
   });
 }
 
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const heroes = [...document.querySelectorAll('[data-anim]')].map((el, i) => ({ el, m: build(el.querySelector('svg'), 'h' + i) }));
-const loops = [...document.querySelectorAll('[data-loop]')].map((svg, i) => build(svg, 'l' + i));
-
-/** 巧课利 one character after another, then CHALKWISE in one sweep: each wiped in from the left like chalk */
-function wordsIn(el) {
-  const w = el.querySelector('.words');
-  w.classList.remove('shown');
-  const parts = [...w.querySelectorAll('.ch'), w.querySelector('.en')];
-  const opts = (i, ms) => ({ duration: ms * speed, delay: i * 110 * speed, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' });
-  return Promise.all(parts.map((p, i) => {
-    p.getAnimations().forEach((a) => a.cancel());
-    const last = i === parts.length - 1;
-    return p.animate([{ clipPath: 'inset(-10% 112% -10% -12%)' }, { clipPath: 'inset(-10% -12% -10% -12%)' }], opts(i + (last ? 0.6 : 0), last ? 520 : 300)).finished;
+/** strokes written one after another (each starts `every` ms after the last), in the writing order */
+function writeStrokes(paths, every, dur) {
+  return Promise.all(paths.map((p, i) => {
+    const L = +p.dataset.len;
+    return p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }], { duration: Math.max(60, dur * Math.min(1, L / 60)) * speed, delay: i * every * speed, easing: 'cubic-bezier(.45,.1,.3,1)', fill: 'both' }).finished;
   }));
+}
+
+const lockups = [...document.querySelectorAll('[data-anim]')].map((host) => {
+  const h = +host.dataset.size;
+  const m = mark(host, h);
+  const w = wordmark(host, host.dataset.anim === 'row' ? h * 0.78 : h * 0.95);
+  return { m, w };
+});
+
+function reset({ m, w }) {
+  m.body.classList.remove('settle');
+  m.pen.style.strokeDashoffset = String(m.len);
+  for (const p of [...w.zh, ...w.en]) { p.getAnimations().forEach((a) => a.cancel()); p.style.strokeDashoffset = p.dataset.len; }
+}
+function finish({ m, w }) {
+  m.pen.style.strokeDashoffset = '0';
+  for (const p of [...w.zh, ...w.en]) { p.getAnimations().forEach((a) => a.cancel()); p.style.strokeDashoffset = '0'; }
 }
 
 async function play() {
-  for (const { el, m } of heroes) {
-    m.body.classList.remove('settle');
-    m.pen.style.strokeDashoffset = String(m.len);
-    el.querySelectorAll('.ch, .en').forEach((p) => p.getAnimations().forEach((a) => a.cancel()));
-    el.querySelector('.words').classList.remove('shown');
-  }
-  if (reduced) { heroes.forEach(({ el, m }) => { m.pen.style.strokeDashoffset = '0'; el.querySelector('.words').classList.add('shown'); }); return; }
-  await Promise.all(heroes.map(async ({ el, m }) => {
-    await stroke(m, 0, 1, 1150);
-    m.body.classList.add('settle');
-    await new Promise((r) => setTimeout(r, 120 * speed));
-    await wordsIn(el);
+  lockups.forEach(reset);
+  if (reduced) return lockups.forEach(finish);
+  await Promise.all(lockups.map(async (l) => {
+    await writeMark(l.m, 1150);
+    l.m.body.classList.add('settle');
+    await wait(80);
+    await writeStrokes(l.w.zh, 52, 170); // 巧课利 stroke by stroke
+    await writeStrokes(l.w.en, 26, 150); // CHALKWISE quickly after
   }));
 }
 
-async function loop(m) {
+async function loop(host) {
+  const m = mark(host, +host.dataset.loop);
+  m.nib.remove();
   if (reduced) { m.pen.style.strokeDashoffset = '0'; return; }
   for (;;) {
-    m.pen.style.strokeDasharray = `${m.len} ${m.len}`;
-    await stroke(m, 0, 1, 1100, false);
-    await new Promise((r) => setTimeout(r, 250));
-    // lift the chalk off: fade the written mark, then write it again
-    await m.body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' }).finished;
     m.pen.style.strokeDashoffset = String(m.len);
-    m.body.getAnimations().forEach((x) => x.cancel());
-    await new Promise((r) => setTimeout(r, 150));
+    m.body.getAnimations().forEach((a) => a.cancel());
+    await new Promise((done) => {
+      const t0 = performance.now();
+      const f = (now) => { const t = Math.min(1, (now - t0) / 1100); m.pen.style.strokeDashoffset = String(m.len * (1 - ease(t))); t < 1 ? requestAnimationFrame(f) : done(); };
+      requestAnimationFrame(f);
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    await m.body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' }).finished;
+    await new Promise((r) => setTimeout(r, 120));
   }
 }
 
 document.getElementById('replay').onclick = () => { speed = 1; play(); };
 document.getElementById('slow').onclick = () => { speed = 3; play(); };
-document.fonts.ready.then(() => { play(); loops.forEach(loop); });
+document.getElementById('static').onclick = () => lockups.forEach(finish);
+play();
+document.querySelectorAll('[data-loop]').forEach(loop);
 </script>
 </body>
 </html>

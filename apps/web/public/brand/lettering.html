@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>巧课利 Chalkwise · 字形</title>
+<style>
+  body { margin: 0; background: #f6f3ec; color: #1c1c1b; font-family: system-ui, sans-serif; }
+  main { padding: 32px; }
+  svg { display: block; margin-bottom: 28px; }
+  .grid line { stroke: #d9d3c6; stroke-width: 1; }
+</style>
+<script src="/brand/wordmark.js"></script>
+</head>
+<body>
+<main>
+  <svg id="zh" style="width:100%" viewBox="-20 -20 400 140"></svg>
+  <svg id="en" style="width:100%" viewBox="-20 -20 900 140"></svg>
+</main>
+<script>
+  const NS = 'http://www.w3.org/2000/svg';
+  function grid(svg, n, adv, h) {
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'grid');
+    for (let i = 0; i < n; i++) for (const [x1, y1, x2, y2] of [[i * adv, 0, i * adv + h, 0], [i * adv, h, i * adv + h, h], [i * adv, 0, i * adv, h], [i * adv + h, 0, i * adv + h, h]]) {
+      const l = document.createElementNS(NS, 'line'); Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v)); g.appendChild(l);
+    }
+    svg.appendChild(g);
+  }
+  const zh = document.getElementById('zh');
+  grid(zh, 3, 108, 100);
+  layWord(zh, WORDMARK.zh);
+  const en = document.getElementById('en');
+  layWord(en, WORDMARK.en);
+</script>
+</body>
+</html>
