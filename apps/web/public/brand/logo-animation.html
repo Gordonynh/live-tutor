@@ -56,7 +56,13 @@ const CENTRE = 'M 600 344 L 425 344 C 348 344 286 404 286 478 C 286 530 318 574 
 const NS = 'http://www.w3.org/2000/svg';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let speed = 1;
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/** CSS cubic-bezier as a function (for the frame-by-frame mark): solve x(u) = t, return y(u) */
+function bezier(x1, y1, x2, y2) {
+  const f = (a, b, u) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+  const df = (a, b, u) => 3 * a * (1 - u) ** 2 + 6 * (b - a) * u * (1 - u) + 3 * (1 - b) * u * u;
+  return (t) => { let u = t; for (let i = 0; i < 8; i++) { const d = df(x1, x2, u); if (Math.abs(d) < 1e-6) break; u -= (f(x1, x2, u) - t) / d; u = Math.min(1, Math.max(0, u)); } return f(y1, y2, u); };
+}
+const ease = bezier(.6, 0, .18, 1); // press, dash, set down — the same hand as the lettering
 let uid = 0;
 
 function el(tag, attrs = {}, parent) {
@@ -104,10 +110,11 @@ function dust(m, x, y) {
   c.animate([{ opacity: 0.4 }, { opacity: 0, transform: `translate(${(Math.random() - 0.5) * 24}px, ${10 + Math.random() * 22}px)` }], { duration: 700 * speed, easing: 'ease-out', fill: 'forwards' }).onfinish = () => c.remove();
 }
 
-function writeMark(m, ms) {
+function writeMark(m, ms, gen) {
   return new Promise((done) => {
     const t0 = performance.now();
     const frame = (now) => {
+      if (gen !== playing) return done(); // a replay took over
       const t = Math.min(1, (now - t0) / (ms * speed));
       const p = ease(t);
       m.pen.style.strokeDashoffset = String(m.len * (1 - p));
@@ -122,28 +129,27 @@ function writeMark(m, ms) {
   });
 }
 
-/** Writing like a hand: one stroke at a time, at a steady pen speed (a long stroke takes longer than a dot),
- *  a short lift between strokes and a longer one between characters. Each stroke eases in and out.
- *  `t0` = when the first stroke starts; returns when the last one ends. */
+/** Writing like a hand. A stroke is pressed (slow start), dashed through (fast middle) and set down (soft landing);
+ *  its time grows with the square root of its length, so a long 横 is only a little slower than a dot.
+ *  The next stroke starts while the last one is landing (`flow`); a new character waits a beat (`beat`).
+ *  `t0` = when the first stroke starts; returns the plan and when the last stroke ends. */
 const PEN = {
-  zh: { base: 30, perUnit: 0.85, lift: 22, nextChar: 100, overlap: 0 },
-  en: { base: 30, perUnit: 0.42, lift: 10, nextChar: 34, overlap: 0.35 }, // a quicker, lighter hand for the Latin line
+  zh: { base: 46, perRoot: 9, flow: 0.62, beat: 70, ease: 'cubic-bezier(.6,0,.18,1)' },
+  en: { base: 40, perRoot: 6, flow: 0.45, beat: 10, ease: 'cubic-bezier(.5,0,.2,1)' },
 };
 function schedule(paths, pen, t0 = 0) {
-  let t = t0, prevG = null, prevDur = 0;
+  let start = t0, prev = null;
   const plan = paths.map((p) => {
     const L = +p.dataset.len, g = p.dataset.g;
-    if (prevG !== null) t += g === prevG ? pen.lift : pen.nextChar - prevDur * pen.overlap;
-    const dur = pen.base + L * pen.perUnit;
-    const item = { p, L, delay: t, dur };
-    t += dur; prevG = g; prevDur = dur;
-    return item;
+    const dur = pen.base + pen.perRoot * Math.sqrt(L);
+    if (prev) start = prev.delay + prev.dur * pen.flow + (g === prev.g ? 0 : pen.beat);
+    return (prev = { p, L, g, delay: start, dur, ease: pen.ease });
   });
-  return { plan, end: t };
+  return { plan, end: Math.max(...plan.map((x) => x.delay + x.dur)) };
 }
 function run(plan) {
-  return Promise.all(plan.map(({ p, L, delay, dur }) => p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }],
-    { duration: dur * speed, delay: delay * speed, easing: 'cubic-bezier(.42,0,.36,1)', fill: 'both' }).finished));
+  return Promise.all(plan.map(({ p, L, delay, dur, ease }) => p.animate([{ strokeDashoffset: L }, { strokeDashoffset: 0 }],
+    { duration: dur * speed, delay: delay * speed, easing: ease, fill: 'both' }).finished));
 }
 
 const lockups = [...document.querySelectorAll('[data-anim]')].map((host) => {
@@ -163,15 +169,18 @@ function finish({ m, w }) {
   for (const p of [...w.zh, ...w.en]) { p.getAnimations().forEach((a) => a.cancel()); p.style.strokeDashoffset = '0'; }
 }
 
+let playing = 0; // a replay takes over from a play still running
 async function play() {
+  const gen = ++playing;
   lockups.forEach(reset);
   if (reduced) return lockups.forEach(finish);
   await Promise.all(lockups.map(async (l) => {
-    const zh = schedule(l.w.zh, PEN.zh, 180);            // 巧课利 begins as the mark settles
-    const en = schedule(l.w.en, PEN.en, zh.end - 420);    // CHALKWISE follows under the last strokes of 利
-    await writeMark(l.m, 1150);
+    const zh = schedule(l.w.zh, PEN.zh, 60);             // 巧课利 begins as the mark settles
+    const en = schedule(l.w.en, PEN.en, zh.end - 260);    // CHALKWISE follows under the last strokes of 利
+    await writeMark(l.m, 820, gen);
+    if (gen !== playing) return;
     l.m.body.classList.add('settle');
-    await run([...zh.plan, ...en.plan]);
+    await run([...zh.plan, ...en.plan]).catch(() => {}); // cancelled by a replay
   }));
 }
 
