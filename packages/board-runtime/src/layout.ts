@@ -437,10 +437,17 @@ export function continues(tex: string): boolean {
   return /^\s*(=|<|>|\\(approx|le|leq|ge|geq|ne|neq|equiv)(?![a-zA-Z]))/.test(tex);
 }
 
-/** FIX6 #12: a relation written in text keeps its right side on its line (「BD ⊥」 never ends a line). */
-const BINDS_RIGHT = new Set([...'=＝⊥∥≅∽≠≈≤≥<>∈⊂⊆']);
+/**
+ * FIX6 #12: a relation written in text stays with both its sides: 「BD ⊥」 never ends a line and 「⊥ 平面 PAC」
+ * never starts one (white space around it does not count).
+ */
+const BINDS = new Set([...'=＝⊥∥≅∽∼≌≠≈≡≤≥≦≧<>＜＞∈∉∋⊂⊃⊆⊇⊄⊊⫽∦']);
 /** A formula ending in a relation or an arrow (`BD\perp`, `x=`, `\Rightarrow`) keeps what follows on its line. */
 const MATH_BINDS_RIGHT = /(?:\\(?:perp|parallel|cong|sim|simeq|approx|ne|neq|le|leq|ge|geq|leqslant|geqslant|in|subset|subseteq|supset|Rightarrow|Leftarrow|Leftrightarrow|rightarrow|leftarrow|to|implies|iff|mid)|[=<>+\-])\s*$/;
+/** A formula starting with a relation (`\perp`, `=`, `\parallel`) stays on the line of what comes before it. */
+const MATH_BINDS_LEFT = /^\s*(?:\\(?:perp|parallel|cong|sim|simeq|approx|ne|neq|le|leq|ge|geq|leqslant|geqslant|in|notin|subset|subseteq|supset|supseteq|equiv)(?![a-zA-Z])|[=<>])/;
+/** Words that name what follows them (「平面 PAC」「直线 AB」): never parted from the name. */
+const NAMES_NEXT = ['平面', '直线', '线段', '射线'];
 
 let segmenter: { segment(s: string): Iterable<{ index: number }> } | null | undefined;
 
@@ -566,15 +573,26 @@ export function breakPoints(chars: readonly string[], opts: { locale?: string; u
   const locale = opts.locale ?? 'zh';
   if (locale.startsWith('zh') || locale.startsWith('ja'))
     for (let f = 1; f < n; f++) if (brk[f] === 1 && (NO_LINE_START.has(chars[f]!) || NO_LINE_END.has(chars[f - 1]!))) brk[f] = 0;
-  // FIX6 #12: arrows never start a line, text relations never end one (white space between them and their neighbour
-  // does not count)
+  // FIX6 #12: arrows never start a line, text relations neither end nor start one, 「平面」「直线」… stay with the name
+  // after them (white space between them and their neighbour does not count)
+  const named = new Uint8Array(n + 1);
+  for (const w of NAMES_NEXT) {
+    const k = w.length;
+    for (let i = chars.indexOf(w[0]!); i >= 0 && i + k <= n; i = chars.indexOf(w[0]!, i + 1)) {
+      if (chars.slice(i, i + k).join('') !== w) continue;
+      let j = i + k;
+      while (j < n && WS.has(chars[j]!)) j++;
+      const c = chars[j];
+      if (c !== undefined && (c === OBJ || (ALNUM.test(c) && !cjkUnit(c)))) for (let f = i + 1; f <= j; f++) named[f] = 1;
+    }
+  }
   for (let f = 1; f < n; f++) {
     if (brk[f] !== 1) continue;
     let a = f - 1;
     while (a > 0 && WS.has(chars[a]!)) a--;
     let b = f;
     while (b < n - 1 && WS.has(chars[b]!)) b++;
-    if (ARROWS.has(chars[b]!) || BINDS_RIGHT.has(chars[a]!)) brk[f] = 0;
+    if (ARROWS.has(chars[b]!) || BINDS.has(chars[a]!) || BINDS.has(chars[b]!) || named[f]) brk[f] = 0;
   }
   // a chain of steps joined by spaced arrows (「标价态 → 列变化 → … → 查守恒」) breaks only between its steps, never
   // inside a step's word: the line then ends with an arrow and the next step starts the next line
@@ -583,15 +601,24 @@ export function breakPoints(chars: readonly string[], opts: { locale?: string; u
   return brk;
 }
 
-/** FIX6 #12: no break between a formula that ends in a relation or an arrow and what follows it. */
+/**
+ * FIX6 #12: no break between a formula that ends in a relation or an arrow and what follows it, nor between a
+ * formula that starts with a relation and what comes before it.
+ */
 function bindFormulas(brk: Uint8Array, chars: readonly string[], segs: readonly { kind: string; from: number; to: number; s?: string }[]): Uint8Array {
   const n = chars.length;
   for (const seg of segs) {
-    if (seg.kind !== 'math' || !MATH_BINDS_RIGHT.test(seg.s ?? '')) continue;
-    for (let f = seg.to; f < n; f++) {
-      if (brk[f] === 1) brk[f] = 0;
-      if (!WS.has(chars[f]!)) break;
-    }
+    if (seg.kind !== 'math') continue;
+    if (MATH_BINDS_RIGHT.test(seg.s ?? ''))
+      for (let f = seg.to; f < n; f++) {
+        if (brk[f] === 1) brk[f] = 0;
+        if (!WS.has(chars[f]!)) break;
+      }
+    if (MATH_BINDS_LEFT.test(seg.s ?? ''))
+      for (let f = seg.from; f > 0; f--) {
+        if (brk[f] === 1) brk[f] = 0;
+        if (!WS.has(chars[f - 1]!)) break;
+      }
   }
   return brk;
 }

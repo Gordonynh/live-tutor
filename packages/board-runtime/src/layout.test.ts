@@ -537,4 +537,33 @@ describe('FIX6 #12 line breaks around arrows and relations', () => {
   it('never ends a line with a relation written in text', () => {
     for (let w = 40; w <= 200; w += 5) for (const ln of lines('所以 BD ⊥ 平面 PAC', w).slice(0, -1)) expect(/[⊥=]$/.test(ln.trimEnd())).toBe(false);
   });
+  it('keeps a relation with both operands and 「平面」 with its name at a narrow width', () => {
+    // before the fix: 「BD⊥平 | 面PAC」 at 2.6 em, 「BD⊥平面 | PAC」 at 3.6 em
+    expect(broken('BD⊥平面PAC', 2.6)).toEqual(['BD⊥平面PAC']);
+    expect(broken('BD⊥平面PAC', 3.6)).toEqual(['BD⊥平面PAC']);
+    expect(broken('AE∥平面BCF', 2.6)).toEqual(['AE∥平面BCF']);
+    expect(broken('所以BD⊥平面PAC', 4.6)).toEqual(['所以', 'BD⊥平面PAC']);
+    expect(broken('因为A₁B⊥平面ABC', 5.1)).toEqual(['因为', 'A₁B⊥平面ABC']);
+    for (const s of ['所以 BD⊥平面 PAC', '所以 BD ⊥ 平面 PAC', '又 AE∥平面BCF，且直线 AB⊂平面 ABC'])
+      for (let w = 0.5; w <= 12; w += 0.1)
+        for (const ln of broken(s, w)) {
+          expect(/^\s*[⊥∥⊂=]|[⊥∥⊂=]\s*$/.test(ln)).toBe(false);
+          expect(/平$|^面|平面\s*$|直$|^线|直线\s*$/.test(ln)).toBe(false);
+          expect(/^(AC|C|BC|CF|F|BF|B|PA|A)\b/.test(ln)).toBe(false);
+        }
+  });
+  it('keeps a formula that starts with a relation on the line of what comes before it', () => {
+    const variants: Run[][] = [
+      [{ t: 'text', s: '所以 ' }, { t: 'math', s: 'BD' }, { t: 'text', s: ' ' }, { t: 'math', s: '\\perp' }, { t: 'text', s: ' 平面 ' }, { t: 'math', s: 'PAC' }],
+      [{ t: 'text', s: '所以 ' }, { t: 'math', s: 'BD' }, { t: 'text', s: '⊥平面' }, { t: 'math', s: 'PAC' }],
+    ];
+    for (const runs of variants)
+      for (let w = 60; w <= 400; w += 10) {
+        const lines = layoutColumn([text(runs)], estimateMeasurer, { w }).blocks[0]!.lines.map((l) => l.frags);
+        lines.forEach((fr, i) => {
+          if (i > 0) expect(fr[0]!.s.trim()).not.toMatch(/^(\\perp|⊥|平面|PAC)/);
+          expect(fr[fr.length - 1]!.s.trim()).not.toMatch(/(BD|⊥|平面|平)$/);
+        });
+      }
+  });
 });
