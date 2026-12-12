@@ -20,6 +20,19 @@
 // `poll.open` again when it waits once more (after a hint, a fixed sentence, or the answer to a question
 // asked instead of an answer). Listening that ends without a reply goes back to waiting quietly: the
 // lesson is not resumed, it was never paused by us.
+//
+// v0.7 (docs/V05-ARCH.md §6.5, WP7-D): onset → dip → confirm → halt. With the always-on uplink the
+// detector reports `vad.onset` (suspected voice) and `vad.voiced` (confirmed voice: the uplink's gate
+// opened), each with the barge-in verdict (bargeVerdict.ts) for that moment. `onset` dips unless the
+// verdict is `reject`; `voiced` halts when it is `allow`, keeps the dip while it is `echo` (the echo gate
+// has not verified the voice yet), and is a false trigger on `reject`. With `confirmBy: 'voiced'` the confirm timer is a deadline (1 s, §6.4 item 6):
+// no confirmation in time = false trigger. The v0.6 detector (vad.ts) has no `voiced` event: there the
+// timer itself confirms (`confirmBy: 'timer'`, 300 ms). A manual interrupt (button / space) also asks the
+// uplink to force its gate open (`{do: 'force'}`, 94 frames ≈ 3 s), in polling too. `echo` is the echo
+// gate's recheck after a barge-in (`echoGate.recheck()`): the voice was the tutor's own sound, so the
+// listening it started is dropped and the lesson goes on.
+import type { BargeAct } from './bargeVerdict';
+import type { MicPermit, MicState } from './capture';
 import type { NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TutorState, Utt } from '@lt/contracts';
 import type { VoiceEvent, VoicePhase } from '../voiceBridge';
 
@@ -39,10 +52,23 @@ export interface Tunables {
   asrRetries: number;
   /** ... and once it has given up for good, how long the student has to type before the lesson goes on */
   typeMs: number;
+  /** v0.7: what confirms a dip. 'timer' (v0.6 detector): the confirm timer halts. 'voiced' (uplink):
+   *  `vad.voiced` with an allowing verdict halts and the confirm timer is the deadline for it */
+  confirmBy: 'timer' | 'voiced';
 }
 
 export const DEFAULTS: Tunables = {
-  dip: 0.2, confirmMs: 300, silenceMs: 4000, maxListenMs: 12000, rulingMs: 8000, asrRetries: 2, typeMs: 20000,
+  dip: 0.2, confirmMs: 300, silenceMs: 4000, maxListenMs: 12000, rulingMs: 8000, asrRetries: 2, typeMs: 20000, confirmBy: 'timer',
+};
+
+/** v0.7 settings when the uplink drives the machine: confirmation by `vad.voiced` within 1 s (§6.4 item 6) */
+export const UPLINK_TUNABLES: Partial<Tunables> = {
+  confirmBy: 'voiced',
+  confirmMs: 1000,
+  // the gate delimits the utterance (≤ 20 s, pre-roll included); `vad.end` = the gate closed, then the
+  // transcript is awaited (streamed: well under a second; whole WAV: a few seconds)
+  maxListenMs: 24000,
+  silenceMs: 8000,
 };
 
 export interface State {
@@ -74,8 +100,13 @@ export type TimerName = 'confirm' | 'silence' | 'ruling';
 export type Input =
   | { type: 'start' } // session is ready
   | { type: 'stop' } // session closed or stopped
-  | { type: 'vad.onset' }
-  | { type: 'vad.end' } // voice stopped, or the onset was a misfire
+  /** suspected voice; v0.7 carries the barge-in verdict (absent = v0.6 detector, treated as `allow`) */
+  | { type: 'vad.onset'; verdict?: BargeAct }
+  /** v0.7: confirmed voice with the barge-in verdict for this moment */
+  | { type: 'vad.voiced'; verdict: BargeAct }
+  | { type: 'vad.end' } // voice stopped (`quiet`), or the onset was a misfire
+  /** v0.7: the echo gate's recheck says the voice that halted the tutor was its own echo */
+  | { type: 'echo' }
   | { type: 'timer'; name: TimerName }
   | { type: 'button' } // space bar / button
   | { type: 'typed'; text: string }
@@ -119,7 +150,12 @@ export type PollEvent =
 /** Session messages the page shows but the machine has no part in (VoiceClient emits them as they come). */
 export type SessionRemark =
   | { type: 'notice'; code: NoticeCode; text: string }
-  | { type: 'tutor.state'; state: TutorState['state'] };
+  | { type: 'tutor.state'; state: TutorState['state'] }
+  /** v0.7: the microphone's state (`micState`) and permission (`micPermit`) changed: the dock and the
+   *  microphone card follow it (`denied` / `off` after a lost device show the card) */
+  | { type: 'mic'; state: MicState; permit: MicPermit }
+  /** v0.7 (§6.4 item 9): the echo gate held a voice back for 608 ms: show 「没听清，按空格打断」 for 6 s */
+  | { type: 'unheard' };
 
 /** Everything a page listener may receive from a bridge that speaks v0.6. */
 export type PageEvent = VoiceEvent | PollEvent | SessionRemark;
@@ -155,6 +191,8 @@ export type Effect =
   | { do: 'poll'; event: PollEvent }
   | { do: 'send'; msg: Outgoing }
   | { do: 'asr'; op: 'start' | 'abort' }
+  /** v0.7: manual interrupt: force the uplink's gate open (`forceOpen`, 94 frames) */
+  | { do: 'force' }
   /** (re)start a timer; ms = null cancels it */
   | { do: 'timer'; name: TimerName; ms: number | null };
 
@@ -165,6 +203,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
   const send = (msg: Outgoing) => effects.push({ do: 'send', msg });
   const asr = (op: 'start' | 'abort') => effects.push({ do: 'asr', op });
   const timer = (name: TimerName, ms: number | null) => effects.push({ do: 'timer', name, ms });
+  const force = () => effects.push({ do: 'force' });
   const to = (phase: VoicePhase, more: Partial<State> = {}) => (n = { ...n, ...more, phase });
 
   /** a confirmed interruption: pause, forget queued live utterances, cancel the server's answer */
@@ -173,6 +212,21 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
     if (s.phase === 'dipped') emit({ type: 'dip', volume: 1 }); // full volume again for whatever plays next
     emit({ type: 'drop' });
     send({ t: 'halt', by });
+  };
+  /** suspected voice while the tutor plays: lower the volume, tell the server, wait for the confirmation */
+  const dipNow = () => {
+    emit({ type: 'dip', volume: k.dip });
+    send({ t: 'barge.onset' });
+    asr('start');
+    timer('confirm', k.confirmMs);
+    to('dipped', { base: s.phase === 'answering' ? 'answering' : 'idle' });
+  };
+  /** the dip was not a voice after all: full volume, forget what was heard */
+  const falseTrigger = () => {
+    timer('confirm', null);
+    asr('abort');
+    emit({ type: 'dip', volume: 1 });
+    to(s.base);
   };
   const askTyped = (text: string) => {
     send({ t: 'ask', text, via: 'typed' });
@@ -261,10 +315,11 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
     if (waiting && (s.phase === 'idle' || s.phase === 'listening')) reply({ pick: i.letter, via: 'tap' });
   } else if (waiting && (s.phase === 'idle' || s.phase === 'listening') && i.type === 'typed') {
     reply({ text: i.text, via: 'typed' });
-  } else if (waiting && s.phase === 'idle' && (i.type === 'button' || i.type === 'vad.onset')) {
-    // nothing is playing: open the microphone at once, the words are the answer
+  } else if (waiting && s.phase === 'idle' && (i.type === 'button' || i.type === 'vad.onset' || i.type === 'vad.voiced')) {
+    // nothing is playing: open the microphone at once, the words are the answer (no verdict needed)
     asr('start');
-    if (i.type === 'vad.onset') timer('silence', k.maxListenMs);
+    if (i.type === 'button') force();
+    else timer('silence', k.maxListenMs);
     to('listening', { by: i.type === 'button' ? 'button' : 'vad', tries: 0 });
   } else if (waiting && s.phase === 'listening') {
     switch (i.type) {
@@ -296,6 +351,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         }
         break;
       case 'vad.onset':
+      case 'vad.voiced':
         if (s.by === 'vad') timer('silence', k.maxListenMs);
         break;
       case 'vad.end':
@@ -303,6 +359,7 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         break;
       case 'button':
       case 'user.resume':
+      case 'echo':
         quiet();
         to('idle', { by: null });
         break;
@@ -326,15 +383,23 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
   } else if (s.phase === 'idle' || s.phase === 'answering') {
     switch (i.type) {
       case 'vad.onset':
-        emit({ type: 'dip', volume: k.dip });
-        send({ t: 'barge.onset' });
-        asr('start');
-        timer('confirm', k.confirmMs);
-        to('dipped', { base: s.phase });
+        if (i.verdict === 'reject') break;
+        dipNow();
+        break;
+      case 'vad.voiced':
+        // confirmed without a suspicion first (the detector may skip `onset`)
+        if (i.verdict === 'allow') {
+          send({ t: 'barge.onset' });
+          asr('start');
+          halt('vad');
+          timer('silence', k.maxListenMs);
+          to('listening', { base: s.phase, by: 'vad', tries: 0 });
+        } else if (i.verdict === 'echo') dipNow();
         break;
       case 'button':
         halt('button');
         asr('start');
+        force();
         to('listening', { base: s.phase, by: 'button', tries: 0 });
         break;
       case 'typed':
@@ -362,19 +427,29 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
     switch (i.type) {
       case 'timer':
         if (i.name !== 'confirm') break;
+        if (k.confirmBy === 'voiced') {
+          falseTrigger(); // no confirmation within the deadline
+          break;
+        }
         halt('vad');
         timer('silence', k.maxListenMs);
         to('listening', { by: 'vad', tries: 0 });
         break;
+      case 'vad.voiced':
+        if (i.verdict === 'allow') {
+          timer('confirm', null);
+          halt('vad');
+          timer('silence', k.maxListenMs);
+          to('listening', { by: 'vad', tries: 0 });
+        } else if (i.verdict === 'reject') falseTrigger();
+        break; // `echo`: the echo gate is not sure yet, keep waiting until the deadline
       case 'vad.end': // false trigger: nothing happened
-        timer('confirm', null);
-        asr('abort');
-        emit({ type: 'dip', volume: 1 });
-        to(s.base);
+        falseTrigger();
         break;
       case 'button':
         timer('confirm', null);
         halt('button');
+        force();
         to('listening', { by: 'button', tries: 0 });
         break;
       case 'typed':
@@ -424,7 +499,11 @@ export function step(s: State, i: Input, k: Tunables = DEFAULTS): { state: State
         if (i.name === 'silence') goOn(s.by === 'vad' ? 'no-speech' : 'no-question');
         break;
       case 'vad.onset':
+      case 'vad.voiced':
         if (s.by === 'vad') timer('silence', k.maxListenMs);
+        break;
+      case 'echo':
+        if (s.by === 'vad') goOn('echo');
         break;
       case 'vad.end':
         if (s.by === 'vad') timer('silence', k.silenceMs);

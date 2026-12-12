@@ -126,7 +126,7 @@ from .lesson import (
     Utt,
     VetWhy,
 )
-from .ports import KernelPort, SttPort, SttResult, TtsPort, TtsResult, TtsWord, VetPort
+from .ports import KernelPort, StreamSttPort, SttPort, SttResult, SttStream, TtsPort, TtsResult, TtsWord, VetPort
 from .rest import (
     LessonCreate,
     LessonCreated,
@@ -141,7 +141,9 @@ from .rest import (
 from .session import (
     Ask,
     AsrFinal,
+    AsrPartial,
     BargeOnset,
+    CapsUpdate,
     ClientCaps,
     DownMsg,
     ErrorMsg,
@@ -157,6 +159,7 @@ from .session import (
     PollTimeout,
     Pos,
     Ready,
+    ReadyStream,
     Reply,
     Resume,
     ResumeAt,
@@ -166,6 +169,8 @@ from .session import (
     Typed,
     UpMsg,
     Utter,
+    UtterClose,
+    UtterOpen,
 )
 from .settings import (
     CapEvidence,

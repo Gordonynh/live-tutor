@@ -181,6 +181,13 @@ v0.6 (docs/V05-ARCH.md §3.4, §5.4, §7; handoff docs/handoff/V06-A.md): up ``r
 ``pos.state = "polling"``; down ``poll.result``, ``tutor.state``, ``notice``, and ``turn`` on ``ruling`` /
 ``live.utt`` / ``turn.end``. New fields are left out of the JSON when absent, and either side ignores a ``t`` it
 does not know, so v0.5 pages and servers keep working. No message carries a poll's expected answer.
+
+v0.7 (docs/V05-ARCH.md §6.7, §7; handoff docs/handoff/V07-contracts.md): streaming speech recognition. Up
+``utter.open`` / ``utter.close`` around binary frames of raw PCM16LE at 16 kHz (no header, 1024 bytes = 512 samples
+= 32 ms each, the first ``pre_ms`` of them pre-roll), ``caps.update`` (the whole ``ClientCaps`` again when the
+microphone or the VAD changes after greet), ``ClientCaps.asr = "stream"``; down ``asr.partial`` (subtitle only) and
+``ready.stream{asr, tts}``; ``error.id`` names the utterance an error is about. The whole-utterance path (``utter``
++ one WAV frame) is unchanged. A v0.6 server rejects ``caps.asr = "stream"`` in greet: page and server ship together.
 */
 
 /*
@@ -275,9 +282,9 @@ export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | Cal
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic | OpPoll | OpSwap | OpWipe | OpPage;
 
-export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout;
+export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout | CapsUpdate | UtterOpen | UtterClose;
 
-export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice;
+export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial;
 
 export interface AnchorBlock {
   /** "q<n>" for a question, "q<n>.fig<m>" for its figures */
@@ -328,12 +335,29 @@ export interface AskDecl {
   line: number;
 }
 
-/** Transcript of an ``utter`` (v0.4). Empty text: nothing was recognised. */
+/**
+ * Transcript of an ``utter`` (v0.4) or of a streamed utterance (v0.7, ``id`` = the utter.open id, sent after
+ * its ``utter.close`` with reason end / max, or when it reached ``UTTER_MAX_MS``). Empty text: nothing was
+ * recognised.
+ */
 export interface AsrFinal {
   t: "asr.final";
   text: string;
-  /** the utter id */
+  /** the utter / utter.open id */
   id?: string | null;
+}
+
+/**
+ * v0.7: the recogniser's current guess for the streamed utterance ``id``: the whole text so far, which replaces
+ * the previous partial of that id (it may change earlier characters). Subtitle only: the page never acts on it.
+ * At most one per ``PARTIAL_GAP_MS`` (150 ms) per id, none after that id's ``asr.final``; a recogniser may give
+ * none at all. Never logged.
+ */
+export interface AsrPartial {
+  t: "asr.partial";
+  /** the utter.open id */
+  id: string;
+  text: string;
 }
 
 export interface BargeOnset {
@@ -387,6 +411,16 @@ export interface Camera {
   yaw: number;
   /** degrees, elevation of the viewer above the xy plane */
   pitch: number;
+}
+
+/**
+ * v0.7: the page's capabilities changed after greet: the microphone became ready late (``aec`` now known), the
+ * VAD was upgraded to silero (or fell back to rms), or the page reconnected. ``caps`` is the whole set again, not a
+ * difference; the server replaces its copy and does not answer. Before greet it is an error like any message.
+ */
+export interface CapsUpdate {
+  t: "caps.update";
+  caps: ClientCaps;
 }
 
 export interface CheckDecl {
@@ -497,8 +531,8 @@ export interface ClientCaps {
   aec: boolean;
   /** audio route; v0.1 is always local */
   route: "local" | "rtc";
-  /** speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3) */
-  asr: "speech" | "server" | "none";
+  /** speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3); stream (v0.7) = the page can also stream it as utter.open + PCM frames + utter.close, and does so only when ready.stream.asr is true (otherwise it uses utter + WAV as for server) */
+  asr: "speech" | "server" | "stream" | "none";
   vad: "silero" | "rms" | "none";
 }
 
@@ -661,10 +695,13 @@ export interface DiagramScene {
   items: DiagramItemDecl[];
 }
 
+/** Codes about audio: asr_unavailable, asr_failed, audio_too_long, bad_message (handoff V07-contracts.md §5). */
 export interface ErrorMsg {
   t: "error";
   code: string;
   message: string;
+  /** v0.7: the utter / utter.open id the error is about; absent for other errors */
+  id?: string | null;
 }
 
 /**
@@ -1884,6 +1921,16 @@ export interface Ready {
   stt?: string | null;
   /** v0.5: teaching tier of the lesson; the page shows the vet legend for general. Absent = exact */
   tier?: "exact" | "general" | null;
+  /** v0.7: streaming paths of this session; absent = none (v0.6 servers) */
+  stream?: ReadyStream | null;
+}
+
+/** v0.7 ``ready.stream``: which streaming paths the server offers this session. */
+export interface ReadyStream {
+  /** streaming recognition: the page may send utter.open + PCM frames + utter.close (only when caps.asr is stream); false: whole utterances (utter + WAV) only */
+  asr: boolean;
+  /** streamed audio of live answers (v0.8); always false in v0.7 */
+  tts: boolean;
 }
 
 /**
@@ -2157,6 +2204,39 @@ export interface Utter {
   ms: number;
   /** size of the binary frame that follows; at most 1 MB */
   bytes: number;
+}
+
+/**
+ * v0.7: the streamed utterance ``id`` ends; no more binary frames belong to it. ``end`` / ``max``: the server
+ * finishes recognition and sends ``asr.final`` (same id). ``abort``: the audio is dropped, nothing is sent. A
+ * close for an id the server already finished (it reached ``UTTER_MAX_MS`` first) or does not know is ignored.
+ */
+export interface UtterClose {
+  t: "utter.close";
+  /** the utter.open id */
+  id: string;
+  /** end = the student stopped (the gate closed after its tail): finish and answer asr.final; max = the stream reached 20 s: finish with what there is; abort = the page gives up (muted, echo, leaving): drop the audio, send nothing for this id */
+  reason: "end" | "max" | "abort";
+}
+
+/**
+ * v0.7: the speech gate opened; a streamed utterance starts. Every binary frame after it, until
+ * ``utter.close`` with the same ``id``, is raw audio of this utterance: PCM16LE, mono, 16 kHz, no header,
+ * ``UTTER_FRAME_BYTES`` (1024) bytes each, sent as WebSocket binary frames (never base64). The first ``pre_ms``
+ * of audio is pre-roll recorded before the gate opened, so the first syllable is not lost. Sent only after
+ * ``ready.stream.asr`` was true; when it interrupts the tutor, ``halt`` goes first. At most one stream is open:
+ * a new ``utter.open`` or ``utter`` aborts the open one (no ``asr.final`` for it). The server keeps the audio in
+ * memory only (at most ``UTTER_MAX_MS``) and answers ``asr.partial`` … ``asr.final`` with this id, or ``error``
+ * with this id; the page then sends ``ask`` / ``reply`` with ``via: "speech"`` exactly as after a v0.4 ``utter``.
+ */
+export interface UtterOpen {
+  t: "utter.open";
+  /** client-chosen, unique in the session (shared with utter ids); echoed in asr.partial, asr.final and error */
+  id: string;
+  /** sample rate of the frames, Hz; the only value is 16000 */
+  rate: 16000;
+  /** ms of pre-roll at the start of the stream (27 frames = 864 ms when the pre-roll is full, less at the start of a lesson); the frames carry it like any other audio */
+  pre_ms: number;
 }
 
 /**

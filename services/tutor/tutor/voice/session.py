@@ -13,6 +13,23 @@
     poll.timeout{poll, n}         → poll.result{outcome: timeout}: first hint, then reveal
     tutor.state                   thinking (no sentence yet), speaking (sentences going out), idle
     notice                        model_fallback / vet_cut / tts_silent / stt_degraded, fixed texts only
+    v0.7 (§6.7, docs/handoff/V07-contracts.md, WP7-F):
+    greet{caps.asr: stream}       → ready.stream{asr, tts: false}: asr true when a streaming recogniser exists
+    caps.update{caps}             the page's capabilities changed (late microphone, Silero); no reply
+    utter.open{id} + PCM frames   → asr.partial{id} … (150 ms apart) → utter.close{id, end|max} → asr.final{id}
+    utter.close{id, abort}        drop the audio; nothing is sent for that id
+
+Streams (``StreamRun``): the PCM frames of an ``utter.open`` go only into that run: a queue drained by its own
+task into ``SttStream.feed`` and an in-memory copy (at most ``UTTER_MAX_BYTES``, 20 s) kept for the fallback;
+nothing touches the disk or a log (ids, byte counts and lengths only). The 20 s cap closes the run as ``max``
+(later frames of that id are dropped silently); 5 s without a frame closes it as ``end``. When the streaming
+recogniser cannot open, a feed or close raises, the connection drops or an error event arrives, the run goes on
+collecting and, at close, the copy is wrapped in WAV and given to the whole-utterance ``SttPort`` (``notice
+stt_degraded`` once); if that fails too: ``error{asr_failed, id}``. A provider that refuses for good (no realtime
+endpoint, bad key, …) is not opened again in this session. The page still sends ``ask`` / ``reply`` with the
+``asr.final`` text; a partial that stays the same for ``PARTIAL_GAP_MS`` is matched early (``brain.match``,
+local only, the model is never started early) and, when the final text and the context are the same, the
+``ask`` commits that branch without matching again.
 
 Every ``ruling.commit`` is followed by exactly one ``turn.end``, unless a newer commit replaces it.
 After a ``halt`` no ``live.utt`` of the cancelled answer is sent; its ``turn.end`` goes out when the
@@ -42,27 +59,33 @@ import asyncio
 import contextlib
 import importlib
 import inspect
+import json
 import logging
+import time
 import unicodedata
 import uuid
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from contracts import Lesson, Poll, SttPort, Utt
+from contracts.ports import StreamSttPort, SttStream
 from contracts.session import (
-    AsrFinal, Ask, BargeOnset, ErrorMsg, Greet, Halt, LiveUtt, Notice, NoticeCode, PollResult, PollTimeout, Pos,
-    Ready, Reply, Resume, ResumeAt, Ruling, TurnEnd, TutorState, Typed, UpMsg, Utter,
+    PARTIAL_GAP_MS, UTTER_MAX_BYTES, UTTER_MAX_FRAME_BYTES, UTTER_RATE, AsrFinal, AsrPartial, Ask, BargeOnset,
+    CapsUpdate, ClientCaps, ErrorMsg, Greet, Halt, LiveUtt, Notice, NoticeCode, PollResult, PollTimeout, Pos, Ready,
+    ReadyStream, Reply, Resume, ResumeAt, Ruling, TurnEnd, TutorState, Typed, UpMsg, Utter, UtterClose, UtterOpen,
 )
 
 from ..tts.silent import interp_times
+from ..tts.wav import pcm_to_wav
 from .asr import BROWSER_ASR
 from .brain import AskContext, Brain, BrainFactory
 from .echo import is_echo, normalize
+from .stream_stt import stream_for
 from .stt import MAX_AUDIO_BYTES, MAX_AUDIO_MS, fix_terms, hotwords, takes_hotwords, term_fixes
 
 log = logging.getLogger("tutor.voice")
@@ -76,6 +99,18 @@ JUDGE_TIMEOUT_S = 2.0  # a judge that takes longer reads as unclear (ask again, 
 MERGE = "；"  # joins a question with the one whose answer it cancelled before its first sentence
 UNCLEAR_SAY = "你能说一下算出来的数吗？"  # §3.4: the fixed sentence of an unclear answer
 QUIET_POLLS = 2  # this many polls in a row closed by timeouts: later polls are not waited for (TEACH §5.3 step 5)
+# v0.7 streams (docs/handoff/V07-contracts.md §4.6–4.7)
+STREAM_OPEN_S = 8.0  # StreamSttPort.open; slower is a failure (and an open still pending at utter.close is abandoned)
+STREAM_IDLE_S = 5.0  # an open stream without a frame for this long is closed as ``end``
+HOTWORD_CHARS = 200  # hotwords handed to StreamSttPort.open, in all
+STREAM_GIVE_UP = {"auth", "forbidden", "not_found", "unsupported", "not_configured", "bad_request", "invalid_url",
+                  "quota"}  # an open() failing with these is not retried in this session
+# an open() failing with these (or still pending when the utterance closed, ``stall``) may be passing trouble; this
+# many in a row and the session stops trying (an endpoint that accepts the socket and never answers would otherwise
+# cost every utterance a fallback after it)
+STREAM_STALL = {"timeout", "unreachable", "server", "invalid_response", "stall"}
+STREAM_STALL_MAX = 2
+STREAM_STALL_S = 1.5  # an open still pending this long when the utterance closes counts as a stall
 # reserved qa ids (tutor.live.chain.LIVE_QA, tutor.live.brain.FALLBACK; not imported: chain imports this package)
 _LIVE_QA = "_live"
 _FALLBACK_UTT = "qa._fallback."
@@ -195,6 +230,39 @@ async def call_judge(judge: Judge, poll: Poll, text: str | None, pick: str | Non
     return outcome, got
 
 
+@dataclass
+class StreamRun:
+    """One ``utter.open`` stream (v0.7). Memory only; ``pcm`` is cleared when the run ends."""
+
+    id: str
+    pre_ms: int
+    queue: asyncio.Queue  # PCM chunks, then the close reason ("end" / "max")
+    pcm: bytearray  # copy for the whole-utterance fallback, at most UTTER_MAX_BYTES
+    nbytes: int = 0
+    task: asyncio.Task | None = None
+    closed_at: float | None = None  # monotonic time of utter.close (or of the cap / idle close)
+    done: bool = False  # asr.final / error sent, or aborted: no more partials
+    latest: str = ""  # newest partial text seen
+    shown: str = ""  # last asr.partial sent
+    shown_at: float = 0.0
+    flush: asyncio.Task | None = None  # throttled asr.partial waiting to go out
+    steady: asyncio.Task | None = None  # stability timer of ``latest``
+    matched: str | None = None  # partial text matched early
+    closed: asyncio.Event = field(default_factory=asyncio.Event)  # set with closed_at: a pending open() is abandoned
+
+
+@dataclass
+class EarlyMatch:
+    """``brain.match`` run on a stable partial (§6.7). Used by the next speech ``ask`` when the ``asr.final`` text
+    was the same and nothing the match depends on changed (``key``)."""
+
+    id: str
+    text: str
+    qa: str | None
+    key: tuple
+    final: bool = False  # the asr.final of ``id`` had exactly ``text``
+
+
 def poll_of(utt: str | None) -> str | None:
     """``poll.k1.ask.u1`` → ``k1``; None for any other utterance id."""
     if not utt or not utt.startswith("poll."):
@@ -218,9 +286,11 @@ def closed_polls(session_id: str, lesson_id: str) -> frozenset[str] | None:
 
 class Session:
     def __init__(self, ws: WebSocket, brain_factory: BrainFactory, tts_name: str = "none",
-                 stt: Callable[[], SttPort | None] | None = None, judge: Judge | None = None) -> None:
+                 stt: Callable[[], SttPort | None] | None = None, judge: Judge | None = None,
+                 stream_stt: Callable[[], StreamSttPort | None] | None = None) -> None:
         self.id = uuid.uuid4().hex[:12]
         self._stt = stt  # v0.4: server recognition of ``utter`` frames (docs/V04-ARCH.md §5.3); None: browser only
+        self._stream_stt = stream_stt  # v0.7; None: the streaming twin of ``stt()`` (``stream_for``)
         self._ws = ws
         self._factory = brain_factory
         self._tts_name = tts_name
@@ -268,6 +338,17 @@ class Session:
         self._fixes: list[tuple[str, str]] = []
         self._noticed: set[str] = set()  # once-per-session notices already sent
         self._tts_down = False
+        # v0.7
+        self._caps: ClientCaps | None = None
+        self._stream_port: StreamSttPort | None = None
+        self._streaming = False  # ready.stream.asr
+        self._stream_down = False  # the provider refused for good: runs go straight to the whole-utterance path
+        self._stream_stalls = 0  # open() failures in a row that may be passing (STREAM_STALL)
+        self._open_run: StreamRun | None = None  # receiving PCM frames
+        self._runs_live: dict[str, StreamRun] = {}  # open or finishing runs, by id
+        self._sink: str | None = None  # frames of this id are dropped silently (finished at the cap, refused)
+        self._early: EarlyMatch | None = None
+        self.stream_stats: dict[str, int] = {"runs": 0, "fallbacks": 0, "early": 0, "early_used": 0}
 
     # ------------------------------------------------------------------ loop
 
@@ -281,7 +362,13 @@ class Session:
                     break
                 data = frame.get("bytes")
                 if data is not None:
-                    await self._audio(data)
+                    v04 = self._utter is not None or self._utter_refused is not None
+                    if not v04 and self._open_run is not None:
+                        await self._stream_frame(self._open_run, data)
+                    elif not v04 and self._sink is not None:
+                        pass  # a finished or refused stream: its late frames are dropped silently
+                    else:
+                        await self._audio(data)
                     continue
                 if self._utter is not None or self._utter_refused is not None:
                     # the announced audio never came: forget it (the page moved on)
@@ -289,7 +376,11 @@ class Session:
                 try:
                     msg = _UP.validate_json(frame.get("text") or "")
                 except ValidationError as e:
-                    await self._error("bad_message", e.errors(include_url=False, include_input=False)[0]["msg"])
+                    sid = _refused_open(frame.get("text") or "")
+                    if sid is not None:  # a malformed utter.open: its frames must not each answer bad_message
+                        await self._drop_open_run()
+                        self._sink = sid
+                    await self._error("bad_message", e.errors(include_url=False, include_input=False)[0]["msg"], sid)
                     continue
                 await self._handle(msg)
         except WebSocketDisconnect:
@@ -298,6 +389,7 @@ class Session:
             _OPEN.pop(self.id, None)
             await self._cancel_answer(quiet=True)
             await self._cancel_asr()
+            await self._drop_streams()
             log.info("session %s closed", self.id)
 
     async def _handle(self, msg: BaseModel) -> None:
@@ -328,7 +420,16 @@ class Session:
             self._unanswered = None  # the student let the question go
             await self._end_turn()
         elif isinstance(msg, Utter):
+            await self._drop_open_run()  # a whole utterance replaces a stream still open
+            self._sink = None
             await self._announce(msg)
+        elif isinstance(msg, UtterOpen):
+            await self._utter_open(msg)
+        elif isinstance(msg, UtterClose):
+            await self._utter_close(msg)
+        elif isinstance(msg, CapsUpdate):
+            self._caps = msg.caps  # the whole set; ready.stream is not renegotiated
+            log.info("session %s: caps %s", self.id, msg.caps.model_dump())
         elif isinstance(msg, Reply):
             await self._reply(msg)
         elif isinstance(msg, PollTimeout):
@@ -403,6 +504,345 @@ class Session:
             log.exception("session %s: stt lookup failed", self.id)
             return None
 
+    # ------------------------------------------------------------------ streaming recognition (v0.7)
+
+    def _stream_engine(self) -> StreamSttPort | None:
+        try:
+            if self._stream_stt is not None:
+                return self._stream_stt()
+            return stream_for(self._stt_engine())
+        except Exception:  # noqa: BLE001 - no streaming then; the whole-utterance path stays
+            log.exception("session %s: stream stt lookup failed", self.id)
+            return None
+
+    def _stream_hotwords(self) -> list[str] | None:
+        out: list[str] = []
+        used = 0
+        for word in self._hot:
+            if used + len(word) > HOTWORD_CHARS:
+                break
+            out.append(word)
+            used += len(word)
+        return out or None
+
+    async def _utter_open(self, msg: UtterOpen) -> None:
+        await self._drop_open_run()  # a newer stream replaces one still open (no asr.final for it)
+        await self._cancel_asr()  # ... and a whole utterance still being recognised
+        self._utter, self._utter_refused = None, None
+        self._sink = None
+        self._early = None
+        if not self._streaming:
+            self._sink = msg.id
+            await self._error("asr_unavailable", "服务端没有配置流式识别", msg.id)
+            return
+        run = StreamRun(id=msg.id, pre_ms=msg.pre_ms, queue=asyncio.Queue(), pcm=bytearray())
+        self._open_run = run
+        self._runs_live[run.id] = run
+        self.stream_stats["runs"] += 1
+        run.task = asyncio.create_task(self._pump(run))
+
+    async def _utter_close(self, msg: UtterClose) -> None:
+        run = self._open_run
+        if run is not None and run.id == msg.id:
+            if msg.reason == "abort":
+                log.info("session %s: stream %s aborted (%d ms)", self.id, run.id, run.nbytes // 32)
+                await self._drop_open_run()
+            else:
+                self._close_run(run, msg.reason)
+            return
+        if self._sink == msg.id:
+            self._sink = None  # the page caught up with a stream the server had already finished
+        # else: unknown or already finished: ignored (V07-contracts §3.3)
+
+    async def _stream_frame(self, run: StreamRun, data: bytes) -> None:
+        """One PCM frame of the open stream: into its queue and its fallback copy, never anywhere else."""
+        n = len(data)
+        if n == 0 or n % 2 or n > UTTER_MAX_FRAME_BYTES:
+            await self._drop_open_run()
+            self._sink = run.id
+            await self._error("bad_message", f"audio frame of {n} bytes", run.id)
+            return
+        room = UTTER_MAX_BYTES - run.nbytes
+        chunk = data if n <= room else data[:room]
+        run.nbytes += len(chunk)
+        run.pcm += chunk
+        run.queue.put_nowait(chunk)
+        if run.nbytes >= UTTER_MAX_BYTES:  # the 20 s cap: finish now; the page's later frames and close are ignored
+            self._close_run(run, "max")
+            self._sink = run.id
+
+    def _close_run(self, run: StreamRun, reason: str) -> None:
+        if self._open_run is run:
+            self._open_run = None
+        run.closed_at = time.monotonic()
+        run.closed.set()
+        run.queue.put_nowait(reason)
+
+    async def _drop_open_run(self) -> None:
+        run, self._open_run = self._open_run, None
+        if run is not None:
+            await self._abort_run(run)
+
+    async def _abort_run(self, run: StreamRun) -> None:
+        run.done = True
+        task = run.task
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        run.pcm.clear()
+        self._runs_live.pop(run.id, None)
+
+    async def _drop_streams(self) -> None:
+        """Disconnect: every run is aborted and its audio dropped."""
+        self._open_run = None
+        for run in list(self._runs_live.values()):
+            await self._abort_run(run)
+
+    async def _pump(self, run: StreamRun) -> None:
+        """Open the streaming recogniser, feed it the run's frames, then close it and send ``asr.final`` —
+        or fall back to the whole-utterance recogniser with the in-memory copy."""
+        port = None if self._stream_down else self._stream_port
+        stream: SttStream | None = None
+        reader: asyncio.Task[None] | None = None
+        failed = port is None
+        why = "down" if port is None else ""
+        try:
+            if port is not None:
+                stream, why = await self._open_stream(port, run)
+                failed = stream is None
+                if failed:
+                    log.info("session %s: stream %s open failed (%s)", self.id, run.id, why)
+            if stream is not None:
+                reader = asyncio.create_task(self._read_partials(run, stream))
+            reason = "end"
+            while True:
+                try:
+                    async with asyncio.timeout(STREAM_IDLE_S):
+                        item = await run.queue.get()
+                except TimeoutError:
+                    reason = "idle"
+                    if self._open_run is run:
+                        self._open_run = None
+                        self._sink = run.id
+                    run.closed_at = time.monotonic()
+                    run.closed.set()
+                    break
+                if isinstance(item, str):
+                    reason = item
+                    break
+                if stream is not None and not failed:
+                    try:
+                        await stream.feed(item)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        failed, why = True, _code(e)
+                        log.info("session %s: stream %s feed failed (%s, %d ms in)", self.id, run.id, why,
+                                 run.nbytes // 32)
+                        with contextlib.suppress(Exception):
+                            await stream.abort()
+            text: str | None = None
+            if stream is not None and not failed:
+                try:
+                    async with asyncio.timeout(STT_TIMEOUT_S):
+                        res = await stream.close()
+                    text = res.text
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    failed, why = True, _code(e)
+                    log.info("session %s: stream %s close failed (%s)", self.id, run.id, why)
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+                reader = None
+            if text is None:
+                text = await self._stream_fallback(run)
+                if text is None:
+                    return
+            run.done = True
+            for t in (run.flush, run.steady):
+                if t is not None:
+                    t.cancel()
+            text = fix_terms(text.strip(), self._fixes)
+            self._settle_early(run, text)
+            await self._send(AsrFinal(t="asr.final", id=run.id, text=text))
+            took = round((time.monotonic() - run.closed_at) * 1000) if run.closed_at else -1
+            log.info("session %s: stream %s %s, %d ms (pre %d) → %d chars, close→final %d ms%s", self.id, run.id,
+                     reason, run.nbytes // 32, run.pre_ms, len(text), took, f", fallback ({why})" if failed else "")
+        finally:
+            run.done = True
+            for t in (reader, run.flush, run.steady):
+                if t is not None and t is not asyncio.current_task():
+                    t.cancel()
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    await stream.abort()
+            run.pcm.clear()
+            if self._runs_live.get(run.id) is run:
+                del self._runs_live[run.id]
+
+    async def _open_stream(self, port: StreamSttPort, run: StreamRun) -> tuple[SttStream | None, str]:
+        """``port.open`` for one run. Once the utterance has closed the open gets at most STREAM_STALL_S from its
+        start (a healthy handshake on a short answer still streams), then it is abandoned (``stall``) and the run
+        falls back at once instead of waiting up to STREAM_OPEN_S. Returns the stream, or None and why. Refusals
+        (STREAM_GIVE_UP) stop streaming for the session; STREAM_STALL_MAX passing failures in a row too."""
+        started = time.monotonic()
+        opener = asyncio.create_task(port.open(UTTER_RATE, "zh", hotwords=self._stream_hotwords()))
+        closed = asyncio.create_task(run.closed.wait())
+        why = ""
+        try:
+            done, _ = await asyncio.wait({opener, closed}, timeout=STREAM_OPEN_S, return_when=asyncio.FIRST_COMPLETED)
+            if opener not in done and closed in done:
+                left = STREAM_STALL_S - (time.monotonic() - started)
+                if left > 0:
+                    done, _ = await asyncio.wait({opener}, timeout=left)
+            if opener in done:
+                try:
+                    stream = opener.result()
+                except Exception as e:  # noqa: BLE001 - the run goes on and falls back at close
+                    why = _code(e)
+                else:
+                    self._stream_stalls = 0
+                    return stream, ""
+            elif closed.done():
+                why = "stall"
+            else:
+                why = "timeout"
+        finally:
+            for t in (opener, closed):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(opener, closed, return_exceptions=True)
+            if opener.done() and not opener.cancelled() and opener.exception() is None and why:
+                # opened just as we gave up: close it, it will not be fed
+                with contextlib.suppress(Exception):
+                    await opener.result().abort()
+        if why in STREAM_GIVE_UP:
+            self._stream_down = True
+        elif why in STREAM_STALL:
+            self._stream_stalls += 1
+            if self._stream_stalls >= STREAM_STALL_MAX:
+                self._stream_down = True
+                log.info("session %s: streaming recogniser stalled %d times in a row; whole utterances from now on",
+                         self.id, self._stream_stalls)
+        return None, why
+
+    async def _stream_fallback(self, run: StreamRun) -> str | None:
+        """The stream failed: the run's own copy, as WAV, to the whole-utterance recogniser. None: an error
+        was sent instead."""
+        if run.nbytes == 0:
+            return ""  # nothing was said into it
+        engine = self._stt_engine()
+        if engine is None:
+            await self._error("asr_failed", "语音识别失败，请再说一次或打字", run.id)
+            return None
+        self.stream_stats["fallbacks"] += 1
+        wav = pcm_to_wav(bytes(run.pcm), UTTER_RATE)
+        run.pcm.clear()
+        extra: dict[str, Any] = {"hotwords": self._hot} if self._hot and takes_hotwords(engine) else {}
+        try:
+            async with asyncio.timeout(STT_TIMEOUT_S):
+                res = await engine.transcribe(wav, "audio/wav", language="zh", **extra)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - reported to the page, which falls back to typing
+            log.info("session %s: stream %s fallback failed (%s)", self.id, run.id, _code(e))
+            public = getattr(e, "public", None) or "语音识别失败，请再说一次或打字"
+            await self._error("asr_failed", public, run.id)
+            await self._notice_once("stt_degraded")
+            return None
+        finally:
+            del wav
+        await self._notice_once("stt_degraded")
+        return res.text
+
+    async def _read_partials(self, run: StreamRun, stream: SttStream) -> None:
+        try:
+            async for raw in stream.partials():
+                if run.done:
+                    return
+                text = fix_terms((raw or "").strip(), self._fixes)
+                if text:
+                    self._offer_partial(run, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - partials are subtitles; the final still comes from close()
+            log.debug("session %s: partials of %s ended (%s)", self.id, run.id, type(e).__name__)
+
+    def _offer_partial(self, run: StreamRun, text: str) -> None:
+        """Throttle to one ``asr.partial`` per ``PARTIAL_GAP_MS`` (the latest text wins) and watch for a stable
+        guess: the same text reported twice in a row, or unchanged for ``PARTIAL_GAP_MS``."""
+        gap = PARTIAL_GAP_MS / 1000
+        if text == run.latest:
+            if run.steady is None or run.steady.done():
+                run.steady = asyncio.create_task(self._stable_async(run, text))
+        else:
+            run.latest = text
+            if run.steady is not None:
+                run.steady.cancel()
+            run.steady = asyncio.create_task(self._steady_later(run, text, gap))
+        if text == run.shown or (run.flush is not None and not run.flush.done()):
+            return  # already shown, or a flush is pending and will take the latest text
+        wait = max(0.0, run.shown_at + gap - time.monotonic())
+        run.flush = asyncio.create_task(self._flush_partial(run, wait))
+
+    async def _flush_partial(self, run: StreamRun, wait: float) -> None:
+        if wait > 0:
+            await asyncio.sleep(wait)
+        text = run.latest
+        if run.done or not text or text == run.shown:
+            return
+        run.shown, run.shown_at = text, time.monotonic()
+        with contextlib.suppress(Exception):
+            await self._send(AsrPartial(t="asr.partial", id=run.id, text=text))
+
+    async def _steady_later(self, run: StreamRun, text: str, wait: float) -> None:
+        await asyncio.sleep(wait)
+        if not run.done and run.latest == text:
+            await self._stable_async(run, text)
+
+    async def _stable_async(self, run: StreamRun, text: str) -> None:
+        """§6.7: a stable partial of at least two letters is matched now (``brain.match`` only: local, never the
+        model); the result waits for the ``asr.final`` and the ``ask``."""
+        if run.done or run.matched == text or self.brain is None:
+            return
+        letters = normalize(text)
+        match = getattr(self.brain, "match", None)
+        if match is None or len(letters) < MIN_CHARS or set(letters) <= _NOISE:
+            return
+        run.matched = text
+        poll = self._polling if self._polling and not self._run(self._polling).done else None
+        key = self._early_key(poll)
+        try:
+            qa = match(text, self._context(text, "speech", poll))
+            if inspect.isawaitable(qa):
+                qa = await qa
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the ask will match again
+            log.info("session %s: early match failed (%s)", self.id, type(e).__name__)
+            return
+        if run.matched != text:
+            return  # a newer stable text took over while this one was matched
+        self._early = EarlyMatch(run.id, text, qa, key)
+        self.stream_stats["early"] += 1
+        log.info("session %s: stream %s early match (%d chars) → %s", self.id, run.id, len(text), qa)
+
+    def _settle_early(self, run: StreamRun, text: str) -> None:
+        early = self._early
+        if early is None or early.id != run.id:
+            return
+        if early.text == text:
+            early.final = True
+        else:
+            self._early = None
+
+    def _early_key(self, poll: str | None) -> tuple:
+        """What a branch match may depend on besides the text (FIX6 #1 poll guard, history, turn)."""
+        closed = tuple(pid for pid, r in self._runs.items() if r.done)
+        return (poll, len(self._history), closed, self._at.stanza if self._at else None, self.turn)
+
     # ------------------------------------------------------------------ greet, position
 
     async def _greet(self, msg: Greet) -> None:
@@ -434,14 +874,24 @@ class Session:
                 log.exception("session %s: hotwords failed", self.id)
         log.info("session %s: lesson %s caps %s, %d polls", self.id, msg.lesson_id, msg.caps.model_dump(),
                  len(self._polls))
+        self._caps = msg.caps
         stt = self._stt_name()
+        stream: ReadyStream | None = None
+        if msg.caps.asr == "stream":  # v0.7: the page can stream; say whether we can (absent for older pages)
+            self._stream_port = self._stream_engine()
+            self._streaming = self._stream_port is not None
+            stream = ReadyStream(asr=self._streaming, tts=False)
+            log.info("session %s: streaming recognition %s", self.id,
+                     getattr(self._stream_port, "name", "?") if self._streaming else "off")
         await self._send(Ready(
             t="ready", session=self.id,
-            asr=(stt or BROWSER_ASR) if msg.caps.asr == "server" else BROWSER_ASR if msg.caps.asr == "speech" else "none",
+            asr=(stt or BROWSER_ASR) if msg.caps.asr in ("server", "stream")
+            else BROWSER_ASR if msg.caps.asr == "speech" else "none",
             tts=getattr(brain, "tts_name", self._tts_name),
             model=getattr(brain, "name", "unknown"),
             stt=stt,
             tier=lesson.tier if isinstance(lesson, Lesson) else None,  # v0.5: the page shows the vet legend for general
+            stream=stream,
         ))
 
     def _index(self, lesson: Lesson) -> None:
@@ -554,23 +1004,20 @@ class Session:
             text = f"{self._unanswered}{MERGE}{text}"
             log.info("session %s: joined with the unanswered question, %d chars", self.id, len(text))
         self._unanswered = None
-        at = self._at
-        run = self._run(poll) if poll else None
-        ctx = AskContext(
-            session=self.id, lesson_id=self.lesson_id, via=via,
-            stanza=at.stanza if at else None, utt=at.utt if at else None,
-            ms=self._pos.ms if self._pos else 0,
-            state="polling" if poll else (self._pos.state if self._pos else "playing"),
-            history=list(self._history),
-            poll=poll, tries=run.tries if run else 0,
-            closed=tuple(pid for pid, r in self._runs.items() if r.done),
-        )
+        early, self._early = self._early, None
+        ctx = self._context(text, via, poll)
         qa = None
-        match = getattr(self.brain, "match", None)
-        if match is not None:
-            qa = match(text, ctx)
-            if inspect.isawaitable(qa):
-                qa = await qa
+        if (early is not None and early.final and via == "speech" and text == shown and early.text == text
+                and early.key == self._early_key(poll)):
+            qa = early.qa  # §6.7: matched on the stable partial, and the final said the same
+            self.stream_stats["early_used"] += 1
+            log.info("session %s: early match used for %s", self.id, early.id)
+        else:
+            match = getattr(self.brain, "match", None)
+            if match is not None:
+                qa = match(text, ctx)
+                if inspect.isawaitable(qa):
+                    qa = await qa
         self._history.append((text, qa))
         self.turn += 1
         turn = self.turn
@@ -581,6 +1028,19 @@ class Session:
         self._turn_text, self._turn_sent, self._turn_poll = text, 0, poll
         self._think = asyncio.create_task(self._think_later(turn))
         self._task = asyncio.create_task(self._answer(text, ctx, turn, qa))
+
+    def _context(self, text: str, via: Literal["speech", "typed"], poll: str | None) -> AskContext:
+        at = self._at
+        run = self._run(poll) if poll else None
+        return AskContext(
+            session=self.id, lesson_id=self.lesson_id, via=via,
+            stanza=at.stanza if at else None, utt=at.utt if at else None,
+            ms=self._pos.ms if self._pos else 0,
+            state="polling" if poll else (self._pos.state if self._pos else "playing"),
+            history=list(self._history),
+            poll=poll, tries=run.tries if run else 0,
+            closed=tuple(pid for pid, r in self._runs.items() if r.done),
+        )
 
     async def _think_later(self, turn: int) -> None:
         await asyncio.sleep(THINKING_S)
@@ -845,13 +1305,30 @@ class Session:
         async with self._send_lock:
             await self._ws.send_text(msg.model_dump_json())
 
-    async def _error(self, code: str, message: str) -> None:
-        await self._send(ErrorMsg(t="error", code=code, message=message))
+    async def _error(self, code: str, message: str, id: str | None = None) -> None:
+        await self._send(ErrorMsg(t="error", code=code, message=message, id=id))
+
+
+def _code(e: BaseException) -> str:
+    """A failure's code for logs (never its message: it may quote a provider body)."""
+    return getattr(e, "code", None) or ("timeout" if isinstance(e, TimeoutError) else type(e).__name__)
+
+
+def _refused_open(raw: str) -> str | None:
+    """The id of a text frame that is an ``utter.open`` the contract refused (bad rate, pre_ms, …), else None."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if isinstance(data, dict) and data.get("t") == "utter.open" and isinstance(data.get("id"), str) and data["id"]:
+        return data["id"]
+    return None
 
 
 def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: str = "/ws/session",
                   stt: Callable[[], SttPort | None] | None = None,
-                  on_close: Callable[[str], None] | None = None, judge: Judge | None = None) -> APIRouter:
+                  on_close: Callable[[str], None] | None = None, judge: Judge | None = None,
+                  stream_stt: Callable[[], StreamSttPort | None] | None = None) -> APIRouter:
     """``app.include_router(create_router(lambda lesson_id: MyBrain(lesson_id)))``.
 
     ``brain_factory(lesson_id)`` runs once per connection, on ``greet``; it may be async and
@@ -860,12 +1337,14 @@ def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: 
     for ``utter`` frames, or None; it is asked on every greet, so a settings change applies to the
     next session. ``on_close(session_id)`` runs when the socket closes (FIX4 #12: the session's
     answer audio is dropped then). ``judge`` (v0.6): the poll judge; default ``tutor.live.judge.judge``
-    when it exists, else ``stopgap_judge``."""
+    when it exists, else ``stopgap_judge``. ``stream_stt()`` (v0.7): the streaming recogniser for ``utter.open``
+    streams, asked on a greet with ``caps.asr == "stream"``; default: the streaming twin of ``stt()``
+    (``tutor.voice.stream_stt.stream_for``)."""
     router = APIRouter()
 
     @router.websocket(path)
     async def ws_session(ws: WebSocket) -> None:
-        session = Session(ws, brain_factory, tts_name, stt, judge)
+        session = Session(ws, brain_factory, tts_name, stt, judge, stream_stt)
         try:
             await session.run()
         finally:

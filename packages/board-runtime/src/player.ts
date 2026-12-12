@@ -301,6 +301,10 @@ export class Player {
   get track(): Track {
     return this.main;
   }
+  /** v0.7: the audio engine (exact echo reference `level()`, `dip()` / `undip()` for the uplink); null without audio. */
+  get audioEngine(): AudioEngine | null {
+    return this.audio;
+  }
   /** Utterance audio sources scheduled or sounding right now; 0 for silent lessons (diagnostics). */
   get audioActive(): number {
     return this.audio?.active ?? 0;

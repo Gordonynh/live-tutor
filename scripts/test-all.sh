@@ -8,6 +8,7 @@ cd "$ROOT"
 fail=0
 run() { echo; echo "== $*"; "$@" || fail=1; }
 
+run scripts/py python fixtures/audio/make_fixtures.py --ensure  # local say clips (not in the repo, see fixtures/audio/README.md)
 run scripts/py python scripts/check-names.py
 run scripts/py python -m contracts.gen --check
 run scripts/py python fixtures/tools/golden_check.py check --mask-timing  # content vs v0.4 (v04.sha256)

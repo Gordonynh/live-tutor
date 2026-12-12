@@ -7,6 +7,8 @@ const BASE_URL = (process.env.LT_E2E_BASE_URL ?? 'http://127.0.0.1:5273').replac
 
 export default defineConfig({
   testDir: './e2e',
+  // the fake-microphone clips are generated locally (macOS say), not committed: fixtures/audio/README.md
+  globalSetup: './test/ensureAudio.ts',
   timeout: 30_000,
   workers: 1,
   reporter: [['list']],

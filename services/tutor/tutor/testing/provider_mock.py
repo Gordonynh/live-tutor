@@ -9,6 +9,17 @@ One server, two prefixes:
   streamed chunks ending in ``data: [DONE]``), ``POST /audio/speech``, ``POST /audio/transcriptions``
   (``json`` / ``text`` / ``verbose_json`` with ``timestamp_granularities[]=word``).
   Base URL: ``http://127.0.0.1:<port>/openai/v1``.
+* v0.7: ``WS /openai/v1/realtime?intent=transcription`` — the realtime transcription session
+  (``tutor.voice.stream_stt.OpenAIRealtimeStt``): ``session.created`` → ``session.update`` →
+  ``session.updated``; ``input_audio_buffer.append`` (base64 PCM16 at the configured rate);
+  ``input_audio_buffer.commit``; ``input_audio_buffer.committed``,
+  ``conversation.item.input_audio_transcription.delta`` / ``.completed`` / ``.failed``, ``error`` events.
+  With server VAD, ``cfg.rt_segments`` replays partial transcripts by audio received (a scripted pause after
+  that many ms commits a segment: ``speech_stopped`` → ``committed`` → deltas → ``completed``); the final
+  ``commit`` transcribes the rest of ``cfg.transcript`` / ``cfg.heard``. Failures: handshake refused
+  (``rt_status``, or a bad key → 401), an ``error`` event or a dropped socket after N audio bytes
+  (``rt_error_after`` / ``rt_drop_after``), a ``.failed`` item (``rt_fail_item``). Written from the realtime
+  reference as remembered, not re-fetched (the pages were unreachable from this machine on 2026-12-11).
 
 Wire shapes follow the official references (checked 2026-12-10):
 https://platform.claude.com/docs/en/api/models-list, https://platform.claude.com/docs/en/build-with-claude/streaming,
@@ -38,6 +49,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import hashlib
 import io
 import json
@@ -50,7 +63,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 KEY = "lt-mock-key"  # the only key the mock accepts; not a real credential
@@ -91,6 +104,8 @@ def anthropic_capabilities(m: dict[str, Any]) -> dict[str, Any]:
 OPENAI_MODELS = ["deepseek-chat", "qwen-vl-max", "tts-1", "gpt-4o-mini-tts", "whisper-1", "gpt-4o-transcribe",
                  "text-embedding-3-small"]
 JSON_ONLY_STT = {"gpt-4o-transcribe", "gpt-4o-mini-transcribe"}  # per the transcription reference
+REALTIME_STT = {"whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"}  # transcription models of a realtime session
+EMPTY_COMMIT = "input_audio_buffer_commit_empty"
 MS_PER_CHAR = 180
 
 
@@ -120,6 +135,15 @@ class MockConfig:
     # request's max_tokens. None: by effort (``THINKING_BY_EFFORT``; Opus 5.5's default is medium).
     # Text costs one token per character (a conservative CJK estimate).
     thinking_tokens: int | None = None
+    # v0.7 realtime transcription (WS /openai/v1/realtime)
+    rt_segments: list[tuple[int, str]] = field(default_factory=list)  # (ms of audio received, text) server-VAD segments
+    rt_rates: tuple[int, ...] = (24000,)  # audio/pcm rates the session accepts
+    rt_status: int | None = None  # refuse the handshake with this status
+    rt_error_after: int | None = None  # an error event once this many audio bytes arrived
+    rt_drop_after: int | None = None  # close the socket without an event once this many audio bytes arrived
+    rt_fail_item: bool = False  # the final item's transcription fails (.failed instead of .completed)
+    rt_delay_s: float = 0.0  # before a committed item's deltas
+    rt_log: list[dict[str, Any]] = field(default_factory=list)  # realtime events in / out: type and byte counts only
 
     def thinking_for(self, effort: str | None) -> int:
         if self.thinking_tokens is not None:
@@ -200,6 +224,30 @@ def make_app(cfg: MockConfig) -> FastAPI:
         if cfg.problems:
             out["problems"] = cfg.problems
         return out
+
+    @app.post("/_mock/rt")
+    async def rt_script(request: Request):
+        """v0.7 browser tests script the realtime transcription mock: server-VAD segments, the transcript and
+        injected failures (``error_after`` / ``drop_after`` bytes, ``fail_item``, handshake ``status``).
+        Unknown keys are refused; ``{}`` resets the realtime fields and clears ``rt_log``."""
+        body = await request.json()
+        allowed = {"segments", "transcript", "error_after", "drop_after", "fail_item", "status", "delay_s"}
+        if not isinstance(body, dict) or set(body) - allowed:
+            return JSONResponse({"error": f"keys: {sorted(allowed)}"}, status_code=400)
+        cfg.rt_segments = [(int(ms), str(text)) for ms, text in body.get("segments") or []]
+        cfg.transcript = body.get("transcript")
+        cfg.rt_error_after = body.get("error_after")
+        cfg.rt_drop_after = body.get("drop_after")
+        cfg.rt_fail_item = bool(body.get("fail_item", False))
+        cfg.rt_status = body.get("status")
+        cfg.rt_delay_s = float(body.get("delay_s", 0.0))
+        cfg.rt_log.clear()
+        return {"ok": True}
+
+    @app.get("/_mock/rt")
+    async def rt_events():
+        """Realtime events in / out so far: type and audio byte counts only (no audio, no text)."""
+        return cfg.rt_log[-2000:]
 
     @app.get("/_mock/log")
     async def calls():
@@ -465,6 +513,148 @@ def make_app(cfg: MockConfig) -> FastAPI:
                 out["words"] = word_times(text, ms)
             return out
         return o_error(400, f"response_format {fmt} not supported by the mock")
+
+    # ------------------------------------------------------------------ OpenAI-compatible realtime transcription (v0.7)
+
+    @app.websocket("/openai/v1/realtime")
+    async def o_realtime(ws: WebSocket):
+        ok = ws.headers.get("authorization") == f"Bearer {KEY}"
+        row: dict[str, Any] = {"method": "WS", "path": "/openai/v1/realtime", "auth_ok": ok,
+                               "query": dict(ws.query_params), "body": None,
+                               "headers": {k: v for k, v in ws.headers.items()
+                                           if k.lower() not in ("authorization", "x-api-key", "api-key")}}
+        cfg.log.append(row)  # one row per connection; its body becomes the configured session
+        status = cfg.rt_status or (None if ok else 401)
+        if status:
+            try:
+                await ws.send_denial_response(JSONResponse(
+                    {"error": {"message": "refused", "type": "invalid_request_error", "code": "invalid_api_key"
+                               if status == 401 else None}}, status_code=status))
+            except Exception:  # noqa: BLE001 - server without the denial extension: a plain 403
+                await ws.close()
+            return
+        await ws.accept()
+
+        def eid() -> str:
+            return f"event_{uuid.uuid4().hex[:16]}"
+
+        async def send(kind: str, **body: Any) -> None:
+            await ws.send_text(json.dumps({"event_id": eid(), "type": kind, **body}, ensure_ascii=False))
+            cfg.rt_log.append({"dir": "out", "type": kind})
+
+        async def error(code: str, message: str, etype: str = "invalid_request_error") -> None:
+            await send("error", error={"type": etype, "code": code, "message": message, "param": None,
+                                       "event_id": None})
+
+        session: dict[str, Any] = {"id": f"sess_{uuid.uuid4().hex[:16]}", "object": "realtime.transcription_session",
+                                   "type": "transcription"}
+        st = {"configured": False, "rate": 24000, "vad": None, "got": 0, "pending": 0, "said": "", "items": 0,
+              "seg": 0, "speaking": False, "item": None}
+
+        def heard_text() -> str:
+            return cfg.transcript if cfg.transcript is not None else (cfg.heard or "")
+
+        def ms(nbytes: int) -> int:
+            return nbytes * 1000 // (int(st["rate"]) * 2)
+
+        async def transcribe(text: str, *, fail: bool = False) -> None:
+            item = st["item"] or f"item_{st['items'] + 1:04d}"
+            st["items"] += 1
+            st["item"] = None
+            await send("input_audio_buffer.committed", previous_item_id=None, item_id=item)
+            if cfg.rt_delay_s:
+                await asyncio.sleep(cfg.rt_delay_s)
+            if fail:
+                await send("conversation.item.input_audio_transcription.failed", item_id=item, content_index=0,
+                           error={"type": "transcription_error", "code": "audio_unintelligible",
+                                  "message": "injected failure", "param": None})
+                return
+            for part in _chunks(text, cfg.chunk_chars):
+                if part:
+                    await send("conversation.item.input_audio_transcription.delta", item_id=item, content_index=0,
+                               delta=part)
+            await send("conversation.item.input_audio_transcription.completed", item_id=item, content_index=0,
+                       transcript=text)
+            st["said"] += text
+            st["pending"] = 0
+
+        await send("session.created", session=session)
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    return
+                if msg.get("bytes") is not None:
+                    await error("invalid_event", "binary frames are not accepted; send input_audio_buffer.append")
+                    continue
+                try:
+                    ev = json.loads(msg.get("text") or "")
+                except ValueError:
+                    await error("invalid_json", "event is not JSON")
+                    continue
+                kind = ev.get("type") if isinstance(ev, dict) else None
+                if kind != "input_audio_buffer.append":
+                    cfg.rt_log.append({"dir": "in", "type": kind})
+                if kind == "session.update":
+                    want = ev.get("session") or {}
+                    audio_in = ((want.get("audio") or {}).get("input")) or {}
+                    fmt = audio_in.get("format") or {}
+                    model = (audio_in.get("transcription") or {}).get("model")
+                    row["body"] = {"session": want}  # what was configured (no audio)
+                    if want.get("type") != "transcription":
+                        await error("invalid_value", "session.type must be transcription for this intent")
+                    elif fmt.get("type") != "audio/pcm" or fmt.get("rate") not in cfg.rt_rates:
+                        await error("invalid_value", f"audio.input.format: audio/pcm at {cfg.rt_rates} only")
+                    elif model not in REALTIME_STT or model not in cfg.openai_models:
+                        await error("model_not_found", f"transcription model `{model}` is not available")
+                    else:
+                        st.update(configured=True, rate=fmt["rate"], vad=audio_in.get("turn_detection"))
+                        session.update(want)
+                        await send("session.updated", session=session)
+                elif kind == "input_audio_buffer.append":
+                    if not st["configured"]:
+                        await error("session_not_configured", "send session.update first")
+                        continue
+                    try:
+                        chunk = base64.b64decode(str(ev.get("audio") or ""), validate=True)
+                    except (binascii.Error, ValueError):
+                        await error("invalid_value", "audio is not base64")
+                        continue
+                    st["got"] += len(chunk)
+                    st["pending"] += len(chunk)
+                    cfg.rt_log.append({"dir": "in", "type": kind, "bytes": len(chunk)})
+                    if cfg.rt_drop_after is not None and st["got"] >= cfg.rt_drop_after:
+                        await ws.close(code=1011)
+                        return
+                    if cfg.rt_error_after is not None and st["got"] >= cfg.rt_error_after:
+                        await error("server_error", "injected failure", "server_error")
+                        continue
+                    if st["vad"] and not st["speaking"] and chunk:
+                        st["speaking"] = True
+                        st["item"] = f"item_{st['items'] + 1:04d}"
+                        await send("input_audio_buffer.speech_started", audio_start_ms=ms(st["got"] - len(chunk)),
+                                   item_id=st["item"])
+                    while st["vad"] and st["seg"] < len(cfg.rt_segments) and ms(st["got"]) >= cfg.rt_segments[st["seg"]][0]:
+                        text = cfg.rt_segments[st["seg"]][1]
+                        st["seg"] += 1
+                        await send("input_audio_buffer.speech_stopped", audio_end_ms=ms(st["got"]), item_id=st["item"])
+                        st["speaking"] = False
+                        await transcribe(text)
+                elif kind == "input_audio_buffer.commit":
+                    if st["pending"] == 0:
+                        await error(EMPTY_COMMIT, "buffer too small: no audio since the last commit")
+                        continue
+                    whole, said = heard_text(), st["said"]
+                    rest = whole[len(said):] if whole.startswith(said) else ("" if said else whole)
+                    st["speaking"] = False
+                    await transcribe(rest, fail=cfg.rt_fail_item)
+                elif kind == "input_audio_buffer.clear":
+                    st["pending"] = 0
+                    await send("input_audio_buffer.cleared")
+                else:
+                    await error("invalid_event", f"unknown event type {kind!r}")
+        except WebSocketDisconnect:
+            return
 
     return app
 

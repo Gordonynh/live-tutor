@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel
@@ -88,4 +89,54 @@ class SttPort(Protocol):
                          words: bool = False) -> SttResult:
         """``words=True`` asks for word timestamps (verbose_json + timestamp_granularities=word);
         raises if the model cannot give them. Failures raise ``tutor.providers.ProviderError``."""
+        ...
+
+
+@runtime_checkable
+class SttStream(Protocol):
+    """One streamed utterance being recognised (v0.7, docs/V05-ARCH.md §6.7; handoff docs/handoff/V07-contracts.md §6).
+    Holds the audio in memory only (on its way to the provider); nothing is written to disk or logged, and it is
+    dropped on ``close`` / ``abort``. The session keeps its own in-memory copy (at most 20 s) for a whole-utterance
+    fallback and drops it with the result. Used by one task at a time, except that ``partials`` is read by a second
+    task while the first one feeds."""
+
+    async def feed(self, pcm: bytes) -> None:
+        """Raw PCM16LE mono audio at the rate given to ``open``, any even number of bytes (the session passes the
+        page's 1024-byte frames as they come). Order is the order of calls. The session never feeds more than
+        ``contracts.session.UTTER_MAX_BYTES`` in all. Raises ``tutor.providers.ProviderError`` when the provider
+        failed (handshake refused, error event, connection lost); after that only ``abort`` is valid."""
+        ...
+
+    def partials(self) -> AsyncIterator[str]:
+        """The recogniser's current guess, each time it changes: the whole text so far (not a difference). Ends
+        when the stream is closed, aborted or failed; never raises for a provider failure (``feed`` / ``close``
+        do). May yield nothing at all. The session throttles to ``asr.partial`` (150 ms); this does not."""
+        ...
+
+    async def close(self) -> SttResult:
+        """No more audio: finish and return the final transcript (``text`` may be empty; ``dur`` = ms of audio fed).
+        Raises ``ProviderError`` on failure (the session may then transcribe its own copy with ``SttPort``).
+        The caller bounds it with a timeout and calls ``abort`` if it expires."""
+        ...
+
+    async def abort(self) -> None:
+        """Drop the audio and the provider connection without a result. Idempotent, never raises, safe after
+        ``close`` or a failure."""
+        ...
+
+
+@runtime_checkable
+class StreamSttPort(Protocol):
+    """Streaming server speech recognition (v0.7, §6.7): implementations are the OpenAI-compatible realtime
+    transcription session (main), the DashScope realtime adapter (optional) and a sherpa-onnx stub (local). Each
+    networked one has a wire-format mock in ``tutor.testing``."""
+
+    name: str  # e.g. "openai-realtime:gpt-4o-transcribe"; shown in ready.stt
+
+    async def open(self, rate: int = 16000, language: str | None = "zh", *,
+                   hotwords: list[str] | None = None) -> SttStream:
+        """Start one utterance. ``rate`` is ``contracts.session.UTTER_RATE``; ``hotwords`` are the lesson's terms
+        (at most 200 characters in all), passed where the provider has a prompt or vocabulary, else ignored.
+        Raises ``ProviderError`` when the provider cannot be reached or refuses; the session then falls back to
+        whole-utterance recognition."""
         ...

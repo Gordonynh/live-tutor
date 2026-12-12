@@ -88,6 +88,9 @@ test.describe('settings page (stand-in API)', () => {
     await expect(role(page, 'answerer')).toContainText('通过 · 42 毫秒');
 
     await role(page, 'tts').locator('select').first().selectOption({ label: 'tts-1' });
+    // the voice field is a text box until the voice list arrives, then a list: wait for the list (FIX7 nit:
+    // selecting too early raced the fetch and flaked)
+    await expect(role(page, 'tts').getByLabel('音色', { exact: true })).toHaveJSProperty('tagName', 'SELECT');
     await role(page, 'tts').getByLabel('音色', { exact: true }).selectOption('nova');
     await role(page, 'tts').getByRole('button', { name: '保存音色和语速' }).click();
     await expect(page.getByTestId('role-tts-now')).toContainText('tts-1 · nova');

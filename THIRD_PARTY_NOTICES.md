@@ -46,3 +46,35 @@ DeepTutor's own `THIRD_PARTY_NOTICES.md` lists three third-party sources (CSSwit
 Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinking-orbs, MIT —
 `web/vendor/thinking-orbs/`). None of those parts is copied here, so none of their notices
 applies; anyone copying from those DeepTutor files must add the matching MIT notice to this file.
+
+## Binary assets shipped with the web app (v0.7)
+
+`scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
+them against pinned SHA-256 sums and the build emits them under `dist/voice-models/` (in dev they are
+served from `node_modules`). They are not modified.
+
+| Shipped file | Taken from | Licence |
+|---|---|---|
+| `voice-models/silero_vad_v5.onnx` | npm `@ricky0123/vad-web` 0.0.31 (`dist/silero_vad_v5.onnx`), which redistributes the Silero VAD v5 model ([snakers4/silero-vad](https://github.com/snakers4/silero-vad)) | Silero VAD: MIT, Copyright (c) 2020-present Silero Team — text in [`licenses/silero-vad-LICENSE.txt`](licenses/silero-vad-LICENSE.txt); the npm package: ISC — text in [`licenses/vad-web-LICENSE.txt`](licenses/vad-web-LICENSE.txt) (the package declares ISC but ships no LICENSE file, see the note there) |
+| `voice-models/ort-wasm-simd-threaded.wasm` | npm `onnxruntime-web` 1.31.1 (`dist/`) | ONNX Runtime itself: MIT, Copyright (c) Microsoft Corporation — text in [`licenses/onnxruntime-LICENSE.txt`](licenses/onnxruntime-LICENSE.txt); plus the libraries statically linked into the wasm, see below |
+
+**The ORT wasm is not "just MIT".** It is a static build of ONNX Runtime together with the third-party
+libraries ONNX Runtime vendors, and their notices travel with the binary. The npm package ships no
+`ThirdPartyNotices.txt`; the authoritative list is `ThirdPartyNotices.txt` in the ONNX Runtime source tree
+at tag `v1.31.1` (<https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt>). It was
+**not** copied here (no network fetches in this work): copy it verbatim to
+`licenses/onnxruntime-ThirdPartyNotices.txt` before the web build is distributed outside this machine.
+From that file and the ORT build, the wasm is expected to contain at least (unverified against the binary,
+listed so nobody mistakes the build for MIT-only): Eigen (MPL-2.0), Abseil (Apache-2.0), FlatBuffers
+(Apache-2.0), Protocol Buffers lite (BSD-3-Clause), ONNX (Apache-2.0), XNNPACK, pthreadpool, cpuinfo and
+FP16 (BSD), SafeInt, GSL, date and nlohmann/json (MIT), Boost.Mp11 (BSL-1.0) and the Emscripten runtime
+(MIT / University of Illinois NCSA). None of these is GPL or AGPL.
+
+## Test material not in the repository (v0.7)
+
+`fixtures/audio/*.wav` and `fixtures/audio/labels.json` are synthetic adult speech generated on each developer's
+own Mac with the macOS `say` command (voices Tingting and Meijia) by `fixtures/audio/make_fixtures.py`. Apple's
+macOS licence covers those system voices for personal use and does not allow redistributing their output, so
+the clips are git-ignored and never committed or shipped; the test runners generate them locally
+(`--ensure`). If shareable clips are ever needed, use AISHELL-1 (Apache-2.0) excerpts or an adult's own
+recording made with written consent (V05-ARCH §10), and list them here.

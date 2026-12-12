@@ -127,6 +127,7 @@ test('a question after the last sentence is answered and the lesson stays finish
   // the space bar, then never mind: the lesson must not start over
   await page.locator('body').press('Space');
   await expect(page.getByTestId('status')).toHaveText('在听…');
+  await page.waitForTimeout(350); // §6.5: button and Space share one 300 ms debounce (FIX7 item 13)
   await page.getByTestId('interrupt').click();
   await expect(page.getByTestId('status')).toHaveText('讲完了');
   expect(await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.time)).toBe(duration);

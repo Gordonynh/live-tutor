@@ -1,42 +1,27 @@
 // Server speech recognition end to end in real Chrome (v0.4, docs/V04-ARCH.md §5.3): Chrome's fake
-// microphone plays a generated tone (1.2 s "speech", then silence), the page records it with the
-// AudioWorklet, cuts it at the silence and sends `utter` + one binary WAV frame; the session service
+// microphone plays a fixture clip of synthetic speech, the page records it (v0.7: the always-on uplink,
+// whole-utterance path because `ready` offers no stream), cuts it at the silence and sends `utter` + one
+// binary WAV frame; the session service
 // is played by the test (`page.routeWebSocket`) and answers `asr.final` like a mock STT model. No
 // tutor process, no real recogniser, no network.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 const QUESTION = '为什么角BED是平面角';
 const ANSWER = '这是讲题服务的回答。';
 
-/** 16-bit mono WAV: 0.5 s silence, 1.2 s of a 440 Hz tone, 2.5 s silence (Chrome loops it). */
+/**
+ * The fake microphone: WP7-A's fixture clip (fixtures/audio/ask-tingting.wav, a synthetic adult voice generated
+ * locally with macOS say; 1.2 s of silence, 2.9 s of speech, 1.5 s of silence; Chrome loops it). v0.7: the
+ * uplink's gate only keeps an utterance its voice detector hears as speech (sileroWorker does not take a pure
+ * tone for a voice), so the old 440 Hz tone no longer stands in for a student.
+ */
 function fakeVoiceWav(): string {
-  const rate = 16000;
-  const parts: [number, number][] = [[0.5, 0], [1.2, 0.4], [2.5, 0]];
-  const n = parts.reduce((s, [sec]) => s + Math.round(sec * rate), 0);
-  const buf = Buffer.alloc(44 + n * 2);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + n * 2, 4);
-  buf.write('WAVEfmt ', 8);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(rate, 24);
-  buf.writeUInt32LE(rate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(n * 2, 40);
-  let i = 0;
-  for (const [sec, amp] of parts) {
-    for (let k = 0; k < Math.round(sec * rate); k++, i++) {
-      buf.writeInt16LE(Math.round(amp * 32767 * Math.sin((2 * Math.PI * 440 * k) / rate)), 44 + i * 2);
-    }
-  }
   const file = join(tmpdir(), 'lt-e2e-fake-voice.wav');
-  writeFileSync(file, buf);
+  writeFileSync(file, readFileSync(fileURLToPath(new URL('../../../fixtures/audio/ask-tingting.wav', import.meta.url))));
   return file;
 }
 

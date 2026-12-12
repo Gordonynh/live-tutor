@@ -180,7 +180,7 @@
 | VAD 种类 | `ClientCaps.vad`：`silero` / `rms` / `none` | — | — | — | — | `DetectorKind` | `detector` | — | 已有 |
 | 检测事件 | `onset`（疑似）/ `voiced`（确认）/ `quiet`（说完） | — | — | — | — | `DetectorEdge`（`hint` / `rise` / `fall`） | — | — | v0.7 |
 | 语音门 | `gate`：`closed` / `open` / `tail` | — | — | — | — | `SpeechGate`（`shut` / `passing` / `hangover`） | — | — | v0.7 |
-| 预录 | `preRoll`（27 帧 ≈ 864 ms） | — | — | — | — | `Lookback` | — | 预录 | v0.7 |
+| 预录 | `preRoll`（27 帧 ≈ 864 ms；外放时为最近一段像人声的帧加 3 帧引入，最多 47 帧 ≈ 1504 ms，FIX7） | — | — | — | — | `Lookback` | — | 预录 | v0.7 |
 | 声学回声门 | `echoGate` | — | — | — | 能量门 | `EchoGuard` | 能量门 | 能量门 | v0.7 |
 | 打断后的回声复检 | `echoGate.recheck()` | — | — | — | — | `EchoAudit` | — | — | v0.7 |
 | 文本层回声判定 | `is_echo`（`voice/echo.py`） | — | — | — | — | — | — | — | 已有 |
@@ -240,7 +240,7 @@
 
 - **v0.5**：`tier`（`exact` / `general`）、`calc`、`line1d`、`diagram`、`angle`（diagram 语句）、`tab`、`tab pair`、`pic`、`#tag`、`mark #tag …`（`OpLineMark`，`k:"line.mark"`）、文字角色 `term` / `quote`、行内强调 `Run.mark`（`stress` / `shade` / `rule` / `ring`）、`scheme`（`LessonScheme`、`SchemePart`、`kind`：`read` / `idea` / `solve` / `verify` / `recap`）、`aim`、`brief`、`SchemeRail`、`vet`（`VetBasis`、`Claim`、`VetState`：`ok` / `open` / `bad`、`Op.vet`、`Op.vet_why`（含 `premise` / `unit` / `plot` / `model`）、`Utt.vet`、`chain`、`binds`）、规则 2G（G1–G8）、`dual@v1`、`CalcFig.dual`（`agree` / `differ` / `skipped`）、`Fact.vet`、`golden_check.py`、`vet_cut`、`VetLegend`、`Unsupported`（异常）、提示词 `fig@v2` / `scheme@v1` / `script@v2` / `repair@v2`、`PrepProgress.step` 新取值 `scheme` / `vet`、`LessonState.tier`。
 - **v0.6**：`poll`、`opt`、`expect`、`wait_ms`、`why=`、poll 讲稿行 `+` / `-` / `=`、`polling`、`reply`、`poll.result`（`outcome`：`right` / `wrong` / `unclear` / `question` / `skipped`）、`poll.timeout`、`poll.result.utts`、`poll_dropped`、`judge`、`tutor.state`、`notice`、`PollCard`、`PollTimer`、`NoticeStack`、`swap`、`wipe`、`page`、`b0`、`stanza.ready`（备课 SSE 事件）、`REVEAL_COST`、`pen_queue`、`sweep`、`sweepFront`、`PenTip`、`sketch.ts`、`Stroke`、`inkUnits`、`inkTimes`、`glyphRuns`、`breakLines`、`OutputLatency`、`syncMs`、`FrameCadence`、`BoardTheme`、`boardReader`、`boardLint`、`layoutDigest`、`reducedMotion`、`data-lt-cover`、`speed`、`lt.pref.*`、提示词 `live@v2`、临场回答里的演算行 `% <calc 语句>`。
-- **v0.7**：`uplink`、`tap.worklet.ts`、`levelVad`、`sileroWorker`、`onset` / `voiced` / `quiet`、`gate`（`closed` / `open` / `tail`）、`preRoll`、`echoGate`、`bargeVerdict`、`micPolicy`、`muted`、`micState`、`micPermit`、`forceOpen`、`levelMeter`、`voiceBars`、`audioDigest`、`Dock`、`dockModel`、`micHint`、`linkStep`、`utter.open` / `utter.close`、`asr.partial`、`caps.update`、`ready.stream`、`StreamSttPort` / `SttStream`。
+- **v0.7**：`uplink`、`tap.worklet.ts`、`levelVad`、`sileroWorker`、`onset` / `voiced` / `quiet`、`gate`（`closed` / `open` / `tail`）、`preRoll`、`echoGate`、`bargeVerdict`、`micPolicy`、`muted`、`micState`、`micPermit`、`forceOpen`、`levelMeter`、`voiceBars`、`audioDigest`、`Dock`、`dockModel`、`micHint`、`linkStep`、`utter.open` / `utter.close`、`asr.partial`、`caps.update`、`ready.stream`、`StreamSttPort` / `SttStream`。FIX7 补充：`FrameClock`（`uplink/clock.ts`，按 worklet 的上下文时钟给上行帧定采集时刻）、`PRE_ECHO_FRAMES` / `PRE_LEAD` / `PRE_GAP`（预录）、`STREAM_STALL`（服务端流式识别「卡住」的失败码）。
 - **v0.8**：`stream`、`sample0`、`live.times`、`live.sealed`、`ring.worklet.ts`、`streamClip.ts`、`resample4`、`plane2d`、`slider`、`pic` 的生成插图、`TtsPort.stream`。
 
 ## 10 一词多义：读规格时特别注意

@@ -54,7 +54,7 @@ function harness(over: Partial<VoiceDeps> = {}, opts: VoiceOptions = {}) {
     events: [] as VoiceEvent[],
     client: null as unknown as VoiceClient,
     /** events since the last call, without phase changes */
-    take: () => h.events.splice(0).filter((e) => e.type !== 'phase').map((e) => e.type),
+    take: () => h.events.splice(0).filter((e) => e.type !== 'phase' && (e.type as string) !== 'mic').map((e) => e.type),
     get ws() {
       return FakeSocket.all.at(-1)!;
     },
@@ -121,7 +121,7 @@ describe('VoiceClient', () => {
     ]);
     h.ws.down(READY);
     expect(h.client.phase).toBe('idle');
-    expect(h.events).toEqual([
+    expect(h.events.filter((e) => (e.type as string) !== 'mic')).toEqual([
       { type: 'caps', asr: true, vad: false }, // the recogniser is there, the detector still loading
       { type: 'caps', asr: true, vad: true },
       { type: 'ready', session: 's1', asr: 'web-speech', tts: 'none', model: 'echo' },
@@ -229,6 +229,9 @@ describe('VoiceClient', () => {
     expect(h.ws.take()).toEqual(['halt:button']);
     expect(h.take()).toEqual(['pause', 'drop']);
 
+    h.keys.dispatchEvent(space()); // within 300 ms: the same press (debounce)
+    expect(h.client.phase).toBe('listening');
+    vi.advanceTimersByTime(300);
     h.keys.dispatchEvent(space()); // never mind
     expect(h.client.phase).toBe('idle');
     expect(h.ws.take()).toEqual(['resume']);
@@ -339,21 +342,22 @@ describe('VoiceClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     off.ws.open();
     await quiet;
-    expect(off.events).toEqual([{ type: 'caps', asr: true, vad: false }]);
+    const noMic = (h: { events: VoiceEvent[] }) => h.events.filter((e) => (e.type as string) !== 'mic');
+    expect(noMic(off)).toEqual([{ type: 'caps', asr: true, vad: false }]);
 
     const on = harness();
     const loud = on.client.start('p01');
     await vi.advanceTimersByTimeAsync(0);
     on.ws.open();
     await loud;
-    expect(on.events).toEqual([{ type: 'caps', asr: true, vad: false }, { type: 'caps', asr: true, vad: true }]);
+    expect(noMic(on)).toEqual([{ type: 'caps', asr: true, vad: false }, { type: 'caps', asr: true, vad: true }]);
 
     const typing = harness({}, { mic: false });
     const mute = typing.client.start('p01');
     await vi.advanceTimersByTimeAsync(0);
     typing.ws.open();
     await mute;
-    expect(typing.events).toEqual([{ type: 'caps', asr: false, vad: false }]);
+    expect(noMic(typing)).toEqual([{ type: 'caps', asr: false, vad: false }]);
     expect(typing.asr).toBeNull();
   });
 
@@ -386,8 +390,11 @@ describe('VoiceClient', () => {
     expect(h.asrOps).toEqual(['start']);
     expect(h.take()).toEqual(['caps', 'caps']);
     expect(h.client.caps).toMatchObject({ aec: true, asr: 'speech', vad: 'silero' });
+    // v0.7: the late microphone is reported upstream (caps.update), once per change
+    const updates = h.ws.sent.filter((m) => m.t === 'caps.update');
+    expect(updates.at(-1)).toEqual({ t: 'caps.update', caps: { aec: true, route: 'local', asr: 'speech', vad: 'silero' } });
     h.asr!.onFinal('BE 怎么算');
-    expect(h.ws.take()).toEqual(['halt:button', 'ask:speech:BE 怎么算']);
+    expect(h.ws.take().filter((t) => t !== 'caps.update')).toEqual(['halt:button', 'ask:speech:BE 怎么算']);
   });
 
   it('button listening survives the recogniser giving up, then asks for typing and goes on (review defect 4)', async () => {

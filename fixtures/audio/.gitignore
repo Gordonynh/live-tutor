@@ -1,0 +1,4 @@
+# Generated locally by make_fixtures.py (macOS say): Apple's licence does not allow redistributing
+# the system voices' output, so the clips and their labels stay out of the repository.
+*.wav
+labels.json

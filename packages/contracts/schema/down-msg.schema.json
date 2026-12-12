@@ -2,7 +2,7 @@
   "$defs": {
     "AsrFinal": {
       "additionalProperties": false,
-      "description": "Transcript of an ``utter`` (v0.4). Empty text: nothing was recognised.",
+      "description": "Transcript of an ``utter`` (v0.4) or of a streamed utterance (v0.7, ``id`` = the utter.open id, sent after\nits ``utter.close`` with reason end / max, or when it reached ``UTTER_MAX_MS``). Empty text: nothing was\nrecognised.",
       "properties": {
         "id": {
           "anyOf": [
@@ -14,7 +14,7 @@
             }
           ],
           "default": null,
-          "description": "the utter id",
+          "description": "the utter / utter.open id",
           "title": "Id"
         },
         "t": {
@@ -34,12 +34,53 @@
       "title": "AsrFinal",
       "type": "object"
     },
+    "AsrPartial": {
+      "additionalProperties": false,
+      "description": "v0.7: the recogniser's current guess for the streamed utterance ``id``: the whole text so far, which replaces\nthe previous partial of that id (it may change earlier characters). Subtitle only: the page never acts on it.\nAt most one per ``PARTIAL_GAP_MS`` (150 ms) per id, none after that id's ``asr.final``; a recogniser may give\nnone at all. Never logged.",
+      "properties": {
+        "id": {
+          "description": "the utter.open id",
+          "title": "Id",
+          "type": "string"
+        },
+        "t": {
+          "const": "asr.partial",
+          "title": "T",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "text"
+      ],
+      "title": "AsrPartial",
+      "type": "object"
+    },
     "ErrorMsg": {
       "additionalProperties": false,
+      "description": "Codes about audio: asr_unavailable, asr_failed, audio_too_long, bad_message (handoff V07-contracts.md §5).",
       "properties": {
         "code": {
           "title": "Code",
           "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.7: the utter / utter.open id the error is about; absent for other errors",
+          "title": "Id"
         },
         "message": {
           "title": "Message",
@@ -2150,6 +2191,18 @@
           "title": "Session",
           "type": "string"
         },
+        "stream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadyStream"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.7: streaming paths of this session; absent = none (v0.6 servers)"
+        },
         "stt": {
           "anyOf": [
             {
@@ -2199,6 +2252,28 @@
         "model"
       ],
       "title": "Ready",
+      "type": "object"
+    },
+    "ReadyStream": {
+      "additionalProperties": false,
+      "description": "v0.7 ``ready.stream``: which streaming paths the server offers this session.",
+      "properties": {
+        "asr": {
+          "description": "streaming recognition: the page may send utter.open + PCM frames + utter.close (only when caps.asr is stream); false: whole utterances (utter + WAV) only",
+          "title": "Asr",
+          "type": "boolean"
+        },
+        "tts": {
+          "description": "streamed audio of live answers (v0.8); always false in v0.7",
+          "title": "Tts",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "asr",
+        "tts"
+      ],
+      "title": "ReadyStream",
       "type": "object"
     },
     "ResumeAt": {
@@ -2579,6 +2654,7 @@
   "discriminator": {
     "mapping": {
       "asr.final": "#/$defs/AsrFinal",
+      "asr.partial": "#/$defs/AsrPartial",
       "error": "#/$defs/ErrorMsg",
       "live.utt": "#/$defs/LiveUtt",
       "notice": "#/$defs/Notice",
@@ -2617,6 +2693,9 @@
     },
     {
       "$ref": "#/$defs/Notice"
+    },
+    {
+      "$ref": "#/$defs/AsrPartial"
     }
   ]
 }

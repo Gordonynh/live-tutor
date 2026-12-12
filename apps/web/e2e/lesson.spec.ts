@@ -148,6 +148,7 @@ test('a lesson of the tutor service plays its audio and answers through the sess
   await page.waitForFunction(() => (window as unknown as { __lt: Hook }).__lt.player.position().utt === 'qa.q1.u1', null, { timeout: 15_000 });
   await page.getByTestId('interrupt').click(); // stop the answer; the lesson stays where it was interrupted
   await expect(page.getByTestId('status')).toHaveText('在听…');
+  await page.waitForTimeout(350); // v0.7 §6.5: presses closer than 300 ms are one press (debounce)
   await page.getByTestId('interrupt').click(); // never mind, go on
   await expect(page.getByTestId('status')).not.toHaveText('在听…');
   expect(errors).toEqual([]);

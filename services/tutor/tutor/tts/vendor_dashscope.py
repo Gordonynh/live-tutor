@@ -16,6 +16,12 @@
   whose first word starts before the previous one ends is shifted [未验证 with a real key].
 * Paraformer / Fun-ASR realtime recognition (DeepTutor's adapter): 16 kHz mono WAV in binary frames;
   ``sentence.words`` (``begin_time`` / ``end_time`` ms) when word timestamps are asked for [未验证].
+* v0.7 streaming (docs/V05-ARCH.md §6.7, WP7-F): ``DashScopeStt.open`` is also a ``StreamSttPort``. The same
+  ``run-task`` with ``format: "pcm"``, then the page's PCM pushed as it arrives (gathered to 100 ms,
+  ``_STREAM_CHUNK``), ``finish-task`` on close. ``result-generated`` events carry the sentence being heard
+  (``sentence_end`` false: still changing; true: settled); the partial text is every sentence so far, in
+  ``begin_time`` order. ``tutor.testing.mock_dashscope`` replays this wire format. Hotwords are not sent (the
+  service takes a ``vocabulary_id`` made beforehand through another API) [未验证 with a real key].
 
 Endpoint: ``wss://<host>/api-ws/v1/inference`` derived from the connection's host (the
 compatible-mode base of the 百炼 preset works); ``Authorization: Bearer <key>``.
@@ -24,9 +30,12 @@ compatible-mode base of the 百炼 preset works); ``Authorization: Bearer <key>`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import math
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -40,7 +49,10 @@ from .openai_compat import tts_name
 from .speech_http import speech_error, tts_call
 from .wav import audio_ms, wav_info
 
+log = logging.getLogger("tutor.voice")
+
 _FRAME = 12800
+_STREAM_CHUNK = 3200  # 100 ms of 16 kHz PCM16, the frame size the service recommends
 _FAIL_CODES = {"InvalidApiKey": "auth", "AccessDenied": "forbidden", "Throttling": "rate_limited",
                "Arrearage": "quota", "InvalidParameter": "bad_request", "ModelNotFound": "not_found"}
 
@@ -267,7 +279,7 @@ class DashScopeStt:
             raise _ws_error(exc) from None
         except (ValueError, TypeError):
             raise speech_error("invalid_response", detail="bad event") from None
-        ordered = [found[k] for k in sorted(found, key=lambda k: (found[k].get("begin_time") or 0))]
+        ordered = _ordered(found)
         text = "".join(s["text"] for s in ordered).strip()
         res = SttResult(text=text, dur=ms, language=language)
         if want_words:
@@ -275,3 +287,189 @@ class DashScopeStt:
             if text and not res.words:
                 raise speech_error("unsupported", public="识别服务没有返回字级时间戳")
         return res
+
+    # ---------------------------------------------------------------- v0.7 streaming (StreamSttPort)
+
+    async def open(self, rate: int = 16000, language: str | None = "zh", *,
+                   hotwords: list[str] | None = None) -> "DashScopeStream":
+        """One streamed utterance: ``run-task`` (PCM), wait for ``task-started``. ``hotwords`` are ignored."""
+        if rate != 16000:
+            raise speech_error("bad_request", detail=f"rate {rate}")
+        lang = language or self.language
+        task_id = uuid.uuid4().hex
+        params: dict[str, Any] = {"format": "pcm", "sample_rate": rate}
+        if lang:
+            params["language_hints"] = [lang]
+        run = {"header": _header("run-task", task_id),
+               "payload": {"model": self.model, "task_group": "audio", "task": "asr", "function": "recognition",
+                           "input": {}, "parameters": params}}
+        headers = {**(self.conn.headers or {}), "Authorization": f"Bearer {self.conn.api_key}"}
+        http = aiohttp.ClientSession()
+        ws: aiohttp.ClientWebSocketResponse | None = None
+        try:
+            async with asyncio.timeout(min(self.timeout_s, 8.0)):
+                ws = await http.ws_connect(ws_url(self.conn.base_url), headers=headers, heartbeat=30)
+                await ws.send_str(json.dumps(run, ensure_ascii=False))
+                await _expect_started(ws, task_id)
+        except BaseException as exc:
+            if ws is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
+            with contextlib.suppress(Exception):
+                await http.close()
+            if isinstance(exc, ProviderError):
+                raise
+            if isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError, ConnectionError)):
+                raise _ws_error(exc) from None
+            if isinstance(exc, (ValueError, TypeError)):
+                raise speech_error("invalid_response", detail="bad event") from None
+            raise
+        return DashScopeStream(http, ws, task_id, language=lang, close_timeout_s=self.timeout_s)
+
+
+def _ordered(found: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [found[k] for k in sorted(found, key=lambda k: (found[k].get("begin_time") or 0))]
+
+
+class DashScopeStream:
+    """One utterance on a Paraformer / Fun-ASR realtime task (``contracts.ports.SttStream``). Audio stays in
+    memory (at most one 100 ms chunk is held back); nothing is logged but lengths."""
+
+    def __init__(self, http: aiohttp.ClientSession, ws: aiohttp.ClientWebSocketResponse, task_id: str, *,
+                 language: str | None, close_timeout_s: float = 15.0) -> None:
+        self._http, self._ws, self._task_id = http, ws, task_id
+        self._language = language
+        self._close_timeout_s = close_timeout_s
+        self._held = bytearray()  # PCM not yet sent (under one chunk)
+        self._fed = 0
+        self._found: dict[Any, dict[str, Any]] = {}
+        self._error: ProviderError | None = None
+        self._finished = asyncio.Event()
+        self._closed = False
+        self._q: asyncio.Queue[str | None] = asyncio.Queue()
+        self._last = ""
+        self._ended = False
+        self._reader: asyncio.Task[None] | None = asyncio.create_task(self._read())
+
+    async def feed(self, pcm: bytes) -> None:
+        if self._error is not None:
+            raise self._error
+        if self._closed:
+            raise speech_error("bad_request", detail="feed after close")
+        self._held += pcm
+        self._fed += len(pcm)
+        if len(self._held) >= _STREAM_CHUNK:
+            await self._flush()
+
+    async def _flush(self) -> None:
+        if not self._held:
+            return
+        chunk, self._held = bytes(self._held), bytearray()
+        try:
+            await self._ws.send_bytes(chunk)
+        except (aiohttp.ClientError, ConnectionError, RuntimeError) as exc:
+            self._fail(_ws_error(exc))
+        finally:
+            del chunk
+        if self._error is not None:
+            raise self._error
+
+    async def partials(self) -> AsyncIterator[str]:
+        while True:
+            item = await self._q.get()
+            if item is None:
+                self._q.put_nowait(None)
+                return
+            yield item
+
+    async def close(self) -> SttResult:
+        if self._error is not None:
+            raise self._error
+        if self._closed:
+            raise speech_error("bad_request", detail="closed twice")
+        self._closed = True
+        try:
+            await self._flush()
+            try:
+                await self._ws.send_str(json.dumps({"header": _header("finish-task", self._task_id),
+                                                    "payload": {"input": {}}}))
+            except (aiohttp.ClientError, ConnectionError, RuntimeError) as exc:
+                self._fail(_ws_error(exc))
+            try:
+                async with asyncio.timeout(self._close_timeout_s):
+                    await self._finished.wait()
+            except TimeoutError:
+                self._fail(speech_error("timeout", detail="no task-finished"))
+            if self._error is not None:
+                raise self._error
+            return SttResult(text=self._text(), dur=self._fed * 1000 // 32000, language=self._language)
+        finally:
+            await self._shutdown()
+
+    async def abort(self) -> None:
+        self._closed = True
+        self._held = bytearray()
+        await self._shutdown()
+
+    def _text(self) -> str:
+        return "".join(s["text"] for s in _ordered(self._found)).strip()
+
+    def _put(self, text: str) -> None:
+        if not self._ended and text != self._last:
+            self._last = text
+            self._q.put_nowait(text)
+
+    def _end(self) -> None:
+        if not self._ended:
+            self._ended = True
+            self._q.put_nowait(None)
+
+    def _fail(self, err: ProviderError) -> None:
+        if self._error is None:
+            self._error = err
+            log.info("dashscope stream failed (%s)", err.code)
+        self._finished.set()
+        self._end()
+
+    async def _read(self) -> None:
+        try:
+            async for msg in self._ws:
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    continue
+                data = json.loads(msg.data) or {}
+                header = data.get("header") or {}
+                event = header.get("event")
+                if event == "task-failed":
+                    self._fail(_task_failed(header))
+                    return
+                if event in ("result-generated", "task-finished"):
+                    sentence = ((data.get("payload") or {}).get("output") or {}).get("sentence")
+                    for s in sentence if isinstance(sentence, list) else [sentence]:
+                        if isinstance(s, dict) and not s.get("heartbeat") and isinstance(s.get("text"), str):
+                            self._found[s.get("sentence_id", s.get("begin_time", 0))] = s
+                    self._put(self._text())
+                if event == "task-finished":
+                    self._finished.set()
+                    self._end()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except (ValueError, TypeError, AttributeError):
+            self._fail(speech_error("invalid_response", detail="bad event"))
+            return
+        except Exception as exc:  # noqa: BLE001 - a dropped connection fails this stream
+            self._fail(_ws_error(exc))
+            return
+        if not self._finished.is_set():
+            self._fail(speech_error("unreachable", detail="websocket closed early"))
+
+    async def _shutdown(self) -> None:
+        self._end()
+        reader, self._reader = self._reader, None
+        if reader is not None and reader is not asyncio.current_task():
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+        with contextlib.suppress(Exception):
+            await self._ws.close()
+        with contextlib.suppress(Exception):
+            await self._http.close()

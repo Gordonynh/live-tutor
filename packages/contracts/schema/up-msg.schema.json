@@ -62,6 +62,26 @@
       "title": "BargeOnset",
       "type": "object"
     },
+    "CapsUpdate": {
+      "additionalProperties": false,
+      "description": "v0.7: the page's capabilities changed after greet: the microphone became ready late (``aec`` now known), the\nVAD was upgraded to silero (or fell back to rms), or the page reconnected. ``caps`` is the whole set again, not a\ndifference; the server replaces its copy and does not answer. Before greet it is an error like any message.",
+      "properties": {
+        "caps": {
+          "$ref": "#/$defs/ClientCaps"
+        },
+        "t": {
+          "const": "caps.update",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "caps"
+      ],
+      "title": "CapsUpdate",
+      "type": "object"
+    },
     "ClientCaps": {
       "additionalProperties": false,
       "properties": {
@@ -71,10 +91,11 @@
           "type": "boolean"
         },
         "asr": {
-          "description": "speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3)",
+          "description": "speech = browser Web Speech API; server = the page records the question and sends it as utter + one binary frame, the server transcribes (docs/V04-ARCH.md §5.3); stream (v0.7) = the page can also stream it as utter.open + PCM frames + utter.close, and does so only when ready.stream.asr is true (otherwise it uses utter + WAV as for server)",
           "enum": [
             "speech",
             "server",
+            "stream",
             "none"
           ],
           "title": "Asr",
@@ -398,12 +419,83 @@
       ],
       "title": "Utter",
       "type": "object"
+    },
+    "UtterClose": {
+      "additionalProperties": false,
+      "description": "v0.7: the streamed utterance ``id`` ends; no more binary frames belong to it. ``end`` / ``max``: the server\nfinishes recognition and sends ``asr.final`` (same id). ``abort``: the audio is dropped, nothing is sent. A\nclose for an id the server already finished (it reached ``UTTER_MAX_MS`` first) or does not know is ignored.",
+      "properties": {
+        "id": {
+          "description": "the utter.open id",
+          "title": "Id",
+          "type": "string"
+        },
+        "reason": {
+          "description": "end = the student stopped (the gate closed after its tail): finish and answer asr.final; max = the stream reached 20 s: finish with what there is; abort = the page gives up (muted, echo, leaving): drop the audio, send nothing for this id",
+          "enum": [
+            "end",
+            "max",
+            "abort"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "t": {
+          "const": "utter.close",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "reason"
+      ],
+      "title": "UtterClose",
+      "type": "object"
+    },
+    "UtterOpen": {
+      "additionalProperties": false,
+      "description": "v0.7: the speech gate opened; a streamed utterance starts. Every binary frame after it, until\n``utter.close`` with the same ``id``, is raw audio of this utterance: PCM16LE, mono, 16 kHz, no header,\n``UTTER_FRAME_BYTES`` (1024) bytes each, sent as WebSocket binary frames (never base64). The first ``pre_ms``\nof audio is pre-roll recorded before the gate opened, so the first syllable is not lost. Sent only after\n``ready.stream.asr`` was true; when it interrupts the tutor, ``halt`` goes first. At most one stream is open:\na new ``utter.open`` or ``utter`` aborts the open one (no ``asr.final`` for it). The server keeps the audio in\nmemory only (at most ``UTTER_MAX_MS``) and answers ``asr.partial`` … ``asr.final`` with this id, or ``error``\nwith this id; the page then sends ``ask`` / ``reply`` with ``via: \"speech\"`` exactly as after a v0.4 ``utter``.",
+      "properties": {
+        "id": {
+          "description": "client-chosen, unique in the session (shared with utter ids); echoed in asr.partial, asr.final and error",
+          "title": "Id",
+          "type": "string"
+        },
+        "pre_ms": {
+          "description": "ms of pre-roll at the start of the stream (27 frames = 864 ms when the pre-roll is full, less at the start of a lesson); the frames carry it like any other audio",
+          "maximum": 2000,
+          "minimum": 0,
+          "title": "Pre Ms",
+          "type": "integer"
+        },
+        "rate": {
+          "const": 16000,
+          "description": "sample rate of the frames, Hz; the only value is 16000",
+          "title": "Rate",
+          "type": "integer"
+        },
+        "t": {
+          "const": "utter.open",
+          "title": "T",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "rate",
+        "pre_ms"
+      ],
+      "title": "UtterOpen",
+      "type": "object"
     }
   },
   "discriminator": {
     "mapping": {
       "ask": "#/$defs/Ask",
       "barge.onset": "#/$defs/BargeOnset",
+      "caps.update": "#/$defs/CapsUpdate",
       "greet": "#/$defs/Greet",
       "halt": "#/$defs/Halt",
       "poll.timeout": "#/$defs/PollTimeout",
@@ -411,7 +503,9 @@
       "reply": "#/$defs/Reply",
       "resume": "#/$defs/Resume",
       "typed": "#/$defs/Typed",
-      "utter": "#/$defs/Utter"
+      "utter": "#/$defs/Utter",
+      "utter.close": "#/$defs/UtterClose",
+      "utter.open": "#/$defs/UtterOpen"
     },
     "propertyName": "t"
   },
@@ -445,6 +539,15 @@
     },
     {
       "$ref": "#/$defs/PollTimeout"
+    },
+    {
+      "$ref": "#/$defs/CapsUpdate"
+    },
+    {
+      "$ref": "#/$defs/UtterOpen"
+    },
+    {
+      "$ref": "#/$defs/UtterClose"
     }
   ]
 }

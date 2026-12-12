@@ -1,5 +1,5 @@
 // @lt/board-runtime — board display-list player. No React in this package.
-export const RUNTIME_VERSION = '0.6.0';
+export const RUNTIME_VERSION = '0.7.0';
 
 export { AudioClock, ContextTime, FakeClock, PerfClock, type AudioContextLike, type AudioTimeSource, type Clock } from './clock';
 // v0.6 (WP6-J): audible-clock correction, sync offset, frame cadence
@@ -25,7 +25,7 @@ export { PEN, flightMs, pathArc, pathPoint, penAt, penEase, penPath, penSprite, 
 export { LIGHT_THEME, THEME_VARS, makeTheme, roleColors, themeVars, type BoardTheme } from './theme';
 export { BOWING, ROUGH, SKETCH, exactStroke, itemStrokes, pollCardGeom, pollCardHeight, pollCardSvg, POLL_CARD, sketchArc, sketchArrow, sketchEllipse, sketchLine, sketchPolygon, sketchRect, sketchSvg, sketchTip, strokes, strokesLength, type PollCardGeom, type SketchPen, type Stroke } from './figs';
 export { MaterialView, type MatOp } from './materialView';
-export { AudioEngine } from './audio';
+export { AudioEngine, DIP_HOLD_S, DIP_LEVEL, ENVELOPE_MS, FADE_S, GainLine, VOLUME_RAMP_S, envelopeAt, rmsEnvelope, type AudioEngineOptions } from './audio';
 export { boardText, canvasMeasurer, contextMeasurer, fontsReady, loadBoardFont, type TextContext } from './measure';
 export { ANSWER_TAIL_MS, Player, SPEEDS, type FrameCadencePort, type LoadOptions, type PlayerEvents, type PlayerOptions, type PlayerState, type Position } from './player';
 export { clamp, clamp01, easeInOut, easeOut, hashSeed, resolveUrl } from './util';

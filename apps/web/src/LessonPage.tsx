@@ -10,6 +10,9 @@ import { PollCard, RAIL_CSS, RAIL_TEXT, cardWritten, pollOfUtt, railMark, type R
 import { POLL_PROMPT, PollTimer, freezeCountdown, remainingOf, startCountdown, thawCountdown, type Countdown } from './lesson/PollTimer';
 import { readPrefs, writePref, type Prefs, type Speed } from './lesson/prefs';
 import { openness, withOpened } from './lesson/opened';
+import { Dock, DOCK_CSS } from './lesson/Dock';
+import { MicCard, watchMicPermit, type PermitQuery } from './lesson/MicCard';
+import { MIC_HINT_MS, UNHEARD_MS, dockModel, hasDockVoice, legacyMic, type DockVoice, type MicFrame, type MicPermit, type MicView } from './lesson/dockModel';
 import { LocalVoice } from './localVoice';
 import { hasPollVoice, type PageEvent, type PollVoice } from './voice/machine';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
@@ -38,7 +41,7 @@ interface Session {
 declare global {
   interface Window {
     /** test and debugging hook: the page's player, its clock when `?clock=fake`, and the voice bridge */
-    __lt?: { player: Player; clock: FakeClock | null; voice: VoiceBridge; ready: boolean };
+    __lt?: { player: Player; clock: FakeClock | null; voice: VoiceBridge; ready: boolean; dock?: DockVoice | null };
   }
 }
 
@@ -111,13 +114,17 @@ export function tallyLines(t: Tally): string[] {
   return lines;
 }
 
-/** P / T shortcuts (§8): only outside inputs, without modifiers, and never while an IME is composing. */
-export function shortcutOf(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'metaKey' | 'ctrlKey' | 'altKey' | 'isComposing' | 'keyCode' | 'target'>): 'play' | 'type' | null {
+/** P / T / M shortcuts (§8; M = mute, v0.7): only outside inputs, without modifiers, and never while an IME is composing. */
+export function shortcutOf(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'metaKey' | 'ctrlKey' | 'altKey' | 'isComposing' | 'keyCode' | 'target'>): 'play' | 'type' | 'mic' | null {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || isEditable(e.target)) return null;
   if (e.key === 'p' || e.key === 'P') return 'play';
   if (e.key === 't' || e.key === 'T') return 'type';
+  if (e.key === 'm' || e.key === 'M') return 'mic';
   return null;
 }
+
+/** Lessons whose first-time microphone hint has been shown on this page (V05 §8 `micHint`: once per lesson). */
+const hintedLessons = new Set<string>();
 
 function isEditable(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -336,6 +343,18 @@ export function LessonPage({ id }: { id: string }) {
   const [pollUi, setPollUi] = useState<PollUi | null>(null);
   const [railMarks, setRailMarks] = useState<Record<string, RailMark>>({});
   const [tally, setTally] = useState<Tally>(EMPTY_TALLY);
+  // ---- v0.7 dock (WP7-E): the microphone as the voice layer reports it (DockVoice), or as derived from a
+  // v0.6 voice layer's caps / mic_unavailable (legacyMic)
+  const dockRef = useRef<DockVoice | null>(null);
+  const [dockMic, setDockMic] = useState<MicView | null>(null);
+  const [frames, setFrames] = useState<((fn: MicFrame) => () => void) | null>(null);
+  const [micWanted, setMicWanted] = useState(false);
+  const [legacyCaps, setLegacyCaps] = useState<{ asr: boolean; vad: boolean } | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [permit, setPermit] = useState<MicPermit | null>(null);
+  const [hintDue, setHintDue] = useState(false);
+  const [unheard, setUnheard] = useState(false);
+  const [cardClosed, setCardClosed] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -595,11 +614,21 @@ export function LessonPage({ id }: { id: string }) {
 
         let lastChars = -1;
         let lastUtt: string | null = null;
+        /** v0.7 micHint: the first sentence heard on this page; the hint is due once the tutor is past it */
+        let firstUtt: string | null = null;
+        const hintNow = (): void => {
+          if (hintedLessons.has(id)) return;
+          hintedLessons.add(id);
+          setHintDue(true);
+          const timer = setTimeout(() => !dead && setHintDue(false), MIC_HINT_MS);
+          cleanup.push(() => clearTimeout(timer));
+        };
         // sentences whose numbers or claims could not all be vetted (Utt.vet, general tier); live answers are added as they come
         const openUtts = new Set<string>();
         cleanup.push(
           player.on('state', (s) => {
             setState(s);
+            if (firstUtt && (s === 'polling' || s === 'ended')) hintNow();
             pace();
             if (asking) show();
             if (s === 'ended' && streaming) say('sys', CATCH_UP_LINE);
@@ -608,6 +637,10 @@ export function LessonPage({ id }: { id: string }) {
           player.on('polling', onPolling),
           player.on('utt', (p) => {
             setStanza(p.stanza);
+            if (p.state === 'playing' && p.utt) {
+              if (!firstUtt) firstUtt = p.utt;
+              else if (p.utt !== firstUtt) hintNow();
+            }
             if (p.stanza) setRailStanza(p.stanza);
             setCapOpen(!!p.utt && openUtts.has(p.utt));
             // the card is up from the poll's first sentence until the lesson has moved past the poll
@@ -769,12 +802,14 @@ export function LessonPage({ id }: { id: string }) {
             case 'caps': // the microphone settles after `ready`; it may also be lost later
               spoken = e.asr;
               vadOn = e.vad;
+              setLegacyCaps({ asr: e.asr, vad: e.vad });
               setSession((s) => (s?.kind === 'session' ? { ...s, spoken, vad: vadOn } : s));
               break;
             case 'route':
               say('sys', ROUTE_HINT[e.reason]);
               break;
             case 'error':
+              if (e.code === 'mic_unavailable') setMicError(e.message || 'mic_unavailable');
               if (e.code !== 'mic_unavailable' && e.code !== 'vad_unavailable') say('sys', e.message);
               break;
             case 'dip':
@@ -833,20 +868,37 @@ export function LessonPage({ id }: { id: string }) {
         };
         const makeLocal = (): VoiceBridge => new LocalVoice(() => player.lesson);
         let voice: VoiceBridge;
+        let client: unknown = null;
         if ((params.get('voice') ?? (src.hosted ? 'session' : 'local')) === 'session') {
           const { FailoverVoice, VoiceClient } = await import('./voice');
           // `vad=1`: a voice interrupts by itself. Opt-in until echo cancellation has been measured
           // on loudspeakers (docs/AEC-RESULT.md); the button, the space bar and typing always work.
-          voice = new FailoverVoice(new VoiceClient({ mic: params.get('mic') !== '0', vad: params.get('vad') === '1' }), makeLocal);
+          const wanted = params.get('mic') !== '0';
+          // v0.7: the always-on uplink (`?uplink=0` keeps the v0.6 capture); the player's audio engine is the
+          // echo gate's exact reference and takes its dip
+          client = new VoiceClient({ mic: wanted, vad: params.get('vad') === '1', uplink: params.get('uplink') !== '0', playback: () => player.audioEngine });
+          voice = new FailoverVoice(client as InstanceType<typeof VoiceClient>, makeLocal);
+          setMicWanted(wanted);
         } else voice = makeLocal();
         if (dead) return;
         voiceRef.current = voice;
+        // v0.7 dock: the microphone belongs to the session client whichever side answers (FailoverVoice)
+        const dv = hasDockVoice(voice) ? voice : hasDockVoice(client) ? client : null;
+        dockRef.current = dv;
+        if (dv) {
+          setDockMic({ ...dv.mic });
+          cleanup.push(
+            dv.onMic((m) => !dead && setDockMic({ ...m })),
+            () => (dockRef.current = null),
+          );
+          setFrames(() => (fn: MicFrame) => dv.onFrame(fn));
+        }
         const off = voice.on(onVoice as (e: VoiceEvent) => void);
         cleanup.push(() => {
           off();
           voice.stop();
         });
-        window.__lt = { player, clock, voice, ready: false };
+        window.__lt = { player, clock, voice, ready: false, dock: dv };
         // not awaited: the socket and the microphone prompt take their time, and the lesson is usable
         // meanwhile (a question asked before the bridge is up is kept and asked then)
         void voice.start(src.lesson.id).catch((err) => console.warn('[voice] start failed', err));
@@ -910,16 +962,87 @@ export function LessonPage({ id }: { id: string }) {
   const playing = state === 'playing' || state === 'answering';
   const track = playerRef.current?.track;
 
+  // ---- v0.7 dock (docs/V05-ARCH.md §8): one view model for the mic button, bars, interrupt and hints
+  const route = session?.kind ?? null;
+  const micView: MicView = dockMic ?? legacyMic({ route, wanted: micWanted, caps: legacyCaps, micError, permit, phase });
+  const view = dockModel({
+    ready,
+    route,
+    phase,
+    mic: micView,
+    playing,
+    polling,
+    spoken: !!session?.spoken,
+    hasText: draft.trim() !== '',
+    hintDue,
+    unheard,
+    cardClosed,
+  });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const micRef = useRef(micView);
+  micRef.current = micView;
+
+  // a v0.6 voice layer does not report the permission: read it (and follow its changes) while a session wants the mic
+  const legacyWatch = !dockMic && micWanted && route === 'session';
+  useEffect(() => {
+    if (!legacyWatch) return;
+    return watchMicPermit({
+      permissions: typeof navigator !== 'undefined' && navigator.permissions ? (navigator.permissions as unknown as PermitQuery) : null,
+      focusTarget: window,
+      onPermit: setPermit,
+    });
+  }, [legacyWatch]);
+
+  // the echo gate held a voice back and nothing confirmed it: 「没听清，按空格打断」 for 6 s (V05 §6.4 item 9)
+  const unheardCount = micView.unheard ?? 0;
+  const unheardSeen = useRef(unheardCount);
+  useEffect(() => {
+    if (unheardCount <= unheardSeen.current) return void (unheardSeen.current = unheardCount);
+    unheardSeen.current = unheardCount;
+    setUnheard(true);
+    const timer = setTimeout(() => setUnheard(false), UNHEARD_MS);
+    return () => clearTimeout(timer);
+  }, [unheardCount]);
+
+  /** the microphone again: the voice layer's retry, or (v0.6 layer) a fresh start of the voice bridge */
+  const reopenMic = useCallback((): void => {
+    setCardClosed(false);
+    const dv = dockRef.current;
+    if (dv) return dv.reopenMic();
+    const v = voiceRef.current;
+    if (!v || v.phase === 'answering' || v.phase === 'listening' || !lesson) return;
+    setMicError(null);
+    setLegacyCaps(null);
+    void v.start(lesson.id).catch((err) => console.warn('[voice] restart failed', err));
+  }, [lesson]);
+  const onMic = useCallback(
+    (action: 'retry' | 'mute' | 'unmute'): void => {
+      setHintDue(false);
+      if (action === 'retry') return reopenMic();
+      dockRef.current?.setMuted(action === 'mute');
+    },
+    [reopenMic],
+  );
+
   const togglePlay = useCallback((): void => {
     if (voiceRef.current?.phase === 'listening') voiceRef.current.resume();
     else playerRef.current?.toggle();
   }, []);
 
-  // v0.6 shortcuts (§8): P play / pause, T to the answer box; the space bar is the voice layer's
+  // v0.6 shortcuts (§8): P play / pause, T to the answer box; v0.7 M mutes; the space bar is the voice layer's
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const k = shortcutOf(e);
       if (!k || !playerRef.current) return;
+      if (k === 'mic') {
+        // only when there is a microphone to switch (the key types nothing otherwise)
+        if (!viewRef.current.muteKey || !dockRef.current) return;
+        e.preventDefault();
+        setHintDue(false);
+        dockRef.current.setMuted(!(micRef.current.muted || micRef.current.micState === 'muted'));
+        return;
+      }
       e.preventDefault();
       if (k === 'play') togglePlay();
       else inputRef.current?.focus();
@@ -988,7 +1111,7 @@ export function LessonPage({ id }: { id: string }) {
     // a clicked button must not keep the focus, or the next space bar would press it again instead of interrupting
     <div className="app" data-state={state} data-phase={phase} data-polling={polling ? '1' : undefined} onClick={(e) => (e.target as HTMLElement).closest('button')?.blur()}>
       <style href="lt-lesson-v06" precedence="default">
-        {RAIL_CSS + PAGE_CSS}
+        {RAIL_CSS + PAGE_CSS + DOCK_CSS}
       </style>
       <header className="top">
         <a className="brand" href="/">
@@ -1018,6 +1141,7 @@ export function LessonPage({ id }: { id: string }) {
             {/* with the scheme rail above it the problem gets less height, so the chat keeps its room */}
             <div className="material" ref={matRef} style={{ aspectRatio: page ? `${page.w} / ${page.h}` : '16 / 9', maxHeight: withRail ? '27vh' : undefined }} />
           </div>
+          {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
           <div className="card chat">
             <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">
               {log.length === 0 && (
@@ -1142,10 +1266,7 @@ export function LessonPage({ id }: { id: string }) {
         <span className="time" ref={timeRef}>
           0:00 / 0:00
         </span>
-        <button className={`interrupt ${listening ? 'on' : ''}`} onClick={() => voiceRef.current?.interrupt()} disabled={!ready || phase === 'off'} data-testid="interrupt">
-          {listening ? (polling ? '说完了' : '继续讲') : polling ? '说答案' : '打断提问'}
-          <kbd>空格</kbd>
-        </button>
+        <Dock view={view} mic={micView} frames={frames} listening={listening} onMic={onMic} onInterrupt={() => voiceRef.current?.interrupt()} />
         {session?.vad && (
           <span style={{ flex: 'none', color: 'var(--muted)', fontSize: 12 }} data-testid="vad-hint" title="外放时讲解声可能被当成你在说话而打断讲解。戴耳机最稳；去掉地址里的 vad=1 就只用按钮和空格打断。">
             语音打断已开，建议戴耳机
