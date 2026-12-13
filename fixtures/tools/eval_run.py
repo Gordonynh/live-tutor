@@ -49,7 +49,10 @@ engine and printed as a "top repair causes" line. Phase 2 (step A, the task mode
 the ``task`` role has a model of its own (the mock's connection lists a Haiku, so ``--mock`` runs step A; the scripted
 card is each case's ``analyze`` section), every case reports ``card`` (``meta.json`` ``harness.card``: ok, attempts,
 counts) and each engine ``fig_attempts_avg`` and ``cards_ok / cards``; ``LT_PREP_ANALYZE=off`` (or ``on``) forces step A
-off (or on, even on the writer's model) to compare. The old-vs-new comparison on five problems (manual, billable):
+off (or on, even on the writer's model) to compare. Phase 4: every case reports ``cross_repeat`` (``meta.json``
+``teaching``: sentences that say again what an earlier stanza said, recorded only) and, with the harness and a task model,
+``review`` (step F: reviews asked / answered, remarks per kind, why a review gave none; ``LT_PREP_REVIEW``); each engine
+sums them into a "review remarks … cross-stanza repeats" line. The old-vs-new comparison on five problems (manual, billable):
 
     scripts/py python fixtures/tools/eval_run.py --real --engine both --no-live --case g01 --case g02 --case g04 --case g07 --case g10
 """
@@ -74,7 +77,7 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "fixtures" / "eval" / "general"
 RESULTS = ROOT / ".results"
-STEPS = ("analyze", "fig", "scheme", "dual", "script", "stanza", "qa", "live")
+STEPS = ("analyze", "fig", "scheme", "dual", "script", "stanza", "qa", "review", "live")
 ENGINES = ("legacy", "harness")
 # USD per million tokens: uncached input, output, cache read, cache write (docs/PREP-HARNESS.md §8; a Sonnet-class price,
 # only for relative numbers: the gateway's bill is the truth). ``--price`` overrides.
@@ -150,6 +153,11 @@ class CaseRun:
     # harness step A (docs/PREP-HARNESS.md §3): meta.json harness.card (ok, attempts, why, counts; never card text);
     # empty when step A did not run (no task model of its own, LT_PREP_ANALYZE)
     card: dict[str, Any] = field(default_factory=dict)
+    # phase 4 (docs/PREP-HARNESS.md §3 step F): meta.json harness.review (asked, ok, remarks per kind, why; never remark text);
+    # empty when step F did not run (no task model of its own, LT_PREP_REVIEW)
+    review: dict[str, Any] = field(default_factory=dict)
+    # phase 4: [讲法] 跨段重复 warnings of the lesson (meta.json teaching.cross_repeat; recorded, never repaired)
+    cross_repeat: int = 0
 
     @property
     def passed(self) -> bool:
@@ -388,10 +396,14 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     out.prep_ms = round((time.perf_counter() - t0) * 1000, 1)
     out.status, out.reason, out.tier, out.dual = final.status, final.reason, final.tier, final.dual
     folder = lessons / case.id
-    if engine is not None and (folder / "meta.json").is_file():
-        harness = json.loads((folder / "meta.json").read_text()).get("harness") or {}
-        out.normalized = dict(harness.get("normalized") or {})
-        out.card = dict(harness.get("card") or {})
+    if (folder / "meta.json").is_file():
+        meta = json.loads((folder / "meta.json").read_text())
+        out.cross_repeat = int((meta.get("teaching") or {}).get("cross_repeat") or 0)
+        if engine is not None:
+            harness = meta.get("harness") or {}
+            out.normalized = dict(harness.get("normalized") or {})
+            out.card = dict(harness.get("card") or {})
+            out.review = dict(harness.get("review") or {})
     if final.status == "ready" and (folder / "lesson.json").is_file():
         rep = vr.report_package(folder)
         _, kernel, _, _ = vr.load_package(folder)
@@ -546,6 +558,11 @@ def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
         # phase 2 acceptance: fig attempts per case (first answer + repair rounds), and step A's cards
         "fig_attempts_avg": round(sum(r.calls.get("fig", 0) for r in runs) / n, 2) if n else None,
         "cards": sum(bool(r.card) for r in runs), "cards_ok": sum(bool(r.card.get("ok")) for r in runs),
+        # phase 4: step F's reviews (asked / answered, remarks by kind, why a review gave none)
+        "reviews_asked": sum(r.review.get("asked", 0) for r in runs),
+        "reviews_ok": sum(r.review.get("ok", 0) for r in runs),
+        "review_remarks": dict(sum((Counter(r.review.get("remarks") or {}) for r in runs), Counter())),
+        "review_why": dict(sum((Counter(r.review.get("why") or {}) for r in runs), Counter())),
     }
 
 
@@ -585,6 +602,7 @@ def summary(runs: list[CaseRun]) -> dict[str, Any]:
         "live_outcomes": dict(Counter(r.live.outcome for r in asked)),
         "live_first_ms_p50": _pct(firsts, 0.5), "live_first_ms_p95": _pct(firsts, 0.95),
         "repair_causes": causes_total(runs),
+        "cross_repeat": sum(r.cross_repeat for r in runs),  # phase 4: [讲法] 跨段重复 warnings (recorded only)
     }
 
 
@@ -650,8 +668,13 @@ def text_table(data: dict[str, Any]) -> str:
         rows.append(f"[{e}] prompt cache hit (cache read / input) {'-' if hit is None else f'{100 * hit:.0f}%'}  by step: {steps}")
         rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}"
                     + (f"  fixed in code: {top_causes(es['normalized'])}" if es.get("normalized") else ""))
+        remarks = es.get("review_remarks") or {}
+        rows.append(f"[{e}] review remarks {sum(remarks.values())} ({top_causes(remarks) if remarks else 'none'}) from "
+                    f"{es.get('reviews_ok', 0)}/{es.get('reviews_asked', 0)} reviews"
+                    + (f" (no remarks: {top_causes(es['review_why'])})" if es.get("review_why") else "")
+                    + f"  cross-stanza repeats {es.get('cross_repeat', 0)}")
     if not data.get("engines"):
-        rows.append(f"top repair causes: {top_causes(s.get('repair_causes') or {})}")
+        rows.append(f"top repair causes: {top_causes(s.get('repair_causes') or {})}  cross-stanza repeats {s.get('cross_repeat', 0)}")
     eng = data.get("engines") or {}
     if "legacy" in eng and "harness" in eng and eng["legacy"]["cost_usd"]:
         a, b = eng["legacy"], eng["harness"]

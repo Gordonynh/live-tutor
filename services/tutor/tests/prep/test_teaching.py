@@ -363,3 +363,64 @@ def test_check_teaching_reports_the_early_net_in_line_order():
                                                    "b5": "recap"})
     assert len(d) == 4 and all("[讲法] 展开图出现得太早" in x for x in d)
     assert [int(x[1:x.index("行")]) for x in d] == sorted(int(x[1:x.index("行")]) for x in d)
+
+
+# ---------------------------------------------------------------- phase 4: across stanzas (a warning, never an error)
+
+
+def test_a_sentence_an_earlier_stanza_said_is_a_cross_stanza_repeat():
+    from tutor.prep.teaching import cross_repeats
+
+    said = "所以 BD 垂直于平面 AEC。"
+    l = lesson({"b2": [utt("b2.u1", said), utt("b2.u2", "一代一号的基因型一定是大 A 小 a，一代二号的基因型一定是大 A 小 a。")],
+                "b3": [utt("b3.u1", "BD 垂直于平面 AEC 了。")],  # the whole sentence again (lead and particle ignored)
+                "b4": [utt("b4.u1", "再看亲代。一代一号的基因型一定是大A小a，一代二号的基因型一定是大A小a，对得上。"),  # two clauses
+                       utt("b4.u2", "BD 垂直于平面 AEC，挤得更厉害，键角只有一百零五度，所以选项 D 对。")],  # taken up again
+                "b5": [utt("b5.u1", said)]},  # the summary restates on purpose
+               {"q1": [utt("qa.q1.u1", said)]})
+    lines = {"b2.u1": 10, "b2.u2": 11, "b3.u1": 20, "b4.u1": 30, "b4.u2": 31, "b5.u1": 40, "qa.q1.u1": 50}
+    kinds = {"b2": "solve", "b3": "solve", "b4": "verify", "b5": "recap"}
+    assert [(ln, sid, first) for ln, sid, first, _ in cross_repeats(l, lines, kinds)] == [(20, "b3", "b2"), (30, "b4", "b2")]
+    # without a scheme the summary is told by its title; the qa branches are never compared; no line, no check
+    titled = lesson({"b2": [utt("b2.u1", said)], "小结": [utt("s.u1", said)]})
+    assert cross_repeats(titled, {"b2.u1": 1, "s.u1": 2}, None) == []
+    assert cross_repeats(l, {"b2.u1": 10}, kinds) == []
+    # a repeat inside one stanza is repeated_clause's (one sentence) or nobody's
+    same = lesson({"b2": [utt("b2.u1", said), utt("b2.u2", said)]})
+    assert cross_repeats(same, {"b2.u1": 1, "b2.u2": 2}, {"b2": "solve"}) == []
+
+
+def test_the_written_lessons_have_no_cross_stanza_repeat():
+    """False-positive check (§11 item 23): the hand-written lessons and the evaluation cases repeat nothing."""
+    from pathlib import Path
+
+    from tutor.prep.teaching import cross_stanza_repeats
+
+    root = Path(__file__).resolve().parents[4] / "fixtures"
+    for name in ["p01", "p02", "p03", "p04", "p05", "p06", "p08", "p09", "p10", "p11"]:
+        l = Lesson.model_validate_json((root / "golden" / f"{name}.lesson.json").read_text(encoding="utf-8"))
+        assert cross_stanza_repeats((root / "scripts" / f"{name}.bs").read_text(encoding="utf-8"), l) == [], name
+    for cid, case in v05.load_cases().items():
+        c = check_script(tc(), case.script, text_material(case.problem), case.problem, False, None, None)
+        assert cross_stanza_repeats(case.script, c.lesson) == [], cid
+
+
+G01_B3 = "> 令 n 等于十，@1第十项等于{=W.a10}。"
+G01_B3_AGAIN = "> 公差是正的，所以这个数列一项比一项大。\n" + G01_B3
+
+
+def test_a_cross_stanza_repeat_is_recorded_and_never_sent_to_a_repair(tmp_path):
+    import json
+
+    from .test_v06_stream import Run, scenario_with
+
+    sc = scenario_with((G01_B3, G01_B3_AGAIN), name="again")
+    run = Run(tmp_path, sc, tc(), engine="harness")
+    assert run.final.status == "ready" and sc.repairs["stanza"] == 0
+    teaching = json.loads((run.folder / "meta.json").read_text())["teaching"]
+    assert teaching["cross_repeat"] == 1 and teaching["cross_repeat_at"][0]["stanza"] == "b3"
+    assert teaching["cross_repeat_at"][0]["first"] == "b2" and "公差" not in json.dumps(teaching, ensure_ascii=False)
+    # the strict compile of that script raises no [讲法] for it either
+    case = v05.load_cases()["g01"]
+    src = case.script.replace(G01_B3, G01_B3_AGAIN)
+    assert check_script(tc(), src, text_material(case.problem), case.problem, True, None, None)

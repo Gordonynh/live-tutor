@@ -2,7 +2,7 @@
 # Source: deeptutor/agents/math_animator/pipeline.py (MathAnimatorPipeline: fixed stages in code, one prompt per stage,
 # a trace callback; _record_only_review) and agents/math_animator/retry_manager.py (repair_agent falls back to the main
 # model), structure only. Stages here: [analyze] → fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
-"""The prep harness, phases 1–3 (docs/PREP-HARNESS.md §3, §7, §9): a lesson written stanza by stanza.
+"""The prep harness, phases 1–4 (docs/PREP-HARNESS.md §3, §7, §9): a lesson written stanza by stanza.
 
     [analyze (task model) ─▶ ProblemCard] ─▶ fig ─▶ scheme ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit
                                                                     ├─ stanza b2 ─▶ …   (one call per stanza, in order)
@@ -20,6 +20,10 @@ qa branches are one request (``qa@v2``), every call goes through the prep's budg
 whole lesson. A stanza still failing after its repairs gets one fresh draft (the budget permitting), then the lesson
 stops before it (``prep_tail``). A lesson whose scheme was dropped has no plan to write by: it is written by the
 legacy streamed request (deviation from §3, see the doc).
+
+Phase 4 (``review.py``, step F): with a task model of its own (``LT_PREP_REVIEW``), each pushed stanza is reviewed against
+its scheme part and the stanza before it while the next one is written; the remarks are recorded (``Outcome.review``,
+collected by the pipeline before meta.json), never acted on.
 
 Phase 3 (``cache.py``, ``PrepDeps.step_cache``): a stanza or qa part that passed in an earlier prep with the same inputs is
 reused (checked again, strictly, before it is pushed) instead of asked; a changed scheme part re-asks that stanza and the
@@ -50,9 +54,11 @@ from ..toolchain import DualMark, ScriptError, Toolchain
 from . import analyze as an
 from . import normalize
 from . import qa as qa_mod
+from . import review as rv
 from . import stanza as st
 from .budget import BudgetedModel, BudgetSpent, Meter, PrepBudget
 from .cache import StepCache
+from .review import Reviewer
 from .retry import UnitFailed, UnitRetryManager
 from .session import PrepSession
 
@@ -70,8 +76,9 @@ class HarnessRun(stream._Run):
 
     def __init__(self, job: generate._Job, tier: str, fig_src: str, results: dict[str, KernelResult],
                  scheme: LessonScheme | None, ex: str, extra: str, dual: DualMark | None, keep_figs: bool,
-                 on_unit: stream.OnUnit, *, meter: Meter, budget: PrepBudget, cache: StepCache | None = None) -> None:
-        self.meter, self.budget, self.cache = meter, budget, cache
+                 on_unit: stream.OnUnit, *, meter: Meter, budget: PrepBudget, cache: StepCache | None = None,
+                 review: Reviewer | None = None) -> None:
+        self.meter, self.budget, self.cache, self.review = meter, budget, cache, review
         self.cached: dict[str, Counter[str]] = {"stanza": Counter(), "qa": Counter()}  # hit / miss / stale (phase 3)
         self._qa_key: str | None = None
         self._qa_cached = False  # the qa branches came from the step cache
@@ -85,6 +92,14 @@ class HarnessRun(stream._Run):
         self.calls = {"stanza": 0, "qa": 0}
         self.normalized: Counter[str] = Counter()  # deterministic fixes made before checks (normalize.py)
         super().__init__(job, tier, fig_src, results, scheme, ex, extra, dual, keep_figs, on_unit)
+        self._pushed: Any = None  # the compiled lesson the last stanza was pushed with (step F reads it)
+        inner = self.on_unit
+
+        async def pushed(lesson: Any, sid: str) -> None:
+            self._pushed = lesson
+            await inner(lesson, sid)
+
+        self.on_unit = pushed
 
     # ------------------------------------------------------------ requests
 
@@ -182,6 +197,16 @@ class HarnessRun(stream._Run):
         job.say("model", PrepProgress(step="script", attempt=1, max_attempts=1 + self.unit_fixes))
         return await generate._ask(job.model, req)
 
+    def _review(self, part: SchemePart, left: int) -> None:
+        """Step F for the stanza just pushed: as the student meets it (the compiled sentences and board writing), next
+        to the stanza before it; the script text when the compiled lesson does not have it."""
+        assert self.review is not None
+        lesson = self._pushed
+        prev_id = stream.stanza_id(self.accepted[-2]) if len(self.accepted) > 1 else None
+        unit = rv.spoken(lesson, part.id) or self.accepted[-1]
+        prev = (rv.spoken(lesson, prev_id) or self.accepted[-2]) if prev_id is not None else None
+        self.review.submit(part, prev, unit, left)
+
     # ------------------------------------------------------------ units
 
     def _tidy(self, text: str) -> str:
@@ -254,10 +279,12 @@ class HarnessRun(stream._Run):
         stopped: str | None = None
         last: list[str] = []
         try:
-            for part in self.scheme.parts:
+            for k, part in enumerate(self.scheme.parts):
                 key = self._unit_key(part)
                 if await self._reuse(part, key):
                     self.session.done(part.id)
+                    if self.review is not None:
+                        self.review.cached += 1
                     continue
                 try:
                     await self.retry.run(part.id, lambda fresh, p=part: self._draft(p, fresh),
@@ -265,6 +292,8 @@ class HarnessRun(stream._Run):
                     self.session.done(part.id)
                     if key is not None and self.cache is not None:
                         self.cache.put("stanza", key, self.accepted[-1])
+                    if self.review is not None:  # step F: beside the next stanza, never in front of a push
+                        self._review(part, len(self.scheme.parts) - k - 1)
                 except UnitFailed as e:
                     last = e.diagnostics
                     self.session.failed(part.id, e.why)
@@ -361,9 +390,11 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
         found = await an.analyze(bm, generate._problem_block(problem, bundle, reading), problem, bundle, emit=emit,
                                  timeout_s=budget.timeout("analyze"))
     card = found.card if found is not None else None
+    # step F (phase 4): remarks on each pushed stanza, record-only, beside the writing
+    review = Reviewer(bm, meter, timeout_s=budget.timeout("review")) if rv.enabled(model) else None
 
     def run(*args: Any) -> HarnessRun:
-        r = HarnessRun(*args, meter=meter, budget=budget, cache=step_cache)
+        r = HarnessRun(*args, meter=meter, budget=budget, cache=step_cache, review=review)
         runs.append(r)
         return r
 
@@ -373,7 +404,15 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
                                               card=an.card_text(card) if card is not None else None,
                                               card_figure=card.figure if card is not None else None)
     except BudgetSpent as e:
+        if review is not None:
+            review.cancel()
         raise StepFailed("script", [f"第1行 备课预算用完（{e.what}），没有写出能讲的段"]) from e
+    except BaseException:
+        if review is not None:
+            review.cancel()
+        raise
+    if review is not None:
+        outcome.review = review
     if outcome.harness is None:  # the general tier without a model layer, written in one piece
         outcome.harness = {"one_piece": True, "budget": meter.summary()}
     if found is not None:

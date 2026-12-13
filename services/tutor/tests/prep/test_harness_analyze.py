@@ -36,6 +36,7 @@ def toolchain():
 @pytest.fixture(autouse=True)
 def _auto(monkeypatch):
     monkeypatch.delenv(an.ENV, raising=False)
+    monkeypatch.setenv("LT_PREP_REVIEW", "off")  # step F (phase 4, test_harness_review.py) would add task calls
 
 
 def _meta(run: Run) -> dict:

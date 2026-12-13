@@ -30,6 +30,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from contracts import Fact, KernelResult, LessonScheme, PrepProgress, VetCount
 
@@ -42,7 +43,7 @@ from .prompts import (GENERAL_EXAMPLE, KIND_EXAMPLE, RULES, RULES_GENERAL, SCRIP
                       cheatsheet, example, guess_kind, prompt)
 from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text, tidy_scheme,
                      script_diagnostics)
-from .teaching import check_teaching, net_keys
+from .teaching import check_teaching, cross_repeats, net_keys, utt_lines
 from .toolchain import Compiled, DualMark, ScriptError, Toolchain, compiled_dual, plain_same
 
 log = logging.getLogger("tutor.prep")
@@ -301,6 +302,21 @@ def teaching(src: str, compiled: Compiled, scheme: LessonScheme | None) -> list[
     the net before the stanza that unfolds). Strict rounds only: the last round never fails over them."""
     order = [(p.id, p.kind, p.brief) for p in scheme.parts] if scheme is not None else None
     return check_teaching(src, compiled.lesson, kinds_of(scheme), order)
+
+
+def cross_stanza(written: "Written") -> dict[str, Any]:
+    """meta.json ``teaching``: the ``[讲法] 跨段重复`` warnings of a written lesson (``teaching.cross_repeats``: a
+    sentence that says again what an earlier stanza said; the summary stanza and the qa branches are left alone).
+    Recorded only (docs/PREP-HARNESS.md §9 phase 4, §10 item 4): never a repair round, never a failure. Ids and line
+    numbers, never the sentence."""
+    try:
+        lines = utt_lines(written.script, written.compiled.lesson)
+        found = cross_repeats(written.compiled.lesson, lines, kinds_of(written.scheme))
+    except Exception:  # noqa: BLE001 - a measurement: it never fails a prep
+        log.info("cross-stanza check could not run")
+        return {}
+    return {"cross_repeat": len(found),
+            "cross_repeat_at": [{"stanza": sid, "first": first, "line": line} for line, sid, first, _ in found]}
 
 
 def vet_count(compiled: Compiled, cut: int = 0) -> VetCount:

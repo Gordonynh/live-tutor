@@ -87,7 +87,9 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # 题目卡片 (prep harness phase 2): fig@v4, scheme@v6 (fig@v3 / scheme@v5 plus an empty-by-default {{card_rules}}), analyze@v1
     # 修复原因 2026-12-13: script@v7 (SCRIPT_MODE general), scheme@v7 (no computed number in a brief); the v6 files stay
     # 2026-12-13 item 20: fig@v5 (an ask for every intermediate quantity the board writes); fig@v4 stays
-    latest = {"fig": 5, "script": 7, "repair": 2, "scheme": 7, "dual": 1, "live": 2, "vision": 1, "analyze": 1}  # v0.6: live@v2
+    # prep harness phase 4 (item 23): review@v1 (step F, record-only remarks on each pushed stanza)
+    latest = {"fig": 5, "script": 7, "repair": 2, "scheme": 7, "dual": 1, "live": 2, "vision": 1, "analyze": 1,
+              "review": 1}  # v0.6: live@v2
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()

@@ -220,3 +220,21 @@ def test_fig_attempts_and_cards_per_engine_are_reported():
     table = ER.text_table(data)
     assert "fig attempts/case 1.5  cards 1/2" in table and "fig attempts/case 2.5  cards 0/0" in table
     assert ER._step_of(SimpleNamespace(role="analyze", prompt="analyze@v1", system="")) == "analyze"
+
+
+def test_review_remarks_and_cross_stanza_repeats_per_engine_are_reported():
+    """Prep harness phase 4: step F's remarks by kind and the [讲法] 跨段重复 warnings, per engine and in the summary."""
+    runs = [ER.CaseRun("g01", "数列", engine="harness", cross_repeat=1,
+                       review={"asked": 6, "ok": 6, "remarks": {"skip": 2, "unclear": 1}}),
+            ER.CaseRun("g02", "数列", engine="harness", review={"asked": 5, "ok": 4, "remarks": {"skip": 1}, "why": {"json": 1}}),
+            ER.CaseRun("g01", "数列", engine="legacy", cross_repeat=2)]
+    data = ER.report(runs, {"mode": "mock", "roles": {}})
+    h, lg = data["engines"]["harness"], data["engines"]["legacy"]
+    assert (h["reviews_asked"], h["reviews_ok"], h["review_remarks"], h["review_why"]) == (11, 10, {"skip": 3, "unclear": 1},
+                                                                                          {"json": 1})
+    assert (h["cross_repeat"], lg["cross_repeat"], data["summary"]["cross_repeat"]) == (1, 2, 3)
+    assert lg["reviews_asked"] == 0 and lg["review_remarks"] == {}
+    table = ER.text_table(data)
+    assert "[harness] review remarks 4 (skip×3 unclear×1) from 10/11 reviews (no remarks: json×1)  cross-stanza repeats 1" in table
+    assert "[legacy] review remarks 0 (none) from 0/0 reviews  cross-stanza repeats 2" in table
+    assert ER._step_of(SimpleNamespace(role="review", prompt="review@v1", system="")) == "review"

@@ -88,6 +88,10 @@ more formulas go into jots of one sentence, never a fourth sentence (``qa_shape:
 rule: every intermediate quantity the board will write (a counting problem's total ``n`` and favourable ``m``, ``m1`` /
 ``m2`` per case, a term found first …) gets its own ``ask`` named as the board writes it, so the stanzas cite it as a slot
 and the vet layer can check the formulas that use it (g07: only ``p`` was asked, every count was open).
+
+Prep harness, phase 4 (docs/PREP-HARNESS.md §3 step F, §11 item 23): ``review@v1`` (role ``task``): one stanza that passed
+its checks, its scheme part and the stanza before it → ``{skip, repeat, off_brief, unclear}``, each a short remark or empty.
+Record-only (``harness/review.py``): never a repair, never in front of a push.
 """
 
 from __future__ import annotations
@@ -116,6 +120,7 @@ MARKERS = {
     "stanza": "这一步只写一段讲稿",  # prep harness (docs/PREP-HARNESS.md §4.2)
     "qa": "这一步只写问答分支",
     "analyze": "这一步只读题",  # prep harness step A (docs/PREP-HARNESS.md §3)
+    "review": "这一步只审稿",  # prep harness step F (docs/PREP-HARNESS.md §3, phase 4)
 }
 # Guessing the kind of figure from the problem text, before the model has written a fig line.
 _KIND_WORDS = (

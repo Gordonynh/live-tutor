@@ -66,6 +66,12 @@ _BOARD = frozenset({"math", "text", "swap", "tab"})
 EARLY_KINDS = frozenset({"read", "idea"})
 EARLY_TITLES = ("读题", "审题", "思路", "分析")
 _UNFOLDS = re.compile(r"展开|摊平|展成|铺平")
+CROSS_MIN = 8  # letters / digits / CJK a clause needs before a repeat across stanzas counts (tuned on the corpus, §11)
+CROSS_CLAUSES = 2  # repeated clauses that make a sentence a repeat
+CROSS_SHARE = 0.6  # or the share of the sentence's clause characters they cover
+RECAP_KINDS = frozenset({"recap"})
+RECAP_TITLES = ("小结", "总结", "回顾")
+_TAIL = re.compile(r"(?:了|吧|呢|啊|呀|哦|嘛)+$")
 _FACT_KEY = re.compile(r"(?<![\w.])([A-Z]\w*)\.([A-Za-z_]\w*)")
 # an option's verdict: 「选项 B 错」「C 对」「B 项不正确」「正确的是 A」. The letter stands alone (not the C of BC) and the
 # verdict word ends the clause, so 「A 对 B 的压力」 (physics) and 「B 对应的点」 are not verdicts
@@ -342,6 +348,66 @@ def teaching_problems(lesson: Any, lines: Mapping[str, int], kinds: Mapping[str,
                                   "逐句念题由系统的读题段负责，这一段只挑关键：决定解法的已知条件（说到一个就用 @n mark 在题目卡上"
                                   "标出位置）、题目要求什么；选择题每个选项用几个字点出要判断什么，不念原文"))
     return [d for _, d in sorted(out, key=lambda x: x[0])]
+
+
+# ---------------------------------------------------------------- across stanzas (a warning, never an error)
+
+
+def _cross_key(clause: str) -> str:
+    """A clause as the cross-stanza check compares it: letters, digits and CJK only (symbols read out), a trailing
+    particle dropped, so 「AB 垂直于 PCD 了」 and 「AB垂直于PCD」 match."""
+    return _TAIL.sub("", _plain(clause))
+
+
+def _sums_up(stanza: Any, kinds: Mapping[str, str]) -> bool:
+    if kinds:
+        return kinds.get(stanza.id) in RECAP_KINDS
+    return any(t in (stanza.title or "") for t in RECAP_TITLES)
+
+
+def cross_repeats(lesson: Any, lines: Mapping[str, int],
+                  kinds: Mapping[str, str] | None = None) -> list[tuple[int, str, str, str]]:
+    """``(line, stanza, first stanza, clause)`` of every sentence that says again what an earlier stanza said
+    (docs/PREP-HARNESS.md §3, §9 phase 4): clauses of at least ``CROSS_MIN`` letters / digits / CJK (``_cross_key``:
+    symbols read out, a trailing particle dropped) that an earlier stanza said, either ``CROSS_CLAUSES`` of them in the
+    sentence or covering ``CROSS_SHARE`` of its clauses. One clause taken up again while the sentence goes on to
+    something new (「水有两对孤电子对，挤得更厉害，键角只有一百零五度」 after the stanza that said it) is how a lesson
+    reasons, not a repeat. Compared on the compiled sentences (slots expanded). Left alone: the summary stanza (scheme
+    kind ``recap``; without a scheme a title with 小结 / 总结 / 回顾), which restates the conclusions on purpose; the qa
+    branches (each is an alternative answer, never heard after the stanzas in order); utterances without a script line
+    (``b0``). ``clause`` is the first repeated one."""
+    kinds = kinds or {}
+    first: dict[str, str] = {}
+    out: list[tuple[int, str, str, str]] = []
+    for st in lesson.stanzas:
+        recap = _sums_up(st, kinds)
+        own: dict[str, str] = {}
+        for utt in st.utts:
+            line = lines.get(utt.id)
+            if line is None:
+                continue
+            clauses = [(c, _cross_key(c)) for c in _clauses(utt.say)]
+            size = sum(len(k) for _, k in clauses) or 1
+            again = [(c, k) for c, k in clauses if len(k) >= CROSS_MIN and k in first and k not in own]
+            if again and not recap and (len(again) >= CROSS_CLAUSES or sum(len(k) for _, k in again) / size >= CROSS_SHARE):
+                out.append((line, st.id, first[again[0][1]], again[0][0]))
+            for _, k in clauses:
+                if len(k) >= CROSS_MIN:
+                    own.setdefault(k, st.id)
+        for key, sid in own.items():
+            first.setdefault(key, sid)
+    return out
+
+
+def cross_stanza_repeats(src: str, lesson: Any, kinds: Mapping[str, str] | None = None) -> list[str]:
+    """``cross_repeats`` of ``lesson`` compiled from ``src`` as ``第N行 [讲法] 跨段重复`` warnings (recorded in meta.json
+    as counts, never sent to a repair round, never a failure: §10 item 4 decides that after the data)."""
+    script = _parse(src)
+    if script is None:
+        return []
+    lines = utt_lines(src, lesson, script)
+    return [f"第{line}行 {TAG} 跨段重复：{sid} 又说了「{clause}」，{first} 已经说过"
+            for line, sid, first, clause in cross_repeats(lesson, lines, kinds)]
 
 
 def check_teaching(src: str, lesson: Any, kinds: Mapping[str, str] | None = None,

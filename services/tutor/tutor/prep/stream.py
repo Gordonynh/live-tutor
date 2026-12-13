@@ -43,6 +43,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from contracts import KernelResult, Lesson, LessonScheme, PrepProgress, ProblemCard
 
@@ -273,6 +274,7 @@ class Outcome:
     repairs: int = 0  # unit and qa repair rounds asked
     harness: dict | None = None  # the prep harness's summary for meta.json (docs/PREP-HARNESS.md), None for legacy
     card: ProblemCard | None = None  # the prep harness's step A card (the lesson folder's card.json), None without one
+    review: Any = None  # the prep harness's step F (``harness.review.Reviewer``): finished before meta.json, or None
 
 
 # ---------------------------------------------------------------- the whole writing

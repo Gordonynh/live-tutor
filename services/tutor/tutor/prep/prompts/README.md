@@ -29,6 +29,7 @@
 | `fig@v4` / `scheme@v6`（题目卡片） | lesson_writer | 和 `fig@v3` / `scheme@v5` 逐字相同，只多一个 `{{card_rules}}`：没有卡片时为空（渲染出的系统提示和旧版逐字节相同），有卡片时是 `prompts.CARD_RULES`，user 消息里多一段 `<problem_card>`。卡片只当读题提示；每个要单独说到的量一个 ask（两个量相等也各一个）；每一问有 ask 或 prove；方法提示展开图、solid3d 度量；课纲的 facts 用量自己的槽位。改 `CARD_RULES` 等于改这两个提示词，要加新版本 |
 | `stanza@v6` / `script@v7` / `qa@v4`（修复原因 2026-12-13） | lesson_writer | 文件和 `stanza@v5` / `script@v6` / `qa@v3` 逐字相同，变的是它们的 `{{mode}}`（`SCRIPT_MODE["general"]`）：先写后说（说出一个算出来的数的那一句就挂上写它的 eq，`@n` 在说数之前）；板书文字里的数要核对得了（jot 的结论写槽位，已知条件写成式子，文字里单独一个数会标「未核验」）。改 `SCRIPT_MODE` 等于改所有带 `{{mode}}` 的提示词，要给最新的几个加新版本。见 `docs/PREP-HARNESS.md` §11 第 19 条 |
 | `qa@v5` / `fig@v5`（修复原因第二轮 2026-12-13） | lesson_writer | `qa@v5`：在 v4 上加两句，「档位」里说的 eq（先写后说、一步一个 eq）是写给讲稿的，问答分支里同样的式子写成 `@n jot derive := $…$`（问答分支不许用 eq、tab；代码里也会改，`normalize` 的 `qa_eq_jot`）；式子多就放进同一句的几个 jot，不多拆一句（一条分支最多三句）。`fig@v5`：在 v4 上加一条，讲题时要单独算出来、写上板的中间量（计数题的总数 `n`、有利数 `m`、分类的 `m1` `m2`，先求的某一项……）也各写一个 `ask`，名字用板上会写的字母，讲稿能用槽位、板上的式子能核验；没有卡片时 `{{card_rules}}` 照旧为空。见 `docs/PREP-HARNESS.md` §11 第 20 条 |
+| `review@v1`（备课 harness 第 4 阶段） | task | 一段通过检查的讲稿 + 它的课纲条目 + 上一段 → `{skip, repeat, off_brief, unclear}` 四条简短意见（跳步、和上一段重复、跑题、说不清），没有问题写空串。只记录（`harness/review.py`）：不进修复轮、不挡推送；意见写进课程目录的 `review.json`，`meta.json` 只记个数和种类。只在 `task` 角色有自己的模型时跑（`LT_PREP_REVIEW`），见 `docs/PREP-HARNESS.md` §11 第 23 条 |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的
 `{{占位}}` 由代码填，占位名写在头里的 `inputs`。系统提示的固定结构（MVP-ARCH §6）：角色 → 输出格式（只许输出脚本）

@@ -34,7 +34,8 @@ scenario serves both engines. A stanza request takes the stanza it names from sc
 of requests for that stanza so far or the highest k any stanza has used (a repaired script stays repaired for the
 stanzas after it); the qa request takes the qa part of script answer 0, its repairs the next ones. Those requests
 count as ``stanza`` / ``qa``, not ``script``. The harness's step A (``analyze@v1``, told by its fixed phrase 「这一步只读题」)
-answers with the case's ``analyze`` section (a ProblemCard), or ``DEFAULT_CARD``. Counters start again when a request quotes a different problem
+answers with the case's ``analyze`` section (a ProblemCard), or ``DEFAULT_CARD``; step F (``review@v1``, 「这一步只审稿」)
+with the scenario's ``review`` answers, or ``DEFAULT_REVIEW`` (no remarks). Counters start again when a request quotes a different problem
 (``<problem>…</problem>``) or on ``reset()``, so one long-running mock can serve several lessons.
 
 **What each scenario should produce** is in ``Scenario.expect`` (``Expect``): read it in a test,
@@ -60,9 +61,14 @@ from typing import Any
 
 STEPS = ("fig", "scheme", "dual", "script", "live")
 HARNESS_STEPS = ("stanza", "qa")  # docs/PREP-HARNESS.md: cut from the script answers
-TASK_STEPS = ("analyze",)  # docs/PREP-HARNESS.md step A (task model): a case's ``analyze`` section, else DEFAULT_CARD
+# docs/PREP-HARNESS.md steps A and F (task model): a case's ``analyze`` section, else DEFAULT_CARD; ``review`` answers
+# DEFAULT_REVIEW unless a scenario gives its own
+TASK_STEPS = ("analyze", "review")
 # The card a scenario without an ``analyze`` answer gives: valid (no quote, no number), so step A passes and says nothing.
 DEFAULT_CARD = '{"givens": [], "parts": [{"id": "1", "asks": "题目所求", "kind": "value"}], "figure": "general"}'
+# Step F's remarks when a scenario gives none: valid, every remark empty (the stanza is fine).
+DEFAULT_REVIEW = '{"skip": "", "repeat": "", "off_brief": "", "unclear": ""}'
+TASK_DEFAULTS = {"analyze": DEFAULT_CARD, "review": DEFAULT_REVIEW}
 _ASKED_STANZA = re.compile(r"请只写 stanza (\S+?)（")
 PROMPT_IDS = {"fig": "fig@v", "scheme": "scheme@v", "dual": "dual@v", "script": "script@v", "live": "live@v"}
 # (marker, weight) per step, looked up in the system prompt. Written against fig/script/live v1 and the
@@ -213,7 +219,7 @@ class Scenario:
         self.log.append((step, repair))
         if step in HARNESS_STEPS:
             return self.harness_answer(step, n, messages)
-        options = self.answers.get(step) or ((DEFAULT_CARD,) if step in TASK_STEPS else ("好。",))
+        options = self.answers.get(step) or ((TASK_DEFAULTS[step],) if step in TASK_STEPS else ("好。",))
         return options[min(n, len(options) - 1)]
 
     def harness_answer(self, step: str, n: int, messages: list[tuple[str, str]]) -> str:

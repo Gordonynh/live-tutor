@@ -817,51 +817,61 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
                                          + "\n".join(safe[:20])) from e
     except asyncio.TimeoutError as e:
         raise PrepFailed("model_timeout", "模型响应超时") from e
-    written = outcome.written
-    final = written.compiled.lesson
-    if not outcome.streamed:  # written in one piece: push all its stanzas now (after b0)
-        for st in final.stanzas:
-            await pub.unit(final, st.id)
-    if outcome.stopped is not None:
-        pub.closing()
-        on_notice(Notice(t="notice", code="prep_tail", text="这节课只备到这里：后面的步骤没能通过检查，先讲到这里"))
-    emit("tts", PrepProgress(step="tts"), tier=written.tier)
-    await pub.drain()
+    try:
+        written = outcome.written
+        final = written.compiled.lesson
+        if not outcome.streamed:  # written in one piece: push all its stanzas now (after b0)
+            for st in final.stanzas:
+                await pub.unit(final, st.id)
+        if outcome.stopped is not None:
+            pub.closing()
+            on_notice(Notice(t="notice", code="prep_tail", text="这节课只备到这里：后面的步骤没能通过检查，先讲到这里"))
+        emit("tts", PrepProgress(step="tts"), tier=written.tier)
+        await pub.drain()
 
-    # the qa branches of the whole-lesson compile (voiced and baked now), around the stanzas and polls as pushed
-    qas = list(final.qas)
-    await pub._say([u for q in qas for u in q.utts])
-    pub.base = final if pub.base is None else pub.base.model_copy(update={"figs": final.figs, "title": final.title,
-                                                                          "tier": final.tier, "aim": final.aim})
-    raw_qa_lesson = final.model_copy(update={"stanzas": [], "polls": []})
-    baked_qas = list((await asyncio.to_thread(pub._bake, raw_qa_lesson)).qas)
-    warnings = [*final.warnings, *written.warnings, *pub.warnings]
-    lesson = pub.lesson(baked_qas, warnings)
-    lesson.tier = written.tier  # type: ignore[assignment]
-    raw = pub.raw_lesson(qas, warnings)
-    raw.tier = written.tier  # type: ignore[assignment]
+        # the qa branches of the whole-lesson compile (voiced and baked now), around the stanzas and polls as pushed
+        qas = list(final.qas)
+        await pub._say([u for q in qas for u in q.utts])
+        pub.base = final if pub.base is None else pub.base.model_copy(update={"figs": final.figs, "title": final.title,
+                                                                              "tier": final.tier, "aim": final.aim})
+        raw_qa_lesson = final.model_copy(update={"stanzas": [], "polls": []})
+        baked_qas = list((await asyncio.to_thread(pub._bake, raw_qa_lesson)).qas)
+        warnings = [*final.warnings, *written.warnings, *pub.warnings]
+        lesson = pub.lesson(baked_qas, warnings)
+        lesson.tier = written.tier  # type: ignore[assignment]
+        raw = pub.raw_lesson(qas, warnings)
+        raw.tier = written.tier  # type: ignore[assignment]
 
-    vet = generate.vet_count(Compiled(lesson), written.cut) if written.tier == "general" else None
-    extra = _meta_files(deps, bundle, label_of(writer), written.prompts, written) if deps.package_meta else {}
-    if extra:
-        meta = json.loads(extra["meta.json"])
-        if vet is not None:  # the counts of the lesson as played
-            meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
-        meta["stream"] = {"stanzas": pub.pushed, "stopped": outcome.stopped, "polls_dropped": outcome.dropped}
-        meta["engine"] = engine  # docs/PREP-HARNESS.md §9 (legacy also when harness+fallback fell back)
-        if outcome.harness is not None:
-            meta["harness"] = outcome.harness
-        extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
-        if outcome.card is not None:  # step A's card (quotes the problem, like material.json; never in meta or logs)
-            extra["card.json"] = outcome.card.model_dump_json(exclude_none=True)
-    await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
-    ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)
-    # a lesson that went silent half way gets no speed package (it would not sound like the lesson); the packages
-    # come after `ready` (see `_add_speeds`)
-    if not (pub.voiced and pub.silent):
-        await _add_speeds(deps, pub.folder, pub.names, raw, lesson, bool(pub.voiced))
-    await _pictures(deps, pub.folder, lesson)
-    return ready
+        if outcome.review is not None:  # step F's remarks (record-only), collected once the lesson is written
+            await outcome.review.finish()
+            if outcome.harness is not None:
+                outcome.harness["review"] = outcome.review.summary()  # counts and kinds only
+        vet = generate.vet_count(Compiled(lesson), written.cut) if written.tier == "general" else None
+        extra = _meta_files(deps, bundle, label_of(writer), written.prompts, written) if deps.package_meta else {}
+        if extra:
+            meta = json.loads(extra["meta.json"])
+            if vet is not None:  # the counts of the lesson as played
+                meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
+            meta["stream"] = {"stanzas": pub.pushed, "stopped": outcome.stopped, "polls_dropped": outcome.dropped}
+            meta["engine"] = engine  # docs/PREP-HARNESS.md §9 (legacy also when harness+fallback fell back)
+            if outcome.harness is not None:
+                meta["harness"] = outcome.harness
+            extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
+            if outcome.card is not None:  # step A's card (quotes the problem, like material.json; never in meta or logs)
+                extra["card.json"] = outcome.card.model_dump_json(exclude_none=True)
+            if outcome.review is not None and (remarks := outcome.review.file()) is not None:
+                extra["review.json"] = remarks  # step F's remarks: lesson text, like card.json (never meta or logs)
+        await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
+        ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)
+        # a lesson that went silent half way gets no speed package (it would not sound like the lesson); the packages
+        # come after `ready` (see `_add_speeds`)
+        if not (pub.voiced and pub.silent):
+            await _add_speeds(deps, pub.folder, pub.names, raw, lesson, bool(pub.voiced))
+        await _pictures(deps, pub.folder, lesson)
+        return ready
+    finally:
+        if outcome.review is not None:
+            outcome.review.cancel()
 
 
 async def _pictures(deps: PrepDeps, folder: Path, lesson: Lesson) -> None:
@@ -977,4 +987,9 @@ def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts
         meta.update({"tier": written.tier, "fallback_from": written.fallback_from,
                      "vet": None if vet is None else {**vet.model_dump(), "timeout": generate.vet_timeouts(written.compiled)},
                      "dual": written.dual, "attempts": written.attempts})
+        cross = generate.cross_stanza(written)  # docs/PREP-HARNESS.md §9 phase 4: recorded only
+        if cross:
+            meta["teaching"] = cross
+            if cross["cross_repeat"]:
+                log.info("prep: %d cross-stanza repeat(s) recorded", cross["cross_repeat"])
     return {"material.json": detail.model_dump_json(), "meta.json": json.dumps(meta, ensure_ascii=False)}
