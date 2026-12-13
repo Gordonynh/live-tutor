@@ -42,7 +42,7 @@ class Settings:
     # docs/PREP-HARNESS.md §9: which writer prepares a streamed lesson (LT_PREP_ENGINE): "legacy" (one streamed
     # script request), "harness" (one request per stanza), "harness+fallback" (harness; a crash before the first
     # model-written stanza is pushed reruns the legacy writer)
-    prep_engine: str = "legacy"
+    prep_engine: str = "harness+fallback"  # default since 2026-12-12 (eval-2026-12-12-2: complete, ≤ legacy cost)
 
     @property
     def lessons_dir(self) -> Path:
@@ -64,9 +64,9 @@ PREP_ENGINES = ("legacy", "harness", "harness+fallback")
 
 
 def prep_engine(value: str | None) -> str:
-    """``LT_PREP_ENGINE`` normalised; an unknown value is the default (legacy)."""
+    """``LT_PREP_ENGINE`` normalised; unset or unknown is the default, harness+fallback."""
     v = (value or "").strip().lower()
-    return v if v in PREP_ENGINES else "legacy"
+    return v if v in PREP_ENGINES else "harness+fallback"
 
 
 def load_settings(**overrides) -> Settings:

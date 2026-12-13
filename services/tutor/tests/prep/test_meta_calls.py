@@ -60,9 +60,13 @@ def test_rows_name_step_unit_attempt_and_failures():
 
 def test_prep_engine_setting(monkeypatch):
     assert [prep_engine(v) for v in (None, "", "harness", "HARNESS+fallback", "nope")] == \
-        ["legacy", "legacy", "harness", "harness+fallback", "legacy"]
+        ["harness+fallback", "harness+fallback", "harness", "harness+fallback", "harness+fallback"]
     monkeypatch.setenv("LT_PREP_ENGINE", "harness")
     assert load_settings().prep_engine == "harness"
+    monkeypatch.setenv("LT_PREP_ENGINE", "legacy")
+    assert load_settings().prep_engine == "legacy"
+    monkeypatch.delenv("LT_PREP_ENGINE")
+    assert load_settings().prep_engine == "harness+fallback"
 
 
 def _cands(*specs: tuple[str, str, str | None, list[str]]) -> list[Candidate]:

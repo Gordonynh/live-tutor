@@ -219,7 +219,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 
 ## 9 分阶段落地
 
-每个阶段单独能合并、能测；旧管道一直在，由设置 `LT_PREP_ENGINE`（`legacy` | `harness` | `harness+fallback`，默认 `legacy`）选择，读在 `prep/config.py`。
+每个阶段单独能合并、能测；旧管道一直在，由设置 `LT_PREP_ENGINE`（`legacy` | `harness` | `harness+fallback`，2026-12-12 起默认 `harness+fallback`）选择，读在 `prep/config.py`。
 
 | 阶段 | 内容 | 动的文件 | 验收 |
 |---|---|---|---|
@@ -243,7 +243,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 
 ## 11 落地状态（2026-12-12，第 0、1 阶段）
 
-已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。默认仍是 `legacy`。
+已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
 | 项 | 做法 |
 |---|---|
