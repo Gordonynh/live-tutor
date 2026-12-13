@@ -426,6 +426,32 @@ class PlaneItemDecl(Model):
     line: int
 
 
+class NetDecl(Model):
+    """``net F EBC ECD [h=sqrt(2)]`` in a ``fig N plane2d`` block (2026-12, 展开图): the faces of the solid figure ``F``
+    unfolded into one plane, a chain of two or more faces where each face shares an edge with the one before it. The
+    first face keeps its vertex names; each later face is turned about the edge it shares with the face before it into
+    the plane, and every vertex it brings is a moved copy named with a prime (``D'``; a name already taken gets
+    another prime, ``A''``). The kernel lays the faces out from the solid's exact edge lengths (an isometry of each
+    face; the first shared edge upright, the end with the larger z on top, the first face on its left) and adds one
+    ``poly`` item per face, named by its 2D vertex run (``EBC``, ``ECD'``).
+
+    The parser fills ``solid``, ``faces``, ``given`` and ``line``; before calling the kernel the compiler checks the
+    chain against the solid's faces and fills ``names`` (the 2D names, face by face, same order as ``faces``) and
+    ``coords`` (the solid's exact coordinates of every vertex of the chain, SymPy ``str()``, with the solid's ``param``
+    names left as symbols). ``given`` binds those params to exact scalar expressions (a fact of an earlier figure is
+    folded to its exact value by the compiler); a param the coordinates use must be given."""
+
+    solid: str = Field(description="name of the solid3d figure the faces belong to, e.g. F")
+    faces: list[list[str]] = Field(description="the faces of the chain in unfolding order, vertex names as written: "
+                                               '[["E","B","C"], ["E","C","D"]]')
+    given: dict[str, str] = Field(default_factory=dict, description='param -> exact scalar expression: {"h": "sqrt(2)"}')
+    names: list[list[str]] = Field(default_factory=list,
+                                   description='2D vertex names per face, filled by the compiler: [["E","B","C"], ["E","C","D\'"]]')
+    coords: dict[str, tuple[str, str, str]] = Field(default_factory=dict,
+                                                    description="exact 3D coordinates of the chain's vertices, filled by the compiler")
+    line: int
+
+
 class PlaneScene(Model):
     """``fig P plane2d`` (v0.8; TEACH §20.3, OPS §19.3 as adapted in docs/V05-ARCH.md §2.3): an exact plane
     construction. Statements are evaluated in source order (``line``): a ``let`` may use a circle declared above it
@@ -441,6 +467,9 @@ class PlaneScene(Model):
     pts: list[PlanePtDecl]
     lets: list[LetDecl] = Field(description="built points: let <Point> = <constructor>(…)")
     items: list[PlaneItemDecl]
+    net: NetDecl | None = Field(default=None, exclude_if=_absent,
+                                description="2026-12: an unfolded chain of faces of a solid figure (its vertices are free "
+                                            "points, its faces poly items); absent = none")
     asks: list[AskDecl]
     proves: list[ProveDecl]
     checks: list[CheckDecl]

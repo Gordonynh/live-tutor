@@ -103,6 +103,7 @@
 | 示意图（整图归一化） | `diagram`（fig 种类；全图一个坐标系，等比缩进框，角上标「示意」） | `sketch` | `sketch` / `FigureShape` | `sketch` | — | — | — | `sketch` | v0.5 |
 | 角标记 | `diagram` / `plane2d` 的 `angle` 语句；立体图沿用 `fig.mark`（`rel: arc / right`） | `arcmark` | `arcMark` | `arcmark` | — | — | — | `arcmark` | 扩展 |
 | 精确平面构图 | `plane2d`（fig 种类） | §19.3 构图 | — | — | — | — | — | `construct` | v0.8 |
+| 展开图 | `net`（`plane2d` 语句 `net F EBC ECD h=…`，`PlaneScene.net` / `NetDecl`；立体图实体 `net(EBC,ECD)`，转下来的点带撇 `D'`） | — | — | — | — | — | — | — | 2026-12 |
 | 参数滑块 | `slider`（`plot2d` 里 `param a in [lo, hi] step s`，内核预算参数族，页面本地切换） | `dial` | — | — | `board_event` | — | `gadget_event` | `dial` | v0.8 |
 | 图片卡 | `pic`（v0.5：裁切材料里的题图 `pic D1.q1.fig1`；v0.8：可选的生成插图，缺省关） | `picture` | `picture` | `picture` | — | — | `picture` | `picture` | v0.5 / v0.8 |
 | 高亮、圈注、批注 | `mark #tag ~"引文" shade / ring / rule / stress [:= 批注]` → `OpLineMark`（`k:"line.mark"`）；图上 `pulse` / `mark`；材料上 `mat.mark` | `tint` / `encircle` | `swatchOn` / `ringOn` | `shade` / `ring` | — | — | `mark_text` | `tint` / `encircle` | v0.5 |
@@ -242,6 +243,7 @@
 - **v0.6**：`poll`、`opt`、`expect`、`wait_ms`、`why=`、poll 讲稿行 `+` / `-` / `=`、`polling`、`reply`、`poll.result`（`outcome`：`right` / `wrong` / `unclear` / `question` / `skipped`）、`poll.timeout`、`poll.result.utts`、`poll_dropped`、`judge`、`tutor.state`、`notice`、`PollCard`、`PollTimer`、`NoticeStack`、`swap`、`wipe`、`page`、`b0`、`stanza.ready`（备课 SSE 事件）、`REVEAL_COST`、`pen_queue`、`sweep`、`sweepFront`、`PenTip`、`sketch.ts`、`Stroke`、`inkUnits`、`inkTimes`、`glyphRuns`、`breakLines`、`OutputLatency`、`syncMs`、`FrameCadence`、`BoardTheme`、`boardReader`、`boardLint`、`layoutDigest`、`reducedMotion`、`data-lt-cover`、`speed`、`lt.pref.*`、提示词 `live@v2`、临场回答里的演算行 `% <calc 语句>`。
 - **v0.7**：`uplink`、`tap.worklet.ts`、`levelVad`、`sileroWorker`、`onset` / `voiced` / `quiet`、`gate`（`closed` / `open` / `tail`）、`preRoll`、`echoGate`、`bargeVerdict`、`micPolicy`、`muted`、`micState`、`micPermit`、`forceOpen`、`levelMeter`、`voiceBars`、`audioDigest`、`Dock`、`dockModel`、`micHint`、`linkStep`、`utter.open` / `utter.close`、`asr.partial`、`caps.update`、`ready.stream`、`StreamSttPort` / `SttStream`。FIX7 补充：`FrameClock`（`uplink/clock.ts`，按 worklet 的上下文时钟给上行帧定采集时刻）、`PRE_ECHO_FRAMES` / `PRE_LEAD` / `PRE_GAP`（预录）、`STREAM_STALL`（服务端流式识别「卡住」的失败码）。
 - **v0.8**：`stream`、`sample0`、`live.times`、`live.sealed`、`ring.worklet.ts`、`streamClip.ts`、`resample4`、`plane2d`、`slider`、`pic` 的生成插图、`TtsPort.stream`。FIX8 补充：`Player.sealOpenStreams`（`turn.end` 时把被取消、没有 `live.sealed` 的流按已到的音频长度封上）、`StreamClip.sealed` / `receivedMs`、`boardscript/say_units.py`（`check_after_slot`：槽位后面说的单位词要和事实的单位一致）、`detail_utts` / `writer_rules`（`prep/pictures.py`）、`BoardScriptToolchain.picture_details` / `pictures_on`。
+- **2026-12（展开图）**：`net`（plane2d 语句）、`NetDecl`、`PlaneScene.net`、solid3d 实体 `net(…)`、带撇的点名（`D'`）、`boardscript/net.py`（`chain` / `names` / `points`）、`kernel/plane.py` 的 `unfold`、`board-runtime/src/net3d.ts`（`netPose` / `netNames` / `netHinge` / `netMoved`）、`NET_TURN_PX`、提示词 `fig@v3` / `scheme@v4` / `script@v5` / `stanza@v4`。
 
 ## 10 一词多义：读规格时特别注意
 

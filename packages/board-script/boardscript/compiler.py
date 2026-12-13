@@ -75,6 +75,7 @@ from .parser import (
     CALC_FNS,
     CALC_RELS,
     EVENT_WORDS,
+    FACT_REF_RE,
     FUNC_FNS,
     IDENT_RE,
     IND_ID_RE,
@@ -94,6 +95,7 @@ from .parser import (
 from . import arith
 from . import claims as cl
 from . import general as gen
+from . import net as nets
 from . import plane as planes
 from . import poll as polls
 from . import say_units
@@ -482,6 +484,9 @@ class _Compiler:
                 head, _, name = imp.src.partition(".")
                 self.figs[head].used.add(name)  # rule 6: an imported fact is used
             self.folded[sc.name] = sc
+        if sc.kind == "plane2d" and getattr(sc, "net", None) is not None:  # 2026-12: an unfolded net of a solid
+            sc = self._fold_net(sc)
+            fb = replace(fb, scene=sc)  # marks (rule 3) re-solve the scene the kernel saw
         try:
             res = self.kernel.evaluate(sc)
         except Exception as e:  # KernelError lives in the kernel package; only its .line is used
@@ -509,6 +514,24 @@ class _Compiler:
         self.figs[sc.name] = _Fig(fb, res, edges)
         if self.gen is not None:
             self.gen.figure(fb, res)
+
+    def _fold_net(self, sc):
+        """``net F EBC ECD h=…`` → the scene the kernel reads: the chain in the solid's vertex order, the 2D names, the
+        solid's exact coordinates of the chain's vertices and every param value as an exact expression (a fact
+        ``W.x`` folded to its value, which counts as a use for rule 6). ``plane.check_scene`` has checked it all."""
+        net = sc.net
+        solid = self.figs[net.solid]
+        faces, _ = nets.chain(solid.result.fig.faces, net.faces)
+        given = {}
+        for key, val in net.given.items():
+            if FACT_REF_RE.fullmatch(val):
+                head, _, name = val.partition(".")
+                self.figs[head].used.add(name)
+                val = self.figs[head].result.facts[name].exact
+            given[key] = val
+        coords = {v: tuple(solid.result.pts_exact[v]) for f in faces for v in f}
+        return sc.model_copy(update={"net": net.model_copy(update={
+            "faces": faces, "names": nets.names(faces), "given": given, "coords": coords})})
 
     def _model_ok(self, fb: FigBlock) -> bool:
         """Rule 1 inside the fig block: every point and name is defined before it is used."""
@@ -1665,9 +1688,19 @@ class _Compiler:
             kind = "事实" if name in res.facts else "断言" if name in res.proofs else None
             self.err(line, 1, f"{ref} 是{kind}，不是图中的实体" if kind else f"{ref} 不是图中的实体（点、线段、face(…)、ang(…)、body）")
             return None
+        if name == "net":  # 2026-12: the faces flattening about their shared edges (net.py)
+            runs = [split_points(a) or [] for a in ref.args]
+            if any(len(r) < 3 for r in runs):
+                self.err(line, 1, f"{ref}：net(…) 的每一项是一个面的顶点连写，如 F.net(EBC,ECD)")
+                return None
+            faces, why = nets.chain(res.fig.faces, runs)
+            if why:
+                self.err(line, 1, f"{ref}：{why}")
+                return None
+            return f"net({','.join(''.join(f) for f in faces)})"
         pts = [p for a in ref.args for p in (split_points(a) or ["?"])]
         if name not in ("face", "ang") or len(pts) != len(ref.args) or "?" in pts:
-            hint = "关系标记只能跟在 mark 后面" if name in ("rt", "eq", "par") else "可用 face(…)、ang(…)"
+            hint = "关系标记只能跟在 mark 后面" if name in ("rt", "eq", "par") else "可用 face(…)、ang(…)、net(…)"
             self.err(line, 1, f"{ref} 不是图中的实体；{hint}")
             return None
         if (name == "ang" and len(pts) != 3) or len(pts) < 3:

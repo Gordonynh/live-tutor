@@ -82,7 +82,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # v0.5: fig, script and repair are at v2; scheme@v1 and dual@v1 are new; the v1 files stay readable
     # 讲法修订: scheme@v2 (verify only with a real check), script@v3 (no skipped steps); v1 / v2 stay readable
     # 读题只看关键: scheme@v3, script@v4 (the read part picks out the givens, never reads the stem); v2 / v3 stay readable
-    latest = {"fig": 2, "script": 4, "repair": 2, "scheme": 3, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
+    # 展开图 (2026-12): fig@v3, scheme@v4, script@v5 (a shortest path on a solid's surface draws the net)
+    latest = {"fig": 3, "script": 5, "repair": 2, "scheme": 4, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()
@@ -90,6 +91,9 @@ def test_the_prompt_files_load_and_check_their_placeholders():
         assert prompt(name, 1).id == f"{name}@v1"
     assert prompt("script", 2).id == "script@v2"
     assert prompt("script", 3).id == "script@v3" and prompt("scheme", 2).id == "scheme@v2"
+    assert prompt("script", 4).id == "script@v4" and prompt("scheme", 3).id == "scheme@v3" and prompt("fig", 2).id == "fig@v2"
+    for name in ("fig", "scheme", "script", "stanza"):  # the net rule is in every writing prompt
+        assert "net" in prompt(name).body
     fig = prompt("fig")
     with pytest.raises(KeyError):
         fig.render(cheatsheet="x")  # rules and example missing
@@ -160,7 +164,7 @@ async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps,
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "conn:m"
-    assert meta["prompts"] == {"fig": "fig@v2", "scheme": "scheme@v3", "script": "script@v4"}
+    assert meta["prompts"] == {"fig": "fig@v3", "scheme": "scheme@v4", "script": "script@v5"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 

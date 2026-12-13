@@ -49,7 +49,7 @@ from typing import Callable
 import numpy as np
 import sympy as sp
 
-from contracts import Call, CheckResult, Fact, KernelResult, PlaneFig, PlaneScene, Proof
+from contracts import Call, CheckResult, Fact, KernelResult, NetDecl, PlaneFig, PlaneItemDecl, PlaneScene, Proof
 
 from . import geom as g
 from . import plane_read as pr
@@ -775,7 +775,8 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
     t0 = time.perf_counter()
     st = Solved(scene)
     run = lambda label, line, fn, warn=True: _run(st, label, line, fn, seconds, warn)  # noqa: E731
-    steps = [(d.line, "pt", d) for d in scene.pts] + [(d.line, "let", d) for d in scene.lets] \
+    steps = ([(scene.net.line, "net", scene.net)] if scene.net is not None else []) \
+        + [(d.line, "pt", d) for d in scene.pts] + [(d.line, "let", d) for d in scene.lets] \
         + [(d.line, "item", d) for d in scene.items] + [(d.line, "ask", d) for d in scene.asks] \
         + [(d.line, "prove", d) for d in scene.proves]
     facts: dict[str, Fact] = {}
@@ -783,7 +784,16 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
     items: list = []
 
     for line, what, d in sorted(steps, key=lambda s: s[0]):  # source order; the sort is stable
-        if what == "pt":
+        if what == "net":
+            placed = run(f"net {d.solid}", line, lambda d=d: unfold(st, d))
+            for name, v in placed.items():
+                _claim(st, name, line, point=True)
+                st.pts[name] = v
+            for face in d.names:
+                poly = PlaneItemDecl(name="".join(face), kind="poly", pts=list(face), expr=None, right=False, line=line)
+                _item(st, poly, run)
+                items.append(poly)
+        elif what == "pt":
             _claim(st, d.name, line, point=True)
             st.pts[d.name] = run(f"pt {d.name}", line, lambda d=d: g.vec(
                 g.canon(st.scalar(d.at[0])), g.canon(st.scalar(d.at[1])), 0))
@@ -839,6 +849,88 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
                           params={}, facts=facts, proofs=proofs, checks=checks, warnings=list(st.warnings),
                           elapsed_ms=round((time.perf_counter() - t0) * 1000, 3))
     return st, result
+
+
+def unfold(st: Solved, net: NetDecl) -> dict[str, g.Vec]:
+    """The exact 2D positions of the vertices of an unfolded chain of faces (``NetDecl``), keyed by their 2D names.
+
+    Each face is laid out isometrically from the solid's exact edge lengths: the first shared edge (between faces 1
+    and 2) stands upright with its higher end (larger z in the solid) on top and face 1 on its left; when both ends are
+    equally high it lies flat, with face 1 below it when face 1 hangs below the edge in the solid. Every later face is
+    turned about the edge it shares with the face before it, so its new vertices land on the other side of that edge.
+    A vertex is placed from its distances to the two ends of the edge, so only lengths of the solid are used."""
+    if len(net.faces) < 2 or len(net.names) != len(net.faces):
+        raise KernelError("net 至少要两个面（编译器没有填好 names）", net.line)
+    given = {k: st.scalar(v, net.line) for k, v in net.given.items()}
+    P3: dict[str, g.Vec] = {}
+    for v, xyz in net.coords.items():
+        try:
+            P3[v] = g.vec(*(parse_text(c, given.get, net.line) for c in xyz))
+        except KernelError:
+            P3[v] = None
+        if P3[v] is None or any(c.free_symbols for c in P3[v]):
+            raise KernelError(f"net：立体图 {net.solid} 的点 {v} 还含参数，展开图要给出参数的值（如 h=…）", net.line)
+    for face in net.faces:
+        for v in face:
+            if v not in P3:
+                raise KernelError(f"net：没有点 {v} 的坐标", net.line)
+
+    def d2(a: str, b: str) -> sp.Expr:
+        return g.canon(g.norm2(P3[a] - P3[b]))
+
+    def place(pa: g.Vec, pb: g.Vec, da2: sp.Expr, db2: sp.Expr, side: int) -> g.Vec:
+        L2 = g.canon(g.norm2(pb - pa))
+        L = g.canon(sp.sqrt(L2))
+        along = g.canon((da2 - db2 + L2) / (2 * L))
+        h2 = g.canon(da2 - along ** 2)
+        if _polarity(h2) <= 0:
+            raise KernelError("net：有一个面退化（点落在棱上），展不开", net.line)
+        u = (pb - pa) / L
+        return g.canon_vec(pa + along * u + side * g.canon(sp.sqrt(h2)) * _perp(u))
+
+    def hinge(f: list[str], h: list[str]) -> tuple[str, str]:
+        both = [v for v in f if v in h]
+        if len(both) != 2:
+            raise KernelError(f"net：面 {''.join(f)} 和 {''.join(h)} 没有公共棱", net.line)
+        return both[0], both[1]
+
+    out: dict[str, g.Vec] = {}
+    first, second = net.faces[0], net.faces[1]
+    a, b = hinge(first, second)
+    za, zb = _num(P3[a][2]), _num(P3[b][2])
+    L = g.canon(sp.sqrt(d2(a, b)))
+    rest = [v for v in first if v not in (a, b)]
+    if abs(za - zb) > 1e-9 * (1 + abs(za) + abs(zb)):
+        low, high = (a, b) if za < zb else (b, a)
+        out[net.names[0][first.index(low)]] = g.vec(0, 0, 0)
+        out[net.names[0][first.index(high)]] = g.vec(0, L, 0)
+        side = 1  # u points up, its left normal points to -x: face 1 on the left
+        a, b = low, high
+    else:
+        out[net.names[0][first.index(a)]] = g.vec(0, 0, 0)
+        out[net.names[0][first.index(b)]] = g.vec(L, 0, 0)
+        below = sum(_num(P3[v][2]) for v in rest) / len(rest) < za
+        side = -1 if below else 1
+    pa, pb = out[net.names[0][first.index(a)]], out[net.names[0][first.index(b)]]
+    for v in rest:
+        out[net.names[0][first.index(v)]] = place(pa, pb, d2(v, a), d2(v, b), side)
+    for k in range(1, len(net.faces)):
+        prev, face = net.faces[k - 1], net.faces[k]
+        a, b = hinge(prev, face)
+        name = {v: net.names[k][i] for i, v in enumerate(face)}
+        pname = {v: net.names[k - 1][i] for i, v in enumerate(prev)}
+        if name[a] != pname[a] or name[b] != pname[b]:
+            raise KernelError(f"net：面 {''.join(face)} 的公共棱的点名和前一个面不一致", net.line)
+        pa, pb = out[name[a]], out[name[b]]
+        ref = next(v for v in prev if v not in (a, b))
+        side = -_polarity(_cross2(pb - pa, out[pname[ref]] - pa))
+        for v in face:
+            if v in (a, b):
+                continue
+            if name[v] in out:
+                raise KernelError(f"net：点名 {name[v]} 用了两次", net.line)
+            out[name[v]] = place(pa, pb, d2(v, a), d2(v, b), side)
+    return out
 
 
 def _item(st: Solved, d, run) -> None:

@@ -14,6 +14,10 @@ without the ``F.`` prefix:
 * ``"PC"``, ``"A1M"`` the segment between two points (an edge of the solid or a declared ``seg``)
 * ``"face(P,A,C)"``  a face of the solid, or the triangle/polygon through the listed points
 * ``"ang(B,E,D)"``   the angle at the middle point
+* ``"net(EBC,ECD)"`` (2026-12) a chain of faces, each sharing an edge with the one before, written in the solid's own
+                     vertex order: over the op the later faces turn about their shared edges into the first face's
+                     plane (the outside turn) and stay there; the moved vertices are labelled with primes (``D'``),
+                     as in the plane2d figure of the same ``net`` (``board-runtime/src/net3d.ts``)
 * ``"body"``         the whole solid: every edge derived from ``faces`` plus its vertices
 
 Nothing of a figure is visible until an op shows it. A figure is placed on the board by the first

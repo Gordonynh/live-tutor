@@ -30,8 +30,9 @@ from typing import TYPE_CHECKING, Iterable
 
 from contracts import Call, PlaneScene
 
+from . import net as nets
 from .nodes import Action, FigBlock, Ref
-from .parser import FUNC_FNS, IDENT_RE, NAME_RE, POINT_RE, split_points
+from .parser import FACT_REF_RE, FUNC_FNS, IDENT_RE, NAME_RE, POINT_RE, split_points
 
 if TYPE_CHECKING:  # pragma: no cover
     from .compiler import _Compiler, _Fig
@@ -212,8 +213,25 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
         + [(d.line, 3, "ask", d) for d in sc.asks] + [(d.line, 4, "prove", d) for d in sc.proves] \
         + [(d.line, 5, "check", d) for d in sc.checks]
     drawn: dict[frozenset[str], str] = {}  # segment / line / polygon edge -> what draws it
+    if sc.net is not None:
+        stmts.append((sc.net.line, -1, "net", sc.net))
+        if sc.pts:
+            c.err(sc.pts[0].line, 1, "有 net 的图不再写 pt：展开图的点由立体的面算出（要别的点用 let 构造）")
     for line, _, what, d in sorted(stmts, key=lambda s: (s[0], s[1])):
-        if what == "pt":
+        if what == "net":
+            faces = net_faces(c, d, line)
+            if faces is None:
+                try:  # keep going without cascading "undefined point"
+                    n.pts.update(nets.points(d.faces))
+                except (StopIteration, ValueError, IndexError):
+                    n.pts.update(p + q for f in d.faces for p in f for q in ("", "'"))
+                continue
+            for row in nets.names(faces):
+                n.pts.update(row)
+                n.polys.add("".join(row))
+                for a, b in zip(row, row[1:] + row[:1]):
+                    drawn.setdefault(frozenset((a, b)), f"展开图的面 {''.join(row)}")
+        elif what == "pt":
             n.scalar(d.at[0], line)
             n.scalar(d.at[1], line)
             n.pts.add(d.name)
@@ -234,6 +252,49 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
             if d.name not in n.asks:
                 c.err(line, 1, f"check 的对象 {d.name} 不是一个 ask")
             n.scalar(d.expr, line)
+
+
+def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
+    """Rule 1 of a ``net`` line: the solid figure exists above this block and is a solid3d, the faces are faces of it
+    and form a chain (``net.chain``), every param the solid declares and the faces' coordinates use is given a value,
+    and a value written as ``W.x`` is a fact of an earlier figure. Returns the chain (faces in the solid's vertex
+    order) or None after reporting."""
+    fig = c.figs.get(net.solid)
+    if fig is None:
+        what = "还没有定义（立体图要写在展开图上面）" if net.solid not in c.broken else "有错，先改好它"
+        c.err(line, 1, f"net 的立体图「{net.solid}」{what}")
+        return None
+    if fig.kind != "solid3d":
+        c.err(line, 1, f"net 展开的是立体图（solid3d），图「{net.solid}」是 {fig.kind}")
+        return None
+    faces, why = nets.chain(fig.result.fig.faces, net.faces)
+    if why:
+        c.err(line, 1, f"net {net.solid}：{why}")
+        return None
+    params = {p.name for p in getattr(fig.block.scene, "params", [])}
+    used = {name for f in faces for v in f for x in fig.result.pts_exact.get(v, ()) for name in IDENT_RE.findall(x)}
+    ok = True
+    for key in net.given:
+        if key not in params:
+            c.err(line, 1, f"net {net.solid}：立体图「{net.solid}」没有参数 {key}"
+                           + (f"（它的参数：{'、'.join(sorted(params))}）" if params else "（它没有 param）"))
+            ok = False
+    for key in sorted((used & params) - set(net.given)):
+        c.err(line, 1, f"net {net.solid}：立体图的参数 {key} 决定这几个面的形状，展开图要给出它的值，"
+                       f"如 net {net.solid} {' '.join(''.join(f) for f in net.faces)} {key}=…（可以写 calc 的事实，如 {key}=W.x）")
+        ok = False
+    for key, val in net.given.items():
+        if FACT_REF_RE.fullmatch(val):
+            head, _, name = val.partition(".")
+            src = c.figs.get(head)
+            if src is None or name not in src.result.facts:
+                c.err(line, 1, f"net 的参数 {key}={val}：{'图「' + head + '」不存在' if src is None else f'图 {head} 里没有事实 {name}'}"
+                               "（要写在展开图上面的图里）")
+                ok = False
+            elif src.result.facts[name].float is None:
+                c.err(line, 1, f"net 的参数 {key}={val} 不是一个数")
+                ok = False
+    return faces if ok else None
 
 
 def _let(n: _Names, call: Call, line: int) -> None:
@@ -317,6 +378,9 @@ def rule2_numbers(scene: PlaneScene) -> list[tuple[int, str, set[str]]]:
         out += [(d.line, "pt 行", set(_NUM.findall(" ".join(d.at))) - _FREE) for d in scene.pts]
         out += [(i.line, "curve 行", set(_NUM.findall(i.expr.args[0])) - _FREE) for i in scene.items
                 if i.kind == "curve" and i.expr is not None]
+    if scene.net is not None:
+        vals = [v for v in scene.net.given.values() if not FACT_REF_RE.fullmatch(v)]
+        out.append((scene.net.line, "net 的参数", set(_NUM.findall(" ".join(vals))) - _FREE))
     for d in [*scene.lets, *(i for i in scene.items if i.kind == "circ" and i.expr is not None)]:
         call = d.expr
         data = [v for k, v in call.kw.items() if k in _DATA_KW] + (call.args[2:] if call.fn == "divide" else [])

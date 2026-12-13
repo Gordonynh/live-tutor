@@ -272,6 +272,7 @@ def _shape_cost(op, fig) -> tuple[float, float]:
 
 
 _POINT = re.compile(r"[A-Z]\d*'?")
+NET_TURN_PX = FIG_PX * 3  # an unfolding takes at least this much pen time (about 1.4 s at STROKE_PX_MS)
 
 
 def _solid_xy(fig) -> dict[str, tuple[float, float]]:
@@ -301,6 +302,12 @@ def _measure_solid(fig, ent: str):
         edges = {frozenset(pair) for face in fig.faces for pair in zip(face, face[1:] + face[:1])}
         verts = {p for face in fig.faces for p in face}
         return sum(_dist(xy[a], xy[b]) for a, b in map(tuple, edges)), len(verts)
+    m = re.fullmatch(r"net\((.*)\)", ent)
+    if m:  # 2026-12: faces turning about their shared edges into one plane; the turn is the stroke, moved names labels
+        faces = [_POINT.findall(run) for run in m.group(1).split(",")]
+        rim = sum(_dist(xy[a], xy[b]) for f in faces for a, b in zip(f, f[1:] + f[:1]))
+        moved = {p for f in faces[1:] for p in f} - set(faces[0])
+        return max(NET_TURN_PX, 1.5 * rim), len(moved)
     m = re.fullmatch(r"(face|ang)\((.*)\)", ent)
     if m:
         pts = [p.strip() for p in m.group(2).split(",")]

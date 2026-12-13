@@ -1,6 +1,7 @@
 // 3D figures without WebGL: orthographic projection, analytic hidden-edge rule for convex solids,
 // and a pure (fig, state) → SVG markup renderer. Camera convention: docs/handoff/WP0.md §4.
 import type { Camera, Fig, MarkRel, Op, Vec3 } from '@lt/contracts';
+import { netMoved, netPose, splitNetPts, type NetPose } from './net3d';
 import { typesetMath, mathMarkup } from './typeset';
 import { clamp, clamp01, easeInOut, easeOut, esc, f2 } from './util';
 
@@ -36,8 +37,8 @@ export function viewDir(cam: Camera): Vec3 {
 
 // ---------- topology ----------
 
-/** "A1M" → ["A1","M"]; a point name is a capital letter plus optional digits. */
-export const splitPts = (s: string): string[] => s.match(/[A-Z]\d*/g) ?? [];
+/** "A1M" → ["A1","M"]; a point name is a capital letter plus optional digits (and primes on a moved net vertex). */
+export const splitPts = splitNetPts;
 export const segKey = (a: string, b: string): string => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 export type Ent =
@@ -45,10 +46,14 @@ export type Ent =
   | { t: 'seg'; a: string; b: string }
   | { t: 'face'; pts: string[] }
   | { t: 'ang'; pts: string[] }
+  /** 2026-12: a chain of faces turning about their shared edges into the first face's plane (net3d.ts) */
+  | { t: 'net'; faces: string[][] }
   | { t: 'body' };
 
 export function parseEnt(s: string): Ent | null {
   if (s === 'body') return { t: 'body' };
+  const net = /^net\((.*)\)$/.exec(s);
+  if (net) return { t: 'net', faces: net[1]!.split(',').map((x) => splitPts(x.trim())) };
   const call = /^(face|ang)\((.*)\)$/.exec(s);
   if (call) return { t: call[1] as 'face' | 'ang', pts: call[2]!.split(',').map((x) => x.trim()) };
   const pts = splitPts(s);
@@ -159,6 +164,8 @@ export interface FigState {
   faces: Map<string, { pts: string[]; p: number }>;
   marks: Map<string, { rel: MarkRel; pts: string[]; p: number }>;
   meas: Map<string, { a: string; b: string; tex: string; p: number }>;
+  /** unfolding nets (`net(…)` entities) and their progress */
+  nets: Map<string, { faces: string[][]; p: number }>;
   /** entities being flashed, with intensity 0..1 */
   pulses: { ent: Ent; v: number }[];
 }
@@ -167,7 +174,7 @@ export interface FigState {
 export const pulseLevel = (p: number): number => (p <= 0 || p >= 1 ? 0 : 0.5 - 0.5 * Math.cos(4 * Math.PI * p));
 
 export function figState(fig: Fig, ops: Iterable<readonly [FigOp, number]>): FigState {
-  const st: FigState = { cam: { ...fig.camera }, pts: new Map(), segs: new Map(), faces: new Map(), marks: new Map(), meas: new Map(), pulses: [] };
+  const st: FigState = { cam: { ...fig.camera }, pts: new Map(), segs: new Map(), faces: new Map(), marks: new Map(), meas: new Map(), nets: new Map(), pulses: [] };
   const showPt = (name: string, p: number): void => {
     if (fig.pts[name]) st.pts.set(name, Math.max(st.pts.get(name) ?? 0, p));
   };
@@ -182,6 +189,10 @@ export function figState(fig: Fig, ops: Iterable<readonly [FigOp, number]>): Fig
     else if (ent.t === 'seg') showSeg(ent.a, ent.b, p);
     else if (ent.t === 'face') st.faces.set([...ent.pts].sort().join(','), { pts: ent.pts, p });
     else if (ent.t === 'ang') st.marks.set(`arc:${ent.pts.join(',')}`, { rel: 'arc', pts: ent.pts, p });
+    else if (ent.t === 'net') {
+      const key = ent.faces.map((f) => f.join('')).join(',');
+      st.nets.set(key, { faces: ent.faces, p: Math.max(st.nets.get(key)?.p ?? 0, p) });
+    }
     else {
       for (const e of solidEdges(fig).values()) showSeg(e.a, e.b, p);
       for (const f of fig.faces) for (const v of f) showPt(v, p);
@@ -227,6 +238,8 @@ export interface FigView {
   /** user drag offset added to the camera, degrees */
   dyaw?: number;
   dpitch?: number;
+  /** entities the lesson shows (FigBox.used): an unfolding net in it keeps room for its flat faces from the start */
+  used?: ReadonlySet<string>;
 }
 
 export const FIG_COLORS = {
@@ -254,8 +267,8 @@ export interface FigFit {
  * Scale and placement of a figure in a `w × h` block. Fixed per figure (computed for its default
  * camera, which is centred in the block), so dragging turns it about `center` without rescaling.
  */
-export function figFit(fig: Fig, w: number, h: number): FigFit {
-  const ps = Object.values(fig.pts);
+export function figFit(fig: Fig, w: number, h: number, extra: readonly Vec3[] = []): FigFit {
+  const ps = [...Object.values(fig.pts), ...extra];
   const center = [0, 1, 2].map((i) => (Math.max(...ps.map((p) => p[i]!)) + Math.min(...ps.map((p) => p[i]!))) / 2) as Vec3;
   const qs = ps.map((p) => project(p, fig.camera));
   const [x0, x1, y0, y1] = [Math.min(...qs.map((q) => q.x)), Math.max(...qs.map((q) => q.x)), Math.min(...qs.map((q) => q.y)), Math.max(...qs.map((q) => q.y))];
@@ -271,17 +284,24 @@ function distToSeg(p: P2, a: P2, b: P2): number {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
-function labelMarkup(name: string, x: number, y: number, opacity: number): string {
-  const m = /^([A-Z])(\d*)$/.exec(name);
+function labelMarkup(name: string, x: number, y: number, opacity: number, color: string = FIG_COLORS.ink): string {
+  const m = /^([A-Z])(\d*)('*)$/.exec(name);
   const sub = m?.[2] ? `<tspan dy="5" font-size="11" font-style="normal">${m[2]}</tspan>` : '';
-  return `<text x="${f2(x)}" y="${f2(y)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman',Times,serif" font-size="17" font-style="italic" fill="${FIG_COLORS.ink}" stroke="${FIG_COLORS.halo}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke" opacity="${f2(opacity)}">${esc(m?.[1] ?? name)}${sub}</text>`;
+  const primes = m?.[3] ? `<tspan${m[2] ? ' dy="-5"' : ''} font-style="normal">${'′'.repeat(m[3].length)}</tspan>` : '';
+  return `<text x="${f2(x)}" y="${f2(y)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman',Times,serif" font-size="17" font-style="italic" fill="${color}" stroke="${FIG_COLORS.halo}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke" opacity="${f2(opacity)}">${esc(m?.[1] ?? name)}${sub}${primes}</text>`;
 }
 
 /** SVG markup of the figure in a `w × h` box. Pure: same (fig, state, view) → same string. */
 export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   const C = FIG_COLORS;
   const cam: Camera = { yaw: st.cam.yaw + (view.dyaw ?? 0), pitch: clamp(st.cam.pitch + (view.dpitch ?? 0), -89, 89) };
-  const { scale, center, ox, oy } = figFit(fig, view.w, view.h);
+  const flat: Vec3[] = []; // where the nets the lesson unfolds end up: the fit keeps room for them all along
+  for (const s of view.used ?? []) {
+    const e = parseEnt(s);
+    if (e?.t === 'net' && e.faces.every((f) => f.every((v) => fig.pts[v]))) flat.push(...netPose(fig, e.faces, 1).faces.flatMap((f) => f.pts));
+  }
+  for (const n of st.nets.values()) if (n.faces.every((f) => f.every((v) => fig.pts[v]))) flat.push(...netPose(fig, n.faces, 1).faces.flatMap((f) => f.pts));
+  const { scale, center, ox, oy } = figFit(fig, view.w, view.h, flat);
   const c0 = project(center, cam);
   const toScreen = (p: Vec3): P2 => {
     const q = project(p, cam);
@@ -313,6 +333,23 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
     else out.push(`<line ${line} stroke="${isEdge ? C.hidden : C.aux}" stroke-opacity="${isEdge ? 1 : 0.8}" stroke-width="1.4" stroke-dasharray="5 4.5"/>`);
   }
   out.push(...solid);
+
+  // unfolding nets: the chain turning about its hinges into the first face's plane, outlined in the auxiliary colour;
+  // the moved copies of vertices get their primed names as the turn ends
+  const netDrawn: { pose: NetPose; p: number }[] = [];
+  for (const n of st.nets.values()) {
+    if (!n.faces.every((f) => f.every((v) => fig.pts[v]))) continue;
+    const pose = netPose(fig, n.faces, easeInOut(n.p));
+    netDrawn.push({ pose, p: n.p });
+    pose.faces.forEach((f, k) => {
+      const pts = f.pts.map((q) => { const s2 = toScreen(q); return `${f2(s2.x)},${f2(s2.y)}`; }).join(' ');
+      out.push(`<polygon data-net="${esc(f.names.join(''))}" points="${pts}" fill="${C.face}" fill-opacity="${f2((k ? 0.16 : 0.1) * clamp01(n.p * 3))}" stroke="${C.aux}" stroke-width="1.8" stroke-linejoin="round" stroke-opacity="${f2(clamp01(n.p * 3))}"/>`);
+      for (let i = 0; i < f.pts.length; i++) {
+        const [a, b] = [toScreen(f.pts[i]!), toScreen(f.pts[(i + 1) % f.pts.length]!)];
+        drawn.push({ a, b });
+      }
+    });
+  }
 
   // relation marks
   const pathReveal = (d: string, p: number, extra = ''): string =>
@@ -370,6 +407,11 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
       const line = `x1="${f2(pa.x)}" y1="${f2(pa.y)}" x2="${f2(pb.x)}" y2="${f2(pb.y)}" stroke="${C.pulse}" stroke-linecap="round"`;
       out.push(`<line ${line} stroke-width="${f2(7 + 6 * v)}" stroke-opacity="${f2(0.28 * v)}"/>`, `<line ${line} stroke-width="${f2(2.2 + 1.6 * v)}" stroke-opacity="${f2(v)}"/>`);
     };
+    if (ent.t === 'net' && ent.faces.every((f) => f.every((v) => fig.pts[v]))) {
+      const p = st.nets.get(ent.faces.map((f) => f.join('')).join(','))?.p ?? 1;
+      for (const f of netPose(fig, ent.faces, easeInOut(p)).faces)
+        out.push(`<polygon points="${f.pts.map((q) => { const s2 = toScreen(q); return `${f2(s2.x)},${f2(s2.y)}`; }).join(' ')}" fill="${C.pulse}" fill-opacity="${f2(0.22 * v)}" stroke="${C.pulse}" stroke-opacity="${f2(v)}" stroke-width="2" stroke-linejoin="round"/>`);
+    }
     if (ent.t === 'seg') glow(ent.a, ent.b);
     else if (ent.t === 'body') for (const e of edges.values()) glow(e.a, e.b);
     else if (ent.t === 'pt' && fig.pts[ent.p]) {
@@ -404,6 +446,21 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
     }
     busy.push({ x: q.x, y: q.y, r: 5 }, { x: best.x, y: best.y, r: 10 });
     out.push(labelMarkup(name, best.x, best.y, clamp01(p * 2 - 0.4)));
+  }
+
+  // the moved copies of an unfolding net: a dot and the primed name, away from the net's middle
+  for (const { pose, p } of netDrawn) {
+    const all = pose.faces.flatMap((f) => f.pts.map(toScreen));
+    const mid = { x: all.reduce((a, q) => a + q.x, 0) / (all.length || 1), y: all.reduce((a, q) => a + q.y, 0) / (all.length || 1) };
+    const show = clamp01((p - 0.7) / 0.3);
+    if (show <= 0) continue;
+    for (const m of netMoved(pose)) {
+      const q = toScreen(m.at);
+      const d = Math.hypot(q.x - mid.x, q.y - mid.y) || 1;
+      const [lx, ly] = [q.x + ((q.x - mid.x) / d) * 15, q.y + ((q.y - mid.y) / d) * 15];
+      busy.push({ x: q.x, y: q.y, r: 5 }, { x: lx, y: ly, r: 10 });
+      out.push(`<circle cx="${f2(q.x)}" cy="${f2(q.y)}" r="${f2(2.6 * show)}" fill="${C.aux}"/>`, labelMarkup(m.name, lx, ly, show, C.aux));
+    }
   }
 
   // measurements beside their segment: try both sides and three places along it, keep clear of

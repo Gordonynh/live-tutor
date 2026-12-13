@@ -292,4 +292,6 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - 预计：`1:tag_dup`、`1:cue_missing`（大于已有提示点的）、wipe 类、`qa_shape` 的保留分支两种、G4 的「前面的段拖累」变成 0 次修复；mark / swap 引用错块、`entity_unknown` 之类仍要修，下次 `--real` 的 `repair_causes` 会第一次看到它们各占多少。
     - 测试：`test_harness.py` 的 `test_each_rule1_slip_cost_a_repair_and_is_now_fixed_in_code`（五种失误各一例：关掉 normalizer 时有修复、修复行写对小类；打开后 0 次修复、`normalized` 计一次）、`test_all_rule1_slips_together_need_no_repair`、`test_normalize_unit_and_qa_directly`（含不修的歧义情形）；`test_meta_calls.py` 的规则 1 小类；board-script `test_g4_in_a_streamed_check_faults_only_a_stanza_over_the_limit_itself`。
 
+16. **展开图**（2026-12，lesson lb85c40b0f2 的选项 C 只在立体图上 pulse 两个面就说「摊平以后」）：板演脚本加了展开图（`docs/V05-ARCH.md` §2.3.4：plane2d 语句 `net F EBC ECD h=…`、solid3d 实体 `net(…)`），提示词随之升版（旧文件保留）：`fig@v3`（表面最短路程必须再写展开图块，不写坐标）、`scheme@v4`（这一段的 brief 写清展开哪几个面、连哪两点）、`stanza@v4` 和旧管道的 `script@v5`（先 `show F.net(…)` 让面在立体图上转平，再画平面展开图、连线段、标角和长度，后面的 eq / jot 写展开图里的量）。速查表（`prompts/__init__.py`）加 `net` 行、带撇的点名和 `net(…)` 实体。缓存键含提示词摘要，旧课的缓存自然失效。§4.2 里计划的 `fig@v3` / `scheme@v3`（带 `<problem_card>`）到时顺延为下一个空着的版本号。
+
 还没做：步骤产物缓存（§7，第 3 阶段）、A analyze / F review（第 2、4 阶段）、跨段重复分句检查（第 4 阶段）。

@@ -52,8 +52,8 @@ export interface Box {
   h: number;
 }
 
-const POINT_RUN = /^(?:[A-Z]\d*)+$/;
-const splitPoints = (s: string): string[] | null => (POINT_RUN.test(s) ? s.match(/[A-Z]\d*/g) : null);
+const POINT_RUN = /^(?:[A-Z]\d*'*)+$/; // primes: the moved copy of a vertex in an unfolded net (D')
+const splitPoints = (s: string): string[] | null => (POINT_RUN.test(s) ? s.match(/[A-Z]\d*'*/g) : null);
 const entKey = (e: PlaneEnt): string => (e.t === 'pt' ? `pt:${e.name}` : e.t === 'item' ? `item:${e.name}` : e.t === 'edge' ? `edge:${[e.a, e.b].sort().join(',')}` : 'axes');
 
 /** Parses an entity string against the figure; `all` expands to the axes, every item and every point. Unknown → []. */
@@ -97,8 +97,9 @@ export function planeFrame(fig: PlaneFig, box: { w: number; h: number }): PlaneF
 
 /** Width and height of the box a point's name is placed by: one italic capital, a smaller subscript per digit. */
 export function nameSize(name: string): { w: number; h: number } {
-  const digits = name.length - 1;
-  return { w: 12 + 7 * digits, h: 16 };
+  const primes = name.length - name.replace(/'+$/, '').length;
+  const digits = name.length - 1 - primes;
+  return { w: 12 + 7 * digits + 5 * primes, h: 16 };
 }
 
 /** The box of a point's name in block coordinates: on the kernel's side of the dot, LABEL_GAP away (diagram.ts). */

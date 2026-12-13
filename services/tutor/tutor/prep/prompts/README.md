@@ -20,6 +20,9 @@
 | `qa@v2`（备课 harness 修订） | lesson_writer | 在 v1 上：问答分支看不到讲稿的块（不 mark 讲稿的 `#标签`）；要用标签时一律 `qa_` 开头（标签全课唯一，讲稿各段同时在起标签） |
 | `stanza@v3` / `qa@v3`（备课 harness 修订） | lesson_writer | 在 v2 上：输出格式的例子把 `@1` 写进讲稿（v2 的例子讲稿里没有提示点），明说动作行的 `@n` 必须出现在它上面那句讲稿里；stanza 讲清这一段写了 `@0 page` 后 `<on_board>` 的块都不能再用；qa 重申一到三句、`_fallback` / `_filler` 不带触发短语。确定性修正见 `harness/normalize.py`、`docs/PREP-HARNESS.md` §11 第 15 条 |
 | `script@v4`（读题只看关键） | lesson_writer | 在 v3 上加：审题段两到四句，只讲关键条件（每个都 `mark` 在题目卡上）、所求、选择题每项几个字点出要判断什么，不念原文。确定性检查 `[讲法] 照读` 见 `teaching.py` |
+| `fig@v3`（展开图） | lesson_writer | 在 v2 上加：表面上的最短路程（或要把侧面展开）的题必须再写一个 plane2d 块 `net F EBC ECD h=…`，内核从立体的棱长算出展开图（转下来的点带撇 `D'`），再 `seg` / `angle` / `ask` 展开后的线段和角，不写坐标 |
+| `scheme@v4`（展开图） | lesson_writer | 在 v3 上加：最短路程的 solve 段 brief 写清把哪几个面沿哪条棱展开、连哪两点，facts 引用展开图里的量 |
+| `script@v5` / `stanza@v4`（展开图） | lesson_writer | 在 script@v4 / stanza@v3 上加：讲到展开时先 `show F.net(EBC,ECD)`（立体图上几个面绕公共棱转平），再画平面展开图、连线段、标角和长度，后面的 eq / jot 写展开图里的量；不许只 pulse 两个面就说「摊平以后」 |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的
 `{{占位}}` 由代码填，占位名写在头里的 `inputs`。系统提示的固定结构（MVP-ARCH §6）：角色 → 输出格式（只许输出脚本）

@@ -31,11 +31,8 @@ KIND_WORD = {"line": "直线", "circle": "圆", "curve": "曲线"}
 
 
 def point_tex(name: str) -> str:
-    """``A`` -> ``A``, ``A1`` -> ``A_1``, ``B12`` -> ``B_{12}``."""
-    head, digits = name[0], name[1:]
-    if not digits:
-        return head
-    return f"{head}_{digits}" if len(digits) == 1 else f"{head}_{{{digits}}}"
+    """``A`` -> ``A``, ``A1`` -> ``A_1``, ``B12`` -> ``B_{12}``, ``D'`` -> ``D'`` (a moved copy in a net, 2026-12)."""
+    return rd.tex_name(name)
 
 
 def name_tex(name: str) -> str:

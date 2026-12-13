@@ -43,7 +43,7 @@ def fig(body: str, kind: str = "plane2d", name: str = "P"):
 def test_kind_tables():
     assert "plane2d" in FIG_KINDS and "plane2d" in TEMPLATE_KINDS
     assert TEMPLATE_KINDS == FIG_KINDS - {"calc", "line1d", "diagram"}
-    assert KIND_HEADS["plane2d"][:2] == ("axes", "pt") and REQUIRED["plane2d"] == "pt"
+    assert KIND_HEADS["plane2d"][:3] == ("axes", "pt", "net") and REQUIRED["plane2d"] == "pt 或 net"  # net: 2026-12 展开图
     assert "param" in KIND_HEADS["plot2d"]
     assert {"mid", "foot", "meet", "divide", "touch"} == PLANE_CONSTRUCTORS
     assert {"len", "ang", "area", "slope", "xof", "yof"} <= PLANE_MEASURES

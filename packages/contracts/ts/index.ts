@@ -37,6 +37,10 @@ without the ``F.`` prefix:
 * ``"PC"``, ``"A1M"`` the segment between two points (an edge of the solid or a declared ``seg``)
 * ``"face(P,A,C)"``  a face of the solid, or the triangle/polygon through the listed points
 * ``"ang(B,E,D)"``   the angle at the middle point
+* ``"net(EBC,ECD)"`` (2026-12) a chain of faces, each sharing an edge with the one before, written in the solid's own
+                     vertex order: over the op the later faces turn about their shared edges into the first face's
+                     plane (the outside turn) and stay there; the moved vertices are labelled with primes (``D'``),
+                     as in the plane2d figure of the same ``net`` (``board-runtime/src/net3d.ts``)
 * ``"body"``         the whole solid: every edge derived from ``faces`` plus its vertices
 
 Nothing of a figure is visible until an op shows it. A figure is placed on the board by the first
@@ -1301,6 +1305,35 @@ export interface MolScene {
 }
 
 /**
+ * ``net F EBC ECD [h=sqrt(2)]`` in a ``fig N plane2d`` block (2026-12, 展开图): the faces of the solid figure ``F``
+ * unfolded into one plane, a chain of two or more faces where each face shares an edge with the one before it. The
+ * first face keeps its vertex names; each later face is turned about the edge it shares with the face before it into
+ * the plane, and every vertex it brings is a moved copy named with a prime (``D'``; a name already taken gets
+ * another prime, ``A''``). The kernel lays the faces out from the solid's exact edge lengths (an isometry of each
+ * face; the first shared edge upright, the end with the larger z on top, the first face on its left) and adds one
+ * ``poly`` item per face, named by its 2D vertex run (``EBC``, ``ECD'``).
+ *
+ * The parser fills ``solid``, ``faces``, ``given`` and ``line``; before calling the kernel the compiler checks the
+ * chain against the solid's faces and fills ``names`` (the 2D names, face by face, same order as ``faces``) and
+ * ``coords`` (the solid's exact coordinates of every vertex of the chain, SymPy ``str()``, with the solid's ``param``
+ * names left as symbols). ``given`` binds those params to exact scalar expressions (a fact of an earlier figure is
+ * folded to its exact value by the compiler); a param the coordinates use must be given.
+ */
+export interface NetDecl {
+  /** name of the solid3d figure the faces belong to, e.g. F */
+  solid: string;
+  /** the faces of the chain in unfolding order, vertex names as written: [["E","B","C"], ["E","C","D"]] */
+  faces: string[][];
+  /** param -> exact scalar expression: {"h": "sqrt(2)"} */
+  given?: Record<string, string>;
+  /** 2D vertex names per face, filled by the compiler: [["E","B","C"], ["E","C","D'"]] */
+  names?: string[][];
+  /** exact 3D coordinates of the chain's vertices, filled by the compiler */
+  coords?: Record<string, [string, string, string]>;
+  line: number;
+}
+
+/**
  * A short message for the notice stack (v0.6). ``text`` is Chinese, at most 80 characters, and never quotes
  * the student's question or answer or a model's reply.
  */
@@ -1949,6 +1982,8 @@ export interface PlaneScene {
   /** built points: let <Point> = <constructor>(…) */
   lets: LetDecl[];
   items: PlaneItemDecl[];
+  /** 2026-12: an unfolded chain of faces of a solid figure (its vertices are free points, its faces poly items); absent = none */
+  net?: NetDecl | null;
   asks: AskDecl[];
   proves: ProveDecl[];
   checks: CheckDecl[];

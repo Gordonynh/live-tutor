@@ -24,6 +24,7 @@ m_pt:    ID "(" expr "," expr ")"            // pt A (0, 2*sqrt(3))             
 // v0.8 statements read by parser.py around Lark: `angle th B A C [right]` and `tri` / `poly` runs (plane2d), the unit
 // after a calc value (`let v0 = 20 m/s`: parser.split_unit cuts it off before the expression reaches Lark) and the
 // action `pic gen := 图注`.
+// 2026-12: `net F EBC ECD h=sqrt(2)` (plane2d, an unfolded chain of faces of a solid) is read by parser.py around Lark.
 
 lbr: "["                         -> closed
    | "("                         -> open
@@ -68,7 +69,7 @@ args: expr ("," expr)*
 kws:  kw ("," kw)*
 kw:   ID "=" expr
 
-ID:     /[A-Za-z_][A-Za-z0-9_]*/
+ID:     /[A-Za-z_][A-Za-z0-9_]*'*/      // trailing primes: a moved vertex of an unfolded net (D', A1'')
 NUMBER: /\d+(\.\d+)?/
 QUOTE:  /~"[^"]*"/
 CMP:    ">=" | "<=" | ">" | "<"

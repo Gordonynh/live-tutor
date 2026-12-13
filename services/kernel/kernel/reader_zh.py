@@ -20,7 +20,7 @@ import sympy as sp
 from contracts import Call
 
 DIGITS = "零一二三四五六七八九"
-POINT = re.compile(r"[A-Z]\d*")
+POINT = re.compile(r"[A-Z]\d*'*")  # 2026-12: a moved copy of a vertex in an unfolded net carries primes (D', A1'')
 _FUNC_ZH = {"asin": "反正弦", "acos": "反余弦", "atan": "反正切", "sin": "正弦", "cos": "余弦", "tan": "正切"}
 
 
@@ -221,11 +221,12 @@ def split_points(name: str) -> list[str]:
 
 
 def tex_name(name: str) -> str:
-    """``BB1`` -> ``BB_1``, ``A12`` -> ``A_{12}``."""
+    """``BB1`` -> ``BB_1``, ``A12`` -> ``A_{12}``, ``D'`` -> ``D'`` (TeX draws the prime), ``A1'`` -> ``A_1'``."""
     out = ""
     for p in split_points(name):
-        sub = p[1:]
-        out += p[0] + (f"_{sub}" if len(sub) == 1 else f"_{{{sub}}}" if sub else "")
+        primes = len(p) - len(p.rstrip("'"))
+        sub = p[1:len(p) - primes]
+        out += p[0] + (f"_{sub}" if len(sub) == 1 else f"_{{{sub}}}" if sub else "") + "'" * primes
     return out
 
 

@@ -79,6 +79,7 @@ def entity_list(results: Mapping[str, KernelResult]) -> str:
                 parts.append("辅助线 " + " ".join(f"{name}.{s}" for s in fig["segs"]))
             parts.append("面 " + " ".join(f"{name}.face({','.join(f)})" for f in fig.get("faces", [])))
             parts.append(f"整体 {name}.body；直角记号 {name}.rt(X,Y,Z)（直角在 Y）；角 {name}.ang(X,Y,Z)")
+            parts.append(f"展开（几个面绕公共棱转平，面的顺序和展开图的 net 行一样）{name}.net(EBC,ECD)")
         elif kind == "plot2d":
             parts.append("曲线 " + " ".join(f"{name}.{c}" for c in fig.get("curves", {})))
             if fig.get("pts"):
@@ -96,6 +97,15 @@ def entity_list(results: Mapping[str, KernelResult]) -> str:
                 parts.append("棋盘格 " + " ".join(f"{name}.{t}" for t in fig["tables"]))
         elif kind == "mol3d":
             parts.append("分子 " + " ".join(f"{name}.{m}" for m in _names(fig.get("mols", []))))
+        elif kind == "plane2d":  # exact plane constructions and unfolded nets (2026-12: moved vertices are primed, D')
+            parts.append("点 " + " ".join(f"{name}.{p}" for p in fig.get("pts", {})))
+            items = fig.get("items", {})
+            word = {"seg": "线段", "line": "直线", "poly": "多边形", "circ": "圆", "curve": "曲线", "angle": "角"}
+            for k, w in word.items():
+                names = [n for n, it in items.items() if it.get("kind") == k]
+                if names:
+                    parts.append(f"{w} " + " ".join(f"{name}.{n}" for n in names))
+            parts.append(f"全部 {name}.all；关系记号 {name}.rt(X,Y,Z) {name}.eq(AB,CD) {name}.par(AB,CD)")
         out.append(f"图 {name}（{kind}）：" + "；".join(parts))
     return "\n".join(out) if out else "（没有图）"
 

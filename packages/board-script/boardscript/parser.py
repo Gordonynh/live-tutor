@@ -186,18 +186,19 @@ KIND_HEADS = {  # model-layer statements per figure kind, in the order they are 
     "calc": ("var", "func", "let", "ask", "prove", "check"),
     "line1d": ("from", "span", "pt"),
     "diagram": ("pt", *DIAGRAM_ITEMS),
-    "plane2d": ("axes", "pt", "let", "seg", "line", "tri", "poly", "circ", "curve", "angle", "ask", "prove", "check"),
+    "plane2d": ("axes", "pt", "net", "let", "seg", "line", "tri", "poly", "circ", "curve", "angle", "ask", "prove",
+                "check"),
 }
 MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
 # the statement a fig block cannot do without ("a 或 b": one of them)
 REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol", "calc": "ask",
-            "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS), "plane2d": "pt"}
+            "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS), "plane2d": "pt 或 net"}
 # where the scene keeps it (default: its own name)
 _REQUIRED_KEY = {"func": "funcs", "ind": "inds", "mol": "mols", "ask": "asks", "from": "sets", "span": "sets", "pt": "pts",
                  **{head: "items" for head in DIAGRAM_ITEMS}}
 _FACT_KINDS = TEMPLATE_KINDS | {"calc"}  # kinds whose scene has asks / proves / checks
 
-POINT = r"[A-Z][0-9]*"
+POINT = r"[A-Z][0-9]*'*"  # 2026-12: primes name the moved copy of a vertex in an unfolded net (D', A1'')
 POINT_RE = re.compile(POINT)
 POINTS_RE = re.compile(f"(?:{POINT})+")
 NAME_RE = re.compile(r"[a-z_][A-Za-z0-9_]*")
@@ -910,6 +911,8 @@ def _plane_line(head: str, rest: str, no: int, fig: dict) -> None:
             raise _Bad(f"点 {name} 在这张图里定义了两次")
         fig["aux"]["names"].add(str(name))
         fig["pts"].append({"name": str(name), "at": [_scalar(x, FUNC_FNS), _scalar(y, FUNC_FNS)], "line": no})
+    elif head == "net":
+        _plane_net(rest, no, fig)
     elif head == "let":
         name, expr = _tree("m_def", rest).children
         if not POINT_RE.fullmatch(name):
@@ -954,6 +957,43 @@ def _plane_line(head: str, rest: str, no: int, fig: dict) -> None:
         fig[head + "s"].append({"name": _plane_name(fig, str(name), head), "expr": call, "line": no})
     else:  # check
         _check(rest, no, fig, FUNC_FNS)
+
+
+NET_USAGE = "net 要写成「net <立体图名> <面> <面> … [参数=值]」，面是立体的面的顶点连写，如 net F EBC ECD h=sqrt(2)"
+
+
+def _plane_net(rest: str, no: int, fig: dict) -> None:
+    """``net F EBC ECD [h=sqrt(2)] [h=W.hc]`` (2026-12, 展开图): the faces of the solid figure ``F``, in unfolding order,
+    and values for the solid's params (a scalar expression without spaces, or a fact of an earlier figure). Whether the
+    faces are faces of ``F`` and form a chain is the compiler's (it has the solid); the layout is the kernel's."""
+    if fig["net"] is not None:
+        raise _Bad("一张图只能有一行 net（一张展开图）")
+    words = rest.split()
+    if len(words) < 3 or not IDENT_RE.fullmatch(words[0]):
+        raise _Bad(NET_USAGE)
+    faces: list[list[str]] = []
+    given: dict[str, str] = {}
+    for w in words[1:]:
+        if "=" in w:
+            key, _, val = w.partition("=")
+            if not NAME_RE.fullmatch(key) or not val:
+                raise _Bad(f"net 的参数要写成「名字=值」（值里不要空格），而不是「{w}」")
+            if key in given:
+                raise _Bad(f"net 的参数「{key}=」写了两次")
+            if FACT_REF_RE.fullmatch(val) and ":" not in val:
+                given[key] = val
+            else:
+                given[key] = _scalar(_tree("m_expr", val).children[0], FUNC_FNS)
+            continue
+        if given:
+            raise _Bad("net 的参数（名字=值）写在所有的面后面")
+        pts = split_points(w)
+        if pts is None or len(pts) < 3 or len(set(pts)) != len(pts) or any(p.endswith("'") for p in pts):
+            raise _Bad(f"net 的每个面是三个以上不同的顶点连写（立体图里的点名，不带撇），而不是「{w}」；{NET_USAGE}")
+        faces.append(pts)
+    if len(faces) < 2:
+        raise _Bad(f"net 至少要两个面（沿公共棱展开）；{NET_USAGE}")
+    fig["net"] = {"solid": words[0], "faces": faces, "given": given, "line": no}
 
 
 def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
@@ -1578,7 +1618,7 @@ def parse(text: str) -> Script:
                             "calc": {"vars": [], "funcs": [], "lets": []},
                             "line1d": {"sets": [], "pts": []},
                             "diagram": {"pts": [], "items": []},
-                            "plane2d": {"axes": False, "pts": [], "lets": [], "items": []}}[fig["kind"]])
+                            "plane2d": {"axes": False, "pts": [], "lets": [], "items": [], "net": None}}[fig["kind"]])
                 figs.append(fig)
                 lost_fig = False
             elif head in MODEL_HEADS:

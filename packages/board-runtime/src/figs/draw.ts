@@ -74,9 +74,11 @@ export function boardText(s: string, x: number, y: number, size: number, color: 
 
 /** An italic serif name (point names, O, x, y) centred on (x, y) with a halo, as on v0.1 solids. */
 export function nameLabel(name: string, x: number, y: number, opacity: number, size = 17, color = INK): string {
-  const m = /^([A-Za-z])(\d*)$/.exec(name);
+  const m = /^([A-Za-z])(\d*)('*)$/.exec(name);
   const sub = m?.[2] ? `<tspan dy="5" font-size="11" font-style="normal">${m[2]}</tspan>` : '';
-  return `<text x="${f2(x)}" y="${f2(y)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman',Times,serif" font-size="${size}" font-style="italic" fill="${color}" stroke="${HALO}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke" opacity="${f2(opacity)}">${esc(m?.[1] ?? name)}${sub}</text>`;
+  // primes (a moved vertex of an unfolded net, D'): an upright ′ after the letter, raised back over a subscript
+  const primes = m?.[3] ? `<tspan${m[2] ? ' dy="-5"' : ''} font-style="normal">${'′'.repeat(m[3].length)}</tspan>` : '';
+  return `<text x="${f2(x)}" y="${f2(y)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman',Times,serif" font-size="${size}" font-style="italic" fill="${color}" stroke="${HALO}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke" opacity="${f2(opacity)}">${esc(m?.[1] ?? name)}${sub}${primes}</text>`;
 }
 
 /**

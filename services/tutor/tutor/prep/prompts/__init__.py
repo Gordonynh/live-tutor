@@ -39,6 +39,14 @@ asks in a few words. No reading of the stem: the verbatim reading is the determi
 which the learner may skip (``lt.pref.readFirst``). ``teaching.py`` flags a read stanza that still reads the problem out
 (``[讲法] 照读``). Same inputs and markers; ``scheme@v2`` and ``script@v3`` stay readable.
 
+展开图 (2026-12): ``fig@v3``, ``scheme@v4``, ``script@v5`` and ``stanza@v4`` make a shortest path on a solid's surface (or
+any 「把侧面展开」 step) draw the net: the model layer adds a plane2d block ``net F EBC ECD h=…`` (the kernel lays the
+faces out from the solid's lengths, moved vertices are primed: ``D'``), the scheme's solve part says which faces unfold
+about which edge, and the stanza shows ``F.net(EBC,ECD)`` (the faces turning flat in the 3D view) before drawing the flat
+net, the segment and its marks, so the ``eq`` / ``jot`` lines that follow refer to something on the board. The cheat
+sheet gains the ``net`` line, primed point names and the ``net(…)`` entity. Same inputs and markers; the older files stay
+readable.
+
 Prep harness (docs/PREP-HARNESS.md §4.2, phase 1): ``stanza@v1`` (one stanza and its poll per request; the 讲法, poll and
 swap / wipe / page rules of ``script@v4`` word for word) and ``qa@v1`` (the qa branches alone), split from ``script@v4``,
 same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallback``. ``stanza@v2`` / ``qa@v2`` (same
@@ -196,7 +204,8 @@ def cheatsheet(layer: str = "all") -> str:
             "  jot 的角色：" + j(p.ROLES - {"quote"}) + "（quote 由系统写，你不要写）；材料标注样式：" + j(p.STYLES),
             "  行内强调（只在 jot 正文里，$…$ 里面不认）：**关键** 着重、==条件== 底色、__结论__ 下划线",
             "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
-            "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body；"
+            "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
+            "F.net(EBC,ECD)（立体图上这几个面绕公共棱转平）、展开图 N.BD'；"
             "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
             "【当场演算】% 行，语句与 calc 块相同，块名固定 Z：% let t = F.be（导入事实的精确值）；"
             "% ask u = sqrt(t)；% 行里只能写 0、1 和题目原文里的数；讲稿和板书用 {=Z.u}",
@@ -221,7 +230,11 @@ def cheatsheet(layer: str = "all") -> str:
         + "，例：box car (0,0) (4,2) \"小车\"、arrow f (4,1) (7,1) \"$F$\"、line ground (-1,0) (9,0)、"
         "arc a A 1 0 90、angle th B A C right、label \"光滑水平面\" at (4,-0.6)；整图一个坐标系，y 向上；"
         "diagram 里不能 prove",
-        "  点名：一个大写字母加可选数字（A、A1）；两个点名连写是线段（PC、A1M）；"
+        "  plane2d 展开图（表面上的最短路程、把侧面展开）：第一行 net F EBC ECD h=W.hc：立体图 F 的面按展开顺序写，"
+        "相邻两个面共一条棱；第一个面的点名不变，后面的面转下来带来的点加撇（D'，再转出一次是 D''）；立体图的 param "
+        "要给值（h=sqrt(2) 或 calc 的事实 h=W.hc）；坐标由内核从棱长算出，有 net 的图不写 pt。之后照常 seg BD'、"
+        "angle t B E D'、ask bd = len(B, D')、ask a = ang(B, E, D')；面是多边形实体 N.EBC、N.ECD'",
+        "  点名：一个大写字母加可选数字（A、A1），展开图里转下来的点带撇（D'、A1'）；两个点名连写是线段（PC、A1M、BD'）；"
         "坐标字面量只许写在 diagram 块里，模板图里没有坐标字面量。",
     ]
     present = [
@@ -241,7 +254,8 @@ def cheatsheet(layer: str = "all") -> str:
         "  标注已写的块：@2 mark #k1 ~\"公差\" " + "|".join(p.MARK_STYLES) + "，可加 := 一小句批注；"
         "题图裁切：@1 pic D1.q1.fig1",
         "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
-        "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body；"
+        "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
+        "F.net(EBC,ECD)（立体图上这几个面绕公共棱转下来摊平，面的顺序和 net 行一样）；展开图 N.EBC、N.BD'、N.D'；"
         "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
         "  保留的问答分支：qa _fallback（兜底，不带触发短语）、qa _filler（垫话，不带触发短语）",
     ]

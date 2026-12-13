@@ -19,6 +19,7 @@ export const solid3dRenderer: FigRenderer<'solid3d'> = {
       if (e?.t === 'pt') pt(e.p);
       else if (e?.t === 'seg' && fig.pts[e.a] && fig.pts[e.b]) [e.a, e.b, s].forEach((x) => out.add(x));
       else if (e?.t === 'face') e.pts.forEach(pt);
+      else if (e?.t === 'net') e.faces.flat().forEach(pt);
       else if (e?.t === 'ang' && e.pts.length === 3 && e.pts.every((p) => fig.pts[p])) {
         e.pts.forEach(pt);
         out.add(e.pts[1]! + e.pts[0]!).add(e.pts[1]! + e.pts[2]!);

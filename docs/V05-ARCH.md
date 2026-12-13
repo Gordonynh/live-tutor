@@ -84,6 +84,7 @@
 | 示意图（归一化） | `fig S diagram` + `box` `oval` `line` `arrow` `poly` `arc` `angle` `label` 语句 | `DiagramFig`；整图一个坐标系，等比缩进 496 × ≤240 框，y 向上，右上角小字「示意」 | v0.5 | OPS §7（我们改成整图共用坐标，见 §2.3.3） |
 | 角标记 | `diagram` 里 `angle th B A C [right]`；立体图沿用 `@1 mark F.rt(B,E,P)` | 图内实体 | v0.5（diagram）/ 已有 | OPS §8 |
 | 精确平面构图 | `fig P plane2d` + `tri` `circ` `let M = mid(B, C)` `prove q = perp(AH, BC)` | `PlaneFig` | v0.8 | TEACH §20.3 |
+| 展开图（表面最短路程） | `fig N plane2d` + `net F EBC ECD h=W.hc`；立体图上 `@1 show F.net(EBC,ECD)` | `PlaneScene.net`（`NetDecl`）→ `PlaneFig`；solid3d 实体 `net(…)` | 2026-12 | — （见 §2.3.4） |
 | 演算（求解先行） | `fig W calc` + `var` `func` `let` `ask` `prove` `check` | `CalcFig`（板上不占块）+ 事实 | v0.5 | TEACH §20.2 |
 | 选择题 / 检查问题 | `poll k2 after=b5 choice wait=45` + `opt A {=W.s}` … | `Lesson.polls[]` + 板上 `OpPoll` 卡片 | v0.6 | OPS §13.1、TEACH §9 |
 | 滑块 | `plot2d` 里 `param a in [-2, 2] step 0.5` | `PlotCurve.family`，页面本地切换 | v0.8 | OPS §13.2、TEACH §10 |
@@ -149,6 +150,33 @@ fig S diagram
 4. 坐标字面量只在 `diagram` 块里允许（它们是版面数，不会被讲出来）；标签里的数服从规则 2 / 2G。
 5. 右上角固定小字「示意」；`diagram` 不能承载关系结论（`prove` 不可用），精确关系用 `plane2d`（v0.8）。
 6. 揭示：有标签时形状占前 70%、标签后 30%（OPS §7.5）。
+
+#### 2.3.4 展开图 `net`（2026-12）
+
+表面上的最短路程（沿表面从一点到另一点、蚂蚁爬行、绕侧面一周）要像课本那样把经过的面摊平再连线段。模型不写坐标，展开图从立体图的面推出来：
+
+```
+fig F solid3d
+  solid bipyramid apex=E apex2=F base=square(A,B,C,D; side=2) over=center height=h
+  param h > 0
+fig W calc
+  ask hc = sqrt(2^2 - (sqrt(2))^2)
+fig N plane2d
+  net F EBC ECD h=W.hc      # 立体图 F 的面按展开顺序；h 取 calc 的事实（也可写 h=sqrt(2)）
+  seg BD'
+  angle t B E D'
+  ask bed = ang(B, E, D')   # 2*pi/3，即 120°
+  ask bd = len(B, D')       # 2*sqrt(3)
+  check bd == 2*sqrt(3)
+```
+
+1. **链**：两个以上立体的面，每个面和前一个面共一条棱（两个点在两个面上都相邻），不重复；面写成那个面的顶点连写，起点、方向随意（`boardscript/net.py` 的 `chain` 换成立体自己的顶点顺序）。立体图要写在展开图上面。
+2. **点名**：第一个面的点名不变；后面每个面绕它和前一个面的公共棱转下来，带来的点是移动后的副本，名字加撇（`D'`），名字已占用就再加一撇（正方体侧面绕一周回到 `A`：`A'`、`A1'`）。公共棱两端沿用前一个面里的名字。点名文法因此允许尾随的撇（`[A-Z][0-9]*'*`，`D'` 在 TeX 里就是 D′），只有展开图会产生这种点。
+3. **参数**：立体图的 `param` 只要出现在这几个面的坐标里，就必须给值：`h=<不含空格的式子>`（数服从规则 2）或 `h=W.x`（前面某张图的事实，编译器折成精确值，算作引用了它）。
+4. **编译器**（规则 1，`plane.check_scene` / `net_faces`）查立体图存在、面在立体里、成链、参数齐全；然后把场景折好再交内核（`_fold_net`）：`faces` 换成立体的顶点顺序，填 `names`（二维点名，逐面）和 `coords`（立体的精确坐标，参数是符号），`given` 里的事实换成精确值。有 `net` 的图不写 `pt`，其余语句（`let`、`seg`、`angle`、`ask`、`prove`、`check`、关系标记）照常。
+5. **内核**（`kernel/plane.py` 的 `unfold`）：每个面按立体的精确棱长等距摆平：第一条公共棱竖直（立体里 z 大的一端在上），第一个面在它左边；公共棱两端等高时横放，第一个面在立体里低于这条棱就放在下面。后面每个面的新点由它到公共棱两端的距离定位，落在公共棱的另一侧。每个面加一个 `poly` 条目，名字是二维点名连写（`EBC`、`ECD'`），所以 `show N.ECD'`、`N.ED'`（面的边）都是实体。
+6. **立体图上的转动**：solid3d 实体 `net(EBC,ECD)`（编译器同样查成链，写成立体的顶点顺序），`fig.show` 的进度里后面的面依次绕公共棱转到第一个面所在的平面（转角是两个面外法向的夹角，凸多面体即 π 减二面角），转完标出带撇的点名（`board-runtime/src/net3d.ts`）。课里用到 `net(…)` 时，立体图的缩放一开始就给摊平后的面留出位置。烘焙按至少 `NET_TURN_PX` 的笔程给时长（约 1.4 s 起）。
+7. 只支持多面体（棱锥、双锥、棱柱、正方体、长方体的面）；圆柱、圆锥的侧面展开没有做（solid3d 没有这两种立体）。
 
 ### 2.4 核验层 `vet`
 

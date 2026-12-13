@@ -34,6 +34,7 @@ from .kernel import (
     ParamDecl,
     PedScene,
     PlaneItemDecl,
+    NetDecl,
     PlanePtDecl,
     PlaneScene,
     PlotScene,
