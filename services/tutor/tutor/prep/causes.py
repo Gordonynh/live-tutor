@@ -14,6 +14,13 @@ gives ``核验:<kind>`` (``_VET``: ``核验:arith``, ``核验:step``, ``核验:s
 none of them); ``[课纲]`` gives the kind of the scheme check's finding (``_SCHEME``: ``scheme:long``,
 ``scheme:ask_unused``, ``scheme:number`` …) or, for the stanza ids against the scheme, ``scheme_id``; the compiler's
 plain-text errors fall into the categories of ``_PLAIN`` (first match); anything else is ``other``.
+
+2026-12-13 (§11 item 20): ``qa_shape`` has a kind (``_QA``: ``qa_shape:verb`` for an eq / tab / swap … in a qa
+branch, ``qa_shape:says`` for more than three sentences, ``:triggers``, ``:reserved``, ``:fallback``); the dual reading's
+diagnostic is ``dual``, the board lint's ``[版面]`` is ``版面:math`` / ``版面:long`` / ``版面:table`` / ``版面:wide``;
+the parser's and compiler's messages without a rule that used to be ``other`` fall into ``syntax``, ``placement``,
+``dup``, ``poll_shape``, ``verb_use``, ``kernel``, ``no_fig``, ``scheme_order``, ``say_busy``, ``say_long``,
+``vet_error``.
 """
 
 from __future__ import annotations
@@ -35,15 +42,47 @@ _PLAIN: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k
     ("poll_id_dup", r"poll 的 id.*重复"),
     ("slot_unknown", r"^(事实|断言) \S+ 不存在|不是一个 ask|名字 \S+ 还没有定义"),
     ("entity_unknown", r"不是图中的实体|呈现层不能新增实体|^点 \S+ 还没有定义"),
-    ("anchor", r"^锚点 |材料锚点|^引文"),
+    ("anchor", r"^锚点 |材料锚点|^引文|锚点索引"),
     ("said_early", r"后面的句子才写上板"),
     ("number_unsourced", r"没有出现在题目原文里|板上和题目里都没有这个数"),
     ("eq_continuation", r"以「=」等关系符开头的 eq"),
     ("qa_shape", r"^qa |_fallback|_filler|下划线开头的 qa"),
     ("empty_section", r"下面没有讲稿|脚本里没有任何 stanza"),
-    ("syntax", r"未知的动词|不认识|要写成|不成对|读不出|语法|写法"),
     ("compiler_crash", r"编译器处理不了"),
     ("no_diagnostic", r"编译失败（没有诊断）"),
+    # 2026-12-13 (item 20): what used to fall into ``other``
+    ("kernel", r"^内核无法求解|^内核给图"),
+    ("no_fig", r"^没有 fig 块|模型层必须把图画出来"),
+    ("scheme_order", r"^stanza 和课纲对不上|和课纲的"),
+    ("vet_error", r"核验层出错|没有 vet"),
+    ("poll_shape", r"^poll |poll 的句子里|^选项 \S+ 的|^after=|^wait="),
+    ("say_busy", r"块板书同时在写"),
+    ("say_long", r"烘焙后长"),
+    ("verb_use", r"^meas |^view|^grid |^pic |pic gen|生成插图|关系标记|术语签|jot quote|^% |% 行"),
+    ("placement", r"必须写在|要写在|只能写在|必须跟在|是脚本头|写在它跟着的|写在 stanza 下面"),
+    ("dup", r"写了两次|重复|已经用过|用了两次|画了两次|定义了两次|只能写一次|只能有一行|出现了两次|只能出现一次"),
+    ("syntax", r"未知的动词|不认识|要写成|不成对|读不出|语法|写法|看不懂|而不是「|是空的|强调记号|格式只能|只能写数|不合法|"
+               r"后面写|后面是|后面要|后面不写|后面先写|不能写|要写参数|要大于|至少要|不能在|只支持|未知的|不完整|不能用「|不能当作|保留名|"
+               r"已经是函数名|必须是一个|恰好|不能是|圆括号|没有用 pt 声明|写在所有|只能用于|不行|要相同|最多|不是槽位|不是一种|都要有|"
+               r"不是一个数|不能放进公式"),
+))
+
+# ``qa_shape``: the compiler's checks of the qa part's structure (compiler.py ``_structure`` and the qa verbs), one kind
+# each, the first match wins.
+_QA: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
+    ("verb", r"^qa 分支里不能用"),
+    ("says", r"问答分支只能有"),
+    ("triggers", r"至少要有一个触发短语"),
+    ("reserved", r"下划线开头的 qa"),
+    ("fallback", r"缺少 qa _fallback"),
+))
+
+# ``[版面]``: the board lint's findings (toolchain.py ``lint_diagnostics``), one kind each.
+_LAYOUT: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
+    ("math", r"排不出来"),
+    ("table", r"表格太宽"),
+    ("long", r"太长"),
+    ("wide", r"不能断开"),
 ))
 
 # Rule 1 (every name, tag, cue, slot, figure and anchor must exist and be used where it may), one kind per message of
@@ -109,6 +148,10 @@ def cause_of(diag: str) -> str:
         return next((f"讲法:{k}" for k, pat in _TEACH if pat.search(d)), "讲法")
     if d.startswith("[核验]"):
         return next((f"核验:{k}" for k, pat in _VET if pat.search(d)), "核验")
+    if d.startswith("[版面]"):
+        return next((f"版面:{k}" for k, pat in _LAYOUT if pat.search(d)), "版面")
+    if d.startswith("[双路]"):
+        return "dual"
     if d.startswith("[课纲]"):
         body = d[len("[课纲]"):].strip()
         return next((f"scheme:{k}" for k, pat in _SCHEME if pat.search(body)), "scheme_id")
@@ -117,6 +160,8 @@ def cause_of(diag: str) -> str:
     if rule == "1":
         return "1:" + next((name for name, pat in _RULE1 if pat.search(body)), "other")
     plain = next((name for name, pat in _PLAIN if pat.search(body)), None)
+    if plain == "qa_shape":
+        plain += next((f":{k}" for k, pat in _QA if pat.search(body)), "")
     if rule and rule.isdigit() and plain:  # a numbered rule covers several kinds of error: keep the kind too
         return f"{rule}:{plain}"
     return rule or plain or "other"

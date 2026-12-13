@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v6" and meta["prompts"]["qa"] == "qa@v4"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v6" and meta["prompts"]["qa"] == "qa@v5"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -188,8 +188,11 @@ SLIPS = (("@1 eq #c3 :=", "@1 eq #r1 :=", "1:tag_dup"),  # b4 reuses #r1, wiped 
           "@1 jot conclusion := $a_{10}=29$，$S_{10}=155$\n@1 wipe #c2", "1:tag_paged"),
          ("> 公差就是后一项减前一项的差，等差数列里每一对相邻项的差都等于它。",  # the qa reuses the stanzas' #c1
           "> 公差就是后一项减前一项的差，@1每一对相邻项的差都等于它。\n@1 jot derive #c1 := $d=a_{n+1}-a_n$", "1:tag_dup"),
-         ("qa _filler", "qa _filler 等一下", "qa_shape"))  # a reserved branch with a trigger phrase
-FIXED = ("tag_renamed", "cue_added", "wipe_dropped", "tag_renamed", "qa_reserved")
+         ("qa _filler", "qa _filler 等一下", "qa_shape:reserved"),  # a reserved branch with a trigger phrase
+         ("qa _fallback\n> 这个问题我先记下来",  # an eq in a qa branch (the general tier's {{mode}} asks stanzas for eq)
+          "qa q2 公差怎么算 | 怎么求公差\n> 用后一项减前一项，@1就是公差。\n@1 eq := d=a_2-a_1\n\n"
+          "qa _fallback\n> 这个问题我先记下来", "qa_shape:verb"))
+FIXED = ("tag_renamed", "cue_added", "wipe_dropped", "tag_renamed", "qa_reserved", "qa_eq_jot")
 
 
 def _slips(which: range | list[int]) -> v05.Scenario:
@@ -222,7 +225,8 @@ def test_all_rule1_slips_together_need_no_repair(tmp_path, toolchain):
     run = Run(tmp_path, _slips(range(len(SLIPS))), toolchain, chat=chat, **H)
     meta = _meta(run)
     assert run.final.status == "ready" and not [r for r in meta["calls"] if r["repair"]]
-    assert meta["harness"]["normalized"] == {"tag_renamed": 2, "cue_added": 1, "wipe_dropped": 1, "qa_reserved": 1}
+    assert meta["harness"]["normalized"] == {"tag_renamed": 2, "cue_added": 1, "wipe_dropped": 1, "qa_reserved": 1,
+                                            "qa_eq_jot": 1}
     assert "化简以后，只留下结果。" in [u.say for st_ in run.final.lesson.stanzas for u in st_.utts]
     asks = [c for c in chat.calls if v05.classify(c.system) == "stanza" and "请只写 stanza b4" in c.messages[1].text]
     assert asks and "#r1" in asks[0].messages[1].text.rsplit("已经用过的标签名", 1)[1].splitlines()[0]
@@ -249,6 +253,11 @@ def test_normalize_unit_and_qa_directly():
                   before)
     assert n == {"tag_renamed": 1, "qa_reserved": 2} and "#qa_e1 := x" in qa and "@1 mark #qa_e1" in qa
     assert "qa _fallback\n" in qa and qa.rstrip().endswith("qa _filler\n> 我们稍等一下。")
+    # an eq in a qa branch is the same formula as a jot (2026-12-13, qa_eq_jot); a continuation, a $ or a slot stays
+    qa, n = nz.qa("qa q1 为什么\n> 因为@1这样，@2再这样。\n@1 eq #e1 chain=L2 := x=1\n@2 eq := =2\n@2 eq := y={=W.a}\n"
+                  "@2 eq := $z$\nqa _fallback\n> 记下。\nqa _filler\n> 嗯。", before)
+    assert n == {"qa_eq_jot": 1, "tag_renamed": 1} and "@1 jot derive #qa_e1 := $x=1$" in qa
+    assert "@2 eq := =2" in qa and "@2 eq := y={=W.a}" in qa and "@2 eq := $z$" in qa
 
 
 def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
@@ -278,7 +287,8 @@ def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert prompt("stanza", 3).id == "stanza@v3" and prompt("scheme", 4).id == "scheme@v4"
     assert prompt("script", 5).id == "script@v5"
     assert prompt("stanza", 2).id == "stanza@v2"
-    assert prompt("qa").id == "qa@v4" and prompt("qa", 3).id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
+    assert prompt("qa").id == "qa@v5" and prompt("qa", 4).id == "qa@v4"
+    assert prompt("qa", 3).id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
 
 
 def test_budget_from_env_and_meter():

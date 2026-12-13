@@ -80,6 +80,14 @@ board text are written where the vet layer can check them (a jot's conclusion as
 alone in prose is open / text). ``scheme@v7``: a brief is shown to the student in the scheme rail, so no computed number
 (results, intermediate results, exponents, term counts) with an example of each (``scheme:number``).
 Changing ``SCRIPT_MODE`` changes every prompt with ``{{mode}}``: add new versions of the newest ones.
+
+Repair causes, round 2, 2026-12-13 (docs/PREP-HARNESS.md §11 item 20): ``qa@v5`` is ``qa@v4`` plus two lines: the eq
+of the ``{{mode}}`` (先写后说, 一步一个 eq) is for the stanzas, a qa branch writes the same formula as
+``@n jot derive := $…$`` (qa allows no ``eq``: ``qa_shape:verb``, also fixed in code, ``normalize`` ``qa_eq_jot``), and
+more formulas go into jots of one sentence, never a fourth sentence (``qa_shape:says``). ``fig@v5`` is ``fig@v4`` plus one
+rule: every intermediate quantity the board will write (a counting problem's total ``n`` and favourable ``m``, ``m1`` /
+``m2`` per case, a term found first …) gets its own ``ask`` named as the board writes it, so the stanzas cite it as a slot
+and the vet layer can check the formulas that use it (g07: only ``p`` was asked, every count was open).
 """
 
 from __future__ import annotations

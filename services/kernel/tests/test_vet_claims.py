@@ -215,3 +215,22 @@ def test_a_line_that_follows_from_a_periodic_given_is_ok():
     # a conditional clause is no given (若 … 时)
     (v,) = _plain("若tanα=2时，求sinα。", r"\sin\alpha=2\cos\alpha")
     assert v.state == "open"
+
+
+def test_a_bare_p_is_the_probability_ask_p():
+    """g07 (2026-12-13): the card names the probability P, fig@v4 asks it as ``p``, the board writes ``P=\\dfrac{4}{10}``
+    (open / premise while P was a free unknown). A bare P is the ask p when that is a probability; P(A) stays a
+    placeholder (it may be another event's), and a wrong value is bad."""
+    assert one("prob", r"P=\dfrac{10}{32}=\dfrac{5}{16}").state == "ok"
+    v = one("prob", r"P=\dfrac{10}{16}")
+    assert v.state == "bad" and "5/16" in v.counter
+    assert one("prob", r"P(A)=\dfrac{5}{16}").state == "open"
+    # not a probability, or two blocks ask p, or P is a calc name of its own: no binding
+    raw = B["prob"].model_dump()
+    big = VetBasis.model_validate({**raw, "facts": {"W.p": {**raw["facts"]["W.p"], "exact": "5/2"}}})
+    (v,) = run(big, [rel("c", r"P=\dfrac{5}{2}")], 20000)
+    assert v.state == "open"
+    two = VetBasis.model_validate({**raw, "scenes": raw["scenes"] + [{**raw["scenes"][0], "name": "V"}],
+                                   "facts": {**raw["facts"], "V.p": raw["facts"]["W.p"]}})
+    (v,) = run(two, [rel("c", r"P=\dfrac{5}{16}")], 20000)
+    assert v.state == "open"

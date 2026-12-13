@@ -161,16 +161,19 @@ def test_without_a_task_model_the_harness_sends_todays_fig_and_scheme_requests(t
     assert run.final.status == "ready" and sc.calls["analyze"] == 0
     reqs = _requests(chat)
     (fig,), (scheme,) = reqs["fig"], reqs["scheme"]
-    assert fig.system == prompt("fig", 3).render(cheatsheet=cheatsheet("model"), rules=generate.RULES,
-                                                 example=example(run.deps.examples_dir or _examples(), "calc",
-                                                                 figs_only=True))
+    ex = example(run.deps.examples_dir or _examples(), "calc", figs_only=True)
+    # fig@v5 (2026-12-13, item 20) added one rule; without a card its {{card_rules}} is empty, as fig@v4's (= fig@v3)
+    assert fig.system == prompt("fig").render(cheatsheet=cheatsheet("model"), rules=generate.RULES, example=ex,
+                                              card_rules="")
+    assert prompt("fig", 4).render(cheatsheet=cheatsheet("model"), rules=generate.RULES, example=ex, card_rules="") \
+        == prompt("fig", 3).render(cheatsheet=cheatsheet("model"), rules=generate.RULES, example=ex)
     # scheme@v7 (2026-12-13) changed one rule; without a card its {{card_rules}} is empty, as scheme@v6's (= scheme@v5)
     assert scheme.system == prompt("scheme").render(tier_hint=generate.TIER_HINT["general"], card_rules="")
     assert prompt("scheme", 6).render(tier_hint="", card_rules="") == prompt("scheme", 5).render(tier_hint="")
     assert all("<problem_card>" not in m.text for c in chat.calls for m in c.messages)
     meta = _meta(run)
     assert "card" not in meta["harness"] and "analyze" not in meta["prompts"]
-    assert meta["prompts"]["fig"] == "fig@v4" and meta["prompts"]["scheme"] == "scheme@v7"
+    assert meta["prompts"]["fig"] == "fig@v5" and meta["prompts"]["scheme"] == "scheme@v7"
     assert not any(r["step"] == "analyze" for r in meta["calls"])
     assert not (run.folder / "card.json").exists()
 

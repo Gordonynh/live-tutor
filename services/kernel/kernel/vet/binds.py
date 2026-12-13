@@ -9,7 +9,9 @@ by placeholder, never by guessing names after parsing):
   ``a'(x)`` its derivative;
 * calc ``ask`` names → their facts (``ask s10 = …`` binds ``s10``, ``s_{10}`` and ``S_{10}``);
 * a fact with ``Fact.bind`` (``F.be`` with bind ``BE``, ``W.a10`` with bind ``a_{10}``) binds that name;
-* ``VetBasis.binds`` adds names the compiler knows (LaTeX name → fact key or calc name); it wins.
+* ``VetBasis.binds`` adds names the compiler knows (LaTeX name → fact key or calc name); it wins;
+* 2026-12-13: a bare ``P`` is the calc ask ``p`` when that is a probability and nothing else is called ``P`` / ``p``
+  (``_bind_probability``; ``P(A)`` stays a placeholder).
 
 Names that are not bound stay free symbols: single letters are unknowns (domain: real unless a calc
 ``var`` says otherwise); subscripted names and unknown function calls become unbound placeholders
@@ -712,11 +714,32 @@ def build(basis: VetBasis) -> Env:
             env.table[k] = env.names[target.split(".", 1)[1]]
         elif "." in target and target.split(".", 1)[1] in env.funcs:
             env.table[k] = ("func", target.split(".", 1)[1])
+    _bind_probability(env)
     multi = {k for k in env.table if "_" not in k and len(k) > 1}
     multi |= {k for k in env.names if len(k) > 1 and re.fullmatch(r"[A-Za-z]+\d*|[A-Za-z]\d+", k)}
     env.multi = frozenset(m for m in multi if m.isascii() and m.isalnum())
     _problem_refs(env, basis.problem)
     return env
+
+
+def _bind_probability(env: Env) -> None:
+    """2026-12-13 (g07: 「$P=\\dfrac{4}{10}=\\dfrac{2}{5}$」 stayed ``premise``, P being a free unknown). The problem
+    card names the probability ``P`` and fig@v4 asks it as ``p`` (a quantity's name in lower case); the board writes
+    ``P``. A bare ``P`` (not ``P(A)``, which stays a placeholder: it may be another event's probability) means the calc
+    ask ``p`` when that is unambiguous: exactly one calc block asks ``p``, its value is a number in [0, 1], its dual
+    reading agreed, and nothing else (a calc name, a function, a compiler binding) is called ``P`` or ``p``."""
+    if "P" in env.table or "P" in env.names or env.funcs.get("P") or env.funcs.get("p"):
+        return
+    keys = [k for k in env.facts if k.split(".", 1)[-1] == "p"]
+    if len(keys) != 1:
+        return
+    val, model = env.facts[keys[0]]
+    if model or not isinstance(val, sp.Expr) or val.free_symbols or not val.is_number:
+        return
+    if env.names.get("p") is not None and env.names["p"] != val:
+        return
+    if val.is_nonnegative is True and (1 - val).is_nonnegative is True:
+        env.table["P"] = val
 
 
 EMPTY = Env()

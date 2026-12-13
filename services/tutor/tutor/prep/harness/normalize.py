@@ -14,6 +14,10 @@ cost no repair round. Nothing here changes what is said, a number, or what a blo
   ``x`` (a fact for ``=``, a proof for ``?``), names that figure (the same value).
 * ``qa_reserved``: ``qa _fallback`` / ``qa _filler`` written with trigger phrases lose them; a missing ``qa _fallback``
   / ``qa _filler`` is added with the temporary text every streamed lesson starts with.
+* ``qa_eq_jot`` (2026-12-13, §11 item 20): ``@n eq [#t] [chain=…] := F`` in a qa branch (qa allows no ``eq``; the
+  general tier's ``{{mode}}`` tells the stanzas to hang an eq on the sentence that says a number, and the qa request
+  followed it) is the same formula written the qa way, ``@n jot derive [#t] := $F$``. Not when ``F`` continues the
+  line before (``= …``), already has ``$`` or holds a slot (``{=…}`` / ``{?…}``): those stay and go to the repair.
 
 Returns the text and the counts (``meta.json`` ``harness.normalized``); never logs any of the text.
 """
@@ -94,6 +98,9 @@ class _Walk:
                 out.append(line)
                 continue
             cue, verb, rest = int(m.group(2)), m.group(3), m.group(4)
+            if self.qa and verb == "eq" and (jot := _eq_as_jot(rest)) is not None:
+                line, verb, rest = f"{m.group(1)}jot{jot}", "jot", jot
+                self.n["qa_eq_jot"] += 1
             if (tag := _def_tag(verb, rest)) is not None:
                 if tag in self.used:
                     taken = self.used | defined_later[i]
@@ -154,6 +161,21 @@ class _Walk:
             self.n["qa_reserved"] += 1
             return f"qa {qid}"
         return line
+
+
+def _eq_as_jot(rest: str) -> str | None:
+    """`` [#t] [chain=…] := F`` of an eq → `` derive [#t] := $F$``, or None when it cannot be written as one jot."""
+    head, sep, formula = rest.partition(":=")
+    formula = formula.strip()
+    if not sep or not formula or formula.startswith("=") or "$" in formula or re.search(r"\{[=?]", formula):
+        return None
+    words = head.split()
+    if any(not (w.startswith("#") or w.startswith("chain=")) for w in words):
+        return None
+    tags = [w for w in words if w.startswith("#")]
+    if len(tags) > 1:
+        return None
+    return f" derive{(' ' + tags[0]) if tags else ''} := ${formula}$"
 
 
 def figs_of(results: dict | None) -> dict[str, tuple[set[str], set[str]]]:

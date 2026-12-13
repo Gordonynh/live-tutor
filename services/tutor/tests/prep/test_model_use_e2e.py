@@ -55,7 +55,7 @@ def check_ready(final: LessonState, states: list[LessonState], folder, model: st
     kernel = json.loads((folder / "kernel.json").read_text(encoding="utf-8"))
     assert kernel["F"]["facts"]["t"]["exact"] == "sqrt(2)/2"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    assert meta["model"] == model and meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v7", "script": "script@v7",
+    assert meta["model"] == model and meta["prompts"] == {"fig": "fig@v5", "scheme": "scheme@v7", "script": "script@v7",
                                                            "repair": "repair@v2"}
     assert meta["tier"] == "exact" and meta["attempts"] == {"fig": 2, "scheme": 1, "script": 2}
     material = json.loads((folder / "material.json").read_text(encoding="utf-8"))

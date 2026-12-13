@@ -138,6 +138,22 @@ def test_a_repair_row_names_the_rules_that_sent_it_back_and_no_text():
              "第4行 [规则2] 讲稿说了『二十七』，板上和题目里都没有这个数：它在这一段后面的句子才写上板（…）": "2:said_early",
              "第4行 [规则2] 讲稿说了『二十七』，板上和题目里都没有这个数（通用档规则 G2：…）": "2:number_unsourced"}
     assert {d: cause_of(d) for d in kinds} == kinds
+    # 2026-12-13 (§11 item 20): the qa structure, the dual reading, the board lint and the old ``other`` messages
+    kinds = {"第40行 qa 分支里不能用 eq，只能用 grid / jot / mark / meas / pulse / show": "qa_shape:verb",
+             "第40行 qa q3 有 4 句，问答分支只能有 1–3 句": "qa_shape:says",
+             "第40行 qa q3 至少要有一个触发短语": "qa_shape:triggers",
+             "第40行 下划线开头的 qa 只有 _fallback 和 _filler，且不带触发短语": "qa_shape:reserved",
+             "第1行 缺少 qa _fallback（每课必须有一条兜底回答）": "qa_shape:fallback",
+             "第5行 [双路] 另一次独立读题求出的所求和你的 calc 里 p（2/5）不一致。": "dual",
+             "第9行 [版面] 公式排不出来（MathJax 解析失败），板上只会显示源码：$x$": "版面:math",
+             "第9行 [版面] 这条式子太长，要缩到 0.60 倍才放得下（下限 0.7）：$x$；请拆开": "版面:long",
+             "第9行 [版面] 表格太宽，字要缩到 0.50 倍（下限 0.7），最宽的是第1行第2列「x」": "版面:table",
+             "第9行 [版面] 「x」是一个不能断开的整体，宽 900px，超过板面一行的 800px": "版面:wide",
+             "第3行 看不懂这一行：「foo bar」": "syntax", "第3行 讲稿行（>）必须写在 stanza 或 qa 下面": "placement",
+             "第3行 内核无法求解图「W」：KernelError": "kernel", "第3行 poll k1 要写 after=<段>：它跟在哪一段后面": "poll_shape",
+             "第3行 名字「x」在这个 calc 块里已经用过": "dup", "第3行 b2.u1 这句话烘焙后长 21 秒（超过 18 秒），请拆成几句": "say_long",
+             "第1行 没有 fig 块：请写出模型层": "no_fig"}
+    assert {d: cause_of(d) for d in kinds} == kinds
     token = CALLS.set([])
     try:
         base = ModelRequest(role="script", system="s", messages=[Msg(role="user", content="u")], prompt="stanza@v2",
