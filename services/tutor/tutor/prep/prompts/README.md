@@ -14,6 +14,8 @@
 | `scheme@v2`（讲法修订） | lesson_writer | 课纲：read / idea / solve / recap 必须有；verify 只在有真正的检验（换一种方法、代回原条件、特殊值）时才写，写了就要引用 check 过的量或 prove 断言；选择题里要真正计算的选项各占一个 solve 段。见 `docs/V05-ARCH.md` §3.2 |
 | `script@v3`（讲法修订） | lesson_writer | 在 v2 上加讲法规则：每个算出来的结果都说出并写出它来自的式子（一步一条 `eq`），不许「列出方程，解得…」这类跳步，不重复分句、不说循环的话；检验段要真的检验。确定性检查 `[讲法]` 见 `teaching.py`、`docs/V05-ARCH.md` §3.2.1 |
 | `scheme@v3`（读题只看关键） | lesson_writer | 在 v2 上加：read 段只挑关键（决定解法的条件、所求、选择题每项判断什么），不念题干、不照抄原文；逐句念题的读题 `b0` 是系统生成的，学生可以跳过 |
+| `stanza@v1`（备课 harness） | lesson_writer | 从 `script@v4` 拆出：一次只写课纲指定的一个 stanza（课纲要求时连同紧跟的 poll 块）；讲法、提问、改写 / 擦除 / 换页规则原样带上。user 第一条是一节课内逐字节相同的共享前缀（题目、模型层、事实表、实体、课纲），第二条是本段课纲条目、上一段、板上已有的 `#标签`。只在 `LT_PREP_ENGINE=harness` 时用，见 `docs/PREP-HARNESS.md` |
+| `qa@v1`（备课 harness） | lesson_writer | 从 `script@v4` 拆出：只写问答分支（至少四条，含 `qa _fallback`、`qa _filler`），和 stanza 并行，同一个共享前缀 |
 | `script@v4`（读题只看关键） | lesson_writer | 在 v3 上加：审题段两到四句，只讲关键条件（每个都 `mark` 在题目卡上）、所求、选择题每项几个字点出要判断什么，不念原文。确定性检查 `[讲法] 照读` 见 `teaching.py` |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的

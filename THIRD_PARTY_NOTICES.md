@@ -47,6 +47,9 @@ rows are added whenever code is copied (v0.4: docs/handoff/V04.md §4).
 | `apps/web/src/chat/groups.ts` | `web/lib/relative-time.ts`, `web/lib/session-organization.ts`, `web/components/SessionList.tsx` | local calendar-day buckets on a UTC axis (daylight-saving safe), pinned first then by recency |
 | `apps/web/src/chat/groups.test.ts` | `web/tests/session-calendar-groups.test.ts` | the daylight-saving day-bucket cases |
 | `apps/web/src/chat/Sidebar.tsx` | `web/components/SessionList.tsx`, `web/components/sessions/OrganizedSessionList.tsx`, `web/components/sessions/SessionActionsMenu.tsx` | day-bucket headings, inline rename (Enter / blur commits, Escape cancels), one row menu at a time, rename / pin / delete items, delete confirmation |
+| `services/tutor/tutor/prep/harness/pipeline.py` | `deeptutor/agents/math_animator/pipeline.py`, `deeptutor/agents/math_animator/retry_manager.py` | structure only: fixed stages driven by code, one prompt per stage, trace callback, record-only review; the repair model falls back to the main model |
+| `services/tutor/tutor/prep/harness/retry.py` | `deeptutor/agents/math_animator/retry_manager.py` | structure only: bounded repair loop fed with the checker's errors, non-retryable failures told apart first |
+| `services/tutor/tutor/prep/harness/session.py` | `deeptutor/capabilities/solve/session.py`, `deeptutor/capabilities/solve/tools.py` | structure only: committed plan, completion gate per step, replan budget given by code |
 
 DeepTutor's own `THIRD_PARTY_NOTICES.md` lists three third-party sources (CSSwitch, MIT —
 Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinking-orbs, MIT —

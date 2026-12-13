@@ -80,11 +80,12 @@ def toolchain():
     return load_toolchain()
 
 
-def make_deps(tmp_path: Path, sc, toolchain, *, tts=None, delay: float = 0.0, speeds=(1.25, 1.5)) -> PrepDeps:
-    chat = SlowChat(sc.chat, delay) if delay else FakeChat(sc.chat)
+def make_deps(tmp_path: Path, sc, toolchain, *, tts=None, delay: float = 0.0, speeds=(1.25, 1.5),
+              engine: str = "legacy", chat=None) -> PrepDeps:
+    chat = chat or (SlowChat(sc.chat, delay) if delay else FakeChat(sc.chat))
     hub = FakeHub({"lesson_writer": ("eval", "scripted"), "answerer": ("eval", "scripted")}, chat=chat)
     return PrepDeps(model=ProviderModel(hub), toolchain=toolchain, tts=tts or MockTts(), materials=offline(tmp_path),
-                    lessons_dir=tmp_path, package_meta=True, stream=True, speeds=speeds)
+                    lessons_dir=tmp_path, package_meta=True, stream=True, speeds=speeds, engine=engine)
 
 
 class Run:

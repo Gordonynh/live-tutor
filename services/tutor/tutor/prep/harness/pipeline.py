@@ -1,0 +1,263 @@
+# Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
+# Source: deeptutor/agents/math_animator/pipeline.py (MathAnimatorPipeline: fixed stages in code, one prompt per stage,
+# a trace callback; _record_only_review) and agents/math_animator/retry_manager.py (repair_agent falls back to the main
+# model), structure only. Stages here: fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
+"""The prep harness, phase 1 (docs/PREP-HARNESS.md §3, §9): a lesson written stanza by stanza.
+
+    fig (today's step) ─▶ scheme (today's step) ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit ─▶ voice, push
+                                                          ├─ stanza b2 ─▶ …          (one call per stanza, in order)
+                                                          └─ qa (one call, in parallel) ─▶ whole-lesson compile
+
+``write_harnessed`` returns the same ``stream.Outcome`` as ``stream.write_streamed``, so the pipeline, the player and
+the pushes (``on_unit`` → ``_Publisher.unit`` → ``stanza.ready``) do not change. Reused unchanged: the fig, scheme and
+dual steps and the general tier without a model layer (``stream.write_streamed``), the per-unit check, repair, poll cap
+and poll drop (``stream._Run.unit``), the whole-lesson compile (``stream._Run.whole``). New: each stanza is its own
+request (``stanza@v1``) with the lesson's shared prefix first, a repair sends only that stanza and its diagnostics, the
+qa branches are one request (``qa@v1``), every call goes through the prep's budget, and no step is ever retried as a
+whole lesson. A stanza still failing after its repairs gets one fresh draft (the budget permitting), then the lesson
+stops before it (``prep_tail``). A lesson whose scheme was dropped has no plan to write by: it is written by the
+legacy streamed request (deviation from §3, see the doc).
+
+Nothing here logs problem, script or answer text.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any, Callable
+
+from contracts import KernelResult, LessonScheme, PrepProgress, SchemePart
+
+from ...modelport import ModelPort, ModelRequest
+from ...providers.base import ProviderError
+from .. import generate, stream
+from ..generate import StepFailed, Written
+from ..materials import MaterialBundle
+from ..pictures import writer_rules
+from ..prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, prompt
+from ..reading import TEMP_QAS
+from ..toolchain import DualMark, ScriptError, Toolchain
+from . import qa as qa_mod
+from . import stanza as st
+from .budget import BudgetedModel, BudgetSpent, Meter, PrepBudget
+from .retry import UnitFailed, UnitRetryManager
+from .session import PrepSession
+
+log = logging.getLogger("tutor.prep")
+
+ENGINE = "harness"
+
+
+def _safe(diags: list[str]) -> list[str]:
+    return [d for d in diags if not ("poll" in d or "[规则P" in d)]
+
+
+class HarnessRun(stream._Run):
+    """The stanza writing of one harness prep (``stream.write_streamed`` builds it once fig and scheme passed)."""
+
+    def __init__(self, job: generate._Job, tier: str, fig_src: str, results: dict[str, KernelResult],
+                 scheme: LessonScheme | None, ex: str, extra: str, dual: DualMark | None, keep_figs: bool,
+                 on_unit: stream.OnUnit, *, meter: Meter, budget: PrepBudget) -> None:
+        self.meter, self.budget = meter, budget
+        self.session = PrepSession.plan(scheme) if scheme is not None else PrepSession()
+        self.retry = UnitRetryManager(meter)
+        self._cur: str | None = None  # the stanza being checked / repaired
+        self._reqs: dict[str, ModelRequest] = {}  # the last draft request of each stanza (repairs extend it)
+        self._qa_req: ModelRequest | None = None
+        self.calls = {"stanza": 0, "qa": 0}
+        super().__init__(job, tier, fig_src, results, scheme, ex, extra, dual, keep_figs, on_unit)
+
+    # ------------------------------------------------------------ requests
+
+    def _request(self) -> ModelRequest:
+        if self.scheme is None:  # no plan: the legacy streamed script request (see the module docstring)
+            return super()._request()
+        job = self.job
+        rules = writer_rules(RULES_GENERAL if self.tier == "general" else RULES, job.toolchain)  # FIX8 #6
+        values = dict(mode=SCRIPT_MODE[self.tier], cheatsheet=cheatsheet("all"), rules=rules, example=self.ex)
+        sp, qp = prompt("stanza"), prompt("qa")
+        self.stanza_system = sp.render(**values)
+        self.qa_system = qp.render(**values)
+        self.prefix = st.shared_prefix(job.head, self.fig_src, self.tier, self.results, self.scheme, self.extra)
+        job.prompts["stanza"], job.prompts["qa"] = sp.id, qp.id
+        self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"))
+        return self._qa_req
+
+    def _repair(self, src: str, diags: list[str], part: str) -> ModelRequest:
+        """repair@v2 for the stanza being checked, or for the qa part (``whole``): only that part, numbered as in the
+        whole script, after its own request (never the lesson so far)."""
+        if self.scheme is None:
+            return super()._repair(src, diags, part)
+        lines = src.splitlines()
+        if part.startswith("全部 qa") or self._cur is None:
+            base, span = self._qa_req, qa_mod.qa_range(src)
+            self.calls["qa"] += 1
+        else:
+            base, span = self._reqs[self._cur], st.unit_range(src, self._cur)
+            self.calls["stanza"] += 1
+            self.session.asked(self._cur, repair=True)
+        first, end = span or (1, len(lines) + 1)
+        draft = "\n".join(lines[first - 1:end - 1])
+        assert base is not None
+        return st.repair_request(base, draft, st.excerpt(src, first, end), diags, part)
+
+    async def _draft(self, part: SchemePart, fresh: bool) -> str:
+        job = self.job
+        prev = self.accepted[-1] if self.accepted else None
+        req = st.stanza_request(self.stanza_system, self.prefix, part, prev, self.accepted,
+                                timeout_s=self.budget.timeout("stanza"), fresh=fresh)
+        self._reqs[part.id] = req
+        self.calls["stanza"] += 1
+        self.session.asked(part.id, fresh=fresh)
+        job.say("model", PrepProgress(step="script", attempt=1, max_attempts=1 + self.unit_fixes))
+        return await generate._ask(job.model, req)
+
+    # ------------------------------------------------------------ units
+
+    async def unit(self, text: str) -> tuple[bool, list[str]]:
+        self._cur = stream.stanza_id(text)
+        try:
+            return await super().unit(text)
+        finally:
+            self._cur = None
+
+    async def _check(self, sid: str, text: str, fixes: int) -> tuple[bool, list[str]]:
+        """``stream._Run.unit`` for a stanza draft: the id must be the one asked for (an answer without it fails the
+        check), ``fixes`` repair rounds (-1: the default)."""
+        unit = stream.unit_in(text, sid)
+        if unit is None:  # another id (the scheme check reports it) or no stanza line at all (the scheme gives the title)
+            sp = stream.Splitter()
+            units = sp.feed(generate.strip_fences(text) + "\n") + sp.end()
+            unit = units[0] if units else f"stanza {sid}\n{generate.strip_fences(text).strip()}"
+        old = self.unit_fixes
+        if fixes >= 0:
+            self.unit_fixes = fixes
+        try:
+            return await self.unit(unit)
+        finally:
+            self.unit_fixes = old
+
+    async def _write_qa(self) -> str | None:
+        """Step E: the qa branches, or None (failed, timed out, out of budget: the whole-lesson compile uses the
+        temporary branches)."""
+        assert self._qa_req is not None
+        self.calls["qa"] += 1
+        try:
+            out = await generate._ask(self.job.model, self._qa_req)
+        except (ProviderError, asyncio.TimeoutError, TimeoutError, BudgetSpent) as e:
+            log.info("qa: no answer (%s), keeping the temporary branches", type(e).__name__)
+            self.job.warnings.append("qa_temp: 问答分支没有写成，只保留兜底回答")
+            return None
+        return stream.qa_in(out)
+
+    # ------------------------------------------------------------ the whole writing
+
+    async def go(self) -> stream.Outcome:
+        if self.scheme is None:
+            outcome = await super().go()
+            outcome.harness = self.summary(legacy_script=True)
+            return outcome
+        job = self.job
+        qa_task = asyncio.create_task(self._write_qa())
+        stopped: str | None = None
+        last: list[str] = []
+        try:
+            for part in self.scheme.parts:
+                try:
+                    await self.retry.run(part.id, lambda fresh, p=part: self._draft(p, fresh),
+                                         lambda text, fixes, sid=part.id: self._check(sid, text, fixes))
+                    self.session.done(part.id)
+                except UnitFailed as e:
+                    last = e.diagnostics
+                    self.session.failed(part.id, e.why)
+                    stopped = part.id
+                    log.info("stanza %s: stopping the lesson (%s)", part.id, e.why)
+                    break
+                except ProviderError as e:  # not retried (§6); the step fails
+                    self.session.failed(part.id, f"provider:{e.code}")
+                    if not self.accepted:
+                        raise
+                    stopped = part.id
+                    break
+        except BaseException:
+            qa_task.cancel()
+            await asyncio.gather(qa_task, return_exceptions=True)
+            raise
+        if stopped is not None:
+            qa_task.cancel()
+            await asyncio.gather(qa_task, return_exceptions=True)
+        job.attempts.update({k: v for k, v in self.calls.items() if v})
+        if self.repairs:
+            job.prompts["repair"] = prompt("repair").id
+        if not self.accepted:
+            why = self.session.unit(stopped or "b1").stop or "check"
+            raise StepFailed("script", _safe(last) or [f"第1行 第一段讲稿没有通过检查（{why}）"], self.build([], TEMP_QAS))
+        if stopped is not None:
+            src = self.build(self.accepted, TEMP_QAS)
+            try:  # the same script the last pushed stanza passed with, so it passes again
+                compiled = await asyncio.to_thread(self.check, src, False)
+            except ScriptError as e:
+                raise StepFailed("script", _safe(e.diagnostics), src) from e
+            prev = stream.stanza_id(self.accepted[-1])
+            state = self.session.unit(stopped)
+            why = state.stop or "check"
+            if why == "check":
+                reason = f"修复 {stream.UNIT_FIXES} 次{'、重写一次' if state.fresh else ''}仍没有通过检查"
+            else:
+                reason = "备课预算用完" if why.startswith("budget") else "模型没有写出这一段"
+            job.warnings.append(f"prep_tail: 第 {stopped} 段{reason}，这节课讲到 {prev} 为止，补了收尾句「{stream.CLOSING}」")
+        else:
+            qa = await qa_task
+            self.split.qa = qa.splitlines() if qa else []
+            src, compiled = await self.whole()
+        units = [stream.stanza_id(u) for u in self.accepted]
+        written = Written(src, compiled, job.prompts, job.attempts, tier=self.tier, scheme=self.scheme,
+                          warnings=job.warnings)
+        return stream.Outcome(written, True, units, stopped, self.dropped, self.repairs, harness=self.summary())
+
+    async def whole(self) -> tuple[str, Any]:
+        """``stream._Run.whole``; a qa repair the budget or the provider cannot give keeps the temporary branches."""
+        try:
+            return await super().whole()
+        except (BudgetSpent, ProviderError, asyncio.TimeoutError, TimeoutError) as e:
+            log.info("whole-lesson compile: qa repair not possible (%s), keeping the temporary branches", type(e).__name__)
+            src = self.build(self.accepted, TEMP_QAS)
+            compiled = await asyncio.to_thread(self.check, src, False)
+            self.job.warnings.append("qa_temp: 问答分支没有修好，只保留兜底回答")
+            return src, compiled
+
+    def summary(self, legacy_script: bool = False) -> dict[str, Any]:
+        out: dict[str, Any] = {"units": self.session.summary(), "calls": dict(self.calls), "budget": self.meter.summary()}
+        if legacy_script:
+            out["legacy_script"] = True  # no scheme: written by the legacy streamed request
+        return out
+
+
+async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
+                          examples_dir: Path, emit: Callable[..., None], on_unit: stream.OnUnit,
+                          reading: str | None = None, budget: PrepBudget | None = None) -> stream.Outcome:
+    """Same arguments, result and exceptions as ``stream.write_streamed``; the prep's budget (``LT_PREP_BUDGET``) applies
+    to every model call. Running out before any stanza passed is a ``StepFailed`` (script_error)."""
+    budget = budget or PrepBudget.from_env()
+    meter = Meter(budget)
+    bm = BudgetedModel(model, meter)
+    runs: list[HarnessRun] = []
+
+    def run(*args: Any) -> HarnessRun:
+        r = HarnessRun(*args, meter=meter, budget=budget)
+        runs.append(r)
+        return r
+
+    try:
+        outcome = await stream.write_streamed(bm, toolchain, bundle, problem, examples_dir=examples_dir, emit=emit,
+                                              on_unit=on_unit, reading=reading, timeout_s=budget.timeout("fig"), run=run)
+    except BudgetSpent as e:
+        raise StepFailed("script", [f"第1行 备课预算用完（{e.what}），没有写出能讲的段"]) from e
+    if outcome.harness is None:  # the general tier without a model layer, written in one piece
+        outcome.harness = {"one_piece": True, "budget": meter.summary()}
+    return outcome
+
+
+__all__ = ["ENGINE", "HarnessRun", "write_harnessed"]

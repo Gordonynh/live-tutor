@@ -343,7 +343,7 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
             except Exception:  # noqa: BLE001 - MaterialError and the like: no lesson cache this time
                 return None
         try:
-            return lesson_key(deps.model, text=text, material_sha=sha)
+            return lesson_key(deps.model, text=text, material_sha=sha, engine=getattr(deps, "engine", "legacy"))
         except Exception:  # noqa: BLE001 - the cache is an optimization; the prep itself still runs
             log.exception("lesson cache key failed")
             return None

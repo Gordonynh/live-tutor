@@ -240,3 +240,31 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 3. stanza 的「草稿一到就发下一段」会偶尔浪费一次调用（前一段被大改时）。接受，还是严格一段过了再写下一段（慢一些、更省）？
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
+
+## 11 落地状态（2026-12-12，第 0、1 阶段）
+
+已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`）。默认仍是 `legacy`。
+
+| 项 | 做法 |
+|---|---|
+| 记账 | `ModelRequest.step` / `unit`（只记账，不进回答缓存键）；`ProviderModel` 每次调用写一行到 `modelport.provider.CALLS`，`prepare` 写进 `meta.json` 的 `calls`（step、unit、attempt、repair、prompt、四种 token、首字 ms、总 ms、结果码；provider 不给 usage 时按字符数 / 1.5 估算并标 `est`）。553de48 的 `usage` 合计不变 |
+| 引擎 | `meta.json` 多 `engine`（`harness+fallback` 退回旧管道时写 `legacy`）、`harness`（每段状态、调用数、预算用量）；`stream` 一节现在每节流式课都写 |
+| 入口 | `harness.write_harnessed` 复用 `stream.write_streamed` 的 fig / scheme / dual 和「通用档无模型层整课写」分支，只把写讲稿的 `_Run` 换成 `HarnessRun`（`run=` 参数）；单元检查、修复、poll 上限、丢 poll、整课编译都是 `_Run` 原来的代码 |
+| 缓存 | stanza 请求：system 相同、第一条 user（共享前缀）逐字节相同，`cache_prefix=1` 标在它后面，修复请求在原请求后面追加草稿和诊断，所以前缀照样命中。回答缓存键不变；重写（fresh）请求多一句话，不会读到坏稿的缓存。课程缓存键只在 harness 时加 `engine` 和 `stanza` / `qa` 提示词摘要，旧键不变 |
+
+和设计不一样的地方（及原因）：
+
+1. **`task` 角色提前到第 0 阶段**（用户决定）。自动选择：Anthropic 兼容连接上的小模型（`haiku`、`-flash`、`-mini`、`-lite`、`-air`、`-turbo`）→ 百炼上不带日期的 `qwen*-flash` / `qwen*-turbo`（版本高的优先）→ `lesson_writer` 的模型。`ModelRequest.role` 加了 `analyze`、`review` 映射到 `task`；hub 不认识 `task` 时 `ProviderModel` 也退回 `lesson_writer`。第 1 阶段还没有调用走 `task`（A / F 在第 2、4 阶段）。
+2. **stanza 严格一段过了再写下一段**，不做「草稿一到就发下一段」（§4.3、§10 第 3 条选了更省的那种）。检查只要几十毫秒、配音在发布链里并行，代价很小。
+3. **课纲被丢掉（`scheme_dropped`）时不按默认分段**，整课走旧的流式请求：没有课纲就没有可以逐段校验的 id 和 brief，默认分段会多出大量 id 不符的修复。`meta.json` 的 `harness.legacy_script` 标出这种情况。
+4. **qa 请求和 stanza 请求共用第一条 user 的文字，但 system 不同**（`qa@v1` 和 `stanza@v1`），厂商的前缀缓存连 system 一起算，所以 qa 读不到 stanza 写进去的缓存；qa 一节课只有一次，多付约一次前缀写入。§4.2 里「D / E 共享前缀」的说法按这个理解。
+5. **预算默认值放宽**：墙钟 12 分钟（设计 8 分钟；按段串行写、每段有思考，没测过之前不想让 `--real` 对比因为墙钟被截成 `prep_tail`）；单次超时 fig / scheme 300 s、stanza / qa 180 s（设计 180 / 120 s：今天一次 fig 回答约 1.5 万输出 token，60 token/s 要 250 s）。调用数 24、输出 12 万、输入 40 万照设计。都能用 `LT_PREP_BUDGET="calls=… output=… input=… wall=…"` 改。
+6. **输出上限** stanza 8K、qa 10K（设计 6K / 8K）：思考算在上限里，截断要多付一次重写。
+7. **重写（fresh）只检查一次、不再修**（宽松检查，等于最后一次尝试）。所以一段最多 1 + 2 + 1 = 4 次调用。
+8. **scheme 的 effort 仍是 high**：第 1 阶段原样复用 `generate.write_scheme`，没改共享代码。
+9. **失败处理细化**：已经推出过段之后，某段的 `ProviderError`（非截断、非超时）按 `prep_tail` 收尾，不让整节课失败；一段都没推出时照旧失败。qa 请求失败或预算不够修 qa 时用 `TEMP_QAS`，`warnings` 记 `qa_temp`。
+10. **测试**合并成 `tests/prep/test_harness.py`（设计列了 4 个文件）和 `tests/prep/test_meta_calls.py`；`test_v06_stream.py` 的 `make_deps` 多了 `engine` / `chat` 参数，流式场景在 harness 下重跑一遍。
+11. **`eval_run`**：不给 `--engine` 时和以前一样整课一次写完（不边备边播）；`--engine legacy|harness` 走边备边播（`PrepDeps.stream`），`--engine both` 同一批题两种各跑一遍并出对比行；单价用 `--price`（默认 3 / 15 / 0.3 / 3.75 美元每百万 token，只用来比相对值）。
+12. 模拟场景（`scenarios_v05.Scenario`）把 `script` 回答按段切给 stanza 请求、把 qa 部分给 qa 请求，计数记在 `stanza` / `qa` 名下；所有旧场景不用改就能在两种引擎下跑。
+
+还没做：步骤产物缓存（§7，第 3 阶段）、A analyze / F review（第 2、4 阶段）、跨段重复分句检查（第 4 阶段）。

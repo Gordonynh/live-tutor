@@ -38,6 +38,10 @@ givens that decide the method (each marked on the problem card), what is asked a
 asks in a few words. No reading of the stem: the verbatim reading is the deterministic stanza ``b0`` (``reading.py``),
 which the learner may skip (``lt.pref.readFirst``). ``teaching.py`` flags a read stanza that still reads the problem out
 (``[讲法] 照读``). Same inputs and markers; ``scheme@v2`` and ``script@v3`` stay readable.
+
+Prep harness (docs/PREP-HARNESS.md §4.2, phase 1): ``stanza@v1`` (one stanza and its poll per request; the 讲法, poll and
+swap / wipe / page rules of ``script@v4`` word for word) and ``qa@v1`` (the qa branches alone), split from ``script@v4``,
+same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallback``.
 """
 
 from __future__ import annotations
@@ -63,6 +67,8 @@ MARKERS = {
     "script": "这一步写**呈现层**",
     "repair": "没有通过编译",
     "live": "讲到一半",  # live@v1 and live@v2 (v0.6)
+    "stanza": "这一步只写一段讲稿",  # prep harness (docs/PREP-HARNESS.md §4.2)
+    "qa": "这一步只写问答分支",
 }
 # Guessing the kind of figure from the problem text, before the model has written a fig line.
 _KIND_WORDS = (

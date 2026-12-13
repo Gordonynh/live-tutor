@@ -362,13 +362,14 @@ def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled,
 
 LESSON_CACHE_FILE = "cache.json"
 CACHE_PROMPTS = ("fig", "scheme", "script", "repair", "dual", "vision")  # what writes a lesson (not live)
+HARNESS_PROMPTS = ("stanza", "qa")  # what the prep harness adds (docs/PREP-HARNESS.md §4.2)
 
 
-def prompt_digests() -> dict[str, str]:
+def prompt_digests(names: tuple[str, ...] = CACHE_PROMPTS) -> dict[str, str]:
     """``{"fig@v2": sha256[:16], …}`` of the newest file of each writing prompt, read from disk (an edit without a
     new version counts too), plus ``prompts/__init__.py`` (rules, modes, cheatsheets, examples picking)."""
     out: dict[str, str] = {}
-    for name in CACHE_PROMPTS:
+    for name in names:
         files = [(int(p.stem.rsplit(".v", 1)[1]), p) for p in PROMPTS_DIR.glob(f"{name}.v*.md")
                  if p.stem.rsplit(".v", 1)[-1].isdigit() and p.stem.rsplit(".v", 1)[0] == name]
         if files:
@@ -380,13 +381,18 @@ def prompt_digests() -> dict[str, str]:
     return out
 
 
-def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None) -> str:
+def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None, engine: str = "legacy") -> str:
     """What a lesson is made from: the problem (whitespace-normalized text; for a photo or PDF the sha256 of the
     file, which also covers a material id reused for other bytes), the writing prompts and the models bound to
-    lesson_writer and vision. Compiler or kernel changes are not in it: ``force`` re-prepares."""
+    lesson_writer and vision; with the prep harness also its engine and prompts (legacy keys are unchanged).
+    Compiler or kernel changes are not in it: ``force`` re-prepares."""
     vision = getattr(getattr(model, "provider", model), "label", None)
-    basis = {"text": " ".join((text or "").split()), "material": material_sha, "prompts": prompt_digests(),
+    harness = engine != "legacy"
+    basis = {"text": " ".join((text or "").split()), "material": material_sha,
+             "prompts": prompt_digests(CACHE_PROMPTS + HARNESS_PROMPTS if harness else CACHE_PROMPTS),
              "writer": getattr(model, "name", None), "vision": vision("vision") if callable(vision) else None}
+    if harness:
+        basis["engine"] = "harness"
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -763,10 +769,36 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
     pub.reading()
     photo = await _photo_reading(writer, deps, bundle, material_id, emit)
     examples = deps.examples_dir or repo_root() / "fixtures" / "scripts"
+    engine = "harness" if deps.engine.startswith("harness") else "legacy"
+    handed: list[str] = []  # stanzas handed to the publisher (harness+fallback: only before the first one)
+
+    async def on_unit(lesson: Lesson, sid: str) -> None:
+        handed.append(sid)
+        await pub.unit(lesson, sid)
+
+    def legacy() -> Awaitable[stream.Outcome]:
+        return stream.write_streamed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
+                                     emit=lambda status, progress, **kw: emit(status, progress, **kw),
+                                     on_unit=on_unit, reading=photo)
+
     try:
-        outcome = await stream.write_streamed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
-                                              emit=lambda status, progress, **kw: emit(status, progress, **kw),
-                                              on_unit=pub.unit, reading=photo)
+        if engine == "harness":
+            from .harness import write_harnessed
+
+            try:
+                outcome = await write_harnessed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
+                                                emit=lambda status, progress, **kw: emit(status, progress, **kw),
+                                                on_unit=on_unit, reading=photo)
+            except (generate.StepFailed, asyncio.TimeoutError, ModelNotConfigured, ProviderError, PrepFailed):
+                raise
+            except Exception:  # a bug in the harness, not a check that failed (docs/PREP-HARNESS.md §6)
+                if deps.engine != "harness+fallback" or handed:
+                    raise
+                log.exception("prep harness crashed before its first stanza; writing with the legacy engine")
+                engine = "legacy"
+                outcome = await legacy()
+        else:
+            outcome = await legacy()
     except generate.StepFailed as e:
         what = {"fig": "模型层（fig 块）", "script": "讲稿（stanza 和 qa）"}.get(e.step, e.step)
         safe = [d for d in e.diagnostics if not ("poll" in d or "[规则P" in d)]
@@ -800,10 +832,14 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
 
     vet = generate.vet_count(Compiled(lesson), written.cut) if written.tier == "general" else None
     extra = _meta_files(deps, bundle, label_of(writer), written.prompts, written) if deps.package_meta else {}
-    if vet is not None and extra:  # the counts of the lesson as played
+    if extra:
         meta = json.loads(extra["meta.json"])
-        meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
+        if vet is not None:  # the counts of the lesson as played
+            meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
         meta["stream"] = {"stanzas": pub.pushed, "stopped": outcome.stopped, "polls_dropped": outcome.dropped}
+        meta["engine"] = engine  # docs/PREP-HARNESS.md §9 (legacy also when harness+fallback fell back)
+        if outcome.harness is not None:
+            meta["harness"] = outcome.harness
         extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
     await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
     ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)

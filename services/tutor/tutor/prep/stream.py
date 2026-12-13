@@ -268,6 +268,7 @@ class Outcome:
     stopped: str | None = None  # prep_tail: the stanza the lesson stopped before
     dropped: list[str] = field(default_factory=list)  # poll ids dropped (poll_dropped)
     repairs: int = 0  # unit and qa repair rounds asked
+    harness: dict | None = None  # the prep harness's summary for meta.json (docs/PREP-HARNESS.md), None for legacy
 
 
 # ---------------------------------------------------------------- the whole writing
@@ -275,10 +276,13 @@ class Outcome:
 
 async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
                          examples_dir: Path, emit: Callable[..., None], on_unit: OnUnit,
-                         reading: str | None = None, timeout_s: float | None = None) -> Outcome:
+                         reading: str | None = None, timeout_s: float | None = None,
+                         run: Callable[..., "_Run"] | None = None) -> Outcome:
     """``generate.write_unknown`` with the script step streamed (see the module docstring). Raises what
     ``write_unknown`` raises (StepFailed, ModelNotConfigured, ProviderError, asyncio.TimeoutError); StepFailed with
-    step "script" when not even the first streamed stanza passes."""
+    step "script" when not even the first streamed stanza passes. ``run``: what writes the stanzas once fig and scheme
+    passed (default ``_Run``, the one streamed script request; the prep harness passes its per-stanza writer)."""
+    run_cls = run or _Run
     job = _Job(model, toolchain, bundle, problem, Path(examples_dir), emit,
                generate._problem_block(problem, bundle, reading), timeout_s or STEP_TIMEOUT_S)
     fig_p = prompt("fig")
@@ -309,9 +313,8 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
         job.tier = "exact"
         scheme = await generate.write_scheme(job, fig.src, results, "exact")
         ex = example(job.examples_dir, fig_kind(fig.src) or guess)
-        run = _Run(job, "exact", fig.src, results, scheme, ex, "", None, True, on_unit)
-        outcome = await run.go()
-        return outcome
+        writer = run_cls(job, "exact", fig.src, results, scheme, ex, "", None, True, on_unit)
+        return await writer.go()
 
     # the general tier with a checked model layer (generate.write_general up to the script step)
     job.tier = "general"
@@ -328,8 +331,8 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
     kinds = fig_kinds(fig_src)
     ex = example(job.examples_dir, "line1d" if "line1d" in kinds else "calc")
     extra = ""  # no hedging instruction when the second reading differed (see generate.write_general)
-    run = _Run(job, "general", fig_src, results, scheme, ex, extra, mark, False, on_unit)
-    outcome = await run.go()
+    writer = run_cls(job, "general", fig_src, results, scheme, ex, extra, mark, False, on_unit)
+    outcome = await writer.go()
     outcome.written.dual = compiled_dual(outcome.written.compiled, mark) if mark is not None else None
     return outcome
 
@@ -351,6 +354,8 @@ async def _deltas(model: ModelPort, req: ModelRequest) -> AsyncIterator[str]:
 
 class _Run:
     """One streamed script step."""
+
+    unit_fixes = UNIT_FIXES  # repair rounds of one unit (the prep harness gives a fresh draft none)
 
     def __init__(self, job: _Job, tier: str, fig_src: str, results: dict[str, KernelResult],
                  scheme: LessonScheme | None, ex: str, extra: str, dual: DualMark | None, keep_figs: bool,
@@ -487,7 +492,7 @@ class _Run:
         (passed, the last diagnostics)."""
         job, sid = self.job, stanza_id(text)
         text = self._cap_polls(text)
-        attempts = 1 + UNIT_FIXES
+        attempts = 1 + self.unit_fixes
         diags: list[str] = []
         compiled: Compiled | None = None
         for attempt in range(1, attempts + 1):

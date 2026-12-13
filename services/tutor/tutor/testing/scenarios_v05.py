@@ -28,7 +28,12 @@ belongs to the step whose system prompt it reuses (a ``fig@v2`` repair round abo
 ``calc`` answers is still ``fig``).
 
 **Answers.** Each step has a list of answers, used in order of the requests for that step (repairs
-included); the last one repeats. Counters start again when a request quotes a different problem
+included); the last one repeats. The prep harness (docs/PREP-HARNESS.md, ``stanza@v1`` / ``qa@v1``) asks one stanza
+per request and the qa branches in one more: those are cut from the ``script`` answers (``harness_answer``), so every
+scenario serves both engines. A stanza request takes the stanza it names from script answer k, k being the number
+of requests for that stanza so far or the highest k any stanza has used (a repaired script stays repaired for the
+stanzas after it); the qa request takes the qa part of script answer 0, its repairs the next ones. Those requests
+count as ``stanza`` / ``qa``, not ``script``. Counters start again when a request quotes a different problem
 (``<problem>…</problem>``) or on ``reset()``, so one long-running mock can serve several lessons.
 
 **What each scenario should produce** is in ``Scenario.expect`` (``Expect``): read it in a test,
@@ -53,6 +58,8 @@ from pathlib import Path
 from typing import Any
 
 STEPS = ("fig", "scheme", "dual", "script", "live")
+HARNESS_STEPS = ("stanza", "qa")  # docs/PREP-HARNESS.md: cut from the script answers
+_ASKED_STANZA = re.compile(r"请只写 stanza (\S+?)（")
 PROMPT_IDS = {"fig": "fig@v", "scheme": "scheme@v", "dual": "dual@v", "script": "script@v", "live": "live@v"}
 # (marker, weight) per step, looked up in the system prompt. Written against fig/script/live v1 and the
 # v0.5 spec of fig@v2 / scheme@v1 / script@v2; tests/… check them against the prompt files that exist.
@@ -75,17 +82,21 @@ def fixed_phrases() -> dict[str, str]:
         from ..prep.prompts import MARKERS
     except ImportError:
         return {}
-    return {k: v for k, v in MARKERS.items() if k in STEPS}
+    return {k: v for k, v in MARKERS.items() if k in STEPS + HARNESS_STEPS}
 
 
 def classify(system: str) -> str:
-    """The step of a request, from its system prompt: fig | scheme | dual | script | live."""
+    """The step of a request, from its system prompt: fig | scheme | dual | script | live (| stanza | qa, the prep
+    harness's per-stanza and qa requests, told by their fixed phrases first)."""
+    phrases = fixed_phrases()
+    for step in HARNESS_STEPS:
+        if step in phrases and phrases[step] in system:
+            return step
     for step, pid in PROMPT_IDS.items():
         if re.search(re.escape(pid) + r"\d", system):
             return step
     if any(m in system for m in LIVE_MARKS):
         return "live"
-    phrases = fixed_phrases()
     for step in ("dual", "scheme", "fig", "script"):
         if step in phrases and phrases[step] in system:
             return step
@@ -172,12 +183,16 @@ class Scenario:
     repairs: Counter = field(default_factory=Counter)
     log: list[tuple[str, bool]] = field(default_factory=list)  # (step, repair) per request
     _problem: str | None = None
+    _stanza_calls: Counter = field(default_factory=Counter)  # prep harness: requests per stanza id
+    _level: int = 0  # prep harness: the highest script answer a stanza has used
 
     def reset(self) -> None:
         self.calls.clear()
         self.repairs.clear()
         self.log.clear()
         self._problem = None
+        self._stanza_calls.clear()
+        self._level = 0
 
     def answer(self, system: str, messages: list[tuple[str, str]]) -> str:
         """The scripted answer to one request (system prompt, [(role, text)])."""
@@ -192,8 +207,30 @@ class Scenario:
         self.calls[step] += 1
         self.repairs[step] += int(repair)
         self.log.append((step, repair))
+        if step in HARNESS_STEPS:
+            return self.harness_answer(step, n, messages)
         options = self.answers.get(step) or ("好。",)
         return options[min(n, len(options) - 1)]
+
+    def harness_answer(self, step: str, n: int, messages: list[tuple[str, str]]) -> str:
+        """A stanza@v1 / qa@v1 answer cut from the script answers (see the module docstring)."""
+        from ..prep.stream import Splitter, stanza_id
+
+        scripts = self.answers.get("script") or ("好。",)
+
+        def cut(k: int) -> tuple[list[str], str]:
+            sp = Splitter()
+            units = sp.feed(scripts[min(k, len(scripts) - 1)] + "\n") + sp.end()
+            return units, sp.qa_text
+
+        if step == "qa":
+            return cut(n)[1] or "qa _fallback\n> 这个问题我们先记下。\nqa _filler\n> 嗯，我看一下。"
+        asked = next((m.group(1) for _, text in reversed(messages) if (m := _ASKED_STANZA.search(text))), None)
+        k = max(self._stanza_calls[asked], self._level)
+        self._stanza_calls[asked] += 1
+        self._level = max(self._level, min(k, len(scripts) - 1))
+        units, _ = cut(k)
+        return next((u for u in units if stanza_id(u) == asked), "")
 
     # the three ways a test hands the scenario to a fake model
     def reply(self, body: Mapping[str, Any]) -> str:
