@@ -192,3 +192,33 @@ def test_serve_vet_parse(base):
     assert out["segments"][0][0]["join"] == "any"
     code, out = post(base + "/vet/parse", {"tex": r"5\,\text{元}"})  # v0.8: 20 m/s is read now; 元 stays open
     assert code == 200 and out["open"] == "unit"
+
+
+# ---------------------------------------------------------------- case branches (2026-12-13, g04's 核验:solutions)
+
+INEQ = VetBasis.model_validate(DOC["bases"]["ineq2"])  # x^2-5x+6>0, calc s2 = (-oo, 2) ∪ (3, oo)
+
+
+def _branches(*parts: str, chain: bool = True) -> list[VetVerdict]:
+    cs = [Claim(id=f"c{i}", line=10 + i, kind="rel", parts=[p], prev=f"c{i - 1}" if chain and i else None)
+          for i, p in enumerate(parts)]
+    return vet.run(INEQ, cs, 20000)
+
+
+def test_case_branches_that_make_up_the_solution_set_are_ok():
+    # one line per case (同正 → x>3, 同负 → x<2), as a chain and as separate heads, then the union as the next step
+    for chained in (True, False):
+        got = _branches("x>3", "x<2", chain=chained)
+        assert [v.state for v in got] == ["ok", "ok"], got
+    got = _branches("x>3", "x<2", r"x<2 \lor x>3")
+    assert [v.state for v in got][:2] == ["ok", "ok"]
+
+
+def test_a_partial_set_nothing_completes_is_still_lost_solutions():
+    got = _branches("x>3")
+    assert got[0].state == "bad" and "这里的解是" in got[0].counter
+    # two partial lines that do not make up the set (x<1 misses [1, 2)): both stay bad
+    got = _branches("x>3", "x<1", chain=False)
+    assert [v.state for v in got] == ["bad", "bad"]
+    # a set wider than the solution set is no branch
+    assert _branches("x>3", "x<5", chain=False)[1].state != "ok"

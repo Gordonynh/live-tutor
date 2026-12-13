@@ -15,6 +15,15 @@ board against the lesson's basis, with SymPy, before anything reaches a student.
 5. verdicts are cached by (basis fingerprint, normalised claim text and the chain above it); a
    timeout is not cached.
 
+Case branches (2026-12-13, ``_case_branches``): an inequality solved case by case writes one line per case
+(``x-2>0`` 且 ``x-3>0`` → ``x>3``; ``x-2<0`` 且 ``x-3<0`` → ``x<2``). Each line alone holds only on part of the calc
+solution set, so the head rule calls it 「这里的解是 x∈(3, +∞)，演算的解是 …」 and the second one, as a step of the first,
+「和上一步不等价」. After the whole call: ``bad`` claims in one unknown whose solution set is a non-empty proper subset of
+the same calc / prove set C, and whose sets together make up C, are the branches of one case split → ``ok`` (the
+kernel has checked that every branch lies in C and that no solution of C is missing); a line right after the last
+branch whose set is C (the union 「x<2 或 x>3」 written as a step) is ``ok`` too. A partial set that nothing completes
+(a solution genuinely lost) stays ``bad``. Done on the verdicts of this call only, never cached.
+
 Modules: ``latex_in`` (LaTeX → SymPy), ``binds`` (bindings and basis relations), ``claims`` (table
 2.4.4), ``chain`` (derivation steps, premise anchoring), ``sample`` (seeded points). The problem text
 in the basis is used only in memory and never logged.
@@ -26,11 +35,13 @@ import threading
 import time
 from collections import OrderedDict
 
+import sympy as sp
+
 from contracts import Claim, VetBasis, VetVerdict
 
 from ..errors import KernelTimeout
 from ..guard import call_with_timeout
-from . import binds, claims
+from . import binds, chain, claims
 from .chain import BROKEN, Ctx
 from .latex_in import Group, VetOpen, read
 
@@ -143,7 +154,9 @@ def run(basis: VetBasis | dict, claim_list: list[Claim] | list[dict], budget_ms:
     tainted: set[str] = set()  # claims at or below a timeout in their chain: never cached
     keys: dict[str, tuple] = {}
     out: list[VetVerdict] = []
+    results: list[claims.Out | None] = []  # what each verdict came from (None: decided before judging)
     for c in claim_list:
+        results.extend([None] * (len(out) - len(results)))
         has_prev = c.prev is not None
         if has_prev and c.prev not in ctxs:
             out.append(VetVerdict(claim=c.id, state="open", why="premise"))
@@ -202,7 +215,63 @@ def run(basis: VetBasis | dict, claim_list: list[Claim] | list[dict], budget_ms:
         else:
             ctxs[c.id] = res.ctx
         out.append(_verdict(c.id, res))
+        results.append(res)
+    results.extend([None] * (len(out) - len(results)))
+    if env is not None:
+        try:
+            _case_branches(claim_list, results, out, env, deadline)
+        except Exception:  # noqa: BLE001 - promise 2; the verdicts stay as judged
+            pass
     return out
+
+
+def _truth(res: claims.Out | None):
+    """(unknown, solution set) of a judged one-unknown relation, or None."""
+    ctx = None if res is None else res.ctx
+    if not isinstance(ctx, Ctx) or ctx.broken or len(ctx.syms) != 1 or ctx.truth is None:
+        return None
+    return ctx.syms[0], ctx.truth
+
+
+def _case_branches(claim_list: list[Claim], results: list, out: list[VetVerdict], env: binds.Env, deadline: float) -> None:
+    """Bad claims that are the branches of one case split → ok (module docstring, "Case branches")."""
+    groups: dict[tuple, list[int]] = {}
+    sets: dict[tuple, object] = {}
+    for i, v in enumerate(out):
+        if v.state != "bad" or time.monotonic() > deadline:
+            continue
+        got = _truth(results[i])
+        if got is None:
+            continue
+        sym, t = got
+        if t == sp.S.EmptySet:
+            continue
+        for k, r in enumerate(env.refs_for(sym)):
+            if r.src not in ("calc", "prove") or r.model or r.truth is None:
+                continue
+            if chain.compare(t, r.truth)[0] == "lost":  # t ⊊ C: holds on part of the solution set
+                groups.setdefault((sym, k), []).append(i)
+                sets[(sym, k)] = r.truth
+                break
+    fixed: set[str] = set()
+    for key, idx in groups.items():
+        if len(idx) < 2:
+            continue
+        union = sp.Union(*[_truth(results[i])[1] for i in idx])
+        if chain.compare(union, sets[key])[0] != "equal":
+            continue
+        for i in idx:
+            out[i] = VetVerdict(claim=out[i].claim, state="ok", sides=out[i].sides)
+            fixed.add(claim_list[i].id)
+        # the union written as the next step of the last branch: compared with that branch, it looked wider
+        for j in range(idx[-1] + 1, len(out)):
+            c, got = claim_list[j], _truth(results[j])
+            if c.prev not in fixed or got is None or out[j].state == "ok":
+                break
+            if got[0] != key[0] or chain.compare(got[1], sets[key])[0] != "equal":
+                break
+            out[j] = VetVerdict(claim=out[j].claim, state="ok", sides=out[j].sides)
+            fixed.add(c.id)
 
 
 def _verdict(cid: str, res: claims.Out) -> VetVerdict:

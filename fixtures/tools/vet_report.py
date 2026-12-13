@@ -30,6 +30,16 @@ What is counted (per lesson, and summed):
   ``unsourced``. Acceptance 11 wants no ``unsourced``; ``board_open`` sentences must be ``Utt.vet =
   open`` (rule G2), which the report checks too (``g2_unflagged``).
 
+  Rule G2 is about *claims*, not blocks (V05-ARCH §2.5: 「说出的数只出现在 open 的断言里」): a block can be
+  ``open`` for its words (``vet_why = text``: 「……，与公式结果相等」) or for one open link of a chain
+  (``P=\frac{m}{n}`` unbound) while another claim of it was checked (``\frac{4}{10}=\frac{2}{5}`` ok), and a number of
+  that ok claim backs a sentence like any ok block (the compiler's ``Block.ok_nums``). ``lesson.json`` only has the
+  block's mark, so when a package has its ``script.bs`` the report compiles it again (``compile_detailed``: every
+  claim and its verdict) and counts the numbers of the ok claims of a section and of the stanzas before it as
+  ``board_ok`` (``claims_ok``). Without the script (a bare ``lesson.json``) it falls back to the block marks, which
+  can only report more ``g2_unflagged``, never fewer. The problem's numbers are the compiler's too: Arabic digits and
+  the numbers its text says in words (「三名男生」).
+
 The numbers of a slot are found by value, not by position (a ``lesson.json`` no longer knows which
 words came from a slot); a value that is both in the problem and a fact counts as ``problem``.
 """
@@ -163,8 +173,9 @@ class Report:
 
 
 def report_lesson(lesson: dict[str, Any], *, problem: str | None = None, kernel: dict[str, Any] | None = None,
-                  name: str | None = None) -> Report:
-    """Count one lesson (``Lesson.model_dump(mode="json")``)."""
+                  name: str | None = None, claims_ok: dict[tuple[str, str], set[str]] | None = None) -> Report:
+    """Count one lesson (``Lesson.model_dump(mode="json")``). ``claims_ok``: ``("stanza" | "qa", section id)`` → the
+    numbers of the claims the vet layer marked ok in that section (``ok_claim_numbers``), when the script is at hand."""
     rep = Report(name or lesson.get("id", "?"), tier=lesson.get("tier", "exact"))
     rep.warnings = list(lesson.get("warnings") or [])
     for fig in (lesson.get("figs") or {}).values():
@@ -172,13 +183,15 @@ def report_lesson(lesson: dict[str, Any], *, problem: str | None = None, kernel:
             rep.dual = fig["dual"]
     if problem is None:
         problem = "\n".join(m.get("text", "") for m in (lesson.get("materials") or {}).values() if isinstance(m, dict))
-    known_problem = digits(problem or "") | FREE
+    known_problem = problem_numbers(problem or "")
     known_slot = fact_numbers(kernel or {})
+    claims_ok = claims_ok or {}
 
-    earlier: dict[str, set[str]] = {"ok": set(), "none": set(), "open": set()}  # earlier stanzas
+    earlier: dict[str, set[str]] = {"ok": set(), "none": set(), "open": set(), "claims": set()}  # earlier stanzas
     sections = [("stanza", s) for s in lesson.get("stanzas") or []] + [("qa", q) for q in lesson.get("qas") or []]
     for kind, sec in sections:
-        here: dict[str, set[str]] = {"ok": set(), "none": set(), "open": set()}
+        here: dict[str, set[str]] = {"ok": set(), "none": set(), "open": set(),
+                                     "claims": set(claims_ok.get((kind, sec.get("id", "")), ()))}
         for utt in sec.get("utts") or []:
             rep.utts += 1
             rep.utts_open += utt.get("vet") == "open"
@@ -215,6 +228,8 @@ def _source(value: str, problem: set[str], slot: set[str], here: dict[str, set[s
         return "slot"
     if value in here["ok"] or value in earlier["ok"]:
         return "board_ok"
+    if value in here["claims"] or value in earlier["claims"]:  # an ok claim inside an open block (rule G2 reads claims)
+        return "board_ok"
     if value in here["none"] or value in earlier["none"]:
         return "board"
     if value in here["open"] or value in earlier["open"]:
@@ -239,9 +254,50 @@ def load_package(path: Path) -> tuple[dict[str, Any], dict[str, Any], str | None
     return lesson, kernel, problem, opt("meta.json") or {}
 
 
+def problem_numbers(problem: str) -> set[str]:
+    """The numbers of the problem text the way the compiler reads them (``GeneralTier.problem_nums``): Arabic digits
+    and the numbers said in words; 0 and 1 are free."""
+    from boardscript.compiler import spoken_numbers
+
+    return digits(problem) | {_canon(v) for _, v in spoken_numbers(_nfkc(problem))} | FREE
+
+
+def ok_claim_numbers(script: str, problem: str | None) -> dict[tuple[str, str], set[str]] | None:
+    """Compile ``script`` again with the real compiler and kernel (``compile_detailed``) and return, per section
+    (``("stanza", "b3")``, ``("qa", "_fallback")``), the numbers of its claims the vet layer marked ``ok``; None when the
+    script is not a general-tier lesson or does not compile here (then the report reads the block marks only)."""
+    from boardscript import parse
+    from boardscript.compiler import compile_detailed
+    from kernel import Kernel
+    from tutor.prep.materials import text_material
+
+    try:
+        parsed = parse(script)
+        if getattr(parsed, "tier", None) != "general":
+            return None
+        index = text_material(problem).index if problem else None
+        compiled = compile_detailed(script, Kernel(), index, problem_text=problem, strict_checks=False)
+    except Exception:  # noqa: BLE001 - an eval tool: no claim marks, the block marks still count
+        return None
+    starts = sorted([(sec.line, "stanza", sec.id) for sec in parsed.stanzas] + [(sec.line, "qa", sec.id) for sec in parsed.qas])
+    out: dict[tuple[str, str], set[str]] = {}
+    for claim, verdict in compiled.vet:
+        if verdict is None or verdict.state != "ok":
+            continue
+        sec = next(((kind, sid) for line, kind, sid in reversed(starts) if line <= claim.line), None)
+        if sec is not None:  # claims of the model layer (before the first stanza) back no sentence by themselves
+            out.setdefault(sec, set()).update(digits(" ".join(claim.parts)))
+    return out
+
+
 def report_package(path: Path) -> Report:
     lesson, kernel, problem, meta = load_package(path)
-    rep = report_lesson(lesson, problem=problem, kernel=kernel, name=Path(path).name)
+    folder = Path(path) if Path(path).is_dir() else Path(path).parent
+    script = folder / "script.bs"
+    claims = ok_claim_numbers(script.read_text(encoding="utf-8"), problem) \
+        if lesson.get("tier") == "general" and script.is_file() else None
+    rep = report_lesson(lesson, problem=problem, kernel=kernel, name=folder.name if Path(path).is_dir() else Path(path).name,
+                        claims_ok=claims)
     rep.dual = rep.dual or meta.get("dual")
     return rep
 
@@ -263,10 +319,12 @@ def compile_script(script: Path, problem_md: Path) -> Report:
     bundle = text_material(problem)
     kernel = Kernel()
     # not baked: timing does not change any count here
-    lesson = compile(script.read_text(encoding="utf-8"), kernel, bundle.index, problem_text=problem)
+    src = script.read_text(encoding="utf-8")
+    lesson = compile(src, kernel, bundle.index, problem_text=problem)
     data = lesson.model_dump(mode="json")
-    facts = _solve_facts(script.read_text(encoding="utf-8"), kernel)
-    return report_lesson(data, problem=problem, kernel=facts, name=script.stem)
+    facts = _solve_facts(src, kernel)
+    claims = ok_claim_numbers(src, problem) if data.get("tier") == "general" else None
+    return report_lesson(data, problem=problem, kernel=facts, name=script.stem, claims_ok=claims)
 
 
 def _solve_facts(src: str, kernel: Any) -> dict[str, Any]:

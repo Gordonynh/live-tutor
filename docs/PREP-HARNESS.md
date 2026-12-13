@@ -241,7 +241,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条）
+## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -330,5 +330,13 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - **g07 的未核验**（一次 g07 `--real --keep`，$0.20）：卡片的量只有 `P`，fig 只写了 `ask p`；板上 `n=\binom{5}{2}=…=10`、`m_1=…=3`、`m_2=1`、`m=m_1+m_2=4`、`P=\dfrac{m}{n}=\dfrac{4}{10}=\dfrac{2}{5}` 里的 `n`、`m`、`m_1` 都是没有绑定的名字（`premise` / `unbound`），`P` 是自由未知量；`{1,2},{1,3},…` 的列举是 `text`，数轴 `span [1, 5]` 没有集合事实（`unbound`）。① 核验层（`binds._bind_probability`）：单独的 `P` 绑到 calc 的 `ask p`，只在没有歧义时：恰好一个 calc 块问 `p`、值是 [0, 1] 里的数、双路读题一致、没有别的东西叫 `P` / `p`；`P(A)` 仍是占位符（可能是别的事件的概率），写错的值判 `bad`。② 提示词 `fig@v5`：讲题时要单独算出来、写上板的中间量（计数题的总数 `n`、有利数 `m`、分类的 `m1` `m2`、先求的某一项……）各写一个 `ask`，名字用板上会写的字母。把这节课的模型层补上 `n m1 m2 m` 离线重编：未核验 10 → 4（剩下的是列举 `text` ×3 和数轴 `span`）。**没有做**：板上自己定义的名字（`m=…=4`）当后面几行的依据、只含题目数的列举判 `ok`——都会把语义上选错的一步（选错组合数）标成已核验。
     - **复测**（一次五课 $0.90；本轮共 $1.10）：ready 5/5、answer hit 5/5、passed 4/5（5/5）、$0.179/课（$0.166）、修复 2.0 次/课（1.6）、**未核验 10%**（19%）、**g07 ok 19 / open 2**（9 / 14）、首段 p50 21 s（16 s）；原因 `核验:solutions×4 scheme:number×2 1:entity_unknown×1 1:slot_unknown×1 1:tag_table×1 2:number_unsourced×1 4:anchor×1 5×1`（另有 `placement×1`、`syntax×1`、`核验:step×1`），**`qa_shape` 0、`other` 0**；`qa_eq_jot` 这次是 0（`qa@v5` 本身已经不写 eq）。没过的一课是 g02：`g2_unflagged` 1（一句话说了板上 `open` 块里的数，这句话本身没标 `open`：`vet_report` 和编译器 G2 的判法不一致，2026-12-13 第一次 g10 也出现过一次），和本轮的改动无关，没有复现材料，留着。`核验:solutions×4` 全在 g04 的 stanza 修复里（3 轮）：不等式按情况分开写的一行（如单写 `x<2`）是链头，和唯一的 calc 解集比是「丢掉了解」；参考模型层本来就有 `r`、`s` 两个 solve，不是 `fig@v5` 新加的，看不到诊断原文前不改判法。
     - 测试：kernel `test_a_bare_p_is_the_probability_ask_p`；`test_meta_calls.py` 的新类别（qa_shape 小类、`dual`、`版面:*`、原来的 `other`）；`test_harness.py` 的 `qa_shape:verb` 一条 slip 和 `qa_eq_jot` 的直接测试；`test_harness_analyze.py` 没有卡片时 `fig@v5` 的请求（`fig@v4` 渲染仍和 `fig@v3` 逐字节相同）；各处提示词版本号。
+
+21. **第 20 条留下的两件：`g2_unflagged` 和 g04 的 `核验:solutions`**（2026-12-13）。
+    - **`g2_unflagged` 是 `vet_report` 判错了，编译器是对的**。规则 G2（V05-ARCH §2.5）按**断言**算：「说出的数只出现在 open 的断言里时」这句才标 `open`。一个块可以因为字（`vet_why = text`：「……，与公式结果相等」带了性质词）或因为链里某一环（`P=\frac{m}{n}` 未绑定）是 `open`，同一块里另一条断言却核验过（`3+6+…+48+96=189`、`\frac{4}{10}=\frac{2}{5}` 是 ok）；编译器的 `Block.ok_nums` 收这条 ok 断言的数，所以紧挨着说「四十八」不标点。`vet_report` 只看得到 `lesson.json` 里块的标记，把整块的数都算成 `board_open`，于是报「没标」。离线复现：g02 的检验段改成 `jot derive := 逐项相加 $3+6+12+24+48+96=189$，与公式结果相等`、讲稿先说「第五项是四十八」，编译器不标、旧 `vet_report` 报 `g2_unflagged`（2026-12-13 两次真实复测的 g02、g10 都是 `open_why` 里有 `text` / `premise` 的课，和这个一致；原文没留，不能逐字确认是同一句）。
+    - 改法（`fixtures/tools/vet_report.py`）：课程包里有 `script.bs` 时用真编译器和内核再编译一次（`compile_detailed`，拿到每条断言和结论），按断言所在的段收 ok 断言的数（`ok_claim_numbers`），本段和前面各段的这些数算 `board_ok`；只有裸 `lesson.json` 时照旧看块标记（只会多报、不会少报）。题目里的数也照编译器的算法：阿拉伯数字加题目文字里的汉字数（`problem_numbers`）。eval 的 `report_package` 自动走前一种。
+    - **`核验:solutions×4` 确认是分情况的行**（离线，没花钱）：g04 的讲稿按「两个因式同正 / 同负」各写一行 `x>3`、`x<2`，第一行是链头，和唯一的 calc 解集 `(-∞,2)∪(3,+∞)` 比是「这里的解是 x∈(3, +∞)，演算的解是 …」（`核验:solutions`），第二行作为第一行的下一步是「和上一步不等价」。
+    - 改法（`kernel/vet/__init__.py` 的 `_case_branches`，整次 `vet` 调用跑完后）：同一个未知量里判成 `bad`、解集是同一个 calc / prove 解集 C 的**非空真子集**的几行，合起来**正好是 C** 时，是一次分情况讨论的各支 → `ok`（内核已核过每支都在 C 里、C 的解一个不少）；紧跟最后一支、作为它的下一步写出的并集（解集等于 C）也改 `ok`。只有一支、几支凑不满 C（`x>3` 和 `x<1`）、比 C 还宽的，照旧 `bad`：真丢了解仍然报。只改这一次调用的结论，不进核验缓存。
+    - 没做的：分情况的两支分在两段写（b3 写同正、b4 写同负）时，b3 自己检查的那一次看不到 b4，仍会报一次（逐段检查只有到这一段为止的断言）；支和条件对应错（「同正时 x<2」）内核查不出，那是字，不是式子。`\lor` 写的并集内核读不了（`parse`），这次没动。
+    - 测试：kernel `test_case_branches_that_make_up_the_solution_set_are_ok`、`test_a_partial_set_nothing_completes_is_still_lost_solutions`；fixtures/eval `test_vet_report_g2_reads_claims_like_the_compiler`（两种：ok 断言在 open 块里，两边都不标；数只在 open 块的字里，两边都标）、`test_vet_report_problem_numbers_said_in_words_are_problem_numbers`。
 
 还没做：步骤产物缓存（§7，第 3 阶段）、F review（第 4 阶段）、跨段重复分句检查（第 4 阶段）。

@@ -347,7 +347,42 @@ def test_vet_report_reads_diagnostics_only():
     assert [VR._canon(s) for s in ("3.0", "0.50", "007", "0.707", "10")] == ["3", "0.5", "7", "0.707", "10"]
 
 
+def test_vet_report_problem_numbers_said_in_words_are_problem_numbers():
+    assert {"20", "3", "5"} <= VR.problem_numbers("首项为二十，公差为三，求第5项")
+
+
 # ================================================================ the real compiler and kernel
+
+
+_G02_CHECK = "> 检验一下：@1把六项一个一个加起来，也是{=W.s6}。\n@1 eq := 3+6+12+24+48+96=189"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("variant, flagged", [
+    # the block is open for its words (相等), its claim 3+…+48+96=189 is ok: 四十八 is backed, no dot (eval-2026-12-13-6 g02)
+    ("> 检验一下：第五项是四十八，@1把六项一个一个加起来，也是{=W.s6}。\n"
+     "@1 jot derive := 逐项相加 $3+6+12+24+48+96=189$，与公式结果相等", False),
+    # 48 only in words of an open block (no claim states it): the sentence gets the dot, and the report wants it
+    ("> 检验一下：@1第五项是四十八，加起来也是{=W.s6}。\n@1 jot derive := 第五项是 48，六项相加与公式结果相等", True),
+])
+def test_vet_report_g2_reads_claims_like_the_compiler(variant, flagged):
+    """Rule G2 is per claim: the report and the compiler agree on a number from an ok claim inside an open block."""
+    from boardscript import compile
+    from kernel import Kernel
+
+    case = CASES["g02"]
+    assert _G02_CHECK in case.script
+    src = case.script.replace(_G02_CHECK, variant)
+    kernel = Kernel()
+    data = compile(src, kernel, text_material(case.problem).index, problem_text=case.problem).model_dump(mode="json")
+    utt = next(u for st in data["stanzas"] if st["id"] == "b5" for u in st["utts"])
+    assert (utt.get("vet") == "open") is flagged
+    facts = VR._solve_facts(src, kernel)
+    rep = VR.report_lesson(data, problem=case.problem, kernel=facts, claims_ok=VR.ok_claim_numbers(src, case.problem))
+    assert rep.g2_unflagged == [] and rep.numbers["board_open" if flagged else "board_ok"] >= 1
+    if not flagged:  # the block marks alone (a bare lesson.json) cannot tell: they report one more, never one fewer
+        assert VR.report_lesson(data, problem=case.problem, kernel=facts).g2_unflagged == ["b5.u1"]
+
 
 
 @pytest.mark.slow
