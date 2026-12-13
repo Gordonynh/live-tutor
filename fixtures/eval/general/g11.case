@@ -80,3 +80,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "sinα=3/5", "anchor": "D1.q1.L1", "name": "sinα", "value": "3/5"}, {"quote": "α为锐角", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求 sin2α 的值", "kind": "value", "methods": ["同角三角函数", "二倍角公式"]}], "quantities": [{"name": "c", "meaning": "α 的余弦值"}, {"name": "v", "meaning": "sin2α 的值"}], "figure": "calc"}

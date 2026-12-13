@@ -84,7 +84,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # 读题只看关键: scheme@v3, script@v4 (the read part picks out the givens, never reads the stem); v2 / v3 stay readable
     # 展开图 (2026-12): fig@v3, scheme@v4, script@v5 (a shortest path on a solid's surface draws the net)
     # 展开图太早 / 留余地 / 角用度 (2026-12): scheme@v5, script@v6; scheme@v4, script@v5 stay readable
-    latest = {"fig": 3, "script": 6, "repair": 2, "scheme": 5, "dual": 1, "live": 2, "vision": 1}  # v0.6: live@v2 (WP6-K)
+    # 题目卡片 (prep harness phase 2): fig@v4, scheme@v6 (fig@v3 / scheme@v5 plus an empty-by-default {{card_rules}}), analyze@v1
+    latest = {"fig": 4, "script": 6, "repair": 2, "scheme": 6, "dual": 1, "live": 2, "vision": 1, "analyze": 1}  # v0.6: live@v2
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()
@@ -99,8 +100,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     with pytest.raises(KeyError):
         fig.render(cheatsheet="x")  # rules and example missing
     with pytest.raises(KeyError):
-        fig.render(cheatsheet="x", rules="y", example="z", extra="w")
-    text = fig.render(cheatsheet="【速查】", rules="【规则】", example="【例子】")
+        fig.render(cheatsheet="x", rules="y", example="z", card_rules="", extra="w")
+    text = fig.render(cheatsheet="【速查】", rules="【规则】", example="【例子】", card_rules="")
     assert "【速查】" in text and "{{" not in text
 
 
@@ -165,7 +166,7 @@ async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps,
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "conn:m"
-    assert meta["prompts"] == {"fig": "fig@v3", "scheme": "scheme@v5", "script": "script@v6"}
+    assert meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v6", "script": "script@v6"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 

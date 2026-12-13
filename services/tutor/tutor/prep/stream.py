@@ -44,7 +44,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from contracts import KernelResult, Lesson, LessonScheme, PrepProgress
+from contracts import KernelResult, Lesson, LessonScheme, PrepProgress, ProblemCard
 
 from ..live.board import entity_list, facts_table
 from ..modelport import ModelPort, ModelRequest, Msg
@@ -54,7 +54,7 @@ from .generate import (ALIAS, FIG_PART, MAX_ATTEMPTS, MAX_FIXES, STEP_TIMEOUT_S,
 from .causes import repair_causes
 from .materials import MaterialBundle
 from .pictures import writer_rules
-from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
+from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, prompt
 from .reading import TEMP_QAS
 from .scheme import answer_of, script_diagnostics
 from .toolchain import Compiled, DualKernel, DualMark, ScriptError, Toolchain, compiled_dual
@@ -270,6 +270,7 @@ class Outcome:
     dropped: list[str] = field(default_factory=list)  # poll ids dropped (poll_dropped)
     repairs: int = 0  # unit and qa repair rounds asked
     harness: dict | None = None  # the prep harness's summary for meta.json (docs/PREP-HARNESS.md), None for legacy
+    card: ProblemCard | None = None  # the prep harness's step A card (the lesson folder's card.json), None without one
 
 
 # ---------------------------------------------------------------- the whole writing
@@ -278,21 +279,20 @@ class Outcome:
 async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
                          examples_dir: Path, emit: Callable[..., None], on_unit: OnUnit,
                          reading: str | None = None, timeout_s: float | None = None,
-                         run: Callable[..., "_Run"] | None = None) -> Outcome:
+                         run: Callable[..., "_Run"] | None = None, card: str | None = None,
+                         card_figure: str | None = None) -> Outcome:
     """``generate.write_unknown`` with the script step streamed (see the module docstring). Raises what
     ``write_unknown`` raises (StepFailed, ModelNotConfigured, ProviderError, asyncio.TimeoutError); StepFailed with
     step "script" when not even the first streamed stanza passes. ``run``: what writes the stanzas once fig and scheme
-    passed (default ``_Run``, the one streamed script request; the prep harness passes its per-stanza writer)."""
+    passed (default ``_Run``, the one streamed script request; the prep harness passes its per-stanza writer).
+    ``card`` / ``card_figure``: the prep harness's ProblemCard (step A) as text and its figure kind, for fig@v4 and
+    scheme@v6; None = today's requests."""
     run_cls = run or _Run
     job = _Job(model, toolchain, bundle, problem, Path(examples_dir), emit,
-               generate._problem_block(problem, bundle, reading), timeout_s or STEP_TIMEOUT_S)
-    fig_p = prompt("fig")
-    guess = guess_kind(problem)
-    fig_req = job.request(
-        fig_p.id, fig_p.render(cheatsheet=cheatsheet("model"), rules=RULES,
-                               example=example(job.examples_dir, guess, figs_only=True)),
-        f"{job.head}\n\n请写出这道题的 lesson、use 和 fig 块。")
-    job.used("fig")
+               generate._problem_block(problem, bundle, reading), timeout_s or STEP_TIMEOUT_S,
+               card=card, card_figure=card_figure)
+    guess = job.guess()
+    fig_req = job.fig_request()
     try:
         fig = await job.step("fig", FIG_PART, fig_req, generate.fig_part,
                              lambda src, strict: generate.check_figs(toolchain, src, bundle, problem, strict))

@@ -80,3 +80,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "5名同学站成一排", "anchor": "D1.q1.L1"}, {"quote": "甲、乙2人必须相邻", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求甲乙相邻的排法总数", "kind": "count", "methods": ["捆绑法", "排列组合"]}], "quantities": [{"name": "b", "meaning": "把甲乙看成一个整体后的排法数"}, {"name": "w", "meaning": "甲乙两人内部的排法数"}, {"name": "t", "meaning": "排法总数"}], "figure": "calc"}

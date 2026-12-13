@@ -205,3 +205,18 @@ def test_repair_causes_are_summed_per_case_and_engine_and_printed():
     assert data["cases"][0]["repair_causes"] == {"P3": 2, "1:tag_dup": 2}
     table = ER.text_table(data)
     assert "[harness] top repair causes: P3×3 1:tag_dup×2" in table and "[legacy] top repair causes: 讲法:跳步×1" in table
+
+
+def test_fig_attempts_and_cards_per_engine_are_reported():
+    """Prep harness phase 2: fig attempts per case (the acceptance number) and step A's cards, per engine."""
+    runs = [ER.CaseRun("g01", "数列", engine="harness", calls={"analyze": 1, "fig": 1}, card={"ok": True, "attempts": 1}),
+            ER.CaseRun("g02", "数列", engine="harness", calls={"analyze": 2, "fig": 2}, card={"ok": False, "why": "invalid"}),
+            ER.CaseRun("g01", "数列", engine="legacy", calls={"fig": 3}),
+            ER.CaseRun("g02", "数列", engine="legacy", calls={"fig": 2})]
+    data = ER.report(runs, {"mode": "mock", "roles": {}})
+    h, lg = data["engines"]["harness"], data["engines"]["legacy"]
+    assert (h["fig_attempts_avg"], h["cards"], h["cards_ok"]) == (1.5, 2, 1)
+    assert (lg["fig_attempts_avg"], lg["cards"], lg["cards_ok"]) == (2.5, 0, 0)
+    table = ER.text_table(data)
+    assert "fig attempts/case 1.5  cards 1/2" in table and "fig attempts/case 2.5  cards 0/0" in table
+    assert ER._step_of(SimpleNamespace(role="analyze", prompt="analyze@v1", system="")) == "analyze"

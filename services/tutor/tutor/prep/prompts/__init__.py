@@ -61,6 +61,16 @@ same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallba
 inputs and markers): the stanza request's task now carries the board (live tagged blocks with their content, formulas so
 far, tag names taken), the poll id to use, the answers of later polls and the asks not yet written, and the prompt says
 how to use them; qa tags start with ``qa_`` (tags are unique per lesson and the stanzas are written at the same time).
+
+Prep harness, phase 2 (docs/PREP-HARNESS.md §3 step A, §11): ``analyze@v1`` (role ``task``: a small model reads the
+problem into a ``ProblemCard`` JSON: givens quoted word for word, what each part / option asks and its method families,
+the quantities the lesson names with their meanings, the figure kind; no answers, no verdicts, no computed numbers).
+``fig@v4`` and ``scheme@v6`` are ``fig@v3`` / ``scheme@v5`` word for word plus a ``{{card_rules}}`` slot: empty without a
+card (the rendered system prompt is then byte for byte the old one), ``CARD_RULES[name]`` with a card (which the user
+message carries as ``<problem_card>``). The card's rules: a reading aid, never a fact; one ``ask`` per named quantity
+even when two are equal (``AO`` and the height ``hc`` both √2: two asks, two slots); each part has an ask or a prove;
+the method families lead to the net block and the solid3d measures; the scheme's facts use each quantity's own slot.
+Changing ``CARD_RULES`` changes ``fig@v4`` / ``scheme@v6``: add a new version instead.
 """
 
 from __future__ import annotations
@@ -88,6 +98,7 @@ MARKERS = {
     "live": "讲到一半",  # live@v1 and live@v2 (v0.6)
     "stanza": "这一步只写一段讲稿",  # prep harness (docs/PREP-HARNESS.md §4.2)
     "qa": "这一步只写问答分支",
+    "analyze": "这一步只读题",  # prep harness step A (docs/PREP-HARNESS.md §3)
 }
 # Guessing the kind of figure from the problem text, before the model has written a fig line.
 _KIND_WORDS = (
@@ -318,6 +329,34 @@ SCRIPT_MODE = {
 - 讲稿说出来的数必须在题目原文、槽位，或者这一句、上一句写上板的式子里出现过。
 - 文字推理得出的结论（「所以数列递增」）照常讲清理由，语气肯定；不说「不一定」「我们再验证一下」「不能保证」这类留余地的话。""",
 }
+
+# fig@v4 / scheme@v6 ``{{card_rules}}`` when the prep harness's step A produced a card (docs/PREP-HARNESS.md §3, §11);
+# without a card the slot is empty and the rendered prompt is fig@v3 / scheme@v5 byte for byte.
+CARD_INTRO = ("user 消息里的 `<problem_card>` 是读题助手先整理好的题目卡片（JSON）：givens 是已知条件的原文摘录，parts 是每一问"
+              "（每个选项）问什么（kind 是答案的形式，methods 是这一问要用的方法），quantities 是讲题时要单独说到的量和它的含义，"
+              "figure 是该画的图。卡片只是读题的提示：没有经过核验，里面没有答案，也不能当事实引用；和题目原文不一致的地方一律以原文为准。")
+CARD_RULES = {
+    "fig": "\n\n## 题目卡片\n" + CARD_INTRO + """
+- 图：先按卡片的 figure 选写法（solid3d、plane2d、plot2d、chem、pedigree、mol3d 是模板图，calc、line1d 是算式，general 表示没有合适的模板）；题目有图时下面「一定要画图」的规则照旧。
+- 量：quantities 里的每个量都写一个自己的 `ask`，名字用这个量的名字改成小写、去掉下划线和撇（`AO` → `ask ao = len(A, O)`，`h_c` → `ask hc = …`，`S_10` → `ask s10 = …`）。两个量的值碰巧相等也各写一个（AO 和高 hc 都等于 √2 时写 `ask ao` 和 `ask hc` 两条）：讲稿说到哪个量就引用哪个量的事实，不能借用值相同的别的事实。
+- 每一问：parts 里的每一问（每个选项）在模型层里都要有对应的 `ask` 或 `prove`。methods 里有「展开图」的那一问按下面的规则再写展开图块；有「二面角」「线面角」「异面直线所成角」「点到平面距离」「体积」的，用 solid3d 的度量（dihedral、line_plane、line_line、dist、volume）直接问出来，不要自己写坐标去算。""",
+    "scheme": """
+- 题目卡片：""" + CARD_INTRO + """
+- read 段的 brief 可以照卡片的 parts 点出每一问（每个选项）各问什么，几个字一项。
+- 卡片 quantities 里的量在内核事实里有自己的槽位时，讲到它的那一段 facts 写它自己的槽位，不借用值相同的别的量（AO 和高 hc 都等于 √2 时，讲 AO 的段写 AO 的槽位，不写 hc 的）。
+- 卡片 methods 写了「展开图」「二面角」这类方法的那一问，它的 solve 段 brief 写出这个方法怎么用（展开哪几个面、哪个角是二面角的平面角）。""",
+}
+
+
+def card_rules(name: str, card_text: str | None) -> str:
+    """The ``{{card_rules}}`` of ``fig@v4`` / ``scheme@v6``: empty without a card."""
+    return CARD_RULES[name] if card_text else ""
+
+
+def card_block(card_text: str | None) -> str:
+    """The ``<problem_card>`` part of the user message (after the problem block), or nothing."""
+    return f"\n\n<problem_card>\n{card_text}\n</problem_card>" if card_text else ""
+
 
 # Built-in general-tier sketch shown until fixtures/scripts/p08.bs exists (an arithmetic sequence: calc + tab).
 GENERAL_SKETCH = r"""lesson gen 等差数列求和

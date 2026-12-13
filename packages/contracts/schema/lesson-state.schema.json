@@ -4246,9 +4246,10 @@
           "type": "integer"
         },
         "step": {
-          "description": "v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step)",
+          "description": "v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step); the prep harness adds analyze (reading the problem into a ProblemCard, prompt analyze@v1)",
           "enum": [
             "vision",
+            "analyze",
             "fig",
             "script",
             "repair",

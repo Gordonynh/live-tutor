@@ -44,7 +44,11 @@ comparison. With an engine every case also reports its cost (``meta.json``-style
 token counts, the time of the first model-written stanza (``stanza.ready`` after b0), repair rounds per stanza and the
 ``[讲法]`` diagnostics sent back to repair rounds. Every case (with or without an engine) reports ``repair_causes``: the
 rule ids / categories of the diagnostics its repair rounds sent back (``tutor.prep.causes``, counts only), summed per
-engine and printed as a "top repair causes" line. The old-vs-new comparison on five problems (manual, billable):
+engine and printed as a "top repair causes" line. Phase 2 (step A, the task model's ProblemCard): with the harness, when
+the ``task`` role has a model of its own (the mock's connection lists a Haiku, so ``--mock`` runs step A; the scripted
+card is each case's ``analyze`` section), every case reports ``card`` (``meta.json`` ``harness.card``: ok, attempts,
+counts) and each engine ``fig_attempts_avg`` and ``cards_ok / cards``; ``LT_PREP_ANALYZE=off`` (or ``on``) forces step A
+off (or on, even on the writer's model) to compare. The old-vs-new comparison on five problems (manual, billable):
 
     scripts/py python fixtures/tools/eval_run.py --real --engine both --no-live --case g01 --case g02 --case g04 --case g07 --case g10
 """
@@ -69,7 +73,7 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "fixtures" / "eval" / "general"
 RESULTS = ROOT / ".results"
-STEPS = ("fig", "scheme", "dual", "script", "stanza", "qa", "live")
+STEPS = ("analyze", "fig", "scheme", "dual", "script", "stanza", "qa", "live")
 ENGINES = ("legacy", "harness")
 # USD per million tokens: uncached input, output, cache read, cache write (docs/PREP-HARNESS.md §8; a Sonnet-class price,
 # only for relative numbers: the gateway's bill is the truth). ``--price`` overrides.
@@ -141,6 +145,9 @@ class CaseRun:
     repair_causes: dict[str, int] = field(default_factory=dict)
     # harness: kind -> slips fixed in code before a check, no repair round (meta.json harness.normalized)
     normalized: dict[str, int] = field(default_factory=dict)
+    # harness step A (docs/PREP-HARNESS.md §3): meta.json harness.card (ok, attempts, why, counts; never card text);
+    # empty when step A did not run (no task model of its own, LT_PREP_ANALYZE)
+    card: dict[str, Any] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -362,7 +369,9 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     out.status, out.reason, out.tier, out.dual = final.status, final.reason, final.tier, final.dual
     folder = lessons / case.id
     if engine is not None and (folder / "meta.json").is_file():
-        out.normalized = dict((json.loads((folder / "meta.json").read_text()).get("harness") or {}).get("normalized") or {})
+        harness = json.loads((folder / "meta.json").read_text()).get("harness") or {}
+        out.normalized = dict(harness.get("normalized") or {})
+        out.card = dict(harness.get("card") or {})
     if final.status == "ready" and (folder / "lesson.json").is_file():
         rep = vr.report_package(folder)
         _, kernel, _, _ = vr.load_package(folder)
@@ -443,7 +452,7 @@ def _labels(hub: Any) -> dict[str, Any]:
     view = hub.view()
     out: dict[str, Any] = {}
     for st in view.roles:
-        if st.role in ("lesson_writer", "answerer", "tts"):
+        if st.role in ("lesson_writer", "task", "answerer", "tts"):
             b = st.binding
             out[st.role] = {"model": f"{b.connection}:{b.model}" if b else None, "source": st.source}
     return {"roles": out}
@@ -503,6 +512,9 @@ def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
         "unit_repairs": sum(sum(r.unit_repairs.values()) for r in runs),
         "teaching_diags": sum(r.teaching_diags for r in runs),
         "normalized": dict(sum((Counter(r.normalized) for r in runs), Counter())),
+        # phase 2 acceptance: fig attempts per case (first answer + repair rounds), and step A's cards
+        "fig_attempts_avg": round(sum(r.calls.get("fig", 0) for r in runs) / n, 2) if n else None,
+        "cards": sum(bool(r.card) for r in runs), "cards_ok": sum(bool(r.card.get("ok")) for r in runs),
     }
 
 
@@ -576,7 +588,7 @@ def text_table(data: dict[str, Any]) -> str:
         return "-" if v is None else f"{v:.0f}"
 
     rows = [f"eval {data['mode']}  {data['date']}  lesson_writer={data['roles'].get('lesson_writer', {}).get('model')}  "
-            f"answerer={data['roles'].get('answerer', {}).get('model')}",
+            f"task={data['roles'].get('task', {}).get('model')}  answerer={data['roles'].get('answerer', {}).get('model')}",
             f"{'case':<5} {'topic':<6} {'status':<20} {'tier':<8} {'dual':<7} {'hit':<4} {'calls':>5} {'rep':>4} "
             f"{'ok':>3} {'open':>4} {'unsrc':>5} {'prep_ms':>8} {'live':<14} {'1st_ms':>7}"]
     for c in data["cases"]:
@@ -599,7 +611,8 @@ def text_table(data: dict[str, Any]) -> str:
                     f"tokens in/out/cache r/w {es['tokens']['input_tokens']}/{es['tokens']['output_tokens']}/"
                     f"{es['tokens']['cache_read_tokens']}/{es['tokens']['cache_write_tokens']}  "
                     f"first stanza p50 {ms(es['first_unit_ms_p50'])} ms  repairs/case {es['repairs_per_case']}  "
-                    f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms")
+                    f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms  "
+                    f"fig attempts/case {es['fig_attempts_avg']}  cards {es['cards_ok']}/{es['cards']}")
         rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}"
                     + (f"  fixed in code: {top_causes(es['normalized'])}" if es.get("normalized") else ""))
     if not data.get("engines"):
@@ -610,7 +623,8 @@ def text_table(data: dict[str, Any]) -> str:
         gain = (None if a["first_unit_ms_p50"] is None or b["first_unit_ms_p50"] is None
                 else a["first_unit_ms_p50"] - b["first_unit_ms_p50"])
         rows.append(f"harness / legacy: cost {100 * b['cost_usd'] / a['cost_usd']:.0f}%  "
-                    f"first stanza earlier by {ms(gain)} ms  ready {b['ready']} vs {a['ready']}")
+                    f"first stanza earlier by {ms(gain)} ms  ready {b['ready']} vs {a['ready']}  "
+                    f"fig attempts/case {b['fig_attempts_avg']} vs {a['fig_attempts_avg']}")
     return "\n".join(rows)
 
 

@@ -44,9 +44,10 @@ class LessonCreated(Model):
 class PrepProgress(Model):
     """Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text."""
 
-    step: Literal["vision", "fig", "script", "repair", "compile", "tts", "align", "scheme", "vet"] = Field(
+    step: Literal["vision", "analyze", "fig", "script", "repair", "compile", "tts", "align", "scheme", "vet"] = Field(
         description="v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the "
-                    "second reading dual@v1 counts as part of this step)")
+                    "second reading dual@v1 counts as part of this step); the prep harness adds analyze (reading "
+                    "the problem into a ProblemCard, prompt analyze@v1)")
     attempt: int = Field(default=1, description="1-based; repair rounds count up")
     max_attempts: int = 1
     detail: str | None = Field(default=None, description="Chinese, at most 200 characters, e.g. the first compiler diagnostic")

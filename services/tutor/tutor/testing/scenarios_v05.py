@@ -33,7 +33,8 @@ per request and the qa branches in one more: those are cut from the ``script`` a
 scenario serves both engines. A stanza request takes the stanza it names from script answer k, k being the number
 of requests for that stanza so far or the highest k any stanza has used (a repaired script stays repaired for the
 stanzas after it); the qa request takes the qa part of script answer 0, its repairs the next ones. Those requests
-count as ``stanza`` / ``qa``, not ``script``. Counters start again when a request quotes a different problem
+count as ``stanza`` / ``qa``, not ``script``. The harness's step A (``analyze@v1``, told by its fixed phrase 「这一步只读题」)
+answers with the case's ``analyze`` section (a ProblemCard), or ``DEFAULT_CARD``. Counters start again when a request quotes a different problem
 (``<problem>…</problem>``) or on ``reset()``, so one long-running mock can serve several lessons.
 
 **What each scenario should produce** is in ``Scenario.expect`` (``Expect``): read it in a test,
@@ -59,6 +60,9 @@ from typing import Any
 
 STEPS = ("fig", "scheme", "dual", "script", "live")
 HARNESS_STEPS = ("stanza", "qa")  # docs/PREP-HARNESS.md: cut from the script answers
+TASK_STEPS = ("analyze",)  # docs/PREP-HARNESS.md step A (task model): a case's ``analyze`` section, else DEFAULT_CARD
+# The card a scenario without an ``analyze`` answer gives: valid (no quote, no number), so step A passes and says nothing.
+DEFAULT_CARD = '{"givens": [], "parts": [{"id": "1", "asks": "题目所求", "kind": "value"}], "figure": "general"}'
 _ASKED_STANZA = re.compile(r"请只写 stanza (\S+?)（")
 PROMPT_IDS = {"fig": "fig@v", "scheme": "scheme@v", "dual": "dual@v", "script": "script@v", "live": "live@v"}
 # (marker, weight) per step, looked up in the system prompt. Written against fig/script/live v1 and the
@@ -82,14 +86,14 @@ def fixed_phrases() -> dict[str, str]:
         from ..prep.prompts import MARKERS
     except ImportError:
         return {}
-    return {k: v for k, v in MARKERS.items() if k in STEPS + HARNESS_STEPS}
+    return {k: v for k, v in MARKERS.items() if k in STEPS + HARNESS_STEPS + TASK_STEPS}
 
 
 def classify(system: str) -> str:
     """The step of a request, from its system prompt: fig | scheme | dual | script | live (| stanza | qa, the prep
     harness's per-stanza and qa requests, told by their fixed phrases first)."""
     phrases = fixed_phrases()
-    for step in HARNESS_STEPS:
+    for step in TASK_STEPS + HARNESS_STEPS:
         if step in phrases and phrases[step] in system:
             return step
     for step, pid in PROMPT_IDS.items():
@@ -209,7 +213,7 @@ class Scenario:
         self.log.append((step, repair))
         if step in HARNESS_STEPS:
             return self.harness_answer(step, n, messages)
-        options = self.answers.get(step) or ("好。",)
+        options = self.answers.get(step) or ((DEFAULT_CARD,) if step in TASK_STEPS else ("好。",))
         return options[min(n, len(options) - 1)]
 
     def harness_answer(self, step: str, n: int, messages: list[tuple[str, str]]) -> str:
@@ -264,6 +268,7 @@ class Case:
     script: str  # script@v2 answer: the whole script (tier general, aim, the same calc, stanzas, qa)
     live: str = ""  # live answer (presentation layer, 1–3 sentences)
     heard: str = ""
+    analyze: str = ""  # analyze@v1 answer: the ProblemCard JSON (prep harness step A); empty = DEFAULT_CARD
     path: Path | None = None
 
     @property
@@ -275,7 +280,7 @@ SECTION = re.compile(r"^=== (\w+)\s*$")
 
 
 def parse_case(text: str, path: Path | None = None) -> Case:
-    """Sections ``=== <name>`` (meta, problem, fig, scheme, dual, script, live); lines before the first
+    """Sections ``=== <name>`` (meta, problem, fig, scheme, dual, script, live, analyze); lines before the first
     section and ``meta`` lines starting with ``#`` are comments; ``meta`` is ``key: value`` lines."""
     parts: dict[str, list[str]] = {}
     cur: str | None = None
@@ -299,7 +304,8 @@ def parse_case(text: str, path: Path | None = None) -> Case:
         raise ValueError(f"{path}: missing sections {sorted(missing)}")
     return Case(id=meta["id"], topic=meta["topic"], answer=meta["answer"], value=meta["value"],
                 problem=body["problem"].strip(), fig=body["fig"], scheme=body["scheme"], dual=body["dual"],
-                script=body["script"], live=body.get("live", ""), heard=meta.get("heard", ""), path=path)
+                script=body["script"], live=body.get("live", ""), heard=meta.get("heard", ""),
+                analyze=body.get("analyze", "").strip(), path=path)
 
 
 def cases_dir() -> Path:
@@ -323,7 +329,7 @@ def load_cases(folder: str | None = None) -> dict[str, Case]:
 
 def case_answers(case: Case) -> dict[str, tuple[str, ...]]:
     return {"fig": (case.fig,), "scheme": (case.scheme,), "dual": (case.dual,), "script": (case.script,),
-            "live": (case.live or "> 这个问题我们一会儿再细讲。\n",)}
+            "live": (case.live or "> 这个问题我们一会儿再细讲。\n",), "analyze": (case.analyze or DEFAULT_CARD,)}
 
 
 def from_case(case: Case, name: str | None = None, expect: Expect | None = None) -> Scenario:

@@ -276,6 +276,10 @@ export type LabelSide = "c" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
 
 export type SchemeKind = "read" | "idea" | "solve" | "verify" | "recap";
 
+export type CardFigure = "solid3d" | "plane2d" | "plot2d" | "chem" | "pedigree" | "mol3d" | "calc" | "line1d" | "general";
+
+export type CardAskKind = "value" | "range" | "expr" | "proof" | "judge" | "count";
+
 export type ClaimKind = "rel" | "set" | "func";
 
 export type PollKind = "open" | "choice";
@@ -453,6 +457,40 @@ export interface Camera {
 export interface CapsUpdate {
   t: "caps.update";
   caps: ClientCaps;
+}
+
+/** A given condition, quoted from the problem. */
+export interface CardGiven {
+  /** the condition word for word as in the problem (at most 80 characters) */
+  quote: string;
+  /** anchor line holding the quote, "D1.q1.L2"; null = not given */
+  anchor?: string | null;
+  /** what it fixes, "AB", "a_1", "q"; null for a relation */
+  name?: string | null;
+  /** its value as written in the problem, "2"; null for a relation */
+  value?: string | null;
+}
+
+/** One sub-question or option: what it asks and which method family it needs. Never its answer. */
+export interface CardPart {
+  /** "1", "(2)", "A": as the problem numbers it; "1" for a single question */
+  id: string;
+  /** what it asks, in a few words (at most 60 characters), no verdict, no result */
+  asks: string;
+  /** value / range / expr / proof / judge (a true-or-false option) / count */
+  kind: CardAskKind;
+  /** method families, e.g. "展开图", "二面角" (at most 3, 12 characters each) */
+  methods?: string[];
+}
+
+/** A quantity the lesson will name on its own, with its meaning. Two quantities that happen to be equal stay two. */
+export interface CardQuantity {
+  /** "AO", "h_c": as the lesson will say it */
+  name: string;
+  /** what it is, "正方形 ABCD 对角线的一半" (at most 40 characters), no value */
+  meaning: string;
+  /** the CardPart id that needs it; null = several */
+  part?: string | null;
 }
 
 /**
@@ -2226,8 +2264,8 @@ export interface Pos {
 
 /** Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text. */
 export interface PrepProgress {
-  /** v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step) */
-  step: "vision" | "fig" | "script" | "repair" | "compile" | "tts" | "align" | "scheme" | "vet";
+  /** v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step); the prep harness adds analyze (reading the problem into a ProblemCard, prompt analyze@v1) */
+  step: "vision" | "analyze" | "fig" | "script" | "repair" | "compile" | "tts" | "align" | "scheme" | "vet";
   /** 1-based; repair rounds count up */
   attempt?: number;
   max_attempts?: number;
@@ -2247,6 +2285,21 @@ export interface Preset {
   voice_adapter?: string | null;
   /** a line shown under the form (Chinese) */
   hint?: string | null;
+}
+
+/**
+ * The reading aid of the prep harness's step A (prompt analyze@v1, strict JSON; docs/PREP-HARNESS.md §3). A task
+ * model reads the problem; the prep checks every quote against the problem text, every number in the card against
+ * the problem's numbers and refuses verdicts; fig and scheme get it as a hint. Never a source of facts: the lesson
+ * cites only what the kernel computed.
+ */
+export interface ProblemCard {
+  givens: CardGiven[];
+  /** at least one */
+  parts: CardPart[];
+  quantities?: CardQuantity[];
+  /** the figure to draw: a template kind, calc / line1d, or general (none fits) */
+  figure: CardFigure;
 }
 
 /** One ``prove``: three-valued verdict plus its readings. */

@@ -66,3 +66,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "cos^2(π/8)-sin^2(π/8)", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求这个式子的值", "kind": "value", "methods": ["二倍角公式"]}], "quantities": [{"name": "v", "meaning": "所求式子的值"}], "figure": "calc"}

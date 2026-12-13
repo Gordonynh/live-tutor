@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "CardGiven": {
+      "additionalProperties": false,
+      "description": "A given condition, quoted from the problem.",
+      "properties": {
+        "anchor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "anchor line holding the quote, \"D1.q1.L2\"; null = not given",
+          "title": "Anchor"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "what it fixes, \"AB\", \"a_1\", \"q\"; null for a relation",
+          "title": "Name"
+        },
+        "quote": {
+          "description": "the condition word for word as in the problem (at most 80 characters)",
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "its value as written in the problem, \"2\"; null for a relation",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "title": "CardGiven",
+      "type": "object"
+    },
+    "CardPart": {
+      "additionalProperties": false,
+      "description": "One sub-question or option: what it asks and which method family it needs. Never its answer.",
+      "properties": {
+        "asks": {
+          "description": "what it asks, in a few words (at most 60 characters), no verdict, no result",
+          "title": "Asks",
+          "type": "string"
+        },
+        "id": {
+          "description": "\"1\", \"(2)\", \"A\": as the problem numbers it; \"1\" for a single question",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "value / range / expr / proof / judge (a true-or-false option) / count",
+          "enum": [
+            "value",
+            "range",
+            "expr",
+            "proof",
+            "judge",
+            "count"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "methods": {
+          "description": "method families, e.g. \"展开图\", \"二面角\" (at most 3, 12 characters each)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Methods",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "asks",
+        "kind"
+      ],
+      "title": "CardPart",
+      "type": "object"
+    },
+    "CardQuantity": {
+      "additionalProperties": false,
+      "description": "A quantity the lesson will name on its own, with its meaning. Two quantities that happen to be equal stay two.",
+      "properties": {
+        "meaning": {
+          "description": "what it is, \"正方形 ABCD 对角线的一半\" (at most 40 characters), no value",
+          "title": "Meaning",
+          "type": "string"
+        },
+        "name": {
+          "description": "\"AO\", \"h_c\": as the lesson will say it",
+          "title": "Name",
+          "type": "string"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the CardPart id that needs it; null = several",
+          "title": "Part"
+        }
+      },
+      "required": [
+        "name",
+        "meaning"
+      ],
+      "title": "CardQuantity",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The reading aid of the prep harness's step A (prompt analyze@v1, strict JSON; docs/PREP-HARNESS.md §3). A task\nmodel reads the problem; the prep checks every quote against the problem text, every number in the card against\nthe problem's numbers and refuses verdicts; fig and scheme get it as a hint. Never a source of facts: the lesson\ncites only what the kernel computed.",
+  "properties": {
+    "figure": {
+      "description": "the figure to draw: a template kind, calc / line1d, or general (none fits)",
+      "enum": [
+        "solid3d",
+        "plane2d",
+        "plot2d",
+        "chem",
+        "pedigree",
+        "mol3d",
+        "calc",
+        "line1d",
+        "general"
+      ],
+      "title": "Figure",
+      "type": "string"
+    },
+    "givens": {
+      "items": {
+        "$ref": "#/$defs/CardGiven"
+      },
+      "title": "Givens",
+      "type": "array"
+    },
+    "parts": {
+      "description": "at least one",
+      "items": {
+        "$ref": "#/$defs/CardPart"
+      },
+      "title": "Parts",
+      "type": "array"
+    },
+    "quantities": {
+      "items": {
+        "$ref": "#/$defs/CardQuantity"
+      },
+      "title": "Quantities",
+      "type": "array"
+    }
+  },
+  "required": [
+    "givens",
+    "parts",
+    "figure"
+  ],
+  "title": "ProblemCard",
+  "type": "object"
+}

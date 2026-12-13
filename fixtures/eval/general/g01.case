@@ -106,3 +106,5 @@ qa _filler
 === live
 > 把 n 等于十代进通项，@1第十项就是{=W.a10}。
 @1 jot derive := 第十项 $a_{10}=${=W.a10}
+=== analyze
+{"givens": [{"quote": "等差数列{a_n}", "anchor": "D1.q1.L1"}, {"quote": "a_1=2", "anchor": "D1.q1.L1", "name": "a_1", "value": "2"}, {"quote": "公差d=3", "anchor": "D1.q1.L1", "name": "d", "value": "3"}], "parts": [{"id": "1", "asks": "求第十项 a_10", "kind": "value", "methods": ["等差数列通项"]}, {"id": "2", "asks": "求前十项和 S_10", "kind": "value", "methods": ["等差数列求和"]}], "quantities": [{"name": "a_10", "meaning": "数列的第十项", "part": "1"}, {"name": "S_10", "meaning": "数列前十项的和", "part": "2"}], "figure": "calc"}

@@ -38,7 +38,8 @@ from ..modelport import Image, ModelPort, ModelRequest, Msg
 from .causes import repair_causes
 from .materials import MaterialBundle
 from .pictures import writer_rules
-from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
+from .prompts import (GENERAL_EXAMPLE, KIND_EXAMPLE, RULES, RULES_GENERAL, SCRIPT_MODE, card_block, card_rules,
+                      cheatsheet, example, guess_kind, prompt)
 from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text,
                      script_diagnostics)
 from .teaching import check_teaching, net_keys
@@ -405,6 +406,10 @@ class _Job:
     warnings: list[str] = field(default_factory=list)
     tier: str | None = None  # once the fig step has decided; every later progress event carries it
     repairs: int = 1  # attempt number of the last repair round asked (the fig step's, until it is done)
+    # prep harness step A (docs/PREP-HARNESS.md §3): the ProblemCard as fig@v4 / scheme@v6 see it, and its figure
+    # kind (picks fig's example instead of ``guess_kind``); None = no card, the requests are today's
+    card: str | None = None
+    card_figure: str | None = None
 
     def say(self, status: str, progress: PrepProgress) -> None:
         if progress.step == "repair":  # a repair round asked, whatever the step ends with
@@ -429,6 +434,21 @@ class _Job:
         return ModelRequest(role="script", prompt=prompt_id, effort="high", timeout_s=self.timeout_s,
                             max_tokens=max_tokens, system=system, messages=[Msg(role="user", content=content)])
 
+    def guess(self) -> str:
+        """The figure kind fig's example is picked by: the card's when it names one with an example, else the words."""
+        if self.card_figure in KIND_EXAMPLE or self.card_figure in GENERAL_EXAMPLE:
+            return self.card_figure  # type: ignore[return-value]
+        return guess_kind(self.problem)
+
+    def fig_request(self) -> ModelRequest:
+        """fig@v4: without a card byte for byte the fig@v3 request (empty ``card_rules``, no ``<problem_card>``)."""
+        p = prompt("fig")
+        system = p.render(cheatsheet=cheatsheet("model"), rules=RULES,
+                          example=example(self.examples_dir, self.guess(), figs_only=True),
+                          card_rules=card_rules("fig", self.card))
+        self.used("fig")
+        return self.request(p.id, system, f"{self.head}{card_block(self.card)}\n\n请写出这道题的 lesson、use 和 fig 块。")
+
 
 async def write_unknown(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
                         examples_dir: Path, emit: Emit, reading: str | None = None,
@@ -438,12 +458,8 @@ async def write_unknown(model: ModelPort, toolchain: Toolchain, bundle: Material
     ``STEP_TIMEOUT_S``)."""
     job = _Job(model, toolchain, bundle, problem, Path(examples_dir), emit, _problem_block(problem, bundle, reading),
                timeout_s or STEP_TIMEOUT_S)
-    fig_p = prompt("fig")
-    guess = guess_kind(problem)
-    fig_req = job.request(
-        fig_p.id, fig_p.render(cheatsheet=cheatsheet("model"), rules=RULES, example=example(job.examples_dir, guess, figs_only=True)),
-        f"{job.head}\n\n请写出这道题的 lesson、use 和 fig 块。")
-    job.used("fig")
+    guess = job.guess()
+    fig_req = job.fig_request()
     try:
         fig = await job.step("fig", FIG_PART, fig_req, fig_part,
                              lambda src, strict: check_figs(toolchain, src, bundle, problem, strict))
@@ -528,8 +544,8 @@ async def write_scheme(job: _Job, fig_src: str, results: dict[str, KernelResult]
     warning) when it never passes: the lesson is still written, without a scheme."""
     p = prompt("scheme")
     net = net_keys(fig_src)  # 展开图: read / idea parts may not cite it
-    req = job.request(p.id, p.render(tier_hint=TIER_HINT[tier]), (
-        f"{job.head}\n\n<model_layer>\n{fig_src.strip()}\n</model_layer>\n\n<kernel_facts>\n{facts_table(results)}\n"
+    req = job.request(p.id, p.render(tier_hint=TIER_HINT[tier], card_rules=card_rules("scheme", job.card)), (
+        f"{job.head}{card_block(job.card)}\n\n<model_layer>\n{fig_src.strip()}\n</model_layer>\n\n<kernel_facts>\n{facts_table(results)}\n"
         "</kernel_facts>\n\n请写出这节课的课纲（只输出 JSON）。"), max_tokens=SCHEME_MAX_TOKENS)
     job.used("scheme")
     try:

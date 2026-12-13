@@ -46,6 +46,8 @@ ROOTS: dict[str, Any] = {
     "timing-preview": c.TimingPreview,
     # v0.5 prep scheme (docs/V05-ARCH.md §3.2): strict JSON written by the model
     "lesson-scheme": c.LessonScheme,
+    # prep harness step A (docs/PREP-HARNESS.md §3): strict JSON written by the task model, card.json of a lesson
+    "problem-card": c.ProblemCard,
     # v0.6 named SSE event of the prep stream (docs/V05-ARCH.md §3.5)
     "stanza-ready": c.StanzaReady,
     # chat sessions (docs/handoff/CHAT.md)
@@ -73,6 +75,8 @@ ALIASES: dict[str, Any] = {
     "DiagramKind": c.DiagramKind,
     "LabelSide": c.LabelSide,
     "SchemeKind": c.SchemeKind,
+    "CardFigure": c.CardFigure,
+    "CardAskKind": c.CardAskKind,
     "ClaimKind": c.ClaimKind,
     "PollKind": c.PollKind,
     "PlayState": c.PlayState,

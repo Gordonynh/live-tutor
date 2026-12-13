@@ -108,3 +108,5 @@ qa _filler
 === live
 > 抛物线开口向上，@1两根外侧在 x 轴上方，所以取两边。
 @1 show N.axis N.set(s)
+=== analyze
+{"givens": [{"quote": "x^2-5x+6>0", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求这个一元二次不等式的解集", "kind": "range", "methods": ["因式分解"]}], "quantities": [{"name": "r", "meaning": "对应方程的两个根"}, {"name": "s", "meaning": "不等式的解集"}], "figure": "line1d"}

@@ -1,12 +1,15 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/agents/math_animator/pipeline.py (MathAnimatorPipeline: fixed stages in code, one prompt per stage,
 # a trace callback; _record_only_review) and agents/math_animator/retry_manager.py (repair_agent falls back to the main
-# model), structure only. Stages here: fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
-"""The prep harness, phase 1 (docs/PREP-HARNESS.md §3, §9): a lesson written stanza by stanza.
+# model), structure only. Stages here: [analyze] → fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
+"""The prep harness, phases 1 and 2 (docs/PREP-HARNESS.md §3, §9): a lesson written stanza by stanza.
 
-    fig (today's step) ─▶ scheme (today's step) ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit ─▶ voice, push
-                                                          ├─ stanza b2 ─▶ …          (one call per stanza, in order)
-                                                          └─ qa (one call, in parallel) ─▶ whole-lesson compile
+    [analyze (task model) ─▶ ProblemCard] ─▶ fig ─▶ scheme ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit
+                                                                    ├─ stanza b2 ─▶ …   (one call per stanza, in order)
+                                                                    └─ qa (one call, in parallel) ─▶ whole-lesson compile
+
+Step A (``analyze.py``, phase 2) runs only with a task model of its own (``LT_PREP_ANALYZE``); its card is a reading
+aid for fig@v4 and scheme@v6. Without a card (no task model, or A failed) everything below is phase 1 unchanged.
 
 ``write_harnessed`` returns the same ``stream.Outcome`` as ``stream.write_streamed``, so the pipeline, the player and
 the pushes (``on_unit`` → ``_Publisher.unit`` → ``stanza.ready``) do not change. Reused unchanged: the fig, scheme and
@@ -40,6 +43,7 @@ from ..pictures import writer_rules
 from ..prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, prompt
 from ..reading import TEMP_QAS
 from ..toolchain import DualMark, ScriptError, Toolchain
+from . import analyze as an
 from . import normalize
 from . import qa as qa_mod
 from . import stanza as st
@@ -261,11 +265,18 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
                           examples_dir: Path, emit: Callable[..., None], on_unit: stream.OnUnit,
                           reading: str | None = None, budget: PrepBudget | None = None) -> stream.Outcome:
     """Same arguments, result and exceptions as ``stream.write_streamed``; the prep's budget (``LT_PREP_BUDGET``) applies
-    to every model call. Running out before any stanza passed is a ``StepFailed`` (script_error)."""
+    to every model call. Running out before any stanza passed is a ``StepFailed`` (script_error). Step A (``analyze``)
+    runs first when ``analyze.enabled``: its card goes to fig and scheme, its summary to ``harness.card`` and the card
+    itself to ``Outcome.card`` (the lesson folder's ``card.json``); without a card the prep is phase 1's."""
     budget = budget or PrepBudget.from_env()
     meter = Meter(budget)
     bm = BudgetedModel(model, meter)
     runs: list[HarnessRun] = []
+    found: an.Analysis | None = None
+    if an.enabled(model):  # step A (phase 2): a card for fig and scheme, or None and today's requests
+        found = await an.analyze(bm, generate._problem_block(problem, bundle, reading), problem, bundle, emit=emit,
+                                 timeout_s=budget.timeout("analyze"))
+    card = found.card if found is not None else None
 
     def run(*args: Any) -> HarnessRun:
         r = HarnessRun(*args, meter=meter, budget=budget)
@@ -274,12 +285,23 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
 
     try:
         outcome = await stream.write_streamed(bm, toolchain, bundle, problem, examples_dir=examples_dir, emit=emit,
-                                              on_unit=on_unit, reading=reading, timeout_s=budget.timeout("fig"), run=run)
+                                              on_unit=on_unit, reading=reading, timeout_s=budget.timeout("fig"), run=run,
+                                              card=an.card_text(card) if card is not None else None,
+                                              card_figure=card.figure if card is not None else None)
     except BudgetSpent as e:
         raise StepFailed("script", [f"第1行 备课预算用完（{e.what}），没有写出能讲的段"]) from e
     if outcome.harness is None:  # the general tier without a model layer, written in one piece
         outcome.harness = {"one_piece": True, "budget": meter.summary()}
+    if found is not None:
+        outcome.harness["card"] = found.summary(_fig_src(outcome.written.script))
+        outcome.card = card
+        outcome.written.prompts["analyze"] = prompt("analyze").id
     return outcome
+
+
+def _fig_src(script: str) -> str:
+    """The model layer of a whole script (its fig blocks), for counting the card's quantities that got an ask."""
+    return generate.fig_part(script) if script else ""
 
 
 __all__ = ["ENGINE", "HarnessRun", "write_harnessed"]

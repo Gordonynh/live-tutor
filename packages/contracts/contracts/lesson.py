@@ -982,3 +982,48 @@ class LessonScheme(Model):
     aim: str = Field(description="the core question, one sentence")
     parts: list[SchemePart]
     answer: str | None = Field(default=None, description='slot of what the problem asks for, "W.s10"; rule G5 and dual@v1 use it')
+
+
+# ---------------------------------------------------------------- problem card (prep harness step A, not part of lesson.json)
+
+CardFigure = Literal["solid3d", "plane2d", "plot2d", "chem", "pedigree", "mol3d", "calc", "line1d", "general"]
+CardAskKind = Literal["value", "range", "expr", "proof", "judge", "count"]
+
+
+class CardGiven(Model):
+    """A given condition, quoted from the problem."""
+
+    quote: str = Field(description="the condition word for word as in the problem (at most 80 characters)")
+    anchor: str | None = Field(default=None, description='anchor line holding the quote, "D1.q1.L2"; null = not given')
+    name: str | None = Field(default=None, description='what it fixes, "AB", "a_1", "q"; null for a relation')
+    value: str | None = Field(default=None, description='its value as written in the problem, "2"; null for a relation')
+
+
+class CardPart(Model):
+    """One sub-question or option: what it asks and which method family it needs. Never its answer."""
+
+    id: str = Field(description='"1", "(2)", "A": as the problem numbers it; "1" for a single question')
+    asks: str = Field(description="what it asks, in a few words (at most 60 characters), no verdict, no result")
+    kind: CardAskKind = Field(description="value / range / expr / proof / judge (a true-or-false option) / count")
+    methods: list[str] = Field(default_factory=list,
+                               description='method families, e.g. "展开图", "二面角" (at most 3, 12 characters each)')
+
+
+class CardQuantity(Model):
+    """A quantity the lesson will name on its own, with its meaning. Two quantities that happen to be equal stay two."""
+
+    name: str = Field(description='"AO", "h_c": as the lesson will say it')
+    meaning: str = Field(description='what it is, "正方形 ABCD 对角线的一半" (at most 40 characters), no value')
+    part: str | None = Field(default=None, description="the CardPart id that needs it; null = several")
+
+
+class ProblemCard(Model):
+    """The reading aid of the prep harness's step A (prompt analyze@v1, strict JSON; docs/PREP-HARNESS.md §3). A task
+    model reads the problem; the prep checks every quote against the problem text, every number in the card against
+    the problem's numbers and refuses verdicts; fig and scheme get it as a hint. Never a source of facts: the lesson
+    cites only what the kernel computed."""
+
+    givens: list[CardGiven]
+    parts: list[CardPart] = Field(description="at least one")
+    quantities: list[CardQuantity] = Field(default_factory=list)
+    figure: CardFigure = Field(description="the figure to draw: a template kind, calc / line1d, or general (none fits)")

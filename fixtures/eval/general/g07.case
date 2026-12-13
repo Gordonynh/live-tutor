@@ -91,3 +91,5 @@ qa _filler
 === live
 > 和为偶数只有两种情况：@1两个奇数，或者两个偶数。
 @1 jot remark := 奇数加奇数、偶数加偶数，和才是偶数
+=== analyze
+{"givens": [{"quote": "从1,2,3,4,5这5个数中任取2个不同的数", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求取出两个数之和为偶数的概率", "kind": "value", "methods": ["古典概型", "排列组合"]}], "quantities": [{"name": "n", "meaning": "所有取法的总数"}, {"name": "m1", "meaning": "取到两个奇数的取法数"}, {"name": "m2", "meaning": "取到两个偶数的取法数"}, {"name": "p", "meaning": "两数之和为偶数的概率"}], "figure": "calc"}

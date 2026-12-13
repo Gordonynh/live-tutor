@@ -77,3 +77,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "抛一枚均匀的硬币5次", "anchor": "D1.q1.L1"}, {"quote": "每次正面朝上的概率为1/2", "anchor": "D1.q1.L1", "value": "1/2"}], "parts": [{"id": "1", "asks": "求恰好出现三次正面朝上的概率", "kind": "value", "methods": ["二项分布"]}], "quantities": [{"name": "c", "meaning": "五次中选出三次正面的方法数"}, {"name": "p", "meaning": "恰好三次正面的概率"}], "figure": "calc"}

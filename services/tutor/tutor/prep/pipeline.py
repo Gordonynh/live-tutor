@@ -364,7 +364,7 @@ def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled,
 
 LESSON_CACHE_FILE = "cache.json"
 CACHE_PROMPTS = ("fig", "scheme", "script", "repair", "dual", "vision")  # what writes a lesson (not live)
-HARNESS_PROMPTS = ("stanza", "qa")  # what the prep harness adds (docs/PREP-HARNESS.md §4.2)
+HARNESS_PROMPTS = ("stanza", "qa", "analyze")  # what the prep harness adds (docs/PREP-HARNESS.md §4.2, step A)
 
 
 def prompt_digests(names: tuple[str, ...] = CACHE_PROMPTS) -> dict[str, str]:
@@ -395,6 +395,9 @@ def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None, 
              "writer": getattr(model, "name", None), "vision": vision("vision") if callable(vision) else None}
     if harness:
         basis["engine"] = "harness"
+        from .harness import analyze  # step A runs or not, and on which task model (phase 2)
+
+        basis["analyze"] = (analyze.task_model(model) or "writer") if analyze.enabled(model) else None
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -843,6 +846,8 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
         if outcome.harness is not None:
             meta["harness"] = outcome.harness
         extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
+        if outcome.card is not None:  # step A's card (quotes the problem, like material.json; never in meta or logs)
+            extra["card.json"] = outcome.card.model_dump_json(exclude_none=True)
     await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
     ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)
     # a lesson that went silent half way gets no speed package (it would not sound like the lesson); the packages

@@ -7,6 +7,7 @@ import type { LessonState, PrepProgress } from '@lt/contracts';
 
 export const STEP_TEXT: Record<PrepProgress['step'], string> = {
   vision: '读题图',
+  analyze: '审题',
   fig: '建立图形',
   scheme: '写课纲',
   script: '写讲稿',

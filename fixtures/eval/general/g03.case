@@ -92,3 +92,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "前n项和S_n=n^2+2n", "anchor": "D1.q1.L1", "name": "S_n", "value": "n^2+2n"}], "parts": [{"id": "1", "asks": "求首项 a_1", "kind": "value", "methods": ["由前n项和求通项"]}, {"id": "2", "asks": "求第五项 a_5", "kind": "value", "methods": ["由前n项和求通项"]}, {"id": "3", "asks": "求通项公式", "kind": "expr", "methods": ["由前n项和求通项"]}], "quantities": [{"name": "a_1", "meaning": "数列的首项", "part": "1"}, {"name": "a_5", "meaning": "数列的第五项", "part": "2"}, {"name": "a_n", "meaning": "数列的通项", "part": "3"}], "figure": "calc"}

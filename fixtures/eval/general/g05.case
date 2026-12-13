@@ -94,3 +94,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "(x-1)/(x+2)≤0", "anchor": "D1.q1.L1"}], "parts": [{"id": "1", "asks": "求分式不等式的解集", "kind": "range", "methods": ["分式化整式", "分类讨论"]}], "quantities": [{"name": "z", "meaning": "分子为零的点"}, {"name": "p", "meaning": "分母为零的点（取不到）"}, {"name": "s", "meaning": "不等式的解集"}], "figure": "line1d"}

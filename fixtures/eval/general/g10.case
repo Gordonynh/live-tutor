@@ -77,3 +77,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "tanα=2", "anchor": "D1.q1.L1", "name": "tanα", "value": "2"}], "parts": [{"id": "1", "asks": "求分式 (sinα+cosα)/(sinα-cosα) 的值", "kind": "value", "methods": ["弦化切"]}], "quantities": [{"name": "v", "meaning": "所求分式的值"}], "figure": "calc"}

@@ -93,3 +93,5 @@ qa _fallback
 
 qa _filler
 > 嗯，我看一下。
+=== analyze
+{"givens": [{"quote": "等比数列{a_n}", "anchor": "D1.q1.L1"}, {"quote": "a_1=3", "anchor": "D1.q1.L1", "name": "a_1", "value": "3"}, {"quote": "公比q=2", "anchor": "D1.q1.L1", "name": "q", "value": "2"}], "parts": [{"id": "1", "asks": "求第六项 a_6", "kind": "value", "methods": ["等比数列通项"]}, {"id": "2", "asks": "求前六项和 S_6", "kind": "value", "methods": ["等比数列求和"]}], "quantities": [{"name": "a_6", "meaning": "数列的第六项", "part": "1"}, {"name": "S_6", "meaning": "数列前六项的和", "part": "2"}], "figure": "calc"}
