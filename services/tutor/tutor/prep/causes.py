@@ -7,7 +7,8 @@ answers, so ``meta.json`` ``calls[].causes`` and the eval report keep the ids al
     → {"P3": 1, "讲法:跳步": 1, "1:tag_dup": 1}
 
 Ids: ``规则X`` diagnostics give ``X`` (``P``, ``P1`` … ``P4``, ``G2`` … ``G6``, ``F``), a numbered rule with the kind
-of error when ``_PLAIN`` knows it (``1:tag_dup``, ``1:slot_unknown``, ``2:number_unsourced``); a ``[讲法]`` finding gives
+of error when ``_PLAIN`` knows it (``2:number_unsourced``); rule 1 always has a kind (``_RULE1``: ``1:tag_dup``,
+``1:tag_wiped``, ``1:cue_missing``, ``1:slot_unknown``, ``1:fig_unknown`` …, ``1:other`` for the rest); a ``[讲法]`` finding gives
 ``讲法:重复`` / ``讲法:跳步`` / ``讲法:照读``; ``[核验]`` gives ``核验``; ``[课纲]`` (stanza ids against the scheme) gives
 ``scheme_id``; the compiler's plain-text errors fall into the categories of ``_PLAIN`` (first match); anything else is ``other``.
 """
@@ -40,6 +41,31 @@ _PLAIN: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k
     ("no_diagnostic", r"编译失败（没有诊断）"),
 ))
 
+# Rule 1 (every name, tag, cue, slot, figure and anchor must exist and be used where it may), one kind per message of
+# boardscript (compiler.py, plane.py, poll.py; the stanza-side ones first); the first match wins, ``other`` is the rest
+# (model-layer messages, which a stanza check never raises).
+_RULE1: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
+    ("tag_dup", r"^标签 #\w+ 重复定义"),
+    ("tag_unknown", r"^标签 #\w+ 还没有定义"),
+    ("tag_wiped", r"已经擦掉了（wipe）"),
+    ("tag_paged", r"换页（page）之前"),
+    ("tag_table", r"^#\w+ 是表格"),
+    ("tag_qa_scope", r"^qa 分支里的 \w+ 只能指向本分支"),
+    ("tag_poll_scope", r"^poll 的句子里的 \w+ 只能指向"),
+    ("cue_order", r"的提示点在这个块写出之前"),
+    ("cue_missing", r"^提示点 @\d+ 没有出现在"),
+    ("slot_unknown", r"^(事实|断言) \S+ 不存在"),
+    ("slot_deg", r"不能用 :deg"),
+    ("fig_unknown", r"^图「[^」]*」|没有坐标轴|是演算块（calc）"),
+    ("meas", r"^meas |上 meas 只能"),
+    ("mark_ref", r"^mark 后面要么是"),
+    ("anchor", r"^锚点 |^材料锚点|^pic "),
+    ("grid", r"^grid |^表 \S+ (里没有行|的列号)|^图 \S+ 里没有表"),
+    ("entity_unknown", r"不是图中的实体|呈现层不能新增实体|^图 \S+ 里没有|^\S+：|线桥|不是图上的一对夫妻"),
+    ("name_dup", r"重复定义"),
+    ("name_unknown", r"还没有定义|不是一个 ask|不是一个数|不是数|之后才能用"),
+))
+
 
 def cause_of(diag: str) -> str:
     """The rule id / category of one diagnostic (never any of its text)."""
@@ -52,8 +78,10 @@ def cause_of(diag: str) -> str:
         return "scheme_id"
     rule = next((m.group(1) for m in _RULE.finditer(d) if m.group(1)), None)
     body = _BRACKET.sub("", d)
+    if rule == "1":
+        return "1:" + next((name for name, pat in _RULE1 if pat.search(body)), "other")
     plain = next((name for name, pat in _PLAIN if pat.search(body)), None)
-    if rule and rule.isdigit() and plain:  # rule 1 covers tags, slots, entities, anchors…: keep the kind too
+    if rule and rule.isdigit() and plain:  # a numbered rule covers several kinds of error: keep the kind too
         return f"{rule}:{plain}"
     return rule or plain or "other"
 

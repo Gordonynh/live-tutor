@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +40,7 @@ from ..pictures import writer_rules
 from ..prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, prompt
 from ..reading import TEMP_QAS
 from ..toolchain import DualMark, ScriptError, Toolchain
+from . import normalize
 from . import qa as qa_mod
 from . import stanza as st
 from .budget import BudgetedModel, BudgetSpent, Meter, PrepBudget
@@ -68,6 +70,7 @@ class HarnessRun(stream._Run):
         self._qa_req: ModelRequest | None = None
         self.asks: list[str] = []  # the model layer's asks rule 6 needs a slot for (stanza@v2 lists the ones left)
         self.calls = {"stanza": 0, "qa": 0}
+        self.normalized: Counter[str] = Counter()  # deterministic fixes made before checks (normalize.py)
         super().__init__(job, tier, fig_src, results, scheme, ex, extra, dual, keep_figs, on_unit)
 
     # ------------------------------------------------------------ requests
@@ -118,6 +121,20 @@ class HarnessRun(stream._Run):
         return await generate._ask(job.model, req)
 
     # ------------------------------------------------------------ units
+
+    def _tidy(self, text: str) -> str:
+        if self.scheme is None:  # the legacy streamed request: unchanged
+            return text
+        out, n = normalize.unit(text, self.accepted, normalize.figs_of(self.results))
+        self.normalized.update(n)
+        return out
+
+    def _tidy_qa(self, qa: str | None) -> str | None:
+        if self.scheme is None or not qa:
+            return qa
+        out, n = normalize.qa(qa, self.accepted, normalize.figs_of(self.results))
+        self.normalized.update(n)
+        return out
 
     async def unit(self, text: str) -> tuple[bool, list[str]]:
         self._cur = stream.stanza_id(text)
@@ -233,6 +250,8 @@ class HarnessRun(stream._Run):
 
     def summary(self, legacy_script: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {"units": self.session.summary(), "calls": dict(self.calls), "budget": self.meter.summary()}
+        if self.normalized:
+            out["normalized"] = dict(self.normalized)
         if legacy_script:
             out["legacy_script"] = True  # no scheme: written by the legacy streamed request
         return out

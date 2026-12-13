@@ -241,7 +241,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段）
+## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -276,5 +276,20 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - **qa 和 stanza 的标签相撞**：qa 和 stanza 并行写，各自起标签，整课编译时重名，报在 qa 行上 → qa 修复。`qa@v2` 要求 qa 的标签一律 `qa_` 开头（`stanza@v2` 不许用这个前缀），并说明 qa 看不到讲稿的块、不能 mark 讲稿的 `#标签`。
     - 没改的：effort 仍是 medium（旧管道整课是 high，可能也是首轮通过率低一些的原因之一，要看下一次 `--real` 的 `repair_causes` 再定）；槽位、事实表、实体、锚点、讲法规则两种引擎给的一样（共享前缀就是旧请求的 user 去掉最后一句），不是差别所在。
     - 测试：`test_harness.py` 里 `test_reusing_a_wiped_tag_fails_the_compiler_and_the_repair_row_says_why`（真编译器：b4 重用 b2 擦掉的 `#r1` → 修复行记 `1:tag_dup`，b4 的要求里列出 `#r1`）、`test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left`、`test_board_shows_live_blocks_formulas_and_every_tag_taken`；`test_meta_calls.py` 的原因归类和记账；`fixtures/eval/general/test_eval_run.py` 的合计与表格行。
+
+15. **规则 1 分小类、代码先修**（2026-12-12，第二次 `--real` 复测 g07、g10 之后）：那次 harness 的修复原因是 `1×12 G4×2 qa_shape×1`，其中规则 1 全是光秃秃的 `1`——`_PLAIN` 认得的 `tag_dup`、`slot_unknown` 会记成 `1:tag_dup`，所以这 12 条恰恰是它**不认得**的那些（已擦掉 / 已翻页的标签、提示点不在讲稿里、图名不存在……）。
+    - `causes.py` 加 `_RULE1`：规则 1 的每条诊断都有小类，按 boardscript（`compiler.py`、`plane.py`、`poll.py`）的报错逐条列：`tag_dup`、`tag_unknown`、`tag_wiped`、`tag_paged`、`tag_table`、`tag_qa_scope`、`tag_poll_scope`、`cue_order`、`cue_missing`、`slot_unknown`、`slot_deg`、`fig_unknown`、`meas`、`mark_ref`、`anchor`、`grid`、`entity_unknown`，模型层才会报的归 `name_dup` / `name_unknown` / `other`。仍然只记计数。
+    - **代码先修**（`harness/normalize.py`，`_Run._tidy` / `_tidy_qa` 钩子，只在有课纲的 harness 里用；首稿和每次修复回来的稿子在检查前都过一遍）。只修意思不变、没有歧义的：
+      - `tag_renamed`：新块的 `#标签` 已经用过（全课唯一）→ 换成 `#标签_2` 这类新名字，这一段（qa：这一条分支）后面的 mark / swap / wipe 跟着改；qa 和讲稿撞名时改成 `qa_` 开头。对应 `1:tag_dup`。
+      - `wipe_dropped`：`wipe` 一个已经擦掉或已经翻页的块（前面写过、现在不在板上、这一段后面也不再定义）→ 去掉这一行，板面完全一样。对应 `1:tag_wiped` / `1:tag_paged` 里 wipe 的那部分。
+      - `cue_added`：动作 `@n` 的那句讲稿里没有 `@n`，且这句里已有的提示点都比 n 小 → 在句末补 `@n`（不念出来，动作在句末触发）。对应 `1:cue_missing`。
+      - `slot_fig`：`{=W.x}` 的图不存在或没有 `x`，而恰好一张图有 `x`（`=` 查事实、`?` 查断言）→ 改成那张图。对应 `1:fig_unknown` / `1:slot_unknown` 的这一种。
+      - `qa_reserved`：`qa _fallback` / `qa _filler` 带了触发短语 → 去掉；缺了 → 补上边备边播一开始就用的临时那句。对应 `qa_shape` 的这两种。
+      - 不修的（有歧义或会改意思）：mark / swap 已擦掉、已翻页或不存在的标签（不知道要指哪块），比已有提示点小的缺失提示点，qa 超过三句或没有触发短语，wipe 从没写过的标签（可能是笔误）。
+      - 每课修了几处写进 `meta.json` 的 `harness.normalized`，`eval_run` 每个 case 有 `normalized`，表格行 `[harness] top repair causes: …  fixed in code: …`。
+    - **G4 在逐段检查里只怪这一段**（`boardscript/general.py`）：`partial` 编译时，全课未核验比例超过 40% 而**这一段自己**不超过（或这一段没有断言）就不报；报的话行号是这一段第一条未核验断言（以前是 `tier` 行，在修复看到的片段之外），文字多「（这一段 a/b 条）」。前面的段已经推出改不了，以前的 G4 修复多半是白修。整课编译照旧按全课比例（最后一轮是警告）。
+    - **提示词 `stanza@v3` / `qa@v3`**（旧文件保留）：v2 输出格式例子里的讲稿 `> 讲稿……` 没有 `@1`，下一行却是 `@1 动作……`，等于示范了 `cue_missing`；v3 把 `@1` 写进例子，并明说动作行的 `@n` 必须出现在上面那句。stanza 加一句「这一段写了 `@0 page`，`<on_board>` 的块就都翻过去了，要再用就重新写一块」（`tag_paged`）；qa 重申一到三句、保留分支不带触发短语。
+    - 预计：`1:tag_dup`、`1:cue_missing`（大于已有提示点的）、wipe 类、`qa_shape` 的保留分支两种、G4 的「前面的段拖累」变成 0 次修复；mark / swap 引用错块、`entity_unknown` 之类仍要修，下次 `--real` 的 `repair_causes` 会第一次看到它们各占多少。
+    - 测试：`test_harness.py` 的 `test_each_rule1_slip_cost_a_repair_and_is_now_fixed_in_code`（五种失误各一例：关掉 normalizer 时有修复、修复行写对小类；打开后 0 次修复、`normalized` 计一次）、`test_all_rule1_slips_together_need_no_repair`、`test_normalize_unit_and_qa_directly`（含不修的歧义情形）；`test_meta_calls.py` 的规则 1 小类；board-script `test_g4_in_a_streamed_check_faults_only_a_stanza_over_the_limit_itself`。
 
 还没做：步骤产物缓存（§7，第 3 阶段）、A analyze / F review（第 2、4 阶段）、跨段重复分句检查（第 4 阶段）。

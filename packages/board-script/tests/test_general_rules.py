@@ -333,6 +333,25 @@ def test_g4_too_many_open_claims_error_in_early_rounds_warning_last():
     assert any("[规则G4]" in w for w in out.lesson.warnings)
 
 
+def test_g4_in_a_streamed_check_faults_only_a_stanza_over_the_limit_itself():
+    """Partial compile (the harness checks one stanza at a time): b1's open claims were accepted already, so b2, whose
+    own claim checks out, is not sent back for the lesson-wide share; b1 alone (the last stanza) still is, on its own
+    line instead of the tier line."""
+    msgs = [m for m in _partial(OPEN_BODY) if "G4" in m]
+    assert not msgs
+    b1_only = OPEN_BODY.split("stanza b2")[0]
+    msgs = [m for m in _partial(b1_only) if "G4" in m]
+    assert msgs and "这一段 2/3 条" in msgs[0] and not msgs[0].startswith("第2行") and not msgs[0].startswith("第3行")
+
+
+def _partial(body: str) -> list[str]:
+    try:
+        build(body, open_rule="error", partial=True)
+    except ScriptError as e:
+        return [str(d) for d in e.diags]
+    return []
+
+
 def test_g4_quiet_under_the_limit():
     out, _ = build()
     assert not any("G4" in w for w in out.lesson.warnings)

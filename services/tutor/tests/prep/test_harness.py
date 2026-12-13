@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v2" and meta["prompts"]["qa"] == "qa@v2"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v3" and meta["prompts"]["qa"] == "qa@v3"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -181,22 +181,71 @@ def test_board_shows_live_blocks_formulas_and_every_tag_taken():
     assert "（没有）" in st.board([])
 
 
-def test_reusing_a_wiped_tag_fails_the_compiler_and_the_repair_row_says_why(tmp_path, toolchain):
-    """The cause stanza@v1 left open: its board listed the tags still on the board, but a tag is unique in the whole
-    lesson (compiler rule 1), so a stanza reusing a wiped one failed and went to repair. The repair rows now carry
-    the rule (``causes``), and the stanza@v2 task lists the wiped tag as taken."""
-    base = v06.scenario("rewrites")  # b2 wipes #r1
+# rule-1 slips of a single stanza / qa request, each sent back to a repair round before normalize.py (§11 item 15)
+SLIPS = (("@1 eq #c3 :=", "@1 eq #r1 :=", "1:tag_dup"),  # b4 reuses #r1, wiped in b2 (tags are unique in the lesson)
+         ("> 化简以后，@1只留下结果。", "> 化简以后，只留下结果。", "1:cue_missing"),  # swap's @1 not in its sentence
+         ("@1 jot conclusion := $a_{10}=29$，$S_{10}=155$",  # b6 wipes #c2, written before b5's page
+          "@1 jot conclusion := $a_{10}=29$，$S_{10}=155$\n@1 wipe #c2", "1:tag_paged"),
+         ("> 公差就是后一项减前一项的差，等差数列里每一对相邻项的差都等于它。",  # the qa reuses the stanzas' #c1
+          "> 公差就是后一项减前一项的差，@1每一对相邻项的差都等于它。\n@1 jot derive #c1 := $d=a_{n+1}-a_n$", "1:tag_dup"),
+         ("qa _filler", "qa _filler 等一下", "qa_shape"))  # a reserved branch with a trigger phrase
+FIXED = ("tag_renamed", "cue_added", "wipe_dropped", "tag_renamed", "qa_reserved")
+
+
+def _slips(which: range | list[int]) -> v05.Scenario:
+    base = v06.scenario("rewrites")  # b2 wipes #r1, b5 turns the page
     script = base.answers["script"][0]
-    assert "wipe #r1" in script and "@1 eq #c3 :=" in script
-    sc = v05.Scenario("reuse", base.problem, {**base.answers, "script": (script.replace("@1 eq #c3 :=", "@1 eq #r1 :="),)})
-    chat = FakeChat(sc.chat)
-    run = Run(tmp_path, sc, toolchain, chat=chat, **H)
+    for old, new, _ in (SLIPS[i] for i in which):
+        assert script.count(old) == 1, old
+        script = script.replace(old, new)
+    return v05.Scenario("slips", base.problem, {**base.answers, "script": (script,)})
+
+
+@pytest.mark.parametrize("k", range(len(SLIPS)))
+def test_each_rule1_slip_cost_a_repair_and_is_now_fixed_in_code(tmp_path, toolchain, monkeypatch, k):
+    """Before: the draft checked as written goes to a repair round, whose row names the rule-1 kind. Now: the
+    normalizer fixes it before the check (no repair round), and ``harness.normalized`` counts the fix."""
+    with monkeypatch.context() as m:
+        m.setattr(HarnessRun, "_tidy", lambda self, text: text)
+        m.setattr(HarnessRun, "_tidy_qa", lambda self, qa: qa)
+        before = _meta(Run(tmp_path / "before", _slips([k]), toolchain, **H))
+    assert SLIPS[k][2] in {c for r in before["calls"] if r["repair"] for c in r["causes"]}
+    run = Run(tmp_path / "after", _slips([k]), toolchain, **H)
     meta = _meta(run)
-    rows = [r for r in meta["calls"] if r["step"] == "stanza" and r["unit"] == "b4" and r["repair"]]
-    assert rows and all(r["causes"] == {"1:tag_dup": 1} for r in rows)
-    assert all("causes" not in r for r in meta["calls"] if not r["repair"])
+    assert run.final.status == "ready" and not [r for r in meta["calls"] if r["repair"]]
+    assert meta["harness"]["normalized"] == {FIXED[k]: 1}
+
+
+def test_all_rule1_slips_together_need_no_repair(tmp_path, toolchain):
+    """Renamed tags keep their uses (b4's #r1 → #r1_2), the cue added is not spoken, b4's task lists #r1 as taken."""
+    chat = FakeChat(_slips(range(len(SLIPS))).chat)
+    run = Run(tmp_path, _slips(range(len(SLIPS))), toolchain, chat=chat, **H)
+    meta = _meta(run)
+    assert run.final.status == "ready" and not [r for r in meta["calls"] if r["repair"]]
+    assert meta["harness"]["normalized"] == {"tag_renamed": 2, "cue_added": 1, "wipe_dropped": 1, "qa_reserved": 1}
+    assert "化简以后，只留下结果。" in [u.say for st_ in run.final.lesson.stanzas for u in st_.utts]
     asks = [c for c in chat.calls if v05.classify(c.system) == "stanza" and "请只写 stanza b4" in c.messages[1].text]
     assert asks and "#r1" in asks[0].messages[1].text.rsplit("已经用过的标签名", 1)[1].splitlines()[0]
+
+
+def test_normalize_unit_and_qa_directly():
+    from tutor.prep.harness import normalize as nz
+
+    before = ["stanza b1 x\n> 写上。@1\n@1 eq #e1 := a=1\n> 再写。@1\n@1 jot remark #r := 看\n> 擦掉。@1\n@1 wipe #r"]
+    text = ("stanza b2 y\n> 先写。@1\n@1 eq #e1 := b=2\n> 标出来。\n@1 mark #e1\n> 擦掉旧的。@1\n@1 wipe #r\n"
+            "> 改写，@2结果是{=V.a10}。\n@2 swap #e1 := b=3")
+    out, n = nz.unit(text, before, {"W": ({"a10"}, set())})
+    assert n == {"tag_renamed": 1, "cue_added": 1, "wipe_dropped": 1, "slot_fig": 1}
+    assert "@1 eq #e1_2 := b=2" in out and "@1 mark #e1_2" in out and "@2 swap #e1_2 := b=3" in out
+    assert "> 标出来。@1" in out and "wipe #r" not in out and "{=W.a10}" in out
+    assert nz.unit("stanza b2 y\n> 写。@1\n@1 eq #e2 := c=1", before) == ("stanza b2 y\n> 写。@1\n@1 eq #e2 := c=1", {})
+    # ambiguous: a lower cue missing while a higher one is there, a fact two figures have, a wipe of a tag never written
+    odd = "stanza b2 y\n> 写，@2好。\n@1 eq := c=1\n@2 wipe #zz\n> 值{=X.a}。"
+    assert nz.unit(odd, before, {"W": ({"a"}, set()), "V": ({"a"}, set())})[1] == {}
+    qa, n = nz.qa("qa q1 为什么\n> 因为，@1这样。\n@1 jot derive #e1 := x\n> 再看@1。\n@1 mark #e1\nqa _fallback 嗯\n> 记下。",
+                  before)
+    assert n == {"tag_renamed": 1, "qa_reserved": 2} and "#qa_e1 := x" in qa and "@1 mark #qa_e1" in qa
+    assert "qa _fallback\n" in qa and qa.rstrip().endswith("qa _filler\n> 我们稍等一下。")
 
 
 def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
@@ -221,7 +270,8 @@ def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
 
 def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert "qa_" in prompt("qa").body and "qa_" in prompt("stanza").body
-    assert prompt("stanza").id == "stanza@v2" and prompt("stanza", 1).id == "stanza@v1"  # the old file stays
+    assert prompt("stanza").id == "stanza@v3" and prompt("stanza", 2).id == "stanza@v2"  # the old files stay
+    assert prompt("qa").id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
 
 
 def test_budget_from_env_and_meter():

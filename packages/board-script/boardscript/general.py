@@ -815,9 +815,21 @@ class GeneralTier:
         opened = [r for r in judged if r.state == "open"]
         if not judged or len(opened) / len(judged) <= OPEN_LIMIT:
             return
-        msg = (f"[规则G4] 板书的数学断言有 {len(opened)}/{len(judged)} 条未核验（超过 {int(OPEN_LIMIT * 100)}%）："
-               "请把已知量写进 calc，或者把式子写成标准 LaTeX")
+        mine = ""
         line = self.c.script.tier_line or opened[0].claim.line
+        s = self.c.script
+        if self.c.partial and s.stanzas:
+            # a streamed lesson checks its last stanza (with its polls); the ones before were accepted and can no
+            # longer change, so the share only faults a stanza whose own claims are over the limit too, on its own
+            # line (a repair of that stanza can fix it; one under the limit could only be sent back for nothing)
+            start, end = s.stanzas[-1].line, (s.qas[0].line if s.qas else 1 << 30)
+            own = [r for r in judged if start <= r.claim.line < end]
+            own_open = [r for r in own if r.state == "open"]
+            if not own or len(own_open) / len(own) <= OPEN_LIMIT:
+                return
+            mine, line = f"（这一段 {len(own_open)}/{len(own)} 条）", own_open[0].claim.line
+        msg = (f"[规则G4] 板书的数学断言有 {len(opened)}/{len(judged)} 条未核验（超过 {int(OPEN_LIMIT * 100)}%）{mine}："
+               "请把已知量写进 calc，或者把式子写成标准 LaTeX")
         (self.c.err if self.c.open_rule == "error" else self.c.warn)(line, None, msg)
 
     def _g5(self) -> None:

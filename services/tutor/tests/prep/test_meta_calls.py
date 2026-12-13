@@ -135,3 +135,33 @@ def test_a_repair_row_names_the_rules_that_sent_it_back_and_no_text():
         assert "causes" not in call_row(base, label="c:m", usage={"input_tokens": 1}, result="ok")
     finally:
         CALLS.reset(token)
+
+
+def test_every_rule1_diagnostic_gets_a_kind():
+    """The 2026-12-12 real check counted 12 bare ``1``: the rule-1 messages ``_PLAIN`` did not know. Each has a kind."""
+    from tutor.prep.causes import cause_of
+
+    cases = {
+        "第8行 [规则1] 标签 #r1 重复定义（第3行已经用过）；每个标签全课唯一": "1:tag_dup",
+        "第8行 [规则1] 标签 #r9 还没有定义：mark 只能指向前面已经写出的、带 #r9 的 jot 或 eq": "1:tag_unknown",
+        "第8行 [规则1] #r1 在第5行已经擦掉了（wipe），mark 不能再用它": "1:tag_wiped",
+        "第8行 [规则1] #c2 写在第5行换页（page）之前，那一页已经翻过去了，wipe 不能再用它": "1:tag_paged",
+        "第8行 [规则1] #t1 是表格；mark 只能标 jot 或 eq 写出的块": "1:tag_table",
+        "第8行 [规则1] qa 分支里的 mark 只能指向本分支写出的块，#c1 写在第5行": "1:tag_qa_scope",
+        "第8行 [规则1] poll 的句子里的 mark 只能指向它跟着的那一段及以前写出的块、或这个 poll 的问题句写出的块，#c1 写在第5行":
+            "1:tag_poll_scope",
+        "第8行 [规则1] mark #c1 的提示点在这个块写出之前；把 mark 的提示点放到块的后面": "1:cue_order",
+        "第8行 [规则1] 提示点 @2 没有出现在上面那句讲稿里": "1:cue_missing",
+        "第8行 [规则1] 事实 W.zz 不存在；可用的事实：a10": "1:slot_unknown",
+        "第8行 [规则1] W.a10 不是角（number），不能用 :deg": "1:slot_deg",
+        "第8行 [规则1] 图「V」不存在": "1:fig_unknown",
+        "第8行 [规则1] meas 标在线段上的值必须整个来自内核槽位（{=F.…}），不能手写": "1:meas",
+        "第8行 [规则1] mark 后面要么是关系标记 F.rt(X,V,Y) …": "1:mark_ref",
+        "第8行 [规则1] 锚点 D1.q9 不存在；可用：q1": "1:anchor",
+        "第8行 [规则1] 图 W 里没有表 trend；有：无": "1:grid",
+        "第8行 [规则1] F.XY 不是图中的实体（点、线段、face(…)、ang(…)、body）": "1:entity_unknown",
+        "第8行 [规则1] 名字 k 还没有定义（先写 var / let / ask 行）": "1:name_unknown",
+        "第8行 [规则1] 名字 a 重复定义": "1:name_dup",
+        "第8行 [规则1] 一句没见过的话": "1:other",
+    }
+    assert {d: cause_of(d) for d in cases} == cases

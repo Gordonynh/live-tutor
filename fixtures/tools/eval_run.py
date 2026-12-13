@@ -139,6 +139,8 @@ class CaseRun:
     teaching_diags: int = 0  # [讲法] diagnostics sent back to repair rounds
     # rule id / category -> diagnostics of that kind sent back by repair rounds (meta.json calls[].causes; ids only)
     repair_causes: dict[str, int] = field(default_factory=dict)
+    # harness: kind -> slips fixed in code before a check, no repair round (meta.json harness.normalized)
+    normalized: dict[str, int] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -359,6 +361,8 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     out.prep_ms = round((time.perf_counter() - t0) * 1000, 1)
     out.status, out.reason, out.tier, out.dual = final.status, final.reason, final.tier, final.dual
     folder = lessons / case.id
+    if engine is not None and (folder / "meta.json").is_file():
+        out.normalized = dict((json.loads((folder / "meta.json").read_text()).get("harness") or {}).get("normalized") or {})
     if final.status == "ready" and (folder / "lesson.json").is_file():
         rep = vr.report_package(folder)
         _, kernel, _, _ = vr.load_package(folder)
@@ -498,6 +502,7 @@ def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
         "first_unit_ms_p50": _pct(firsts, 0.5), "first_unit_ms_p95": _pct(firsts, 0.95),
         "unit_repairs": sum(sum(r.unit_repairs.values()) for r in runs),
         "teaching_diags": sum(r.teaching_diags for r in runs),
+        "normalized": dict(sum((Counter(r.normalized) for r in runs), Counter())),
     }
 
 
@@ -595,7 +600,8 @@ def text_table(data: dict[str, Any]) -> str:
                     f"{es['tokens']['cache_read_tokens']}/{es['tokens']['cache_write_tokens']}  "
                     f"first stanza p50 {ms(es['first_unit_ms_p50'])} ms  repairs/case {es['repairs_per_case']}  "
                     f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms")
-        rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}")
+        rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}"
+                    + (f"  fixed in code: {top_causes(es['normalized'])}" if es.get("normalized") else ""))
     if not data.get("engines"):
         rows.append(f"top repair causes: {top_causes(s.get('repair_causes') or {})}")
     eng = data.get("engines") or {}

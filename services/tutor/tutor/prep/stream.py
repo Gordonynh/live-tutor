@@ -492,7 +492,7 @@ class _Run:
         """Check one unit (repair ≤ UNIT_FIXES, then drop its polls if only they fail) and hand it on. Returns
         (passed, the last diagnostics)."""
         job, sid = self.job, stanza_id(text)
-        text = self._cap_polls(text)
+        text = self._cap_polls(self._tidy(text))
         attempts = 1 + self.unit_fixes
         diags: list[str] = []
         compiled: Compiled | None = None
@@ -515,12 +515,19 @@ class _Run:
             self.repairs += 1
             out = await generate._ask(job.model, self._repair(src, diags, f"stanza {sid}（连同紧跟在它后面的 poll 块；"
                                                                            "只输出这一段，不要输出别的段）"))
-            text = self._cap_polls(unit_in(out, sid) or text)
+            text = self._cap_polls(self._tidy(unit_in(out, sid) or text))
         if compiled is None:
             return False, diags
         self.accepted.append(text)
         await self.on_unit(compiled.lesson, sid)
         return True, diags
+
+    def _tidy(self, text: str) -> str:
+        """A unit draft before it is checked; the prep harness fixes unambiguous slips here (``harness/normalize.py``)."""
+        return text
+
+    def _tidy_qa(self, qa: str | None) -> str | None:
+        return qa
 
     def _missing_poll(self, src: str, sid: str, text: str) -> list[str]:
         """Revision 11: a stanza the scheme asks a poll after is not pushed without it while repairs are left (once
@@ -593,7 +600,7 @@ class _Run:
             for pid in sorted(missing):
                 job.warnings.append(f"poll_dropped: 课纲要求 {pid} 段讲完后提问，讲稿没有写，已略过")
             self.dropped_after |= missing
-        qa = self.split.qa_text or None
+        qa = self._tidy_qa(self.split.qa_text) or None
         attempts = 1 + QA_FIXES
         diags: list[str] = []
         for attempt in range(1, attempts + 1):
@@ -612,7 +619,7 @@ class _Run:
             self.repairs += 1
             out = await generate._ask(job.model, self._repair(src, diags, "全部 qa 分支（问答分支，含 qa _fallback 和 "
                                                                            "qa _filler；只输出 qa 分支）"))
-            qa = qa_in(out) or qa
+            qa = self._tidy_qa(qa_in(out) or qa)
         log.info("whole-lesson compile: %d diagnostics left, keeping the pushed stanzas", len(diags))
         for qa_try in ([qa] if qa else []) + [TEMP_QAS]:
             src = self.build(self.accepted, qa_try)

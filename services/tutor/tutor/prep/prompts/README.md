@@ -18,6 +18,7 @@
 | `qa@v1`（备课 harness） | lesson_writer | 从 `script@v4` 拆出：只写问答分支（至少四条，含 `qa _fallback`、`qa _filler`），和 stanza 并行，同一个共享前缀 |
 | `stanza@v2`（备课 harness 修订） | lesson_writer | 在 v1 上：第二条 user 多给「板上还在的带标签块及内容、前面各段写上板的式子、已经用过的标签名（全课唯一）」、这一段 poll 要用的 id、后面各段提问的答案（规则 P3：这一段不能先说出）、还没有引用过的所求（规则 6）；提示词讲清这几样怎么用，新标签不用 `qa_` 开头。见 `docs/PREP-HARNESS.md` §11 |
 | `qa@v2`（备课 harness 修订） | lesson_writer | 在 v1 上：问答分支看不到讲稿的块（不 mark 讲稿的 `#标签`）；要用标签时一律 `qa_` 开头（标签全课唯一，讲稿各段同时在起标签） |
+| `stanza@v3` / `qa@v3`（备课 harness 修订） | lesson_writer | 在 v2 上：输出格式的例子把 `@1` 写进讲稿（v2 的例子讲稿里没有提示点），明说动作行的 `@n` 必须出现在它上面那句讲稿里；stanza 讲清这一段写了 `@0 page` 后 `<on_board>` 的块都不能再用；qa 重申一到三句、`_fallback` / `_filler` 不带触发短语。确定性修正见 `harness/normalize.py`、`docs/PREP-HARNESS.md` §11 第 15 条 |
 | `script@v4`（读题只看关键） | lesson_writer | 在 v3 上加：审题段两到四句，只讲关键条件（每个都 `mark` 在题目卡上）、所求、选择题每项几个字点出要判断什么，不念原文。确定性检查 `[讲法] 照读` 见 `teaching.py` |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的
