@@ -12,8 +12,8 @@
 the pushes (``on_unit`` → ``_Publisher.unit`` → ``stanza.ready``) do not change. Reused unchanged: the fig, scheme and
 dual steps and the general tier without a model layer (``stream.write_streamed``), the per-unit check, repair, poll cap
 and poll drop (``stream._Run.unit``), the whole-lesson compile (``stream._Run.whole``). New: each stanza is its own
-request (``stanza@v1``) with the lesson's shared prefix first, a repair sends only that stanza and its diagnostics, the
-qa branches are one request (``qa@v1``), every call goes through the prep's budget, and no step is ever retried as a
+request (``stanza@v2``) with the lesson's shared prefix first, a repair sends only that stanza and its diagnostics, the
+qa branches are one request (``qa@v2``), every call goes through the prep's budget, and no step is ever retried as a
 whole lesson. A stanza still failing after its repairs gets one fresh draft (the budget permitting), then the lesson
 stops before it (``prep_tail``). A lesson whose scheme was dropped has no plan to write by: it is written by the
 legacy streamed request (deviation from §3, see the doc).
@@ -66,6 +66,7 @@ class HarnessRun(stream._Run):
         self._cur: str | None = None  # the stanza being checked / repaired
         self._reqs: dict[str, ModelRequest] = {}  # the last draft request of each stanza (repairs extend it)
         self._qa_req: ModelRequest | None = None
+        self.asks: list[str] = []  # the model layer's asks rule 6 needs a slot for (stanza@v2 lists the ones left)
         self.calls = {"stanza": 0, "qa": 0}
         super().__init__(job, tier, fig_src, results, scheme, ex, extra, dual, keep_figs, on_unit)
 
@@ -81,6 +82,7 @@ class HarnessRun(stream._Run):
         self.stanza_system = sp.render(**values)
         self.qa_system = qp.render(**values)
         self.prefix = st.shared_prefix(job.head, self.fig_src, self.tier, self.results, self.scheme, self.extra)
+        self.asks = st.asks_of(self.fig_src)
         job.prompts["stanza"], job.prompts["qa"] = sp.id, qp.id
         self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"))
         return self._qa_req
@@ -107,7 +109,8 @@ class HarnessRun(stream._Run):
         job = self.job
         prev = self.accepted[-1] if self.accepted else None
         req = st.stanza_request(self.stanza_system, self.prefix, part, prev, self.accepted,
-                                timeout_s=self.budget.timeout("stanza"), fresh=fresh)
+                                timeout_s=self.budget.timeout("stanza"), fresh=fresh, scheme=self.scheme,
+                                results=self.results, asks=self.asks)
         self._reqs[part.id] = req
         self.calls["stanza"] += 1
         self.session.asked(part.id, fresh=fresh)

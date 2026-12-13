@@ -243,7 +243,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 
 ## 11 落地状态（2026-12-12，第 0、1 阶段）
 
-已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`）。默认仍是 `legacy`。
+已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。默认仍是 `legacy`。
 
 | 项 | 做法 |
 |---|---|
@@ -266,5 +266,15 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 10. **测试**合并成 `tests/prep/test_harness.py`（设计列了 4 个文件）和 `tests/prep/test_meta_calls.py`；`test_v06_stream.py` 的 `make_deps` 多了 `engine` / `chat` 参数，流式场景在 harness 下重跑一遍。
 11. **`eval_run`**：不给 `--engine` 时和以前一样整课一次写完（不边备边播）；`--engine legacy|harness` 走边备边播（`PrepDeps.stream`），`--engine both` 同一批题两种各跑一遍并出对比行；单价用 `--price`（默认 3 / 15 / 0.3 / 3.75 美元每百万 token，只用来比相对值）。
 12. 模拟场景（`scenarios_v05.Scenario`）把 `script` 回答按段切给 stanza 请求、把 qa 部分给 qa 请求，计数记在 `stanza` / `qa` 名下；所有旧场景不用改就能在两种引擎下跑。
+
+13. **修复原因记账**（2026-12-12 第一次 `--real` 对比之后）：那次 harness 5 课 24 次 stanza 修复，但 eval 里看不出是哪条诊断。现在每次修复请求带 `ModelRequest.causes`（只记账，不进回答缓存键），由 `prep/causes.py` 把诊断归成规则号 / 类别再计数：`P3`、`G2`、`讲法:跳步`、`核验`、`scheme_id`、`1:tag_dup`（规则 1 下面再分标签重名 / 槽位不存在 / 实体 / 锚点……）、`poll_id_dup`、`compiler_crash`、`other` 等，不记任何诊断原文。写进 `meta.json` 的 `calls[].causes`（fig、scheme、整课、stanza、qa 的修复都有）；`eval_run` 每个 case 有 `repair_causes`，每个引擎合计，表格多一行 `[engine] top repair causes: …`。
+14. **`stanza@v2` / `qa@v2`**：对照编译器和检查对单个 stanza 的要求，找出 v1 的单段请求缺、而旧管道整课一次写时模型自己看得到的信息，补进第二条 user（`stanza_task`，不动共享前缀，缓存照旧命中）：
+    - **标签全课唯一**（编译器规则 1「每个标签全课唯一」）：v1 的「板上已有」只列还在板上的标签，擦掉的、换页前的不列，提示词又说「不要和它们重名」，等于允许重用 → `重复定义`。现在 `<on_board>` 列三样：还在的带标签块和内容（含 `swap` 后的新内容）、前面各段写上板的式子（最近 30 条，讲稿说前面算出的数时照着说，对应 G2）、**已经用过的全部标签名**。poll 块里的标签算「用过」，但不算在板上。
+    - **poll id**：v1 只说「依次写 k1、k2……」，单段请求不知道前面用过几个，第二个 poll 会再写 k1（解析错误「poll 的 id 重复」）。现在要求里直接给 id（已用的最大号 + 1）。
+    - **P3 往后看**：P3 查提问之前的所有段，可 v1 写 b2 时不知道 b4 要问什么；b2 说出了 b4 的答案，错误报在 b4 的 poll 行，b4 修不了（b2 已推出），修 2 次后丢 poll。现在每段的要求列出后面各段提问的槽位和值，这一段不许说出。
+    - **规则 6**（每个 ask 至少引用一次，只在整课编译查）：v1 的单段请求不知道哪些 ask 还没人用过，整课编译才报、qa 修复修不了。现在列出模型层里没被 check / let / func / 别的 ask 用到、讲稿也还没写过槽位的 ask，最后一段必须引用。
+    - **qa 和 stanza 的标签相撞**：qa 和 stanza 并行写，各自起标签，整课编译时重名，报在 qa 行上 → qa 修复。`qa@v2` 要求 qa 的标签一律 `qa_` 开头（`stanza@v2` 不许用这个前缀），并说明 qa 看不到讲稿的块、不能 mark 讲稿的 `#标签`。
+    - 没改的：effort 仍是 medium（旧管道整课是 high，可能也是首轮通过率低一些的原因之一，要看下一次 `--real` 的 `repair_causes` 再定）；槽位、事实表、实体、锚点、讲法规则两种引擎给的一样（共享前缀就是旧请求的 user 去掉最后一句），不是差别所在。
+    - 测试：`test_harness.py` 里 `test_reusing_a_wiped_tag_fails_the_compiler_and_the_repair_row_says_why`（真编译器：b4 重用 b2 擦掉的 `#r1` → 修复行记 `1:tag_dup`，b4 的要求里列出 `#r1`）、`test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left`、`test_board_shows_live_blocks_formulas_and_every_tag_taken`；`test_meta_calls.py` 的原因归类和记账；`fixtures/eval/general/test_eval_run.py` 的合计与表格行。
 
 还没做：步骤产物缓存（§7，第 3 阶段）、A analyze / F review（第 2、4 阶段）、跨段重复分句检查（第 4 阶段）。

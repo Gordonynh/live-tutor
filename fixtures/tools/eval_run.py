@@ -42,7 +42,9 @@ as before). ``--engine legacy`` / ``--engine harness`` prepare it the way the ap
 with the legacy streamed writer or the per-stanza harness; ``--engine both`` runs every case with each and prints a
 comparison. With an engine every case also reports its cost (``meta.json``-style call rows priced with ``--price``),
 token counts, the time of the first model-written stanza (``stanza.ready`` after b0), repair rounds per stanza and the
-``[讲法]`` diagnostics sent back to repair rounds. The old-vs-new comparison on five problems (manual, billable):
+``[讲法]`` diagnostics sent back to repair rounds. Every case (with or without an engine) reports ``repair_causes``: the
+rule ids / categories of the diagnostics its repair rounds sent back (``tutor.prep.causes``, counts only), summed per
+engine and printed as a "top repair causes" line. The old-vs-new comparison on five problems (manual, billable):
 
     scripts/py python fixtures/tools/eval_run.py --real --engine both --no-live --case g01 --case g02 --case g04 --case g07 --case g10
 """
@@ -135,6 +137,8 @@ class CaseRun:
     first_unit_ms: float | None = None  # first model-written stanza.ready (after b0), from the start of the prep
     unit_repairs: dict[str, int] = field(default_factory=dict)  # stanza id -> repair rounds (harness rows)
     teaching_diags: int = 0  # [讲法] diagnostics sent back to repair rounds
+    # rule id / category -> diagnostics of that kind sent back by repair rounds (meta.json calls[].causes; ids only)
+    repair_causes: dict[str, int] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -309,6 +313,15 @@ def cost(rows: list[dict[str, Any]], price: tuple[float, float, float, float] = 
     return tokens, round(usd, 4)
 
 
+def repair_causes(rows: list[dict[str, Any]], step: str | None = None) -> dict[str, int]:
+    """The ``causes`` of the repair rows (of one ``step``, or all), added up: which rules sent drafts back."""
+    out: Counter[str] = Counter()
+    for r in rows:
+        if r.get("causes") and (step is None or r.get("step") == step):
+            out.update(r["causes"])
+    return dict(out)
+
+
 def unit_repairs(rows: list[dict[str, Any]]) -> dict[str, int]:
     out: Counter[str] = Counter()
     for r in rows:
@@ -362,6 +375,7 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
             out.live = await _live(case, final.lesson, folder, hub, model, voice)
     out.calls, out.repairs, out.model_ms, out.vet_diagnostics = model.take()
     rows, out.teaching_diags = model.take_rows()
+    out.repair_causes = repair_causes(rows)
     if engine is not None:
         out.tokens, out.cost_usd = cost(rows, price)
         out.unit_repairs = unit_repairs(rows)
@@ -487,6 +501,13 @@ def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
     }
 
 
+def causes_total(runs: list[CaseRun]) -> dict[str, int]:
+    out: Counter[str] = Counter()
+    for r in runs:
+        out.update(r.repair_causes)
+    return dict(out.most_common())
+
+
 def summary(runs: list[CaseRun]) -> dict[str, Any]:
     n = len(runs)
     ready = [r for r in runs if r.status == "ready"]
@@ -515,6 +536,7 @@ def summary(runs: list[CaseRun]) -> dict[str, Any]:
         "live_asked": len(asked), "live_ok": sum(r.live.outcome == "ok" for r in asked),
         "live_outcomes": dict(Counter(r.live.outcome for r in asked)),
         "live_first_ms_p50": _pct(firsts, 0.5), "live_first_ms_p95": _pct(firsts, 0.95),
+        "repair_causes": causes_total(runs),
     }
 
 
@@ -535,6 +557,13 @@ def results_path(day: date | None = None, folder: Path = RESULTS) -> Path:
     while path.exists():
         path, k = folder / f"{stem}-{k}.json", k + 1
     return path
+
+
+def top_causes(counts: dict[str, int], n: int = 8) -> str:
+    """``P3×5 tag_dup×3 …``: the most frequent repair causes (rule ids, never text)."""
+    from tutor.prep.causes import top
+
+    return top(counts, n)
 
 
 def text_table(data: dict[str, Any]) -> str:
@@ -566,6 +595,9 @@ def text_table(data: dict[str, Any]) -> str:
                     f"{es['tokens']['cache_read_tokens']}/{es['tokens']['cache_write_tokens']}  "
                     f"first stanza p50 {ms(es['first_unit_ms_p50'])} ms  repairs/case {es['repairs_per_case']}  "
                     f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms")
+        rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}")
+    if not data.get("engines"):
+        rows.append(f"top repair causes: {top_causes(s.get('repair_causes') or {})}")
     eng = data.get("engines") or {}
     if "legacy" in eng and "harness" in eng and eng["legacy"]["cost_usd"]:
         a, b = eng["legacy"], eng["harness"]

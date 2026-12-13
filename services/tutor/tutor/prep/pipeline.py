@@ -76,6 +76,7 @@ from ..modelport.provider import CALLS, USAGE
 from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
 from . import generate, reading, stream
+from .causes import repair_causes
 from .config import repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
 from .prompts import HERE as PROMPTS_DIR
@@ -156,7 +157,8 @@ def script_request(problem: str, summary: str, hint: str | None = None) -> Model
 def repair_request(first: ModelRequest, script: str, diagnostics: list[str]) -> ModelRequest:
     fix = "脚本没有通过编译，请按诊断修改后重新输出完整脚本。\n<diagnostics>\n" + "\n".join(diagnostics) + "\n</diagnostics>"
     messages = [*first.messages, Msg(role="assistant", content=script), Msg(role="user", content=fix)]
-    return ModelRequest(role="repair", system=first.system, messages=messages, effort="high")
+    return ModelRequest(role="repair", system=first.system, messages=messages, effort="high",
+                        causes=repair_causes(diagnostics))
 
 
 def all_utts(lesson: Lesson) -> Iterator[Utt]:

@@ -35,6 +35,7 @@ from contracts import Fact, KernelResult, LessonScheme, PrepProgress, VetCount
 
 from ..live.board import entity_list, facts_table
 from ..modelport import Image, ModelPort, ModelRequest, Msg
+from .causes import repair_causes
 from .materials import MaterialBundle
 from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
@@ -328,7 +329,8 @@ def repair_request(first: ModelRequest, out: str, src: str, diagnostics: list[st
     p = prompt("repair")
     fix = p.render(part=part, numbered=numbered(src), diagnostics="\n".join(diagnostics))
     return ModelRequest(role="repair", system=first.system, max_tokens=first.max_tokens, effort=first.effort,
-                        timeout_s=first.timeout_s, prompt=f"{p.id}+{first.prompt}",
+                        timeout_s=first.timeout_s, prompt=f"{p.id}+{first.prompt}", step=first.step, unit=first.unit,
+                        causes=repair_causes(diagnostics),
                         messages=[first.messages[0], Msg(role="assistant", content=out), Msg(role="user", content=fix)])
 
 

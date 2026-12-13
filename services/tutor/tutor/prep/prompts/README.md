@@ -16,6 +16,8 @@
 | `scheme@v3`（读题只看关键） | lesson_writer | 在 v2 上加：read 段只挑关键（决定解法的条件、所求、选择题每项判断什么），不念题干、不照抄原文；逐句念题的读题 `b0` 是系统生成的，学生可以跳过 |
 | `stanza@v1`（备课 harness） | lesson_writer | 从 `script@v4` 拆出：一次只写课纲指定的一个 stanza（课纲要求时连同紧跟的 poll 块）；讲法、提问、改写 / 擦除 / 换页规则原样带上。user 第一条是一节课内逐字节相同的共享前缀（题目、模型层、事实表、实体、课纲），第二条是本段课纲条目、上一段、板上已有的 `#标签`。只在 `LT_PREP_ENGINE=harness` 时用，见 `docs/PREP-HARNESS.md` |
 | `qa@v1`（备课 harness） | lesson_writer | 从 `script@v4` 拆出：只写问答分支（至少四条，含 `qa _fallback`、`qa _filler`），和 stanza 并行，同一个共享前缀 |
+| `stanza@v2`（备课 harness 修订） | lesson_writer | 在 v1 上：第二条 user 多给「板上还在的带标签块及内容、前面各段写上板的式子、已经用过的标签名（全课唯一）」、这一段 poll 要用的 id、后面各段提问的答案（规则 P3：这一段不能先说出）、还没有引用过的所求（规则 6）；提示词讲清这几样怎么用，新标签不用 `qa_` 开头。见 `docs/PREP-HARNESS.md` §11 |
+| `qa@v2`（备课 harness 修订） | lesson_writer | 在 v1 上：问答分支看不到讲稿的块（不 mark 讲稿的 `#标签`）；要用标签时一律 `qa_` 开头（标签全课唯一，讲稿各段同时在起标签） |
 | `script@v4`（读题只看关键） | lesson_writer | 在 v3 上加：审题段两到四句，只讲关键条件（每个都 `mark` 在题目卡上）、所求、选择题每项几个字点出要判断什么，不念原文。确定性检查 `[讲法] 照读` 见 `teaching.py` |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的

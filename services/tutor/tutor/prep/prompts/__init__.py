@@ -41,7 +41,10 @@ which the learner may skip (``lt.pref.readFirst``). ``teaching.py`` flags a read
 
 Prep harness (docs/PREP-HARNESS.md §4.2, phase 1): ``stanza@v1`` (one stanza and its poll per request; the 讲法, poll and
 swap / wipe / page rules of ``script@v4`` word for word) and ``qa@v1`` (the qa branches alone), split from ``script@v4``,
-same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallback``.
+same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallback``. ``stanza@v2`` / ``qa@v2`` (same
+inputs and markers): the stanza request's task now carries the board (live tagged blocks with their content, formulas so
+far, tag names taken), the poll id to use, the answers of later polls and the asks not yet written, and the prompt says
+how to use them; qa tags start with ``qa_`` (tags are unique per lesson and the stanzas are written at the same time).
 """
 
 from __future__ import annotations

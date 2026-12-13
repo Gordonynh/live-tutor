@@ -101,3 +101,33 @@ def test_task_falls_back_to_the_lesson_writer(tmp_path):
     # a hub that does not know the role at all (FakeHub): ProviderModel serves analyze / review with the writer
     pm = ProviderModel(FakeHub({"lesson_writer": ("eval", "scripted")}))
     assert pm.label("analyze") == "eval:scripted" and pm.label("review") == "eval:scripted"
+
+
+def test_a_repair_row_names_the_rules_that_sent_it_back_and_no_text():
+    from tutor.prep.causes import cause_of, repair_causes
+
+    diags = ["第12行 [规则P3] poll k1 跟在 stanza b2 后面，可期望答案「29」在提问之前就已经出现了",
+             "第9行 [讲法] 这一句说「解得」，可是这一句和下一句都没有把式子写上板：把这一步的式子写出来",
+             "第9行 [规则1] 标签 #e1 重复定义（第3行已经用过）；每个标签全课唯一",
+             "第7行 [规则1] 事实 W.zz 不存在；可用的事实：a10",
+             "第4行 讲稿说了『三十一』，板上和题目里都没有这个数（通用档规则 G2：讲稿里的数要先写上板）",
+             "第3行 [核验] 公式行「a_{10}=31」不成立", "第2行 [课纲] 这里应该是 stanza b3", "第5行 poll 的 id「k1」重复",
+             "第1行 编译器处理不了这份脚本（KeyError）", "一句完全没见过的话「已知首项」"]
+    got = repair_causes(diags)
+    assert got == {"P3": 1, "讲法:跳步": 1, "1:tag_dup": 1, "1:slot_unknown": 1, "G2": 1, "核验": 1, "scheme_id": 1,
+                   "poll_id_dup": 1, "compiler_crash": 1, "other": 1}
+    assert cause_of("第3行 [讲法] 这一句把「首项是二」说了两遍：删掉重复的那一半。") == "讲法:重复"
+    assert all(not any(w in k for w in ("29", "解得", "e1", "zz", "三十一", "首项")) for k in got)
+    token = CALLS.set([])
+    try:
+        base = ModelRequest(role="script", system="s", messages=[Msg(role="user", content="u")], prompt="stanza@v2",
+                            step="stanza", unit="b3")
+        from tutor.prep.harness.stanza import repair_request
+
+        rep = repair_request(base, "stanza b3 x", "  1| stanza b3 x", diags[:2], "stanza b3")
+        assert rep.causes == {"P3": 1, "讲法:跳步": 1}
+        row = call_row(rep, label="c:m", usage={"input_tokens": 1, "output_tokens": 1}, result="ok")
+        assert row["causes"] == {"P3": 1, "讲法:跳步": 1} and row["repair"] and row["unit"] == "b3"
+        assert "causes" not in call_row(base, label="c:m", usage={"input_tokens": 1}, result="ok")
+    finally:
+        CALLS.reset(token)

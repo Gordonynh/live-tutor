@@ -51,6 +51,7 @@ from ..modelport import ModelPort, ModelRequest, Msg
 from . import generate
 from .generate import (ALIAS, FIG_PART, MAX_ATTEMPTS, MAX_FIXES, STEP_TIMEOUT_S, TEMPLATE_KINDS, StepFailed, Unsupported,
                        Written, _Job, assemble, fig_kind, fig_kinds, finish, numbered, strip_fences)
+from .causes import repair_causes
 from .materials import MaterialBundle
 from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
@@ -573,7 +574,7 @@ class _Run:
         first = self.req
         fix = p.render(part=part, numbered=numbered(src), diagnostics="\n".join(diags[:30]))
         return ModelRequest(role="repair", system=first.system, max_tokens=first.max_tokens, effort=first.effort,
-                            timeout_s=first.timeout_s, prompt=f"{p.id}+{first.prompt}",
+                            timeout_s=first.timeout_s, prompt=f"{p.id}+{first.prompt}", causes=repair_causes(diags),
                             messages=[first.messages[0], Msg(role="assistant", content=src),
                                       Msg(role="user", content=fix)])
 

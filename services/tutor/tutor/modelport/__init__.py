@@ -38,6 +38,7 @@ class ModelRequest(BaseModel):
     # Per-call accounting only (docs/PREP-HARNESS.md §8, meta.json ``calls``); never part of the cache key.
     step: str | None = None  # fig | scheme | dual | stanza | qa | … (default: the prompt's name)
     unit: str | None = None  # the stanza id a stanza / qa call writes or repairs
+    causes: dict[str, int] | None = None  # a repair: rule ids / categories of the diagnostics sent back (prep.causes)
 
 
 @runtime_checkable

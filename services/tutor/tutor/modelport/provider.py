@@ -22,6 +22,7 @@ Per-call accounting (docs/PREP-HARNESS.md §8, phase 0; the step idea is DeepSee
 that sets ``CALLS`` gets one row per model request (``call_row``): step, unit, attempt, repair, prompt id, token counts,
 ms to the first delta and in all, and the result code (``ok`` / ``cached`` / a ``ProviderError`` code / ``timeout`` /
 ``cancelled`` / ``error``). A provider that reports no usage gets estimated counts (characters / 1.5, ``est: true``).
+A repair row also has ``causes``: the rule ids / categories of the diagnostics it sent back (``prep.causes``).
 Counts, ids and codes only, never text.
 """
 
@@ -103,6 +104,8 @@ def call_row(req: ModelRequest, *, label: str | None, usage: dict[str, int], res
     else:  # the provider reported nothing: estimate, flagged
         row.update({"input_tokens": estimate_tokens(request_chars(req)), "cache_read_tokens": 0, "cache_write_tokens": 0,
                     "output_tokens": estimate_tokens(out_chars), "est": True})
+    if req.causes:
+        row["causes"] = dict(req.causes)
     if rows is not None:
         row["attempt"] = 1 + sum(1 for r in rows if r.get("step") == step and r.get("unit") == req.unit)
         rows.append(row)

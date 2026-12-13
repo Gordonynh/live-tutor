@@ -11,7 +11,10 @@ import logging
 
 import pytest
 
+from contracts import LessonScheme, SchemePoll
+
 from tutor.prep import stream
+from tutor.prep.prompts import prompt
 from tutor.prep.harness import BudgetSpent, BudgetedModel, HarnessRun, Meter, PrepBudget
 from tutor.prep.harness import stanza as st
 from tutor.prep.harness.retry import UnitFailed, UnitRetryManager
@@ -48,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v1" and meta["prompts"]["qa"] == "qa@v1"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v2" and meta["prompts"]["qa"] == "qa@v2"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -163,11 +166,62 @@ def test_nothing_of_the_problem_or_the_answer_is_logged(tmp_path, toolchain, cap
 # ---------------------------------------------------------------- units
 
 
-def test_board_lists_the_tags_still_usable():
+def test_board_shows_live_blocks_formulas_and_every_tag_taken():
     units = ["stanza b1 x\n> a\n@1 eq #c1 := a=1\n@1 jot derive #j1 := 文字", "stanza b2 y\n@1 wipe #j1\n@1 eq #c2 := b=2",
-             "stanza b3 z\n@0 page\n> c\n@1 eq #c3 := c=3"]
-    assert st.board(units[:2]) == "#c1（eq）\n#c2（eq）"
-    assert st.board(units) == "#c3（eq）" and st.board([]).startswith("（")
+             "stanza b3 z\n@0 page\n> c\n@1 eq #c3 := c=3\n@1 swap #c3 := c=4\npoll k1 after=b3 open expect={=W.x}\n"
+             "> 问\n= 揭晓\n@1 eq #p1 := x=5"]
+    b = st.board_state(units[:2])
+    assert list(b.live) == ["c1", "c2"] and b.used == ["c1", "j1", "c2"]
+    b = st.board_state(units)
+    assert b.live == {"c3": ("eq", "c=4")} and b.used == ["c1", "j1", "c2", "c3", "p1"] and b.polls == ["k1"]
+    assert ("b3", "x=5") not in b.written  # a poll's blocks show only when it is asked
+    text = st.board(units)
+    assert "#c3（eq）c=4" in text and "b1: a=1" in text
+    assert text.splitlines()[-1].endswith("#c1 #j1 #c2 #c3 #p1")  # stanza@v1 listed only #c3: reusing #j1 / #c1 failed
+    assert "（没有）" in st.board([])
+
+
+def test_reusing_a_wiped_tag_fails_the_compiler_and_the_repair_row_says_why(tmp_path, toolchain):
+    """The cause stanza@v1 left open: its board listed the tags still on the board, but a tag is unique in the whole
+    lesson (compiler rule 1), so a stanza reusing a wiped one failed and went to repair. The repair rows now carry
+    the rule (``causes``), and the stanza@v2 task lists the wiped tag as taken."""
+    base = v06.scenario("rewrites")  # b2 wipes #r1
+    script = base.answers["script"][0]
+    assert "wipe #r1" in script and "@1 eq #c3 :=" in script
+    sc = v05.Scenario("reuse", base.problem, {**base.answers, "script": (script.replace("@1 eq #c3 :=", "@1 eq #r1 :="),)})
+    chat = FakeChat(sc.chat)
+    run = Run(tmp_path, sc, toolchain, chat=chat, **H)
+    meta = _meta(run)
+    rows = [r for r in meta["calls"] if r["step"] == "stanza" and r["unit"] == "b4" and r["repair"]]
+    assert rows and all(r["causes"] == {"1:tag_dup": 1} for r in rows)
+    assert all("causes" not in r for r in meta["calls"] if not r["repair"])
+    asks = [c for c in chat.calls if v05.classify(c.system) == "stanza" and "请只写 stanza b4" in c.messages[1].text]
+    assert asks and "#r1" in asks[0].messages[1].text.rsplit("已经用过的标签名", 1)[1].splitlines()[0]
+
+
+def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
+    case = v05.load_cases()["g01"]
+    scheme = LessonScheme.model_validate(json.loads(case.scheme))
+    scheme.parts[1].poll = SchemePoll(expect="W.a10", kind="open")
+    scheme.parts[3].poll = SchemePoll(expect="W.s10", kind="open")
+    asks = st.asks_of(case.script)
+    assert asks == ["W.s10"]  # a10 is used by `check a10 == 29`: rule 6 counts it already
+    first = st.stanza_task(scheme.parts[0], None, [], scheme=scheme, asks=asks)
+    assert "不要写 poll" in first and "b2 讲完问 {=W.a10}" in first and "b4 讲完问 {=W.s10}" in first
+    assert "还没有引用过的所求：{=W.s10}" in first and "最后一段" not in first
+    b2 = "stanza b2 思路\n> 先写通项。\npoll k1 after=b2 open expect={=W.a10}\n> 问\n= {=W.a10}"
+    b3 = "stanza b3 求第十项\n> 第十项是 {=W.a10}。"
+    task = st.stanza_task(scheme.parts[3], b3, ["stanza b1 读题\n> 看题。", b2, b3], scheme=scheme, asks=asks)
+    assert "id 写 k2" in task  # stanza@v1 said "k1、k2…" with no count: a second poll came back as k1 (parse error)
+    assert "后面的段还要提问" not in task  # b4's own poll is the last one
+    last = st.stanza_task(scheme.parts[5], None, ["stanza b4 x\n> 和是 {=W.s10}。"], scheme=scheme, asks=asks)
+    assert "还没有引用过的所求" not in last
+    assert "这是最后一段" in st.stanza_task(scheme.parts[5], None, [], scheme=scheme, asks=asks)
+
+
+def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
+    assert "qa_" in prompt("qa").body and "qa_" in prompt("stanza").body
+    assert prompt("stanza").id == "stanza@v2" and prompt("stanza", 1).id == "stanza@v1"  # the old file stays
 
 
 def test_budget_from_env_and_meter():

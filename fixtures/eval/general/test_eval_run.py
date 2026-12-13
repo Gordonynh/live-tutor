@@ -189,3 +189,19 @@ def test_step_of_by_prompt_name():
     req = SimpleNamespace(role="script", prompt="scheme@v1", system="")
     assert ER._step_of(req) == "scheme"
     assert ER._step_of(SimpleNamespace(role="live", prompt=None, system="")) == "live"
+
+
+def test_repair_causes_are_summed_per_case_and_engine_and_printed():
+    rows = [{"step": "stanza", "unit": "b2", "repair": True, "causes": {"P3": 1, "1:tag_dup": 2}},
+            {"step": "stanza", "unit": "b2", "repair": True, "causes": {"P3": 1}},
+            {"step": "fig", "unit": None, "repair": False}]
+    assert ER.repair_causes(rows) == {"P3": 2, "1:tag_dup": 2} and ER.repair_causes(rows, "fig") == {}
+    runs = [ER.CaseRun("g01", "数列", engine="harness", repair_causes={"P3": 2, "1:tag_dup": 2}),
+            ER.CaseRun("g02", "数列", engine="harness", repair_causes={"P3": 1}),
+            ER.CaseRun("g01", "数列", engine="legacy", repair_causes={"讲法:跳步": 1})]
+    data = ER.report(runs, {"mode": "mock", "roles": {}})
+    assert data["engines"]["harness"]["repair_causes"] == {"P3": 3, "1:tag_dup": 2}
+    assert data["summary"]["repair_causes"] == {"P3": 3, "1:tag_dup": 2, "讲法:跳步": 1}
+    assert data["cases"][0]["repair_causes"] == {"P3": 2, "1:tag_dup": 2}
+    table = ER.text_table(data)
+    assert "[harness] top repair causes: P3×3 1:tag_dup×2" in table and "[legacy] top repair causes: 讲法:跳步×1" in table
