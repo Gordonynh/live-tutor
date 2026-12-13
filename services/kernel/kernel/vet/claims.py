@@ -45,6 +45,7 @@ from .latex_in import Group, Piece, VetOpen, decimal_places, read_set
 from .units import show as unit_show
 
 SIMPLIFY_S = 0.15
+GIVEN_S = 0.6  # follows_from_given: every sample of every given of the unknown
 _ZH = {"eq": "等于", "ne": "不等于", "lt": "小于", "le": "小于等于", "gt": "大于", "ge": "大于等于"}
 PASS = "pass"  # Out.ctx marker: hand the previous step's context on unchanged
 
@@ -245,7 +246,44 @@ def unit_verdict(node, sides: list) -> Out | None:
 
 
 def judge_rel(node, env: Env, prev: Ctx | None, has_prev: bool, chained: bool) -> Out:
-    """One derivation segment (``latex_in.Piece`` / ``Group``) against the basis and the step before."""
+    """One derivation segment (``latex_in.Piece`` / ``Group``) against the basis and the step before; a segment left
+    ``open`` / ``premise`` (or ``unbound`` for want of any basis) that holds at every solution of a given of the problem
+    text in its one unknown is ``ok`` (``follows_from_given``); its chain context is kept as it was."""
+    out = _judge_rel(node, env, prev, has_prev, chained)
+    if out.state == "open" and out.why in ("premise", "unbound") and env.givens and follows_from_given(node, env):
+        return Out("ok", sides=out.sides, ctx=out.ctx)
+    return out
+
+
+def follows_from_given(node, env: Env) -> bool:
+    """2026-12-13 (g10, 弦化切: every line of 「由 tanα=2 得 sinα=2cosα，代入原式……」 was ``premise``). A relation in one
+    unknown that holds at every listed solution of a relation of the problem text in that unknown (``Env.givens``: a
+    finite solution set, or five periods of ``tan α = 2``) states nothing the given does not: it is true. Never for a
+    conclusion (``x = c``, ``x ∈ S``: the problem's own wording is no proof of what it asks), as for a head anchored on
+    the problem text; never on a timeout (then the line stays open)."""
+    ps = pieces(node)
+    every = [(op, ls.expr, rs.expr) for p in ps for op, ls, rs in atoms(p)]
+    if not every or any(op == "approx" for op, _, _ in every):
+        return False
+    frees = set().union(*(_frees(a) | _frees(b) for _, a, b in every))
+    if len(frees) != 1:
+        return False
+    sym = next(iter(frees))
+    if is_placeholder(sym) or sym not in env.givens:
+        return False
+    if _conclusion([a for a in every if _frees(a[1]) | _frees(a[2])], sym):
+        return False
+
+    def holds() -> bool:
+        return any(all(node_holds(node, sym, v) is True for v in samples) for samples in env.givens[sym])
+
+    try:
+        return bool(call_with_timeout(holds, GIVEN_S, "vet given"))
+    except Exception:  # noqa: BLE001 - timeout or SymPy failure: undecided, the line stays open
+        return False
+
+
+def _judge_rel(node, env: Env, prev: Ctx | None, has_prev: bool, chained: bool) -> Out:
     sides = collect_sides(node)
     ps = pieces(node)
     by_units = unit_verdict(node, sides)

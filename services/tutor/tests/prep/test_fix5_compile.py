@@ -183,6 +183,29 @@ def test_g4_is_only_a_warning_even_in_the_strict_rounds():
     assert any("[规则G4]" in w for w in lenient.lesson.warnings)
 
 
+def test_g4_is_only_a_warning_in_a_streamed_compile_with_a_scheme_too():
+    """2026-12-13: ``stream.compile_with`` (the harness's per-stanza and whole-lesson check when there is a scheme)
+    still made G4 an error in strict rounds after the toolchain made it a warning (dffa238): G4 repairs a stanza could
+    not fix (eval 2026-12-13: G4×4)."""
+    import json
+
+    from contracts import LessonScheme
+    from tutor.prep.stream import compile_with
+
+    case = cases()["g01"]
+    extra = "\n".join(f"@1 eq := T_{{{k}}}=3\\times{k}" for k in range(11, 30))
+    old = "@1 jot headline := 通项公式 → 代入求项 → 求和公式"
+    src = case.script.replace(old, old + "\n" + extra)
+    scheme = LessonScheme.model_validate(json.loads(case.scheme))
+    for strict in (True, False):
+        try:
+            c = compile_with(tc(), src, text_material(case.problem), case.problem, strict=strict, scheme=scheme)
+        except ScriptError as e:  # strict: the pacing rules may object to 20 writes on one cue, never G4
+            assert not any("[规则G4]" in d for d in e.diagnostics)
+            continue
+        assert any("[规则G4]" in w for w in c.lesson.warnings)
+
+
 def test_g4_does_not_count_claims_open_only_because_the_readings_differed():
     c = compile_case("g07", dual=DualMark("W", "p", "differ"))  # strict: 3 of 7 claims open (model)
     assert not any("[规则G4]" in w for w in c.lesson.warnings)

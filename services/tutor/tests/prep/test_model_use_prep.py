@@ -85,7 +85,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # 展开图 (2026-12): fig@v3, scheme@v4, script@v5 (a shortest path on a solid's surface draws the net)
     # 展开图太早 / 留余地 / 角用度 (2026-12): scheme@v5, script@v6; scheme@v4, script@v5 stay readable
     # 题目卡片 (prep harness phase 2): fig@v4, scheme@v6 (fig@v3 / scheme@v5 plus an empty-by-default {{card_rules}}), analyze@v1
-    latest = {"fig": 4, "script": 6, "repair": 2, "scheme": 6, "dual": 1, "live": 2, "vision": 1, "analyze": 1}  # v0.6: live@v2
+    # 修复原因 2026-12-13: script@v7 (SCRIPT_MODE general), scheme@v7 (no computed number in a brief); the v6 files stay
+    latest = {"fig": 4, "script": 7, "repair": 2, "scheme": 7, "dual": 1, "live": 2, "vision": 1, "analyze": 1}  # v0.6: live@v2
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()
@@ -166,7 +167,7 @@ async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps,
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "conn:m"
-    assert meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v6", "script": "script@v6"}
+    assert meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v7", "script": "script@v7"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 

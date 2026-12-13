@@ -8,6 +8,8 @@ cost no repair round. Nothing here changes what is said, a number, or what a blo
 * ``wipe_dropped``: ``wipe #t`` of a block already gone (wiped, or on an earlier page) is a no-op; the line goes.
 * ``cue_added``: an action ``@n`` whose sentence has no ``@n`` (and every cue of the sentence is lower) gets the cue at
   the end of the sentence (the action fires when the sentence ends; the spoken text is unchanged).
+* ``cue_inserted`` (2026-12-13): the same with a higher cue in the sentence: ``@n`` goes right before the lowest cue
+  above it, so the action fires together with that one, still after the actions before it.
 * ``slot_fig``: ``{=W.x}`` naming a figure that does not exist, or one without ``x``, while exactly one figure has
   ``x`` (a fact for ``=``, a proof for ``?``), names that figure (the same value).
 * ``qa_reserved``: ``qa _fallback`` / ``qa _filler`` written with trigger phrases lose them; a missing ``qa _fallback``
@@ -123,6 +125,10 @@ class _Walk:
                 if cue not in have and cue > max(have, default=0):
                     out[say] = out[say].rstrip() + f"@{cue}"
                     self.n["cue_added"] += 1
+                elif cue not in have:  # a later cue is there: the action fires with it (just before it)
+                    nxt = min(c for c in have if c > cue)
+                    out[say] = re.sub(rf"@{nxt}(?!\d)", f"@{cue}@{nxt}", out[say], count=1)
+                    self.n["cue_inserted"] += 1
             out.append(line)
         return out
 

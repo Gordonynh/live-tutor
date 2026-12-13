@@ -7,10 +7,13 @@ answers, so ``meta.json`` ``calls[].causes`` and the eval report keep the ids al
     → {"P3": 1, "讲法:跳步": 1, "1:tag_dup": 1}
 
 Ids: ``规则X`` diagnostics give ``X`` (``P``, ``P1`` … ``P4``, ``G2`` … ``G6``, ``F``), a numbered rule with the kind
-of error when ``_PLAIN`` knows it (``2:number_unsourced``); rule 1 always has a kind (``_RULE1``: ``1:tag_dup``,
-``1:tag_wiped``, ``1:cue_missing``, ``1:slot_unknown``, ``1:fig_unknown`` …, ``1:other`` for the rest); a ``[讲法]`` finding gives
-``讲法:重复`` / ``讲法:跳步`` / ``讲法:照读`` / ``讲法:留余地`` / ``讲法:展开图太早``; ``[核验]`` gives ``核验``; ``[课纲]`` (stanza ids against the scheme) gives
-``scheme_id``; the compiler's plain-text errors fall into the categories of ``_PLAIN`` (first match); anything else is ``other``.
+of error when ``_PLAIN`` knows it (``2:number_unsourced``, ``2:said_early``); rule 1 always has a kind (``_RULE1``:
+``1:tag_dup``, ``1:tag_wiped``, ``1:cue_missing``, ``1:slot_unknown``, ``1:fig_unknown`` …, ``1:other`` for the rest); a
+``[讲法]`` finding gives ``讲法:重复`` / ``讲法:跳步`` / ``讲法:照读`` / ``讲法:留余地`` / ``讲法:展开图太早``; ``[核验]``
+gives ``核验:<kind>`` (``_VET``: ``核验:arith``, ``核验:step``, ``核验:solutions`` …; plain ``核验`` when the counter is
+none of them); ``[课纲]`` gives the kind of the scheme check's finding (``_SCHEME``: ``scheme:long``,
+``scheme:ask_unused``, ``scheme:number`` …) or, for the stanza ids against the scheme, ``scheme_id``; the compiler's
+plain-text errors fall into the categories of ``_PLAIN`` (first match); anything else is ``other``.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ _PLAIN: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k
     ("slot_unknown", r"^(事实|断言) \S+ 不存在|不是一个 ask|名字 \S+ 还没有定义"),
     ("entity_unknown", r"不是图中的实体|呈现层不能新增实体|^点 \S+ 还没有定义"),
     ("anchor", r"^锚点 |材料锚点|^引文"),
+    ("said_early", r"后面的句子才写上板"),
     ("number_unsourced", r"没有出现在题目原文里|板上和题目里都没有这个数"),
     ("eq_continuation", r"以「=」等关系符开头的 eq"),
     ("qa_shape", r"^qa |_fallback|_filler|下划线开头的 qa"),
@@ -67,6 +71,36 @@ _RULE1: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k
     ("name_unknown", r"还没有定义|不是一个 ask|不是一个数|不是数|之后才能用"),
 ))
 
+# ``[核验]``: the kind of the vet layer's counter (kernel/vet/claims.py, units.py), told apart by its fixed words; the
+# first match wins (a chain step before an arithmetic one: 「和上一步不等价」 also names values).
+_VET: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
+    ("unit", r"量纲不一致"),
+    ("step", r"和上一步不等价"),
+    ("rewrite", r"不是恒等变形"),
+    ("solutions", r"这里的解是|丢掉了解|这里画的是"),
+    ("approx", r"精确值约为"),
+    ("set", r"不在这个集合里"),
+    ("arith", r"左边等于 .*右边等于"),
+))
+
+# ``[课纲]``: the scheme step's own findings (``scheme.parse_scheme`` / ``check_scheme``), one kind each, the first match
+# wins; what is left (the stanza ids against the scheme, ``scheme.script_diagnostics``) stays ``scheme_id``.
+_SCHEME: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
+    ("parts", r"^parts 要有"),
+    ("ids", r"^段的 id 要依次是"),
+    ("kinds", r"^讲题课的这四类段都要有"),
+    ("empty", r"要写一句话，不能为空"),
+    ("long", r"不能超过 \d+ 个字"),
+    ("number", r"里有题目原文没有的数"),
+    ("fact_unknown", r"\.facts：.* 不在内核事实里"),
+    ("poll", r"poll\.expect"),
+    ("ask_unused", r"^这些 ask 没有被任何一段用到"),
+    ("net_early", r"是展开图里的量"),
+    ("verify", r"verify"),
+    ("answer", r"^answer"),
+    ("json", r"JSON|缺少这个键|多了这个键|取值不在允许的范围里|应该是(字符串|数组)|格式不对"),
+))
+
 
 def cause_of(diag: str) -> str:
     """The rule id / category of one diagnostic (never any of its text)."""
@@ -74,9 +108,10 @@ def cause_of(diag: str) -> str:
     if d.startswith("[讲法]"):
         return next((f"讲法:{k}" for k, pat in _TEACH if pat.search(d)), "讲法")
     if d.startswith("[核验]"):
-        return "核验"
+        return next((f"核验:{k}" for k, pat in _VET if pat.search(d)), "核验")
     if d.startswith("[课纲]"):
-        return "scheme_id"
+        body = d[len("[课纲]"):].strip()
+        return next((f"scheme:{k}" for k, pat in _SCHEME if pat.search(body)), "scheme_id")
     rule = next((m.group(1) for m in _RULE.finditer(d) if m.group(1)), None)
     body = _BRACKET.sub("", d)
     if rule == "1":

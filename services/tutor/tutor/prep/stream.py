@@ -219,7 +219,9 @@ def compile_with(toolchain: Toolchain, src: str, bundle: MaterialBundle, problem
 
     A toolchain that takes them gets them. ``prep/toolchain.py`` (WP6-M) does not yet: for the real one (it has a
     ``kernel``) the same call is made to ``boardscript.compile_detailed`` with the same options it uses
-    (strict quotes, rule G4 an error in strict rounds, the dual mark applied to the kernel). Any other toolchain
+    (strict quotes, rule G4 a warning only, the dual mark applied to the kernel). G4 was still an error in strict rounds
+    here after the toolchain made it a warning (dffa238): every streamed / harness prep with a scheme spent repairs on
+    it that a stanza could not fix (the vet layer's own blind spots, 2026-12-13 eval: G4×4). Any other toolchain
     (the test stand-ins) compiles the whole script without them."""
     fn = toolchain.compile
     kw: dict = {"dual": dual} if dual is not None else {}
@@ -237,7 +239,7 @@ def compile_with(toolchain: Toolchain, src: str, bundle: MaterialBundle, problem
     try:
         out = boardscript.compile_detailed(
             src, k, [bundle.index], problem_text=problem, materials={ALIAS: bundle.material}, strict_checks=strict,
-            strict_quotes=True, open_rule="error" if strict else "warn", scheme=scheme, partial=partial)
+            strict_quotes=True, open_rule="warn", scheme=scheme, partial=partial)
     except boardscript.ScriptError as e:
         raise ScriptError([str(d) for d in e.diags]) from e
     except Exception as e:  # noqa: BLE001 - model input must never crash prep (V05-A §6.2)

@@ -242,6 +242,9 @@ class Env:
     domains: dict = field(default_factory=dict)  # Symbol → (kind, Set)
     facts: dict = field(default_factory=dict)  # "W.s" → (value, model flag)
     refs: list = field(default_factory=list)
+    # 2026-12-13: relations of the problem text with a known list of solutions (a finite set, or a few periods of a
+    # periodic one: tan α = 2 → atan 2 + kπ, k = -2…2), which ``Ref`` cannot hold as a set: Symbol → [(samples, key)]
+    givens: dict = field(default_factory=dict)
     declared: set = field(default_factory=set)  # names of calc vars
     exprs: list = field(default_factory=list)  # function bodies and expression facts: what a_n / S_n stand for
     fp: str = ""
@@ -540,14 +543,64 @@ def _premise_spans(problem: str) -> list[tuple[int, int]]:
     return spans
 
 
+# 2026-12-13: a problem typed (or transcribed) without $…$ still states relations: 「已知tanα=2」, 「解不等式x^2-5x+6>0」.
+# A run of formula characters with a relation symbol (= < > ≤ ≥ ≠), between Chinese text and punctuation, is read as one
+# when every letter run in it is unambiguous: one letter, a function name, or a function name and one letter (sinx); a
+# letter run like AB, cm or a1 (a product? a unit? a subscript?) makes the run unreadable and it anchors nothing.
+_PLAIN_RUN = re.compile(r"[A-Za-z0-9.α-ωΑ-Ωπ√²³^_+\-−*×·/÷()（）=＝<>＜＞≤≥≠⩽⩾ ]+")
+_PLAIN_REL = re.compile(r"[=＝<>＜＞≤≥≠⩽⩾]")
+_PLAIN_FUNC = ("arcsin", "arccos", "arctan", "sin", "cos", "tan", "cot", "sec", "csc", "ln", "lg", "log", "exp")
+_LETTERS = re.compile(r"[A-Za-z]+")
+_NOT_PLAIN_BEFORE = frozenset("∠△▲⊙□弧$\\{[|")
+_NOT_PLAIN_AFTER = frozenset("°′″%‰$\\}]|")
+
+
+def plain_relations(problem: str) -> list[tuple[int, str]]:
+    """(offset, LaTeX) of the relations written without ``$`` in the problem text (outside its ``$…$`` spans)."""
+    blank = _MATH.sub(lambda m: " " * len(m.group()), problem)
+    out: list[tuple[int, str]] = []
+    for m in _PLAIN_RUN.finditer(blank):
+        run = m.group().strip()
+        before, after = blank[m.start() - 1:m.start()], blank[m.end():m.end() + 1]
+        if before in _NOT_PLAIN_BEFORE or after in _NOT_PLAIN_AFTER:  # ∠A=60°, AB=2cm: not a plain relation
+            continue
+        if not _PLAIN_REL.search(run) or not re.search(r"[A-Za-zα-ωΑ-Ωπ]", run):
+            continue
+        sides = [x.strip() for x in _PLAIN_REL.split(run)]
+        if any(not x for x in sides):
+            continue
+        tex, ok = [], True
+        pos = 0
+        for lm in _LETTERS.finditer(run):
+            word, rest = lm.group(), ""
+            nxt = run[lm.end():lm.end() + 1]
+            fn = next((f for f in _PLAIN_FUNC if word.startswith(f)), None)
+            if len(word) == 1:
+                conv = word
+            elif fn is not None and len(word) - len(fn) <= 1:
+                conv, rest = "\\" + fn + " ", word[len(fn):]
+            else:
+                ok = False
+                break
+            if nxt.isdigit() and not (fn is not None and not rest):  # a1, x2: a subscript or a product?
+                ok = False
+                break
+            tex.append(run[pos:lm.start()] + conv + rest)
+            pos = lm.end()
+        if ok:
+            out.append((m.start() + m.group().index(run), "".join(tex) + run[pos:]))
+    return out
+
+
 def _problem_refs(env: Env, problem: str) -> None:
     problem = problem or ""
     skip = _premise_spans(problem)
-    for m in _MATH.finditer(problem):
-        if any(a <= m.start() < b for a, b in skip):
+    found = [(m.start(), m.group(1)) for m in _MATH.finditer(problem)] + plain_relations(problem)
+    for start, tex in found:
+        if any(a <= start < b for a, b in skip):
             continue
         try:
-            segs = read(m.group(1), env)
+            segs = read(tex, env)
         except VetOpen:
             continue
         for seg in segs:
@@ -572,6 +625,48 @@ def _problem_refs(env: Env, problem: str) -> None:
             truth = chain.nice(_guarded(solve))
             if truth is not None:
                 env.refs.append(Ref(sym, atoms, truth, "problem", "problem"))
+            samples = _guarded(lambda atoms=atoms, sym=sym, dom=dom: _samples(atoms, sym, dom))
+            if samples:
+                env.givens.setdefault(sym, []).append(samples)
+
+
+_PERIODS = range(-2, 3)  # the solutions of a periodic relation tried: five periods around 0
+_MAX_SAMPLES = 12
+
+
+def _samples(atoms: tuple, sym: sp.Symbol, dom) -> list | None:
+    """Solutions of a plain conjunction of equations that stand for all of them: every element of a finite set, or
+    the solutions of a few periods of an ``ImageSet`` family (``n·π + atan 2``) inside the domain; None when the set
+    is not of these kinds (an interval, a condition set, an inequality)."""
+    if not atoms or any(op != "eq" for op, _, _ in atoms):
+        return None
+    op, lhs, rhs = atoms[0]
+    s = sp.solveset(lhs - rhs, sym, sp.S.Reals)
+    parts = list(s.args) if isinstance(s, sp.Union) else [s]
+    out: list = []
+    for part in parts:
+        if isinstance(part, sp.FiniteSet):
+            out += list(part)
+        elif isinstance(part, sp.ImageSet) and len(part.lamda.variables) == 1 and part.base_sets[0] == sp.S.Integers:
+            out += [part.lamda(k) for k in _PERIODS]
+        else:
+            return None
+    vals = []
+    for v in out:
+        if not (v.is_number and v.is_real) or dom.contains(v) is not sp.true:
+            continue
+        if all(rel_holds(o, a.subs(sym, v), b.subs(sym, v)) for o, a, b in atoms[1:]):
+            vals.append(v)
+    return vals[:_MAX_SAMPLES] or None
+
+
+def rel_holds(op: str, a, b) -> bool:
+    """An equation between two constants, exactly (SymPy's ``simplify``) and then to 30 digits."""
+    d = a - b
+    if d == 0 or sp.simplify(d) == 0:
+        return True
+    v = sp.N(d, 30)
+    return bool(v.is_number and abs(v) < sp.Float("1e-25"))
 
 
 def _units(env: Env, basis: VetBasis) -> None:

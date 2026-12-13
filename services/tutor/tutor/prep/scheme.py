@@ -17,7 +17,13 @@ shape; the checks that need the kernel's fact table are here, with Chinese diagn
   that no earlier part uses (P3, early);
 - aim, titles and briefs carry no number that is not in the problem text (they go into the script as
   ``aim`` / ``brief`` lines, where the compiler's number rules apply too, and prep writes them back on
-  every repair round, so a bad number there could never be repaired in the script step).
+  every repair round, so a bad number there could never be repaired in the script step); in the general tier 0 and 1
+  are free, as in the compiler's own aim / brief check. A brief may have up to ``MAX_BRIEF`` characters (the prompt
+  asks for sixty).
+
+Before the check, ``tidy_scheme`` fixes what is unambiguous in code (2026-12-13, docs/PREP-HARNESS.md §11 item 19):
+renumbered ids, a slot naming the one figure that has the name, an unknown ``facts`` slot dropped, an ask no part
+cites added to the solve part that cites its figure.
 
 The script step then follows the scheme: ``apply_scheme`` writes the aim, every stanza title and brief
 from the scheme into the model's script (no repair round is spent on a reworded title), and
@@ -38,12 +44,18 @@ REQUIRED_KINDS = ("read", "idea", "solve", "recap")  # scheme@v2: verify only wh
 MIN_PARTS, MAX_PARTS = 3, 6
 MAX_TITLE = 16
 MAX_SENTENCE = 60
+# A brief may run past the prompt's sixty characters by a third (2026-12-13): since scheme@v4 / v5 a solve brief names
+# the faces and edge of an unfolding and the points joined, and a wrong option's brief its contradiction, and the model
+# counts Chinese characters loosely (lb85c40b0f2: briefs of 62, 63, 65 characters were sent back three times). The rail
+# shows two lines of the playing part's brief either way; the prompt still asks for sixty.
+MAX_BRIEF = 80
 # Facts that list the things of a figure rather than answer an ``ask`` (chem species / elements, pedigree people).
 NOT_ASKED = frozenset({"species", "element", "individual"})
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
 _STANZA = re.compile(r"^stanza\s+(\S+)(?:\s+(.*))?$")
 _HEADER_KEYS = ("aim", "brief")
 _FENCE = re.compile(r"^\s*```")
+_UNFOLD = re.compile(r"展开|摊平|展成|铺平")  # the brief of the solve part that unfolds a net (teaching._UNFOLDS)
 
 
 class SchemeError(Exception):
@@ -96,6 +108,86 @@ def scheme_text(out: str) -> str:
         return body
 
 
+def tidy_scheme(text: str, results: Mapping[str, KernelResult],
+                net: Collection[str] = ()) -> tuple[str, dict[str, int]]:
+    """Deterministic fixes of a scheme answer before it is checked (docs/PREP-HARNESS.md §11 item 19), only where the
+    intent is unambiguous; nothing said changes (aim, titles, briefs untouched). Returns the text (pretty-printed JSON
+    when anything changed) and the counts (``scheme:<kind>``), never any of the text:
+
+    - ``scheme:ids``: part ids that are not b1, b2, … in order are renumbered (an id is only a position);
+    - ``scheme:slot_fig``: a slot ``V.x`` (in ``facts``, ``answer`` or ``poll.expect``) whose figure does not exist or
+      has no ``x``, while exactly one figure has ``x``, names that figure; a ``facts`` slot that names nothing at all
+      is dropped (``scheme:slot_dropped``; it could never be cited);
+    - ``scheme:ask_added``: an ask no part cites goes into the ``facts`` of the solve part that cites the most of its
+      figure (the first such), else of the last solve part (the stanza writer of the harness would otherwise have to
+      bring it into the last part, whatever that part is about); never into a read / idea part, and never an ask a
+      poll expects (P3).
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text, {}
+    parts = data.get("parts") if isinstance(data, dict) else None
+    if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+        return text, {}
+    n: dict[str, int] = {}
+
+    def count(kind: str) -> None:
+        n[f"scheme:{kind}"] = n.get(f"scheme:{kind}", 0) + 1
+
+    want = [f"b{i}" for i in range(1, len(parts) + 1)]
+    if [p.get("id") for p in parts] != want and MIN_PARTS <= len(parts) <= MAX_PARTS:
+        for p, i in zip(parts, want):
+            p["id"] = i
+        count("ids")
+    facts, proofs = fact_keys(results), proof_keys(results)
+    owners: dict[str, list[str]] = {}
+    for key in facts | proofs:
+        fig, _, name = key.partition(".")
+        owners.setdefault(name, []).append(fig)
+
+    def fixed(slot: object) -> object:
+        if not isinstance(slot, str) or slot in facts or slot in proofs or "." not in slot:
+            return slot
+        figs = owners.get(slot.partition(".")[2], [])
+        if len(figs) == 1:
+            count("slot_fig")
+            return f"{figs[0]}.{slot.partition('.')[2]}"
+        return slot
+
+    for p in parts:
+        if isinstance(p.get("facts"), list):
+            kept = []
+            for slot in p["facts"]:
+                slot = fixed(slot)
+                if isinstance(slot, str) and slot not in facts and slot not in proofs:
+                    count("slot_dropped")
+                    continue
+                if slot not in kept:
+                    kept.append(slot)
+            p["facts"] = kept
+        if isinstance(p.get("poll"), dict) and "expect" in p["poll"]:
+            p["poll"]["expect"] = fixed(p["poll"]["expect"])
+    if "answer" in data:
+        data["answer"] = fixed(data["answer"])
+    cited = {s for p in parts for s in (p.get("facts") if isinstance(p.get("facts"), list) else [])}
+    polled = {p["poll"].get("expect") for p in parts if isinstance(p.get("poll"), dict)}
+    solves = [p for p in parts if p.get("kind") == "solve" and isinstance(p.get("facts"), list)]
+    for ask in sorted(ask_keys(results) - cited - polled):
+        if not solves:
+            break
+        fig = ask.partition(".")[0]  # a net's ask lands in the solve part that already cites the net (or the last one)
+        by_fig = [(sum(1 for s in p["facts"] if s.partition(".")[0] == fig), -k, p) for k, p in enumerate(solves)]
+        best = max(by_fig, key=lambda t: (t[0], t[1]))
+        unfolds = [p for p in solves if _UNFOLD.search(str(p.get("brief", "")))] if (ask in net or fig in net) else []
+        target = best[2] if best[0] else (unfolds or solves)[0 if unfolds else -1]
+        target["facts"].append(ask)
+        count("ask_added")
+    if not n:
+        return text, {}
+    return json.dumps(data, ensure_ascii=False, indent=1), n
+
+
 def parse_scheme(text: str) -> LessonScheme:
     try:
         return LessonScheme.model_validate_json(text)
@@ -133,6 +225,8 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
         d.append(f"[课纲] 讲题课的这四类段都要有：缺 {' '.join(missing)}（read idea solve recap；"
                  "verify 只在有真正的检验时才写）")
     allowed = set(_NUMBER.findall(problem))
+    if tier == "general":  # 0 and 1 are free there, as in the compiler's brief / aim check (「化成 (tanα+1)/(tanα-1)」)
+        allowed |= {"0", "1"}
 
     def sentence(where: str, text: str, limit: int) -> None:
         if not text.strip() or "\n" in text:
@@ -148,7 +242,7 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     used: set[str] = set()
     for i, p in enumerate(parts):
         sentence(f"parts[{i}].title", p.title, MAX_TITLE)
-        sentence(f"parts[{i}].brief", p.brief, MAX_SENTENCE)
+        sentence(f"parts[{i}].brief", p.brief, MAX_BRIEF)
         for slot in p.facts:
             if slot not in facts and slot not in proofs:
                 d.append(f"[课纲] parts[{i}].facts：{slot} 不在内核事实里（写成「图名.名字」，只用内核事实里列出的）")

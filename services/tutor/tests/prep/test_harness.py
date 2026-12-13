@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v5" and meta["prompts"]["qa"] == "qa@v3"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v6" and meta["prompts"]["qa"] == "qa@v4"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -239,8 +239,11 @@ def test_normalize_unit_and_qa_directly():
     assert "@1 eq #e1_2 := b=2" in out and "@1 mark #e1_2" in out and "@2 swap #e1_2 := b=3" in out
     assert "> 标出来。@1" in out and "wipe #r" not in out and "{=W.a10}" in out
     assert nz.unit("stanza b2 y\n> 写。@1\n@1 eq #e2 := c=1", before) == ("stanza b2 y\n> 写。@1\n@1 eq #e2 := c=1", {})
-    # ambiguous: a lower cue missing while a higher one is there, a fact two figures have, a wipe of a tag never written
-    odd = "stanza b2 y\n> 写，@2好。\n@1 eq := c=1\n@2 wipe #zz\n> 值{=X.a}。"
+    # a lower cue missing while a higher one is there: it fires with the higher one (2026-12-13, cue_inserted)
+    low, n = nz.unit("stanza b2 y\n> 写，@2好。\n@1 eq := c=1\n@2 eq := c=2", before)
+    assert n == {"cue_inserted": 1} and "> 写，@1@2好。" in low
+    # ambiguous: a fact two figures have, a wipe of a tag never written
+    odd = "stanza b2 y\n> 写，@2好。\n@2 wipe #zz\n> 值{=X.a}。"
     assert nz.unit(odd, before, {"W": ({"a"}, set()), "V": ({"a"}, set())})[1] == {}
     qa, n = nz.qa("qa q1 为什么\n> 因为，@1这样。\n@1 jot derive #e1 := x\n> 再看@1。\n@1 mark #e1\nqa _fallback 嗯\n> 记下。",
                   before)
@@ -270,11 +273,12 @@ def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
 
 def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert "qa_" in prompt("qa").body and "qa_" in prompt("stanza").body
-    assert prompt("stanza").id == "stanza@v5" and prompt("stanza", 4).id == "stanza@v4"  # the old files stay
+    assert prompt("stanza").id == "stanza@v6" and prompt("stanza", 5).id == "stanza@v5"  # the old files stay
+    assert prompt("stanza", 4).id == "stanza@v4" and prompt("script").id == "script@v7" and prompt("script", 6).id == "script@v6"
     assert prompt("stanza", 3).id == "stanza@v3" and prompt("scheme", 4).id == "scheme@v4"
     assert prompt("script", 5).id == "script@v5"
     assert prompt("stanza", 2).id == "stanza@v2"
-    assert prompt("qa").id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
+    assert prompt("qa").id == "qa@v4" and prompt("qa", 3).id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
 
 
 def test_budget_from_env_and_meter():

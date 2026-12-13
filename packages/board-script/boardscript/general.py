@@ -745,6 +745,11 @@ class GeneralTier:
                     if parts and parts <= known:
                         vet_open = True  # 负二 / 三分之一 made of known digits: said, but not as the board has it
                         continue
+                if v in self._written_after(u):  # said a sentence (or more) before the block that writes it
+                    self.c.err(u.line, 2, f"讲稿说了『{word}』，板上和题目里都没有这个数：它在这一段后面的句子才写上板"
+                                          "（通用档规则 G2：先写后说。把写它的 eq 挂到这一句上，动作的 @n 放在说出这个数之前；"
+                                          "或者这一句先不说这个数）")
+                    continue
                 self.c.err(u.line, 2, f"讲稿说了『{word}』，板上和题目里都没有这个数"
                                       "（通用档规则 G2：讲稿里的数要先写上板、核验通过，或用槽位）")
             if _CHOICE_RE.search(_nfkc(u.own)):
@@ -758,6 +763,14 @@ class GeneralTier:
                 vet_open = True  # G8: a property said without a proof slot and without an ok block under it
             if vet_open:
                 u.utt["vet"] = "open"
+
+    def _written_after(self, u: UttRec) -> set[str]:
+        """The numbers the blocks of later sentences of ``u``'s section write (claims and plain numbers alike)."""
+        out: set[str] = set()
+        for b in self.blocks:
+            if b.sec == u.sec and b.sec_kind == u.sec_kind and b.say is not None and b.say > u.say:
+                out |= b.ok_nums | b.open_nums | {v for _, v in b.nums} | {n for r in b.claims for n in r.nums}
+        return out
 
     def _order_differs(self, u: UttRec, ok_near: list[Block]) -> bool:
         """Two computed values said in the order opposite to the nearby board (「第十项是一百五十五，前十项和是

@@ -176,3 +176,42 @@ def test_harder_identities(t):
 def test_inequality_true_everywhere():
     assert one("none", r"x^2+1>0").state == "ok"
     assert one("none", r"(x-1)^2\ge 0").state == "ok"
+
+
+# ---------------------------------------------------------------- givens of the problem text (2026-12-13)
+
+
+def _plain(problem: str, *parts, prev=None):
+    basis = VetBasis(problem=problem, numbers=[], scenes=[], facts={}, binds={})
+    claims = [rel(k, p, prev=str(k - 1) if (prev and k) else None) for k, p in enumerate(parts)]
+    return run(basis, claims, 20000)
+
+
+def test_a_problem_typed_without_dollars_still_states_its_relations():
+    from kernel.vet.binds import plain_relations
+
+    got = [t for _, t in plain_relations("已知tanα=2，求(sinα+cosα)/(sinα-cosα)的值。解不等式x^2-5x+6>0。")]
+    assert got == ["\\tan α=2", "x^2-5x+6>0"]
+    # unreadable runs anchor nothing: a product or a name (AB), a subscript (a1), a unit (cm), an angle (∠A=60°)
+    assert plain_relations("在△ABC中，AB=2，∠A=60°，a1=2，长3cm=0.03m") == []
+    assert [t for _, t in plain_relations("$x=1$ 且 y=2，sinx+cosx=1/5")] == ["y=2", "\\sin x+\\cos x=1/5"]
+    (v,) = _plain("解不等式x^2-5x+6>0。", r"(x-2)(x-3)>0")
+    assert v.state == "ok"  # a head anchored on the plain-text relation, as on a $…$ one
+
+
+def test_a_line_that_follows_from_a_periodic_given_is_ok():
+    """g10 (弦化切): tan α = 2 has no solution set the chain rules can compare, so every line in α was open / premise. A
+    line true at every solution of the given (five periods of atan 2 + kπ) is ok; a line true at only some of them (the
+    sine's polarity), a conclusion (α = arctan 2) and a wrong line stay open."""
+    problem = "已知tanα=2，求(sinα+cosα)/(sinα-cosα)的值。"
+    vs = _plain(problem, r"\sin\alpha=2\cos\alpha", r"\frac{\tan\alpha+1}{\tan\alpha-1}=\frac{2+1}{2-1}",
+                r"\cos\alpha\neq 0", r"\sin\alpha=\frac{2}{\sqrt{5}}", r"\alpha=\arctan 2", r"\sin\alpha=3\cos\alpha")
+    assert [(v.state, v.why) for v in vs[:3]] == [("ok", None)] * 3
+    assert [v.state for v in vs[3:]] == ["open", "open", "open"]
+    # in a chain: the step from the given is ok, a wrong step after it is not
+    vs = _plain(problem, r"\frac{\sin\alpha+\cos\alpha}{\sin\alpha-\cos\alpha}=\frac{2\cos\alpha+\cos\alpha}{2\cos\alpha-\cos\alpha}",
+                r"\frac{2\cos\alpha+\cos\alpha}{2\cos\alpha-\cos\alpha}=\frac{3\cos\alpha}{\cos\alpha}=4", prev=True)
+    assert vs[0].state == "ok" and vs[1].state != "ok"
+    # a conditional clause is no given (若 … 时)
+    (v,) = _plain("若tanα=2时，求sinα。", r"\sin\alpha=2\cos\alpha")
+    assert v.state == "open"

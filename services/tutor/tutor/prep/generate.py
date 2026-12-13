@@ -40,7 +40,7 @@ from .materials import MaterialBundle
 from .pictures import writer_rules
 from .prompts import (GENERAL_EXAMPLE, KIND_EXAMPLE, RULES, RULES_GENERAL, SCRIPT_MODE, card_block, card_rules,
                       cheatsheet, example, guess_kind, prompt)
-from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text,
+from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text, tidy_scheme,
                      script_diagnostics)
 from .teaching import check_teaching, net_keys
 from .toolchain import Compiled, DualMark, ScriptError, Toolchain, compiled_dual, plain_same
@@ -410,6 +410,9 @@ class _Job:
     # kind (picks fig's example instead of ``guess_kind``); None = no card, the requests are today's
     card: str | None = None
     card_figure: str | None = None
+    # deterministic fixes made before a check outside the stanzas (scheme.tidy_scheme: ``scheme:<kind>`` → count);
+    # the harness adds them to ``harness.normalized``
+    normalized: dict[str, int] = field(default_factory=dict)
 
     def say(self, status: str, progress: PrepProgress) -> None:
         if progress.step == "repair":  # a repair round asked, whatever the step ends with
@@ -549,7 +552,13 @@ async def write_scheme(job: _Job, fig_src: str, results: dict[str, KernelResult]
         "</kernel_facts>\n\n请写出这节课的课纲（只输出 JSON）。"), max_tokens=SCHEME_MAX_TOKENS)
     job.used("scheme")
     try:
-        step = await job.step("scheme", "课纲 JSON", req, scheme_text,
+        def build(out: str) -> str:
+            text, n = tidy_scheme(scheme_text(out), results, net)
+            for k, v in n.items():
+                job.normalized[k] = job.normalized.get(k, 0) + v
+            return text
+
+        step = await job.step("scheme", "课纲 JSON", req, build,
                               lambda src, strict: read_scheme(src, results, job.problem, tier, net),
                               max_attempts=1 + MAX_SCHEME_FIXES, check_step=None)
     except StepFailed as e:

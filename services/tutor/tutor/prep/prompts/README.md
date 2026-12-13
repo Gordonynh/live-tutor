@@ -27,6 +27,7 @@
 | `script@v6` / `stanza@v5`（讲法 2026-12） | lesson_writer | 在 script@v5 / stanza@v4 上加：判断选项错要给决定性的理由（假设成立推出矛盾，或具体反例），不说「不一定」「推不出」「无法确定」；展开图只在讲展开的那一段出现（审题、思路段不 show / mark、不说展开图里的数）；角用度说、用度写（`{=F.phi}` 默认角度制，`:rad` 才是弧度）。确定性检查 `[讲法] 留余地`、`[讲法] 展开图太早` 见 `teaching.py` |
 | `analyze@v1`（备课 harness 第 2 阶段） | task | 题目（+ 锚点摘要、照片校对稿）→ `ProblemCard` JSON：已知条件的原文摘录（带锚点）、每一问 / 每个选项问什么和要用的方法、讲题要单独说到的量和含义、该画的图。不解题、不写答案、不判对错；卡片里的数都要在原文里（`harness/analyze.py` 的 `check_card`）。只在 `task` 角色有自己的模型时跑（`LT_PREP_ANALYZE`），见 `docs/PREP-HARNESS.md` §11 第 18 条 |
 | `fig@v4` / `scheme@v6`（题目卡片） | lesson_writer | 和 `fig@v3` / `scheme@v5` 逐字相同，只多一个 `{{card_rules}}`：没有卡片时为空（渲染出的系统提示和旧版逐字节相同），有卡片时是 `prompts.CARD_RULES`，user 消息里多一段 `<problem_card>`。卡片只当读题提示；每个要单独说到的量一个 ask（两个量相等也各一个）；每一问有 ask 或 prove；方法提示展开图、solid3d 度量；课纲的 facts 用量自己的槽位。改 `CARD_RULES` 等于改这两个提示词，要加新版本 |
+| `stanza@v6` / `script@v7` / `qa@v4`（修复原因 2026-12-13） | lesson_writer | 文件和 `stanza@v5` / `script@v6` / `qa@v3` 逐字相同，变的是它们的 `{{mode}}`（`SCRIPT_MODE["general"]`）：先写后说（说出一个算出来的数的那一句就挂上写它的 eq，`@n` 在说数之前）；板书文字里的数要核对得了（jot 的结论写槽位，已知条件写成式子，文字里单独一个数会标「未核验」）。改 `SCRIPT_MODE` 等于改所有带 `{{mode}}` 的提示词，要给最新的几个加新版本。见 `docs/PREP-HARNESS.md` §11 第 19 条 |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的
 `{{占位}}` 由代码填，占位名写在头里的 `inputs`。系统提示的固定结构（MVP-ARCH §6）：角色 → 输出格式（只许输出脚本）

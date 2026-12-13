@@ -71,6 +71,15 @@ message carries as ``<problem_card>``). The card's rules: a reading aid, never a
 even when two are equal (``AO`` and the height ``hc`` both √2: two asks, two slots); each part has an ask or a prove;
 the method families lead to the net block and the solid3d measures; the scheme's facts use each quantity's own slot.
 Changing ``CARD_RULES`` changes ``fig@v4`` / ``scheme@v6``: add a new version instead.
+
+Repair causes, 2026-12-13 (docs/PREP-HARNESS.md §11 item 19): ``stanza@v6``, ``script@v7`` and ``qa@v4`` are the files
+before word for word; what changed is ``SCRIPT_MODE["general"]`` (their ``{{mode}}``): 先写后说 (the sentence that says a
+computed number carries the eq that writes it; ``2:said_early``), an intermediate result said aloud is written in the
+same eq (the old line said 「简单的算术口头带过」, which rule G2 then refused: ``2:number_unsourced``), and numbers in
+board text are written where the vet layer can check them (a jot's conclusion as a slot, a given as a formula; a number
+alone in prose is open / text). ``scheme@v7``: a brief is shown to the student in the scheme rail, so no computed number
+(results, intermediate results, exponents, term counts) with an example of each (``scheme:number``).
+Changing ``SCRIPT_MODE`` changes every prompt with ``{{mode}}``: add new versions of the newest ones.
 """
 
 from __future__ import annotations
@@ -324,9 +333,10 @@ SCRIPT_MODE = {
 - 表格、术语签、行内强调、#标签都可以用，但表格里的数也必须是槽位。""",
     "general": """## 这节课的档位：通用档
 - 脚本头已经有 tier general，不要改。这道题不在模板里：板上可以直接写式子和数（eq、jot 里的 $…$、tab 的格子），式子会在后台用符号计算核对，写错的会退回给你改；核对不了的照常显示，不影响讲课。
-- 能用槽位就用槽位：calc 算出的量写 {=W.a10}（天然已核验）；板上只写关键的几步（一步一个 eq），简单的算术口头带过，不要把每一步都写成式子。
+- 能用槽位就用槽位：calc 算出的量写 {=W.a10}（天然已核验）；板上只写关键的几步（一步一个 eq），简单的算术并进同一条 eq（`S=\\frac{1}{2}\\times6\\times4=12`），不要每一小步各写一条。讲稿里说出的中间结果（「六乘四是二十四」）也必须写在这一句或上一句的式子里，不写就不要说出这个数。
 - 表格的表头写成 n | 1 | 2 | 3 / a_n | … 这样能对上 calc 里 func a(n) 的形式，内核会逐格核对。
-- 讲稿说出来的数必须在题目原文、槽位，或者这一句、上一句写上板的式子里出现过。
+- 讲稿说出来的数必须在题目原文、槽位，或者这一句、上一句写上板的式子里出现过。先写后说：说出一个算出来的数的那一句，就挂上写它的 eq（动作的 @n 放在说出这个数之前），不要等到下一句才写。
+- 板书文字里的数也要核对得了：jot 的结论写槽位（「所求的值为 {=W.v}」），已知条件写成式子（「已知 $x+y=5$」）；只在文字里写一个数（「值为 $7$」「边长等于 **4**」）核对不了，会标「未核验」。
 - 文字推理得出的结论（「所以数列递增」）照常讲清理由，语气肯定；不说「不一定」「我们再验证一下」「不能保证」这类留余地的话。""",
 }
 

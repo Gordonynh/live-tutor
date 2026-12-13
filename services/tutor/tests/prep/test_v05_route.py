@@ -408,7 +408,7 @@ async def test_a_calc_only_model_layer_is_the_general_tier_with_scheme_and_dual(
     steps = [s.progress.step for s in states if s.progress and s.status == "model"]
     assert steps == ["fig", "scheme", "vet", "script"]
     assert final.tier == "general" and final.dual == "agree" and meta["dual"] == "agree"
-    assert meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v6", "dual": "dual@v1", "script": "script@v6"}
+    assert meta["prompts"] == {"fig": "fig@v4", "scheme": "scheme@v7", "dual": "dual@v1", "script": "script@v7"}
     dual_req = model.texts[2]
     assert "fig W calc" not in dual_req and "a10" not in dual_req  # never the first calc
     # FIX5 #12: the goal is one sentence about the answer ask itself, not the lesson's aim (two quantities)
@@ -539,6 +539,45 @@ def test_scheme_checks():
     with pytest.raises(SchemeError) as e:
         read_scheme('{"aim": "x", "parts": [], "extra": 1}', r, PROBLEM)
     assert any("extra" in x for x in e.value.diagnostics)
+
+
+def test_tidy_scheme_fixes_what_is_unambiguous_before_the_check():
+    """2026-12-13 (lb85c40b0f2: the scheme went back twice for asks no part cited): renumbered ids, a slot naming the
+    one figure that has the name, an unknown slot dropped, an uncited ask added to the solve part that cites its figure
+    (never read / idea). Counts only; the text is untouched when nothing changed."""
+    from tutor.prep.scheme import tidy_scheme
+
+    r = results_of()
+    good = json.dumps(SCHEME, ensure_ascii=False)
+    assert tidy_scheme(good, r) == (good, {})
+    assert tidy_scheme("not json", r) == ("not json", {})
+    parts = [dict(p) for p in SCHEME["parts"]]
+    parts[0]["id"] = "b0"
+    parts[2]["facts"] = ["V.a10", "W.nope"]  # V does not exist; W has no nope
+    parts[3]["kind"], parts[3]["facts"], parts[4]["facts"] = "solve", [], []  # W.s10 cited by nobody
+    text, n = tidy_scheme(json.dumps({**SCHEME, "parts": parts, "answer": "V.s10"}, ensure_ascii=False), r)
+    assert n == {"scheme:ids": 1, "scheme:slot_fig": 2, "scheme:slot_dropped": 1, "scheme:ask_added": 1}
+    fixed = read_scheme(text, r, PROBLEM, "general")
+    assert [p.id for p in fixed.parts][:2] == ["b1", "b2"] and fixed.answer == "W.s10"
+    assert fixed.parts[2].facts == ["W.a10", "W.s10"]  # the solve part that already cites W
+    # a net's ask goes to the solve part that unfolds when no part cites the net yet
+    unfold = [dict(p) for p in SCHEME["parts"]]
+    unfold[3] = {**unfold[3], "kind": "solve", "brief": "把侧面展开成平面图求和", "facts": []}
+    unfold[2], unfold[4] = {**unfold[2], "facts": []}, {**unfold[4], "facts": []}
+    text, n = tidy_scheme(json.dumps({**SCHEME, "parts": unfold}, ensure_ascii=False), r, net={"W"})
+    got = json.loads(text)["parts"]
+    assert got[3]["facts"] == ["W.a10", "W.s10"] and got[2]["facts"] == [] and n == {"scheme:ask_added": 2}
+
+
+def test_brief_may_run_to_eighty_characters_and_general_tier_briefs_may_say_0_and_1():
+    r = results_of()
+    long = {**SCHEME, "parts": [{**p, "brief": "由" * 75} if p["id"] == "b3" else p for p in SCHEME["parts"]]}
+    assert check_scheme(LessonScheme.model_validate(long), r, PROBLEM, "general") == []
+    longer = {**SCHEME, "parts": [{**p, "brief": "由" * 81} if p["id"] == "b3" else p for p in SCHEME["parts"]]}
+    assert any("不能超过 80 个字" in x for x in check_scheme(LessonScheme.model_validate(longer), r, PROBLEM, "general"))
+    one = {**SCHEME, "parts": [{**p, "brief": "化成 n-1 的式子"} if p["id"] == "b3" else p for p in SCHEME["parts"]]}
+    assert check_scheme(LessonScheme.model_validate(one), r, PROBLEM, "general") == []
+    assert any("题目原文没有的数 1" in x for x in check_scheme(LessonScheme.model_validate(one), r, PROBLEM, "exact"))
 
 
 def _parts(**kinds_facts):
@@ -675,7 +714,8 @@ def test_dual_kernel_marks_only_the_answer_of_its_block():
 
 def test_prompts_v05_load_and_carry_their_markers():
     # 展开图: fig@v3; 讲法 2026-12: scheme@v5 script@v6; 题目卡片 (harness phase 2): fig@v4 scheme@v6
-    for name, version in (("fig", 4), ("scheme", 6), ("dual", 1), ("script", 6), ("repair", 2)):
+    # 修复原因 2026-12-13: scheme@v7, script@v7
+    for name, version in (("fig", 4), ("scheme", 7), ("dual", 1), ("script", 7), ("repair", 2)):
         p = prompt(name)
         assert p.id == f"{name}@v{version}" and p.role == "lesson_writer" and MARKERS[name] in p.body
         assert not [m for k, m in MARKERS.items() if k != name and m in p.body]

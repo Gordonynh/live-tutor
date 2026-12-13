@@ -124,6 +124,20 @@ def test_a_repair_row_names_the_rules_that_sent_it_back_and_no_text():
     assert cause_of("第7行 [讲法] 留余地：这一句判断选项对错，却说「不一定」。") == "讲法:留余地"
     assert cause_of("第4行 [讲法] 展开图出现得太早：「审题」这一段用了展开图（F.net(EBC,ECD)）。") == "讲法:展开图太早"
     assert all(not any(w in k for w in ("29", "解得", "e1", "zz", "三十一", "首项")) for k in got)
+    # 2026-12-13: the scheme step's findings, the vet layer's counters and a number said before it is written have kinds
+    kinds = {"[课纲] parts[2].brief 不能超过 80 个字，现在是 82 个字": "scheme:long",
+             "[课纲] parts[4].brief 里有题目原文没有的数 16：课纲里不写算出来的数": "scheme:number",
+             "[课纲] 这些 ask 没有被任何一段用到：N.bd": "scheme:ask_unused",
+             "[课纲] parts[2].facts：F.pa 不在内核事实里（写成「图名.名字」）": "scheme:fact_unknown",
+             "[课纲] parts.0.kind：取值不在允许的范围里": "scheme:json", "[课纲] 不是一个合法的 JSON 对象": "scheme:json",
+             "[课纲] answer：W.x 不是内核算出的量": "scheme:answer", "第2行 [课纲] 少了课纲里的段：b5": "scheme_id",
+             "第3行 [核验] 公式行「3\\times4=13」不成立：左边等于 12，右边等于 13": "核验:arith",
+             "第3行 [核验] 公式行「x=3」不成立：和上一步不等价，丢掉了解 x=1": "核验:step",
+             "第3行 [核验] 公式行「…」不成立：这不是恒等变形：x=0 时左边等于 3，右边等于 9": "核验:rewrite",
+             "第3行 [核验] 公式行「x=4」不成立：这里的解是 x=4，演算的解是 x=1 或 x=3": "核验:solutions",
+             "第4行 [规则2] 讲稿说了『二十七』，板上和题目里都没有这个数：它在这一段后面的句子才写上板（…）": "2:said_early",
+             "第4行 [规则2] 讲稿说了『二十七』，板上和题目里都没有这个数（通用档规则 G2：…）": "2:number_unsourced"}
+    assert {d: cause_of(d) for d in kinds} == kinds
     token = CALLS.set([])
     try:
         base = ModelRequest(role="script", system="s", messages=[Msg(role="user", content="u")], prompt="stanza@v2",

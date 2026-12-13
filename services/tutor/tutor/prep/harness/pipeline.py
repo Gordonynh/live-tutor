@@ -254,8 +254,9 @@ class HarnessRun(stream._Run):
 
     def summary(self, legacy_script: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {"units": self.session.summary(), "calls": dict(self.calls), "budget": self.meter.summary()}
-        if self.normalized:
-            out["normalized"] = dict(self.normalized)
+        normalized = Counter(self.job.normalized) + self.normalized  # the scheme's (tidy_scheme) and the stanzas'
+        if normalized:
+            out["normalized"] = dict(normalized)
         if legacy_script:
             out["legacy_script"] = True  # no scheme: written by the legacy streamed request
         return out

@@ -164,11 +164,13 @@ def test_without_a_task_model_the_harness_sends_todays_fig_and_scheme_requests(t
     assert fig.system == prompt("fig", 3).render(cheatsheet=cheatsheet("model"), rules=generate.RULES,
                                                  example=example(run.deps.examples_dir or _examples(), "calc",
                                                                  figs_only=True))
-    assert scheme.system == prompt("scheme", 5).render(tier_hint=generate.TIER_HINT["general"])
+    # scheme@v7 (2026-12-13) changed one rule; without a card its {{card_rules}} is empty, as scheme@v6's (= scheme@v5)
+    assert scheme.system == prompt("scheme").render(tier_hint=generate.TIER_HINT["general"], card_rules="")
+    assert prompt("scheme", 6).render(tier_hint="", card_rules="") == prompt("scheme", 5).render(tier_hint="")
     assert all("<problem_card>" not in m.text for c in chat.calls for m in c.messages)
     meta = _meta(run)
     assert "card" not in meta["harness"] and "analyze" not in meta["prompts"]
-    assert meta["prompts"]["fig"] == "fig@v4" and meta["prompts"]["scheme"] == "scheme@v6"
+    assert meta["prompts"]["fig"] == "fig@v4" and meta["prompts"]["scheme"] == "scheme@v7"
     assert not any(r["step"] == "analyze" for r in meta["calls"])
     assert not (run.folder / "card.json").exists()
 

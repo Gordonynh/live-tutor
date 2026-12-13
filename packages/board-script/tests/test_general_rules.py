@@ -271,6 +271,17 @@ def test_g2_number_said_but_nowhere_is_an_error():
     assert any(m.startswith("第17行 [规则2] 讲稿说了『七十七』，板上和题目里都没有这个数") for m in msgs)
 
 
+def test_g2_number_said_before_the_sentence_that_writes_it_says_so():
+    """2026-12-13: a number said a sentence before the eq that writes it is still an error (先写后说), but the message
+    says it is written later, so the repair moves the eq up instead of guessing (prep counts it as ``2:said_early``)."""
+    early = BASE.replace("> 所以 @1 第十项就是它。", "> 第十项是二加二十七。\n> @1 写出来。\n@1 eq := 2+27=29")
+    msgs = errors(early)
+    assert any("讲稿说了『二十七』" in m and "后面的句子才写上板" in m for m in msgs), msgs
+    never = BASE.replace("> 所以 @1 第十项就是它。", "> 第十项是二加二十七。")  # never written: the old message
+    msgs = errors(never)
+    assert any("讲稿说了『二十七』" in m and "后面的句子" not in m for m in msgs), msgs
+
+
 def test_g2_numbers_from_problem_and_slots_are_free():
     body = BASE.replace("> 所以 @1 第十项就是它。", "> 首项是二，公差是三，@1 第十项是二十九。")
     out, _ = build(body)
