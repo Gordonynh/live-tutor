@@ -10,7 +10,8 @@ shape; the checks that need the kernel's fact table are here, with Chinese diagn
   checked ask or a proof, and in the exact tier, with no checked ask and no proof in the kernel, there can be no
   verify part (in the general tier the vet layer checks what it writes): the guard of 检验 against made-up numbers
   stays, a filler 检验 (「both sides are equal」 and repeated conclusions) goes;
-- every slot in ``facts`` exists; every ask is used by some part (rule 6, early);
+- every slot in ``facts`` exists; every ask is used by some part (rule 6, early); a read / idea part cites nothing of an
+  unfolded net (展开图, 2026-12: its values often hold only under the condition of the option that unfolds);
 - ``answer`` names an ask (required when the model layer has a ``check``, and in the general tier whenever a
   calc block has asks: FIX5 #4); a poll's ``expect`` is a fact
   that no earlier part uses (P3, early);
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from pydantic import ValidationError
 
@@ -117,8 +118,9 @@ _ERROR_ZH = {
 
 
 def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], problem: str,
-                 tier: str = "exact") -> list[str]:
-    """Diagnostics of a parsed scheme against the fact table (empty: good)."""
+                 tier: str = "exact", net: Collection[str] = ()) -> list[str]:
+    """Diagnostics of a parsed scheme against the fact table (empty: good). ``net``: the figures of an unfolded net and
+    the facts its ``net`` line folds in (``N``, ``W.hc``; ``teaching.net_keys``): a read / idea part may not cite them."""
     d: list[str] = []
     parts = scheme.parts
     if not MIN_PARTS <= len(parts) <= MAX_PARTS:
@@ -159,6 +161,11 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     unused = sorted(asks - used)
     if unused:
         d.append(f"[课纲] 这些 ask 没有被任何一段用到：{' '.join(unused)}")
+    for i, p in enumerate(parts):
+        early = [f for f in p.facts if f in net or f.partition(".")[0] in net] if p.kind in ("read", "idea") else []
+        if early:
+            d.append(f"[课纲] parts[{i}].facts：{' '.join(early)} 是展开图里的量（或画展开图要用的量），只放进讲把侧面展开的"
+                     "那个 solve 段：它常常要用那个选项才给的条件。审题、思路段只说要判断什么、用什么方法，不引用它")
     checked = (checked_keys(results) & facts) | proofs
     for i, p in enumerate(parts):
         if p.kind != "verify":
@@ -180,10 +187,11 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     return d
 
 
-def read_scheme(text: str, results: Mapping[str, KernelResult], problem: str, tier: str = "exact") -> LessonScheme:
+def read_scheme(text: str, results: Mapping[str, KernelResult], problem: str, tier: str = "exact",
+                net: Collection[str] = ()) -> LessonScheme:
     """Parse and check; raises SchemeError with the diagnostics."""
     scheme = parse_scheme(text)
-    diags = check_scheme(scheme, results, problem, tier)
+    diags = check_scheme(scheme, results, problem, tier, net)
     if diags:
         raise SchemeError(diags)
     return scheme

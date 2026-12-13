@@ -121,6 +121,8 @@ def test_a_repair_row_names_the_rules_that_sent_it_back_and_no_text():
     assert got == {"P3": 1, "讲法:跳步": 1, "1:tag_dup": 1, "1:slot_unknown": 1, "G2": 1, "核验": 1, "scheme_id": 1,
                    "poll_id_dup": 1, "compiler_crash": 1, "other": 1}
     assert cause_of("第3行 [讲法] 这一句把「首项是二」说了两遍：删掉重复的那一半。") == "讲法:重复"
+    assert cause_of("第7行 [讲法] 留余地：这一句判断选项对错，却说「不一定」。") == "讲法:留余地"
+    assert cause_of("第4行 [讲法] 展开图出现得太早：「审题」这一段用了展开图（F.net(EBC,ECD)）。") == "讲法:展开图太早"
     assert all(not any(w in k for w in ("29", "解得", "e1", "zz", "三十一", "首项")) for k in got)
     token = CALLS.set([])
     try:

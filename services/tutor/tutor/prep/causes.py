@@ -9,7 +9,7 @@ answers, so ``meta.json`` ``calls[].causes`` and the eval report keep the ids al
 Ids: ``规则X`` diagnostics give ``X`` (``P``, ``P1`` … ``P4``, ``G2`` … ``G6``, ``F``), a numbered rule with the kind
 of error when ``_PLAIN`` knows it (``2:number_unsourced``); rule 1 always has a kind (``_RULE1``: ``1:tag_dup``,
 ``1:tag_wiped``, ``1:cue_missing``, ``1:slot_unknown``, ``1:fig_unknown`` …, ``1:other`` for the rest); a ``[讲法]`` finding gives
-``讲法:重复`` / ``讲法:跳步`` / ``讲法:照读``; ``[核验]`` gives ``核验``; ``[课纲]`` (stanza ids against the scheme) gives
+``讲法:重复`` / ``讲法:跳步`` / ``讲法:照读`` / ``讲法:留余地`` / ``讲法:展开图太早``; ``[核验]`` gives ``核验``; ``[课纲]`` (stanza ids against the scheme) gives
 ``scheme_id``; the compiler's plain-text errors fall into the categories of ``_PLAIN`` (first match); anything else is ``other``.
 """
 
@@ -21,8 +21,9 @@ from collections import Counter
 _LINE = re.compile(r"^第\d+行\s*")
 _BRACKET = re.compile(r"^\[规则[^\]]*\]\s*")
 _RULE = re.compile(r"规则\s*([A-Z]?\d*[A-Z]?\d?)")
-# teaching.py's three findings, told apart by the fixed words of their messages
-_TEACH = (("重复", re.compile(r"说了两遍")), ("跳步", re.compile(r"没有把式子写上板")), ("照读", re.compile(r"^\[讲法\]\s*照读")))
+# teaching.py's findings, told apart by the fixed words of their messages
+_TEACH = (("重复", re.compile(r"说了两遍")), ("跳步", re.compile(r"没有把式子写上板")), ("照读", re.compile(r"^\[讲法\]\s*照读")),
+          ("留余地", re.compile(r"^\[讲法\]\s*留余地")), ("展开图太早", re.compile(r"展开图出现得太早")))
 # (category, pattern) on the diagnostic without its line prefix; the first match wins.
 _PLAIN: tuple[tuple[str, re.Pattern[str]], ...] = tuple((k, re.compile(p)) for k, p in (
     ("tag_dup", r"^标签 #\w+ 重复定义"),

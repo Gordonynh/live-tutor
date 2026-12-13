@@ -19,7 +19,19 @@ correct lesson still teaches badly, all seen in real prepared lessons:
   runs of ``VERBATIM_RUN`` characters or more, or quote one run of ``VERBATIM_LONG`` characters. The verbatim reading is
   the stanza ``b0``, which the script does not write; the hand-written lessons stay below 0.45 and 16 characters.
 
-All three are ``ScriptError`` diagnostics on the line of the ``>`` sentence, so they go into the repair round
+* ``[讲法] 展开图太早`` (展开图, 2026-12; lesson lb85c40b0f2 showed ``F.net(EBC,ECD)`` in 审题 and said the net's angle
+  in 思路): a stanza before the one that unfolds uses the net. "The net" is a plane2d figure with a ``net`` line (any
+  entity ``N.…`` or slot ``{=N.…}`` of it), the solid3d entity ``F.net(…)`` of its solid, and the facts its ``net`` line
+  folds in (``h=W.hc``: ``{=W.hc}``); such values often hold only under that option's extra condition (「当 AB=AE 时」).
+  "Before" is a read / idea stanza (without a scheme: titled 审题 / 读题 / 思路 / 分析), and every stanza in front of the
+  first other stanza whose brief (or title) says 展开 / 摊平 when there is one. Read off the script (``boardscript.parse``),
+  so a slot counts although it reads out as plain words.
+* ``[讲法] 留余地`` (2026-12): a sentence that gives an option its verdict (选项 B 错, C 对) hedges: 不一定, 未必, 推不出,
+  无法确定, 可能 (not 不可能 / 只可能 / 可能性), 也许, 大概, 应该是 …. A false option needs a decisive reason (a contradiction
+  with a given, or a concrete counterexample), a true one a proof; hedged words are what a student cannot check.
+  Only verdict sentences are looked at (``_VERDICT``), so 「x 可能取的值」 in a probability lesson is never flagged.
+
+All are ``ScriptError`` diagnostics on the line of the ``>`` sentence, so they go into the repair round
 (``repair@v2``) like a compile error. Prep runs them only on strict compiles: the last repair round is not strict, so a
 lesson is never failed or cut over how it teaches. Diagnostics quote the sentence in 「」 (``public_detail`` masks
 that before a progress event); nothing here logs text.
@@ -51,6 +63,21 @@ _RELATION = re.compile(
     r"=|<|>|[≤≥≠≈∥⊥∈⊆]|\\(?:le|ge|leq|geq|leqslant|geqslant|ne|neq|lt|gt|approx|equiv|parallel|perp|sim|cong|in|"
     r"subset|subseteq|Rightarrow|Leftrightarrow)(?![A-Za-z])")
 _BOARD = frozenset({"math", "text", "swap", "tab"})
+EARLY_KINDS = frozenset({"read", "idea"})
+EARLY_TITLES = ("读题", "审题", "思路", "分析")
+_UNFOLDS = re.compile(r"展开|摊平|展成|铺平")
+_FACT_KEY = re.compile(r"(?<![\w.])([A-Z]\w*)\.([A-Za-z_]\w*)")
+# an option's verdict: 「选项 B 错」「C 对」「B 项不正确」「正确的是 A」. The letter stands alone (not the C of BC) and the
+# verdict word ends the clause, so 「A 对 B 的压力」 (physics) and 「B 对应的点」 are not verdicts
+_VERDICT = re.compile(
+    r"(?:选项\s*|(?<![A-Za-z']))[A-D](?![A-Za-z'])\s*(?:项)?\s*"
+    r"(?:应该|应当|大概|可能|也许|或许|恐怕|不一定|未必)?(?:是|也|就|就是|也是|还是)?\s*"
+    r"(?:不对|不正确|不成立|错误|正确|成立|错|对)(?=\s*(?:[，,。；;！!？?、：:）)]|$|的|了|吗|呢|啊|吧))"
+    r"|(?:正确|错误|对|错)的(?:选项)?(?:是|有)\s*(?:选项\s*)?[A-D](?![A-Za-z'])")
+HEDGES = ("不一定", "未必", "不能保证", "不能确定", "无法确定", "不确定", "推不出", "得不出", "说不准", "也许", "或许",
+          "大概", "恐怕", "应该是", "可能")
+_HEDGE = re.compile(r"不一定|未必|不能保证|不能确定|无法确定|不确定|推不出|得不出|说不准|也许|或许|大概|恐怕|应该是|"
+                    r"(?<![不只])可能(?!性)")
 
 
 # ---------------------------------------------------------------- the two findings
@@ -79,6 +106,14 @@ def repeated_clause(say: str) -> str | None:
 def hand_wave(say: str) -> str | None:
     """The first hand-wave phrase in ``say`` (解得, 列出方程 …), or None."""
     m = _HAND_WAVE.search(say)
+    return m.group(0) if m else None
+
+
+def hedged_verdict(say: str) -> str | None:
+    """The hedge word of a sentence that gives an option its verdict (「…不一定垂直，所以选项 B 错」 → 不一定), or None."""
+    if not _VERDICT.search(say):
+        return None
+    m = _HEDGE.search(say)
     return m.group(0) if m else None
 
 
@@ -136,18 +171,121 @@ def _reads(stanza: Any, kinds: Mapping[str, str]) -> bool:
     return any(t in (stanza.title or "") for t in READ_TITLES)
 
 
+# ---------------------------------------------------------------- the net, too early
+
+
+def net_figs(scenes: Iterable[Any]) -> tuple[set[str], set[str], set[str]]:
+    """``(nets, solids, folded)`` of a script's scenes: the plane2d figures with a ``net`` line (``N``), the solids they
+    unfold (``F``) and the facts their ``net`` lines fold in (``h=W.hc`` → ``W.hc``)."""
+    nets: set[str] = set()
+    solids: set[str] = set()
+    folded: set[str] = set()
+    for sc in scenes:
+        net = getattr(sc, "net", None)
+        if getattr(sc, "kind", None) != "plane2d" or net is None:
+            continue
+        nets.add(sc.name)
+        solids.add(net.solid)
+        for value in (net.given or {}).values():
+            folded.update(f"{a}.{b}" for a, b in _FACT_KEY.findall(str(value)))
+    return nets, solids, folded
+
+
+def net_keys(src: str) -> set[str]:
+    """``net_figs`` of a script (or a model layer) as one set for ``scheme.check_scheme``: the net figures' names and the
+    folded facts (``{"N", "W.hc"}``); empty when it does not parse or has no net."""
+    script = _parse(src)
+    if script is None:
+        return set()
+    nets, _, folded = net_figs(script.scenes)
+    return nets | folded
+
+
+def _early(seq: list[tuple[str, str | None, str, str]], schemed: bool) -> set[str]:
+    """Ids of the stanzas that come before the net may: ``seq`` is (id, scheme kind, brief, title) in lesson order."""
+    early: set[str] = set()
+    before: list[str] = []
+    for sid, kind, brief, title in seq:
+        if (kind in EARLY_KINDS) if schemed else any(t in title for t in EARLY_TITLES):
+            early.add(sid)
+            continue
+        if _UNFOLDS.search(brief) or _UNFOLDS.search(title):
+            return early | set(before)
+        before.append(sid)
+    return early  # no stanza says it unfolds: only the read / idea ones are known to come too early
+
+
+def _slots(parts: Iterable[Any] | None) -> Iterable[Any]:
+    for p in parts or []:
+        if hasattr(p, "fig") and hasattr(p, "kind"):
+            yield p
+
+
+def _net_uses(say: Any, nets: set[str], solids: set[str], folded: set[str]) -> list[str]:
+    """What a sentence (its words and its action lines) shows or says of the net, as written in the script."""
+    out: list[str] = []
+    slots = list(_slots(say.parts))
+    for act in say.actions:
+        for ref in act.refs:
+            if ref.head in nets or (ref.head in solids and ref.path[:1] == ("net",)):
+                out.append(str(ref))
+        slots += _slots(act.text)
+        slots += _slots(act.gloss)
+        for row in act.rows or []:
+            for cell in row:
+                slots += _slots(cell)
+    for sl in slots:
+        if sl.fig in nets or f"{sl.fig}.{sl.name}" in folded:
+            out.append(str(sl))
+    return list(dict.fromkeys(out))
+
+
+def early_net(script: Any, kinds: Mapping[str, str] | None = None,
+              order: Iterable[tuple[str, str, str]] | None = None) -> list[tuple[int, str]]:
+    """``(line, diagnostic)`` of every sentence that uses the net before the stanza that unfolds (see the module doc).
+    ``order``: (id, kind, brief) of the scheme's parts, so a unit checked before the unfolding stanza is written still
+    knows where that stanza is; without it the script's own stanzas (titles, briefs) decide."""
+    nets, solids, folded = net_figs(script.scenes)
+    if not nets:
+        return []
+    titles = {st.id: st.title or "" for st in script.stanzas}
+    if order is not None:
+        seq = [(sid, kind, brief or "", titles.get(sid, "")) for sid, kind, brief in order]
+    else:
+        seq = [(st.id, (kinds or {}).get(st.id), st.brief or "", st.title or "") for st in script.stanzas]
+    early = _early(seq, bool(kinds) or order is not None)
+    out: list[tuple[int, str]] = []
+    for st in script.stanzas:
+        if st.id not in early:
+            continue
+        for say in st.says:
+            uses = _net_uses(say, nets, solids, folded)
+            if uses:
+                out.append((say.line, f"第{say.line}行 {TAG} 展开图出现得太早：「{st.title}」这一段用了展开图（{'、'.join(uses)}）。"
+                                      "展开图、它上面的点线角和算出的量（还有画展开图用到的量）只在讲把侧面展开的那一段出现："
+                                      "它们常常要用那个选项才给的条件（比如「当 AB=AE 时」定出的高）。审题段只点出这个选项问什么，"
+                                      "思路段只说方法（「要把侧面展开成平面图」可以说），都不 show / mark 展开图、不说展开图里的数"))
+    return out
+
+
 # ---------------------------------------------------------------- script lines
 
 
-def utt_lines(src: str, lesson: Any) -> dict[str, int]:
-    """Script line of the ``>`` sentence of every stanza / qa utterance of ``lesson`` compiled from ``src`` (``b3.u4``
-    → 61). Utterances the script did not write (the reading stanza ``b0``) are absent; so is everything when the
-    script does not parse."""
+def _parse(src: str) -> Any:
     try:
         import boardscript
 
-        script = boardscript.parse(src)
+        return boardscript.parse(src)
     except Exception:  # noqa: BLE001 - the check must never crash prep
+        return None
+
+
+def utt_lines(src: str, lesson: Any, script: Any = None) -> dict[str, int]:
+    """Script line of the ``>`` sentence of every stanza / qa utterance of ``lesson`` compiled from ``src`` (``b3.u4``
+    → 61). Utterances the script did not write (the reading stanza ``b0``) are absent; so is everything when the
+    script does not parse."""
+    script = script if script is not None else _parse(src)
+    if script is None:
         return {}
     lines: dict[str, int] = {}
     for sec in script.stanzas:
@@ -180,6 +318,12 @@ def teaching_problems(lesson: Any, lines: Mapping[str, int], kinds: Mapping[str,
             if again:
                 out.append((line, f"第{line}行 {TAG} 这一句把「{again}」说了两遍：删掉重复的那一半。"
                                   "槽位 {?…} / {=…} 读出来就是那个结论本身，前面不要再用自己的话说一遍"))
+            hedge = hedged_verdict(utt.say)
+            if hedge:
+                out.append((line, f"第{line}行 {TAG} 留余地：这一句判断选项对错，却说「{hedge}」。判断要给出决定性的理由："
+                                  "说「错」就给出矛盾（假设它成立，推出和已知条件矛盾的结论，比如三角形里斜边比直角边还短）"
+                                  "或者一个具体的反例（取哪个值、哪个位置时它不成立）；说「对」就给出证明。不说「不一定」"
+                                  "「可能」「推不出」「无法确定」这类留余地的话"))
             phrase = hand_wave(utt.say) if steps else None
             if phrase and not writes_equation(utt) and not (i + 1 < len(utts) and writes_equation(utts[i + 1])):
                 out.append((line, f"第{line}行 {TAG} 这一句说「{phrase}」，可是这一句和下一句都没有把式子写上板：把这一步的"
@@ -200,11 +344,19 @@ def teaching_problems(lesson: Any, lines: Mapping[str, int], kinds: Mapping[str,
     return [d for _, d in sorted(out, key=lambda x: x[0])]
 
 
-def check_teaching(src: str, lesson: Any, kinds: Mapping[str, str] | None = None) -> list[str]:
-    """``teaching_problems`` of ``lesson`` compiled from ``src``."""
-    lines = utt_lines(src, lesson)
-    return teaching_problems(lesson, lines, kinds) if lines else []
+def check_teaching(src: str, lesson: Any, kinds: Mapping[str, str] | None = None,
+                   order: Iterable[tuple[str, str, str]] | None = None) -> list[str]:
+    """``teaching_problems`` of ``lesson`` compiled from ``src``, and ``early_net`` of the script. ``order``: the
+    scheme's parts as (id, kind, brief), when there is a scheme."""
+    script = _parse(src)
+    if script is None:
+        return []
+    lines = utt_lines(src, lesson, script)
+    found = [(int(d[1:d.index("行")]), d) for d in teaching_problems(lesson, lines, kinds)] if lines else []
+    found += early_net(script, kinds, order)
+    return [d for _, d in sorted(found, key=lambda x: x[0])]
 
 
-__all__ = ["HAND_WAVE", "TAG", "check_teaching", "hand_wave", "problem_text", "repeated_clause", "teaching_problems",
-           "utt_lines", "verbatim", "writes_equation"]
+__all__ = ["EARLY_KINDS", "HAND_WAVE", "HEDGES", "TAG", "check_teaching", "early_net", "hand_wave", "hedged_verdict",
+           "net_figs", "net_keys", "problem_text", "repeated_clause", "teaching_problems", "utt_lines", "verbatim",
+           "writes_equation"]

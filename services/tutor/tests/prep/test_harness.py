@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v4" and meta["prompts"]["qa"] == "qa@v3"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v5" and meta["prompts"]["qa"] == "qa@v3"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -270,7 +270,9 @@ def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
 
 def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert "qa_" in prompt("qa").body and "qa_" in prompt("stanza").body
-    assert prompt("stanza").id == "stanza@v4" and prompt("stanza", 3).id == "stanza@v3"  # the old files stay
+    assert prompt("stanza").id == "stanza@v5" and prompt("stanza", 4).id == "stanza@v4"  # the old files stay
+    assert prompt("stanza", 3).id == "stanza@v3" and prompt("scheme", 4).id == "scheme@v4"
+    assert prompt("script", 5).id == "script@v5"
     assert prompt("stanza", 2).id == "stanza@v2"
     assert prompt("qa").id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
 

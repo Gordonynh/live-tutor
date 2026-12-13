@@ -41,9 +41,11 @@ def facts_table(results: Mapping[str, KernelResult]) -> str:
             if fact.kind == "individual":
                 out.append(f"  {{={name}.{fact.name}}}  个体 {fact.name}，读作「{fact.spoken}」")
                 continue
-            line = f"  {{={name}.{fact.name}}}  {fact.expr}  读作「{fact.spoken}」  LaTeX ${fact.latex}$"
-            if fact.deg is not None:
-                line += f"；角度制 {{={name}.{fact.name}:deg}} 读作「{fact.deg.spoken}」"
+            if fact.deg is not None:  # an angle: a slot without a format is in degrees (boardscript.nodes.slot_form)
+                line = (f"  {{={name}.{fact.name}}}  {fact.expr}  读作「{fact.deg.spoken}」  LaTeX ${fact.deg.latex}$"
+                        f"（角，默认角度制；弧度写 {{={name}.{fact.name}:rad}}，读作「{fact.spoken}」）")
+            else:
+                line = f"  {{={name}.{fact.name}}}  {fact.expr}  读作「{fact.spoken}」  LaTeX ${fact.latex}$"
             out.append(line)
         for proof in r.proofs.values():
             state = {"proved": "已证", "refuted": "不成立，不能用", "unknown": "未定，不能用"}[proof.status]

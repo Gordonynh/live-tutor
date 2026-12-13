@@ -408,7 +408,7 @@ async def test_a_calc_only_model_layer_is_the_general_tier_with_scheme_and_dual(
     steps = [s.progress.step for s in states if s.progress and s.status == "model"]
     assert steps == ["fig", "scheme", "vet", "script"]
     assert final.tier == "general" and final.dual == "agree" and meta["dual"] == "agree"
-    assert meta["prompts"] == {"fig": "fig@v3", "scheme": "scheme@v4", "dual": "dual@v1", "script": "script@v5"}
+    assert meta["prompts"] == {"fig": "fig@v3", "scheme": "scheme@v5", "dual": "dual@v1", "script": "script@v6"}
     dual_req = model.texts[2]
     assert "fig W calc" not in dual_req and "a10" not in dual_req  # never the first calc
     # FIX5 #12: the goal is one sentence about the answer ask itself, not the lesson's aim (two quantities)
@@ -548,6 +548,18 @@ def _parts(**kinds_facts):
     return LessonScheme.model_validate({**SCHEME, "parts": parts})
 
 
+def test_a_read_or_idea_part_may_not_cite_the_net():
+    """展开图太早 (scheme@v5): the facts of an unfolded net (and what its net line folds in, h=W.hc) belong to the solve
+    part that unfolds; a read / idea part citing them is sent back. ``net`` is ``teaching.net_keys`` of the model layer."""
+    r = results_of()
+    early = _parts(b2=("idea", ["W.a10"]), b3=("solve", ["W.a10"]))
+    assert check_scheme(early, r, PROBLEM) == []  # no net in the model layer
+    d = check_scheme(early, r, PROBLEM, net={"W"})  # W stands in for a net figure N
+    assert len(d) == 1 and d[0].startswith("[课纲] parts[1].facts：W.a10 是展开图里的量")
+    assert check_scheme(early, r, PROBLEM, net={"W.a10"})  # a folded fact (h=W.hc) counts too
+    assert check_scheme(_parts(b3=("solve", ["W.a10"])), r, PROBLEM, net={"W"}) == []  # the solve part may
+
+
 def test_verify_is_optional_but_must_cite_a_checked_fact():
     """scheme@v2 (讲法修订): read / idea / solve / recap are required; a verify part only when there is a real check,
     and then it cites a checked ask or a proof, as in scheme@v1."""
@@ -662,7 +674,7 @@ def test_dual_kernel_marks_only_the_answer_of_its_block():
 
 
 def test_prompts_v05_load_and_carry_their_markers():
-    for name, version in (("fig", 3), ("scheme", 4), ("dual", 1), ("script", 5), ("repair", 2)):  # 展开图: fig@v3 scheme@v4 script@v5
+    for name, version in (("fig", 3), ("scheme", 5), ("dual", 1), ("script", 6), ("repair", 2)):  # 展开图: fig@v3; 讲法 2026-12: scheme@v5 script@v6
         p = prompt(name)
         assert p.id == f"{name}@v{version}" and p.role == "lesson_writer" and MARKERS[name] in p.body
         assert not [m for k, m in MARKERS.items() if k != name and m in p.body]

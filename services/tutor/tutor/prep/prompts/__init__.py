@@ -47,6 +47,14 @@ net, the segment and its marks, so the ``eq`` / ``jot`` lines that follow refer 
 sheet gains the ``net`` line, primed point names and the ``net(…)`` entity. Same inputs and markers; the older files stay
 readable.
 
+讲法 2026-12 (the re-prep of lb85c40b0f2 with the 展开图 prompts): ``scheme@v5``, ``script@v6`` and ``stanza@v5``. A
+false option gets a decisive reason (a contradiction with a given or a concrete counterexample), never 「不一定」 /
+「推不出」; the net (and values that hold only under one option's extra condition) appears only in the stanza that
+unfolds, not in 审题 / 思路; angles are said and written in degrees (a slot of an angle without a format is in degrees
+now, ``:rad`` asks for radians; the cheat sheet says so). ``teaching.py`` checks the first two (``[讲法] 留余地``,
+``[讲法] 展开图太早``) and ``scheme.check_scheme`` refuses a read / idea part citing the net. Same inputs and markers; the
+older files stay readable.
+
 Prep harness (docs/PREP-HARNESS.md §4.2, phase 1): ``stanza@v1`` (one stanza and its poll per request; the 讲法, poll and
 swap / wipe / page rules of ``script@v4`` word for word) and ``qa@v1`` (the qa branches alone), split from ``script@v4``,
 same inputs. Used only when ``LT_PREP_ENGINE`` is ``harness`` / ``harness+fallback``. ``stanza@v2`` / ``qa@v2`` (same
@@ -203,7 +211,8 @@ def cheatsheet(layer: str = "all") -> str:
             "  @n <动词> <对象…> [键=值…] [:= 文本或 LaTeX]；动词只许：" + j(QA_VERBS),
             "  jot 的角色：" + j(p.ROLES - {"quote"}) + "（quote 由系统写，你不要写）；材料标注样式：" + j(p.STYLES),
             "  行内强调（只在 jot 正文里，$…$ 里面不认）：**关键** 着重、==条件== 底色、__结论__ 下划线",
-            "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
+            "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法；角默认是角度制，读作「一百二十度」、写 120°，"
+            "{=F.x:rad} 才取弧度），{?F.c1} 念出一条已证的断言",
             "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
             "F.net(EBC,ECD)（立体图上这几个面绕公共棱转平）、展开图 N.BD'；"
             "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
@@ -253,7 +262,8 @@ def cheatsheet(layer: str = "all") -> str:
         "两栏对照：@1 tab pair := 甲 | 乙 / …",
         "  标注已写的块：@2 mark #k1 ~\"公差\" " + "|".join(p.MARK_STYLES) + "，可加 := 一小句批注；"
         "题图裁切：@1 pic D1.q1.fig1",
-        "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法），{=F.x:deg} 取角度制，{?F.c1} 念出一条已证的断言",
+        "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法；角默认是角度制，读作「一百二十度」、写 120°，"
+        "{=F.x:rad} 才取弧度），{?F.c1} 念出一条已证的断言",
         "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
         "F.net(EBC,ECD)（立体图上这几个面绕公共棱转下来摊平，面的顺序和 net 行一样）；展开图 N.EBC、N.BD'、N.D'；"
         "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",

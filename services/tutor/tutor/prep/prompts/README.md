@@ -23,6 +23,8 @@
 | `fig@v3`（展开图） | lesson_writer | 在 v2 上加：表面上的最短路程（或要把侧面展开）的题必须再写一个 plane2d 块 `net F EBC ECD h=…`，内核从立体的棱长算出展开图（转下来的点带撇 `D'`），再 `seg` / `angle` / `ask` 展开后的线段和角，不写坐标 |
 | `scheme@v4`（展开图） | lesson_writer | 在 v3 上加：最短路程的 solve 段 brief 写清把哪几个面沿哪条棱展开、连哪两点，facts 引用展开图里的量 |
 | `script@v5` / `stanza@v4`（展开图） | lesson_writer | 在 script@v4 / stanza@v3 上加：讲到展开时先 `show F.net(EBC,ECD)`（立体图上几个面绕公共棱转平），再画平面展开图、连线段、标角和长度，后面的 eq / jot 写展开图里的量；不许只 pulse 两个面就说「摊平以后」 |
+| `scheme@v5`（讲法 2026-12） | lesson_writer | 在 v4 上加：展开图里的量、画展开图用的量（`h=W.hc`）和只在某个选项附加条件下成立的量只写进解那个选项的 solve 段，read / idea 段的 facts 不写（`check_scheme` 退回）；判为错的选项 brief 写出矛盾或具体反例，不写「推不出」「不一定」 |
+| `script@v6` / `stanza@v5`（讲法 2026-12） | lesson_writer | 在 script@v5 / stanza@v4 上加：判断选项错要给决定性的理由（假设成立推出矛盾，或具体反例），不说「不一定」「推不出」「无法确定」；展开图只在讲展开的那一段出现（审题、思路段不 show / mark、不说展开图里的数）；角用度说、用度写（`{=F.phi}` 默认角度制，`:rad` 才是弧度）。确定性检查 `[讲法] 留余地`、`[讲法] 展开图太早` 见 `teaching.py` |
 
 文件格式：开头一段 YAML 风格的头（`name`、`version`、`role`、`inputs`），然后是中文正文；正文里的
 `{{占位}}` 由代码填，占位名写在头里的 `inputs`。系统提示的固定结构（MVP-ARCH §6）：角色 → 输出格式（只许输出脚本）

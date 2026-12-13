@@ -15,8 +15,8 @@ from contracts import Lesson
 from tutor.prep.generate import check_script
 from tutor.prep.materials import text_material
 from tutor.prep.stream import own_lines
-from tutor.prep.teaching import (hand_wave, problem_text, repeated_clause, teaching_problems, utt_lines, verbatim,
-                                 writes_equation)
+from tutor.prep.teaching import (hand_wave, hedged_verdict, problem_text, repeated_clause, teaching_problems, utt_lines,
+                                 verbatim, writes_equation)
 from tutor.prep.toolchain import ScriptError, load_toolchain
 from tutor.testing import scenarios_v05 as v05
 
@@ -225,3 +225,141 @@ def test_the_hand_written_lessons_pick_out_and_do_not_read(name):
     lines = utt_lines((root / "scripts" / f"{name}.bs").read_text(encoding="utf-8"), l)
     assert lines and problem_text(l)
     assert [d for d in teaching_problems(l, lines, None) if "照读" in d] == []
+
+
+# ---------------------------------------------------------------- 2026-12: [讲法] 留余地, [讲法] 展开图太早
+
+# The two sentences of the real re-prep of lb85c40b0f2 (stanza@v4) that judged option B false without a reason that
+# decides it, and the sentence that used to stand there (a contradiction in triangle AEF).
+B3_HEDGE = "但这里 AB 只知道等于二，AE 的长度没有给定， FC 和 BF 不一定垂直，所以选项 B 错。"
+B6_HEDGE = "选项 B 错，AE 垂直于平面 BDF 的结论不成立，它的依据只是把垂直关系换成了另一组垂直，推不出来。"
+B3_DECIDED = "如果 AE 垂直于 EF，三角形 AEF 里 AF 就是斜边，比 AE 长，和 AE 等于 AF 矛盾，所以选项 B 错。"
+
+
+def test_a_hedged_verdict_on_an_option_is_flagged():
+    assert hedged_verdict(B3_HEDGE) == "不一定" and hedged_verdict(B6_HEDGE) == "推不出"
+    assert hedged_verdict(B3_DECIDED) is None
+    assert hedged_verdict("选项 C 应该是对的。") == "应该是" and hedged_verdict("正确的是 A，也许还有 C。") == "也许"
+    # decisive words and sentences that give no verdict are left alone
+    assert hedged_verdict("AE 不可能垂直于 EF，所以选项 B 错。") is None
+    assert hedged_verdict("只可能是 C 对。") is None
+    assert hedged_verdict("所以 x 可能取的值是一和二。") is None  # no verdict
+    assert hedged_verdict("物体 A 对 B 的压力可能变大。") is None  # 「A 对 B」 is not a verdict
+    assert hedged_verdict("B 对应的点可能在左边。") is None
+    assert hedged_verdict("这种情况发生的可能性是二分之一，所以选项 D 对。") is None
+    l = lesson({"b3": [utt("b3.u1", B3_HEDGE)], "b6": [utt("b6.u1", B6_HEDGE), utt("b6.u2", B3_DECIDED)]},
+               {"q1": [utt("qa.q1.u1", "B 不一定错。")]})
+    d = teaching_problems(l, {"b3.u1": 70, "b6.u1": 90, "b6.u2": 91, "qa.q1.u1": 120}, {"b3": "solve", "b6": "recap"})
+    assert [x.split("：")[0] for x in d] == ["第70行 [讲法] 留余地", "第90行 [讲法] 留余地", "第120行 [讲法] 留余地"]
+    assert "「不一定」" in d[0] and "矛盾" in d[0] and "反例" in d[0]
+
+
+def test_the_written_lessons_never_hedge_a_verdict():
+    """Low false-positive risk: no sentence of the hand-written lessons or the evaluation cases is flagged."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4] / "fixtures"
+    srcs = [p.read_text(encoding="utf-8") for p in sorted((root / "scripts").glob("*.bs"))]
+    srcs += [c.script for c in v05.load_cases().values()]
+    says = [ln for src in srcs for ln in src.splitlines() if ln.startswith(">")]
+    assert len(says) > 500 and [s for s in says if hedged_verdict(s)] == []
+
+
+OCTA_SRC = """lesson t 八面体
+use D1
+
+fig F solid3d
+  solid bipyramid apex=E apex2=F base=square(A,B,C,D; side=2) over=center height=h
+  param h > 0
+  seg AE FC BD BF
+
+fig W calc
+  var h pos
+  ask hc = sqrt(2^2 - (sqrt(2))^2)
+  ask t = 2
+
+fig N plane2d
+  net F EBC ECD h=W.hc
+  seg BD'
+  angle t B E D'
+  ask bed = ang(B, E, D')
+  ask bd = len(B, D')
+
+stanza b1 审题
+brief 抓住 AB=2、AE=AF，C 求表面最短路程
+> 选项 C @1问的是沿表面从 B 走到 D 的最短路程，@2这就要把表面展开。
+@1 mark D1.q1.L5 ~"最短路程" rule
+@2 show F.net(EBC,ECD)
+
+stanza b2 思路
+brief 先定高，再判断线面关系或求角
+> 选项 C 要把侧面展开，展开图里的角 BED 撇，就是@1{=N.bed}。
+@1 mark N.ang(B,E,D')
+> 高是{=W.hc}，这里先记下{=W.t}。
+
+stanza b3 判断 A、B
+brief A 找平行线，B 检查垂直
+> 先看选项 A。@1AE 和 FC 平行。
+@1 pulse F.AE F.FC
+> 顺便看一眼@1展开图。
+@1 show N.BD'
+
+stanza b4 判断 C
+brief 把侧面 EBC、ECD 沿 EC 展开，连 BD′，用余弦定理求 BD′
+> 高是{=W.hc}，@1把侧面 EBC 和 ECD 摊平。
+@1 show F.net(EBC,ECD)
+> BD 撇是@1{=N.bd}，角 BED 撇是{=N.bed}。
+@1 meas N.BD' = {=N.bd}
+
+stanza b5 小结
+brief 汇总
+> 选项 C 对，@1展开以后 BD 撇是{=N.bd}。
+@1 show N.BD'
+"""
+
+
+def octa_script():
+    import boardscript
+
+    return boardscript.parse(OCTA_SRC)
+
+
+def test_the_net_before_the_stanza_that_unfolds_is_flagged():
+    from tutor.prep.teaching import early_net, net_figs, net_keys
+
+    script = octa_script()
+    assert net_figs(script.scenes) == ({"N"}, {"F"}, {"W.hc"}) and net_keys(OCTA_SRC) == {"N", "W.hc"}
+    kinds = {"b1": "read", "b2": "idea", "b3": "solve", "b4": "solve", "b5": "recap"}
+    order = [(st.id, kinds[st.id], st.brief) for st in script.stanzas]
+    got = early_net(script, kinds, order)
+    lines = {st.id: [s.line for s in st.says] for st in script.stanzas}
+    # b1 shows F.net(…); b2 says {=N.bed} and marks N.ang(…), then {=W.hc} (folded into the net), not {=W.t}; b3 comes
+    # before b4, the stanza whose brief unfolds; b4 and the recap may
+    assert [ln for ln, _ in got] == [lines["b1"][0], lines["b2"][0], lines["b2"][1], lines["b3"][1]]
+    d = dict(got)
+    assert "展开图出现得太早：「审题」" in d[lines["b1"][0]] and "F.net(EBC,ECD)" in d[lines["b1"][0]]
+    assert "N.ang(B,E,D')、{=N.bed}" in d[lines["b2"][0]] and "{=W.hc}" in d[lines["b2"][1]]
+    assert "{=W.t}" not in d[lines["b2"][1]]
+    # the scheme's order knows where the unfolding stanza is before it is written (a streamed unit b3)
+    cut = OCTA_SRC[:OCTA_SRC.index("stanza b4")]
+    import boardscript
+
+    assert [ln for ln, _ in early_net(boardscript.parse(cut), kinds, order)] == [ln for ln, _ in got]
+    # without a scheme the titles decide (审题 / 思路) and the briefs find the unfolding stanza
+    assert [ln for ln, _ in early_net(script)] == [ln for ln, _ in got]
+    # no stanza says it unfolds: only the read / idea stanzas are known to be early
+    flat = [(sid, kind, brief.replace("展开", "处理")) for sid, kind, brief in order]
+    assert [ln for ln, _ in early_net(script, kinds, flat)] == [lines["b1"][0], lines["b2"][0], lines["b2"][1]]
+    # no net in the script: nothing to say
+    assert early_net(boardscript.parse(OCTA_SRC.replace("  net F EBC ECD h=W.hc\n", "  pt B (0, 0)\n")), kinds) == []
+
+
+def test_check_teaching_reports_the_early_net_in_line_order():
+    from tutor.prep.teaching import check_teaching
+
+    script = octa_script()
+    stanzas = {st.id: [utt(f"{st.id}.u{i}", "这一句。") for i, _ in enumerate(st.says, 1)] for st in script.stanzas}
+    d = check_teaching(OCTA_SRC, lesson(stanzas), {"b1": "read", "b2": "idea", "b3": "solve", "b4": "solve",
+                                                   "b5": "recap"})
+    assert len(d) == 4 and all("[讲法] 展开图出现得太早" in x for x in d)
+    assert [int(x[1:x.index("行")]) for x in d] == sorted(int(x[1:x.index("行")]) for x in d)

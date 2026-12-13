@@ -294,4 +294,12 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 
 16. **展开图**（2026-12，lesson lb85c40b0f2 的选项 C 只在立体图上 pulse 两个面就说「摊平以后」）：板演脚本加了展开图（`docs/V05-ARCH.md` §2.3.4：plane2d 语句 `net F EBC ECD h=…`、solid3d 实体 `net(…)`），提示词随之升版（旧文件保留）：`fig@v3`（表面最短路程必须再写展开图块，不写坐标）、`scheme@v4`（这一段的 brief 写清展开哪几个面、连哪两点）、`stanza@v4` 和旧管道的 `script@v5`（先 `show F.net(…)` 让面在立体图上转平，再画平面展开图、连线段、标角和长度，后面的 eq / jot 写展开图里的量）。速查表（`prompts/__init__.py`）加 `net` 行、带撇的点名和 `net(…)` 实体。缓存键含提示词摘要，旧课的缓存自然失效。§4.2 里计划的 `fig@v3` / `scheme@v3`（带 `<problem_card>`）到时顺延为下一个空着的版本号。
 
+17. **讲法：判错留余地、展开图太早、角说成弧度**（2026-12，用第 16 条的提示词真实重备 lb85c40b0f2 之后）：展开图在 b4 画对了，但审题段 b1 就 `show F.net(EBC,ECD)`、思路段 b2 说出展开图里的角 `{=N.bed}`（展开图的高 `h=W.hc` 只在选项 C 的条件 AB=AE 下成立，b4 才讲）；`{=N.bed}` 没写 `:deg`，读成「三分之二派」；b3 判选项 B 错的理由是「AE 的长度没有给定，FC 和 BF 不一定垂直」，小结说「推不出来」，都不是决定性的理由（旧版用的是三角形 AEF 里斜边比直角边长的矛盾）。
+    - **角默认角度制**（代码，不花修复）：`boardscript.nodes.slot_form`，内核知道是角的事实（`angle`，有 `deg`）写 `{=F.x}` 不带格式时讲稿读「一百二十度」、板书写 `120^\circ`；`{=F.x:rad}` 是新加的显式弧度格式，`:deg` 照旧。讲稿、板书、算式核对、单位词检查、poll 的期望值和选项都走这一个函数；事实表（`live.board.facts_table`）和速查表跟着改。手写课全用 `:deg`，golden 不变。
+    - **`[讲法] 留余地`**（错误，严格轮进修复）：判断选项对错的句子（`teaching._VERDICT`：「选项 B 错」「C 对」「正确的是 A」，字母单独出现、判断词在分句末尾）里有「不一定 / 未必 / 推不出 / 无法确定 / 可能 / 也许 / 大概 / 应该是 …」（「不可能」「只可能」「可能性」不算）。只看判断句，误报风险低：手写课 p01–p11、评测用例和 data 里已有课的 2018 句讲稿只命中这次的两句。所以做成错误而不是警告：只有真出现这种话时才多一次修复。
+    - **`[讲法] 展开图太早`**（错误，严格轮进修复）：按脚本查（不是按读出来的字），展开图 N 的实体和槽位、立体图的 `F.net(…)`、`net` 行折进去的事实（`h=W.hc` → `{=W.hc}`）出现在 read / idea 段（没课纲时看标题「审题 / 读题 / 思路 / 分析」），或出现在课纲里第一个 brief 说「展开 / 摊平」的其他段之前。边备边播时用课纲的顺序和 brief（`check_teaching(..., order=)`），所以 b2 检查时虽然 b4 还没写，也知道展开在 b4。课纲先拦一道：`check_scheme(..., net=teaching.net_keys(fig_src))` 不许 read / idea 段的 facts 引用展开图（`[课纲]`，修复归 `scheme_id`）。
+    - 提示词升版（旧文件保留）：`scheme@v5`（展开图和只在某选项条件下成立的量只进解那个选项的 solve 段；判错的选项 brief 写矛盾或反例）、`stanza@v5` / 旧管道 `script@v6`（判错给矛盾或具体反例并举例；展开图只在展开的那一段；角用度说）。`causes.py` 加 `讲法:留余地`、`讲法:展开图太早`。
+    - 没做的：「只在某个选项的附加条件下成立的量」一般情形（不是展开图的）只靠提示词，代码认不出条件；判错的理由是否真的决定性（矛盾、反例）代码不查，只查留余地的词。
+    - 测试：`test_teaching.py` 的 `test_a_hedged_verdict_on_an_option_is_flagged`、`test_the_written_lessons_never_hedge_a_verdict`、`test_the_net_before_the_stanza_that_unfolds_is_flagged`、`test_check_teaching_reports_the_early_net_in_line_order`；`test_v05_route.py` 的 `test_a_read_or_idea_part_may_not_cite_the_net`；board-script `test_angle_slot_without_format_reads_degrees_and_rad_keeps_radians`；`test_model_use_live.py` 的事实表。
+
 还没做：步骤产物缓存（§7，第 3 阶段）、A analyze / F review（第 2、4 阶段）、跨段重复分句检查（第 4 阶段）。

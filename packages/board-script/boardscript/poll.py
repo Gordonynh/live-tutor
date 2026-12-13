@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from contracts import Lesson, LessonScheme, Poll, PollValue
 
 from . import general as gen
-from .nodes import Cue, PollBlock, Say, Script, Section, Slot
+from .nodes import Cue, PollBlock, Say, Script, Section, Slot, slot_form
 
 if TYPE_CHECKING:
     from .compiler import _Compiler
@@ -174,12 +174,10 @@ def _fact_value(c: "_Compiler", slot: Slot, line: int, what: str) -> Value | Non
     if fact.kind not in VALUE_KINDS:
         c.err(line, None, f"[规则P1] {what} {slot} 是 {fact.kind}，不是一个值：期望答案和选项要是数、有限集合或区间")
         return None
-    form, deg = fact, False
-    if slot.fmt == "deg":
-        if fact.deg is None:
-            c.err(line, 1, f"{slot.fig}.{slot.name} 不是角（{fact.kind}），不能用 :deg")
-            return None
-        form, deg = fact.deg, True
+    form, deg = slot_form(fact, slot.fmt)
+    if form is None:
+        c.err(line, 1, f"{slot.fig}.{slot.name} 不是角（{fact.kind}），不能用 :deg")
+        return None
     pv = PollValue(kind=fact.kind, exact=form.exact, latex=form.latex, spoken=form.spoken, deg=deg)
     num = _numval(form.exact) if fact.kind not in ("set", "interval", "points") else None
     return Value(pv, f"{slot.fig}.{slot.name}", num, _norm(form.latex), line)
@@ -336,7 +334,7 @@ def _stem(c: "_Compiler", say: Say) -> list[dict]:
             if part.kind == "=":
                 fact = fig.result.facts.get(part.name)
                 if fact is not None:
-                    add("math", (fact.deg if part.fmt == "deg" and fact.deg is not None else fact).latex)
+                    add("math", (slot_form(fact, part.fmt)[0] or fact).latex)
             elif (proof := fig.result.proofs.get(part.name)) is not None and proof.status == "proved":
                 for i, seg in enumerate(proof.board.split("$")):
                     add("math" if i % 2 else "text", seg)

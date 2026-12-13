@@ -23,7 +23,8 @@ class Cue:
 
 @dataclass(frozen=True)
 class Slot:
-    """``{=F.x}``, ``{=F.x:deg}`` (kind "=") or ``{?F.c}`` (kind "?")."""
+    """``{=F.x}``, ``{=F.x:deg}`` / ``{=F.x:rad}`` (kind "=") or ``{?F.c}`` (kind "?"). An angle is in degrees
+    unless ``:rad`` says otherwise (``slot_form``)."""
 
     kind: str
     fig: str
@@ -32,6 +33,22 @@ class Slot:
 
     def __str__(self) -> str:
         return "{" + f"{self.kind}{self.fig}.{self.name}" + (f":{self.fmt}" if self.fmt else "") + "}"
+
+
+SLOT_FORMATS = ("deg", "rad")
+
+
+def slot_form(fact, fmt: str | None):
+    """The form a value slot reads and writes: ``(form, in_degrees)``, or ``(None, False)`` when ``:deg`` is asked
+    of a fact that is not an angle. An angle the kernel knows (a fact with a degree form) is in degrees by default,
+    since a secondary-school lesson says 「一百二十度」, not 「三分之二派」; ``:rad`` keeps the radian form and
+    ``:deg`` states the default. Everything else, a ``bondangle`` included (already in degrees), is the fact itself."""
+    deg = getattr(fact, "deg", None)
+    if fmt == "rad":
+        return fact, False
+    if fmt == "deg":
+        return (deg, True) if deg is not None else (None, False)
+    return (deg, True) if deg is not None else (fact, False)
 
 
 Part = str | Cue | Slot

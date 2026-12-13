@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 from contracts import Claim, LessonScheme, VetBasis, VetPort, VetVerdict
 
 from . import claims as cl
-from .nodes import Action, FigBlock, Say, Section, Slot
+from .nodes import Action, FigBlock, Say, Section, Slot, slot_form
 
 if TYPE_CHECKING:
     from .compiler import _Compiler
@@ -225,8 +225,8 @@ class GeneralTier:
             return ""
         if slot.kind == "?":
             return got.board if got.status == "proved" and mode != "tex" else ""
-        form = got.deg if slot.fmt == "deg" and got.deg is not None else got
-        return form.latex
+        form, _ = slot_form(got, slot.fmt)
+        return (form or got).latex
 
     def _implicit(self, b: Block, parts) -> None:
         for p in parts:

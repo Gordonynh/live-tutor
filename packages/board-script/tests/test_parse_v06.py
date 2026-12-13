@@ -133,7 +133,7 @@ def test_poll_ends_at_the_next_section():
     ("poll k1 after=b4 open expect={=W.a10} wait=x", ("wait=",)),
     ("poll k1 after=b4 open expect=29", ("expect=", "29")),
     ("poll k1 after=b4 open expect={?W.q}", ("关系",)),
-    ("poll k1 after=b4 open expect={=W.a10:rad}", (":deg",)),
+    ("poll k1 after=b4 open expect={=W.a10:min}", (":deg",)),
     ("poll k1 after=b-4 open expect={=W.a10}", ("after=",)),
     ("poll 1-k after=b4 open expect={=W.a10}", ("poll <id>",)),
 ])

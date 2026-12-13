@@ -89,7 +89,7 @@ def test_all_syntax_errors_are_reported_with_lines():
     ("stanza b1 t\n> 讲稿\nask x = len(A,B)\n", 3),
     ("stanza b1 t\n> 讲稿\nstanza b1 t\n> 讲稿\n", 3),
     ("fig F solid3d\n  let O = mid(A,B)\nstanza b1 t\n> 讲稿\n", 1),
-    ("stanza b1 t\n> 讲稿 {=F.x:rad}\n", 2),
+    ("stanza b1 t\n> 讲稿 {=F.x:min}\n", 2),
     ("stanza b1 t\n> 讲稿\n@1 meas F.AB\n", 3),
 ])
 def test_structural_errors(src, line):

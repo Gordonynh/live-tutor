@@ -29,7 +29,7 @@ from collections.abc import Mapping
 from contracts import AnyScene, CalcScene, Call, ConstDecl, Fact
 
 from .errors import Diag, ScriptError
-from .nodes import Action, CalcImport, Cue, FigBlock, Marked, Opt, Part, PollBlock, Ref, Say, Script, Section, Slot
+from .nodes import SLOT_FORMATS, Action, CalcImport, Cue, FigBlock, Marked, Opt, Part, PollBlock, Ref, Say, Script, Section, Slot
 
 # Figure kinds this parser / compiler implements (docs/V02-ARCH.md §2, docs/V03-ARCH.md §2). Each
 # kind has its own model-layer statements (``KIND_HEADS``), measures and predicates; the
@@ -1043,8 +1043,8 @@ def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
 
 def _slot(m: re.Match, g: int = 0) -> Slot:
     kind, fig, name, fmt = m.group(g + 1, g + 2, g + 3, g + 4)
-    if fmt is not None and (kind == "?" or fmt != "deg"):
-        raise _Bad(f"槽位「{m.group(0)}」的格式只能是 :deg，且只用于 {{=…}}")
+    if fmt is not None and (kind == "?" or fmt not in SLOT_FORMATS):
+        raise _Bad(f"槽位「{m.group(0)}」的格式只能是 :deg 或 :rad，且只用于 {{=…}}（角默认读角度，:rad 才读弧度）")
     return Slot(kind, fig, name, fmt)
 
 

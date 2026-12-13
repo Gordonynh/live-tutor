@@ -41,7 +41,7 @@ from .pictures import writer_rules
 from .prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, example, guess_kind, prompt
 from .scheme import (SchemeError, answer_of, apply_scheme, kinds_of, read_scheme, scheme_text,
                      script_diagnostics)
-from .teaching import check_teaching
+from .teaching import check_teaching, net_keys
 from .toolchain import Compiled, DualMark, ScriptError, Toolchain, compiled_dual, plain_same
 
 log = logging.getLogger("tutor.prep")
@@ -296,8 +296,10 @@ def check_script(toolchain: Toolchain, src: str, bundle: MaterialBundle, problem
 
 def teaching(src: str, compiled: Compiled, scheme: LessonScheme | None) -> list[str]:
     """``[讲法]`` diagnostics of a compiled script (``teaching.check_teaching``: a clause said twice in one sentence, a
-    解得 / 列出方程 with no equation on the board). Strict rounds only: the last round never fails over them."""
-    return check_teaching(src, compiled.lesson, kinds_of(scheme))
+    解得 / 列出方程 with no equation on the board, a read stanza that reads the problem out, a hedged verdict on an option,
+    the net before the stanza that unfolds). Strict rounds only: the last round never fails over them."""
+    order = [(p.id, p.kind, p.brief) for p in scheme.parts] if scheme is not None else None
+    return check_teaching(src, compiled.lesson, kinds_of(scheme), order)
 
 
 def vet_count(compiled: Compiled, cut: int = 0) -> VetCount:
@@ -525,13 +527,14 @@ async def write_scheme(job: _Job, fig_src: str, results: dict[str, KernelResult]
     """``scheme@v2`` with up to ``MAX_SCHEME_FIXES`` repair rounds; None (and a ``scheme_dropped``
     warning) when it never passes: the lesson is still written, without a scheme."""
     p = prompt("scheme")
+    net = net_keys(fig_src)  # 展开图: read / idea parts may not cite it
     req = job.request(p.id, p.render(tier_hint=TIER_HINT[tier]), (
         f"{job.head}\n\n<model_layer>\n{fig_src.strip()}\n</model_layer>\n\n<kernel_facts>\n{facts_table(results)}\n"
         "</kernel_facts>\n\n请写出这节课的课纲（只输出 JSON）。"), max_tokens=SCHEME_MAX_TOKENS)
     job.used("scheme")
     try:
         step = await job.step("scheme", "课纲 JSON", req, scheme_text,
-                              lambda src, strict: read_scheme(src, results, job.problem, tier),
+                              lambda src, strict: read_scheme(src, results, job.problem, tier, net),
                               max_attempts=1 + MAX_SCHEME_FIXES, check_step=None)
     except StepFailed as e:
         log.info("scheme: dropped after %d repairs (%d diagnostics)", MAX_SCHEME_FIXES, len(e.diagnostics))

@@ -82,12 +82,24 @@ def test_slots_expand_to_reading_in_say_and_latex_on_board(source, kernel, ancho
 
 
 def test_jot_runs_value_slot_outside_math_and_spliced_proof(source, kernel, anchors, mutate):
-    src, _ = mutate(source(), "@1 jot conclusion := 二面角", "@1 jot conclusion := 因为 {?F.c1}，所以是 {=F.phi:deg} 即 ${=F.phi}$ # ")
+    src, _ = mutate(source(), "@1 jot conclusion := 二面角", "@1 jot conclusion := 因为 {?F.c1}，所以是 {=F.phi:deg} 即 ${=F.phi:rad}$ # ")
     runs = [r.model_dump() for r in ops_of(compile(src, kernel(), anchors()), "b4.u3")[0].runs]
     assert runs[:5] == [
         {"t": "text", "s": "因为 "}, {"t": "math", "s": r"BD\perp"}, {"t": "text", "s": " 平面 "},
         {"t": "math", "s": "PAC"}, {"t": "text", "s": "，所以是 "}]
     assert runs[5:8] == [{"t": "math", "s": r"120^\circ"}, {"t": "text", "s": " 即 "}, {"t": "math", "s": r"\dfrac{2 \pi}{3}"}]
+
+
+def test_angle_slot_without_format_reads_degrees_and_rad_keeps_radians(source, kernel, anchors, mutate):
+    """An angle the kernel knows is said and written in degrees by default (「一百二十度」, not 「三分之二派」);
+    ``:rad`` asks for the radian form, ``:deg`` is the default spelled out."""
+    src, _ = mutate(source(), "B-PC-D @1的大小是{=F.phi:deg}。", "> 所以二面角 B-PC-D @1的大小是{=F.phi}，弧度是{=F.phi:rad}。")
+    src, _ = mutate(src, "的大小为 ${=F.phi:deg}$", r"@1 jot conclusion := 二面角 $B\text{-}PC\text{-}D$ 的大小为 ${=F.phi}$ 即 ${=F.phi:rad}$")
+    lesson = compile(src, kernel(), anchors())
+    utt = lesson.stanzas[3].utts[2]
+    assert utt.say.endswith("的大小是一百二十度，弧度是三分之二派。")
+    runs = [r.model_dump() for r in utt.ops[0].runs]
+    assert {"t": "math", "s": r"120^\circ"} in runs and runs[-1] == {"t": "math", "s": r"\dfrac{2 \pi}{3}"}
 
 
 def test_qa_branches_are_compiled_into_lesson(pid, source, kernel, anchors):

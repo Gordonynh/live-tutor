@@ -69,7 +69,7 @@ from contracts import (
 )
 
 from .errors import Diag, ScriptError
-from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot
+from .nodes import Action, Cue, FigBlock, Ref, Say, Script, Section, Slot, slot_form
 from .parser import (
     ANGLE_SOURCES,
     CALC_FNS,
@@ -1129,10 +1129,12 @@ class _Compiler:
     def _check_slot_unit(self, slot: Slot, rest: Sequence, line: int) -> None:
         """FIX8 #5: a value with a unit is spoken as its bare magnitude; the unit word said right after the slot
         must be that unit (「{=W.t1}分钟」 for a fact of 4 s would say four minutes)."""
-        if slot.kind != "=" or slot.fmt == "deg":
+        if slot.kind != "=":
             return
         fig = self.figs.get(slot.fig)
         fact = fig.result.facts.get(slot.name) if fig is not None else None
+        if fact is not None and slot_form(fact, slot.fmt)[1]:
+            return  # an angle read in degrees: 「度」 is its unit word, not the fact's
         unit = getattr(fact, "unit", None) if fact is not None else None
         if not unit:
             return
@@ -1156,7 +1158,7 @@ class _Compiler:
         fact = fig.result.facts.get(part.name) if fig is not None and part.kind == "=" else None
         if fact is None or fact.kind not in NUMERIC_KINDS:
             return arith.Opaque(str(part))
-        form = fact.deg if part.fmt == "deg" and fact.deg is not None else fact
+        form = slot_form(fact, part.fmt)[0] or fact
         value = arith.number(form.exact, form.float)
         return arith.Opaque(str(part)) if value is None else arith.Val(value, str(part))
 
@@ -1228,12 +1230,10 @@ class _Compiler:
                 self.err(line, 1, f"事实 {slot.fig}.{slot.name} 不存在；{hint}")
                 return ""
             fig.used.add(slot.name)
-            form = fact
-            if slot.fmt == "deg":
-                if fact.deg is None:
-                    self.err(line, 1, f"{slot.fig}.{slot.name} 不是角（{fact.kind}），不能用 :deg")
-                    return ""
-                form = fact.deg
+            form, _ = slot_form(fact, slot.fmt)
+            if form is None:
+                self.err(line, 1, f"{slot.fig}.{slot.name} 不是角（{fact.kind}），不能用 :deg")
+                return ""
             return form.spoken if mode == "say" else form.latex
         proof = proofs.get(slot.name)
         if proof is None:
