@@ -1,8 +1,8 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/services/llm/provider_core/anthropic_provider.py (AnthropicProvider: client
 # construction, /v1 trimming, message conversion, image blocks, _merge_consecutive, raw event loop
-# with idle guard, usage mapping), DeepTutor 1.6.15. No tools, thinking replay, cache breakpoints or
-# temperature; failures raise ProviderError; retries only before the first streamed delta.
+# with idle guard, usage mapping), DeepTutor 1.6.15. No tools, thinking replay or temperature; failures
+# raise ProviderError; retries only before the first streamed delta.
 """Anthropic Messages API client (docs/V04-ARCH.md §2.6).
 
 * ``AsyncAnthropic(api_key, base_url, default_headers, max_retries=0)``: our retry loop, not the SDK's.
@@ -18,6 +18,14 @@
   flows, 90 s without an event → ProviderError(timeout); before the first text block (silent
   thinking) the wait is the request's ``timeout_s``, and that timeout is final, not retried. Event order:
   https://platform.claude.com/docs/en/build-with-claude/streaming (checked 2026-12-10).
+* Prompt caching (https://platform.claude.com/docs/en/build-with-claude/prompt-caching, checked 2026-12-12):
+  ``system`` goes as one text block with ``cache_control: {"type": "ephemeral"}`` (5 min TTL, refreshed on each
+  hit), and when ``ChatRequest.cache_prefix`` is n > 0 the last block of the n-th message gets one too (the first
+  user turn of a prep step, which its repair rounds resend). Two of the four allowed breakpoints. A prefix shorter
+  than the model's minimum (512 tokens on Opus 5.5 / Sonnet 5.5, 1024–4096 on older models) is simply not cached.
+  Reads cost 0.1×, writes 1.25× the input price. ``message_start`` / ``message_delta`` usage
+  (``input_tokens``, ``cache_read_input_tokens``, ``cache_creation_input_tokens``, ``output_tokens``) goes to
+  ``ChatRequest.on_usage``.
 """
 
 from __future__ import annotations
@@ -34,18 +42,22 @@ from .errors import call_with_retry, error, map_exception, next_streamed
 
 IDLE_TIMEOUT_S = 90.0
 NO_KEY = "no-key"
+EPHEMERAL = {"type": "ephemeral"}
 
 
-def convert_messages(messages: Sequence[ChatMsg]) -> list[dict[str, Any]]:
+def convert_messages(messages: Sequence[ChatMsg], cache_through: int = 0) -> list[dict[str, Any]]:
     """ChatMsg → Anthropic turns: text and base64 image blocks, consecutive same-role turns merged
-    (the API wants user/assistant alternation; DeepTutor ``_merge_consecutive``)."""
+    (the API wants user/assistant alternation; DeepTutor ``_merge_consecutive``). ``cache_through`` n > 0 puts a
+    cache breakpoint on the last block of the n-th message."""
     merged: list[dict[str, Any]] = []
-    for m in messages:
+    for i, m in enumerate(messages):
         blocks: list[dict[str, Any]] = [
             {"type": "image", "source": {"type": "base64", "media_type": img.mime, "data": img.data_b64}}
             for img in m.images
         ]
         blocks.append({"type": "text", "text": m.text or "(empty)"})
+        if i == cache_through - 1:
+            blocks[-1]["cache_control"] = dict(EPHEMERAL)
         if merged and merged[-1]["role"] == m.role:
             merged[-1]["content"].extend(blocks)
         else:
@@ -80,12 +92,12 @@ class AnthropicChat:
     def _kwargs(self, req: ChatRequest) -> dict[str, Any]:
         kw: dict[str, Any] = {
             "model": req.model,
-            "messages": convert_messages(req.messages),
+            "messages": convert_messages(req.messages, min(req.cache_prefix, len(req.messages))),
             "max_tokens": max(1, req.max_tokens),
             "timeout": req.timeout_s,
         }
         if req.system:
-            kw["system"] = req.system
+            kw["system"] = [{"type": "text", "text": req.system, "cache_control": dict(EPHEMERAL)}]
         if req.stop:
             kw["stop_sequences"] = list(req.stop)
         info = self._model_info(req.model)
@@ -103,7 +115,10 @@ class AnthropicChat:
         self._check()
         kw = self._kwargs(req)
         response = await call_with_retry(lambda: self._client.messages.create(**kw), delays=self._delays)
-        return self._parse(response, req.model)
+        result = self._parse(response, req.model)
+        if req.on_usage is not None and result.usage:
+            req.on_usage(usage_of(getattr(response, "usage", None)))
+        return result
 
     @staticmethod
     def _parse(response: Any, model: str) -> ChatResult:
@@ -120,7 +135,7 @@ class AnthropicChat:
             prompt = sum(int(getattr(u, k, 0) or 0) for k in
                          ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
             out = int(getattr(u, "output_tokens", 0) or 0)
-            usage = {"prompt_tokens": prompt, "completion_tokens": out, "total_tokens": prompt + out}
+            usage = {"prompt_tokens": prompt, "completion_tokens": out, "total_tokens": prompt + out, **usage_of(u)}
         finish = "length" if stop == "max_tokens" else "stop"
         return ChatResult(text=text, finish=finish, model=str(getattr(response, "model", "") or model), usage=usage)
 
@@ -133,7 +148,7 @@ class AnthropicChat:
         while True:
             yielded = False
             try:
-                async for text in self._stream_once(kw, req.timeout_s):
+                async for text in self._stream_once(kw, req.timeout_s, req.on_usage):
                     yielded = True
                     yield text
                 return
@@ -148,9 +163,11 @@ class AnthropicChat:
                 attempt += 1
                 await asyncio.sleep(wait)
 
-    async def _stream_once(self, kw: dict[str, Any], quiet_s: float) -> AsyncIterator[str]:
+    async def _stream_once(self, kw: dict[str, Any], quiet_s: float,
+                           on_usage: Callable[[dict[str, int]], None] | None = None) -> AsyncIterator[str]:
         # Before the first text block the model may think silently up to the request's budget.
         quiet_until: float | None = asyncio.get_running_loop().time() + max(self._idle, quiet_s)
+        usage: dict[str, int] = {}
         events = await self._client.messages.create(**kw, stream=True)
         it = events.__aiter__()
         try:
@@ -158,8 +175,12 @@ class AnthropicChat:
                 try:
                     event = await next_streamed(it, idle_s=self._idle, quiet_until=quiet_until)
                 except StopAsyncIteration:
+                    if on_usage is not None and usage:
+                        on_usage(usage)
                     return
                 etype = getattr(event, "type", "")
+                if etype == "message_start":
+                    usage.update(usage_of(getattr(getattr(event, "message", None), "usage", None)))
                 if etype == "content_block_start" and getattr(getattr(event, "content_block", None), "type", "") == "text":
                     quiet_until = None
                 elif etype == "content_block_delta":
@@ -170,6 +191,7 @@ class AnthropicChat:
                             quiet_until = None
                             yield text
                 elif etype == "message_delta":
+                    usage.update(usage_of(getattr(event, "usage", None)))  # cumulative counts
                     stop = getattr(getattr(event, "delta", None), "stop_reason", None)
                     if stop == "refusal":
                         raise error("refused", detail="stop_reason=refusal")
@@ -187,10 +209,26 @@ class AnthropicChat:
         await self._client.close()
 
 
+_USAGE_FIELDS = {"input_tokens": "input_tokens", "cache_read_tokens": "cache_read_input_tokens",
+                 "cache_write_tokens": "cache_creation_input_tokens", "output_tokens": "output_tokens"}
+
+
+def usage_of(u: Any) -> dict[str, int]:
+    """Anthropic usage → ``USAGE_KEYS`` counts; fields the object does not carry (or carries as None) are left out."""
+    out: dict[str, int] = {}
+    if u is None:
+        return out
+    for key, name in _USAGE_FIELDS.items():
+        value = u.get(name) if isinstance(u, dict) else getattr(u, name, None)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[key] = int(value)
+    return out
+
+
 class _EventError(Exception):
     def __init__(self, etype: str) -> None:
         super().__init__(etype)
         self.body = {"type": "error", "error": {"type": etype}}
 
 
-__all__ = ["AnthropicChat", "convert_messages"]
+__all__ = ["AnthropicChat", "convert_messages", "usage_of"]

@@ -970,6 +970,8 @@ export interface Lesson {
 export interface LessonCreate {
   material_id?: string | null;
   text?: string | null;
+  /** prepare again even when a ready lesson made from the same problem, prompts and model exists (the lesson cache) */
+  force?: boolean;
 }
 
 export interface LessonCreated {

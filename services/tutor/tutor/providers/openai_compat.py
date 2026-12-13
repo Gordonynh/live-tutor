@@ -19,6 +19,15 @@
   or when the listing says the model takes effort; dropped once if the endpoint rejects it.
 * A 400 that names a ``max_tokens`` range (DeepSeek: ``[1, 8192]``) lowers the budget to that
   maximum and retries once; remembered per model.
+* Prompt caching. Every endpoint gets the same stable prefix (system prompt first, the problem in the user turn),
+  which is all the implicit caches (OpenAI, DeepSeek, DashScope) need. DashScope compatible mode also documents
+  explicit caching (https://help.aliyun.com/zh/model-studio/context-cache, checked 2026-12-12): content as an
+  array with ``cache_control: {"type": "ephemeral"}`` on a block, ≤ 4 markers, ≥ 1024 tokens, 5 min TTL, writes
+  1.25× and hits 0.1× the input price, for the models in ``DASHSCOPE_EXPLICIT_CACHE``; those get the same two
+  breakpoints as the Anthropic client (system, and the n-th message when ``ChatRequest.cache_prefix`` is n). A
+  400 about ``cache_control`` drops the markers for that model. Other models there use the implicit cache (hits
+  at about 0.2×). Usage: ``usage.prompt_tokens_details.cached_tokens`` (hits, part of ``prompt_tokens``) and,
+  on DashScope, ``usage.prompt_tokens_details.cache_creation_input_tokens`` go to ``ChatRequest.on_usage``.
 """
 
 from __future__ import annotations
@@ -42,19 +51,51 @@ _NO_TEMPERATURE = re.compile(r"^(?:gpt-5|o[134](?:$|-)|kimi|k3)")
 _REASONING = re.compile(r"^(?:o[134](?:$|-)|gpt-5(?!.*-chat)|gpt-6)")
 _TOKEN_PARAM = re.compile(r"max_(?:completion_)?tokens")
 MIN_TOKENS = 1024
+EPHEMERAL = {"type": "ephemeral"}
+# DashScope models whose compatible mode documents explicit ``cache_control`` (Beijing region, context-cache page,
+# 2026-12-12). Exact names only: an unlisted model keeps the implicit cache.
+DASHSCOPE_EXPLICIT_CACHE = frozenset({
+    "qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen-plus", "qwen3.8-flash", "qwen-flash", "qwen3-coder-flash",
+    "qwen3-vl-plus", "kimi-k3.1-pro", "kimi-k3", "glm-5.1",
+})
 
 
-def convert_messages(system: str, messages: Sequence[ChatMsg]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = [{"role": "system", "content": system}] if system else []
-    for m in messages:
-        if m.images:
+def convert_messages(system: str, messages: Sequence[ChatMsg], cache_through: int | None = None) -> list[dict[str, Any]]:
+    """``cache_through`` (explicit caching only): None = no markers; 0 = mark the system prompt; n > 0 = also the
+    last block of the n-th message."""
+    mark = cache_through is not None
+    out: list[dict[str, Any]] = []
+    if system:
+        out.append({"role": "system", "content": [{"type": "text", "text": system, "cache_control": dict(EPHEMERAL)}]
+                    if mark else system})
+    for i, m in enumerate(messages):
+        marked = mark and i == (cache_through or 0) - 1
+        if m.images or marked:
             content: Any = [{"type": "image_url", "image_url": {"url": f"data:{img.mime};base64,{img.data_b64}"}}
                             for img in m.images]
             content.append({"type": "text", "text": m.text or "(empty)"})
+            if marked:
+                content[-1]["cache_control"] = dict(EPHEMERAL)
         else:
             content = m.text or "(empty)"  # empty content is a 400 on several endpoints (DeepTutor)
         out.append({"role": m.role, "content": content})
     return out
+
+
+def usage_of(u: Any) -> dict[str, int]:
+    """Chat-completions usage → ``USAGE_KEYS`` counts (``input_tokens`` is the uncached part of the prompt)."""
+    def num(obj: Any, name: str) -> int:
+        value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+    if u is None:
+        return {}
+    details = u.get("prompt_tokens_details") if isinstance(u, dict) else getattr(u, "prompt_tokens_details", None)
+    read = num(details, "cached_tokens") if details is not None else 0
+    write = num(details, "cache_creation_input_tokens") if details is not None else 0
+    prompt = num(u, "prompt_tokens")
+    return {"input_tokens": max(0, prompt - read - write), "cache_read_tokens": read, "cache_write_tokens": write,
+            "output_tokens": num(u, "completion_tokens")}
 
 
 def takes_temperature(model: str) -> bool:
@@ -110,12 +151,18 @@ class OpenAICompatChat:
         self._no_temperature: set[str] = set()
         self._no_effort: set[str] = set()
         self._token_cap: dict[str, int] = {}
+        self._dashscope = conn.preset == "dashscope" or "dashscope" in conn.base_url
+        self._no_cache_control: set[str] = set()
 
     def __repr__(self) -> str:
         return f"OpenAICompatChat({self.conn.id})"
 
+    def explicit_cache(self, model: str) -> bool:
+        return self._dashscope and model in DASHSCOPE_EXPLICIT_CACHE and model not in self._no_cache_control
+
     def _kwargs(self, req: ChatRequest) -> dict[str, Any]:
-        kw: dict[str, Any] = {"model": req.model, "messages": convert_messages(req.system, req.messages),
+        through = min(req.cache_prefix, len(req.messages)) if self.explicit_cache(req.model) else None
+        kw: dict[str, Any] = {"model": req.model, "messages": convert_messages(req.system, req.messages, through),
                               "timeout": req.timeout_s}
         tokens = max(1, min(req.max_tokens, self._token_cap.get(req.model, req.max_tokens)))
         if req.model in self._mct:
@@ -132,8 +179,13 @@ class OpenAICompatChat:
             kw["reasoning_effort"] = req.effort
         return kw
 
-    def _learn(self, model: str, err: ProviderError, exc: BaseException | None, kw: dict[str, Any]) -> bool:
+    def _learn(self, model: str, err: ProviderError, exc: BaseException | None, kw: dict[str, Any],
+               req: ChatRequest | None = None) -> bool:
         """Adjust ``kw`` after a parameter rejection; True when a retry with the new ``kw`` makes sense."""
+        if req is not None and self.explicit_cache(model) and _rejects(err, exc, "cache_control"):
+            self._no_cache_control.add(model)
+            kw["messages"] = convert_messages(req.system, req.messages)
+            return True
         if "max_tokens" in kw and _rejects(err, exc, "max_completion_tokens"):
             self._mct.add(model)
             kw["max_completion_tokens"] = kw.pop("max_tokens")
@@ -181,9 +233,11 @@ class OpenAICompatChat:
             try:
                 response = await call_with_retry(call, delays=self._delays)
             except ProviderError as err:
-                if self._learn(req.model, err, last[0] if last else None, kw):
+                if self._learn(req.model, err, last[0] if last else None, kw, req):
                     continue
                 raise
+            if req.on_usage is not None and getattr(response, "usage", None) is not None:
+                req.on_usage(usage_of(response.usage))
             return self._parse(response, req.model)
         raise error("bad_request", detail="parameter fallbacks exhausted")
 
@@ -219,7 +273,7 @@ class OpenAICompatChat:
         while True:
             yielded = False
             try:
-                async for text in self._stream_once(kw, req.timeout_s):
+                async for text in self._stream_once(kw, req.timeout_s, req.on_usage):
                     yielded = True
                     yield text
                 return
@@ -229,7 +283,7 @@ class OpenAICompatChat:
                 err = map_exception(exc)
                 if yielded:
                     raise err from None
-                if self._learn(req.model, err, exc, kw):
+                if self._learn(req.model, err, exc, kw, req):
                     continue
                 if not err.transient or attempt >= len(self._delays) or (
                         err.retry_after is not None and err.retry_after > 10):
@@ -238,9 +292,11 @@ class OpenAICompatChat:
                 attempt += 1
                 await asyncio.sleep(wait)
 
-    async def _stream_once(self, kw: dict[str, Any], quiet_s: float) -> AsyncIterator[str]:
+    async def _stream_once(self, kw: dict[str, Any], quiet_s: float,
+                           on_usage: Callable[[dict[str, int]], None] | None = None) -> AsyncIterator[str]:
         # Before the first content text a reasoning model may think silently up to the request's budget.
         quiet_until: float | None = asyncio.get_running_loop().time() + max(self._idle, quiet_s)
+        usage: dict[str, int] = {}
         chunks = await self._client.chat.completions.create(**kw)
         it = chunks.__aiter__()
         try:
@@ -248,10 +304,14 @@ class OpenAICompatChat:
                 try:
                     chunk = await next_streamed(it, idle_s=self._idle, quiet_until=quiet_until)
                 except StopAsyncIteration:
+                    if on_usage is not None and usage:
+                        on_usage(usage)
                     return
+                if getattr(chunk, "usage", None) is not None:  # the usage chunk (stream_options.include_usage)
+                    usage = usage_of(chunk.usage)
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
-                    continue  # the usage chunk
+                    continue
                 choice = choices[0]
                 delta = getattr(choice, "delta", None)
                 text = getattr(delta, "content", None) if delta is not None else None
@@ -272,4 +332,4 @@ class OpenAICompatChat:
         await self._client.close()
 
 
-__all__ = ["OpenAICompatChat", "convert_messages", "takes_temperature"]
+__all__ = ["OpenAICompatChat", "convert_messages", "takes_temperature", "usage_of"]

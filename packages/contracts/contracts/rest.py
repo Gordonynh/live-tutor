@@ -33,6 +33,8 @@ class MaterialDetail(Model):
 class LessonCreate(Model):
     material_id: str | None = None
     text: str | None = None
+    force: bool = Field(False, description="prepare again even when a ready lesson made from the same problem, "
+                                           "prompts and model exists (the lesson cache)")
 
 
 class LessonCreated(Model):

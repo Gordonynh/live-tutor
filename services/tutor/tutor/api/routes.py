@@ -3,9 +3,12 @@
 Uploaded lessons:
 
 - The id is a hash of the request (``store.lesson_id_for``), so the same material / text is
-  prepared into the same ``data/lessons/l…`` folder every time. Asking again re-runs the pipeline
-  (cheap with a warm TTS cache, and it picks up a changed script); a request for a lesson that is
+  prepared into the same ``data/lessons/l…`` folder every time; a request for a lesson that is
   being prepared right now joins that job.
+- Lesson cache (docs/handoff/CACHE.md): asking again for a lesson that is ready and complete, made from the same
+  problem (text, or material file sha256), writing prompts and models (``pipeline.lesson_key``), returns it at once
+  without a model call. ``{"force": true}`` runs the pipeline again (model answers still come from the answer cache
+  unless a request changed; TTS from the TTS cache).
 - A job leaves ``<folder>/job.json`` (its request) until it finishes. A tutor process that finds
   one when it starts runs the job again, so ``pnpm dev`` reloading the service does not strand a
   lesson that was being prepared. A job whose process died without a clean shutdown
@@ -45,7 +48,8 @@ from starlette.datastructures import UploadFile
 
 from ..prep.config import load_settings
 from ..prep.materials import SAFE_NAME, MaterialError
-from ..prep.pipeline import PrepDeps, prepare, speed_file
+from ..prep.pipeline import (LESSON_CACHE_FILE, PrepDeps, forget_lesson, lesson_key, prepare, remember_lesson,
+                             reusable_lesson, speed_file)
 from ..prep.store import JOB_FILE, LESSON_ID, LessonStore, lesson_id_for
 from ..prep.tts import EXTRA_SPEEDS
 from ..voice.session import closed_polls
@@ -204,15 +208,17 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
 
     # ---------------------------------------------------------------- prep jobs
 
-    def start(lesson_id: str, material_id: str | None, text: str | None, run: int = 1) -> None:
-        """``run``: how many runs of this job did not end cleanly, counting this one until it does."""
+    def start(lesson_id: str, material_id: str | None, text: str | None, run: int = 1, key: str | None = None) -> None:
+        """``run``: how many runs of this job did not end cleanly, counting this one until it does. ``key``: the
+        lesson-cache key (``pipeline.lesson_key``), recorded when the run ends with a complete ready lesson."""
         folder = store.dir / lesson_id
 
         def remember(run: int) -> None:
-            request = {"material_id": material_id, "text": text, "run": run}
+            request = {"material_id": material_id, "text": text, "run": run, "key": key}
             (folder / JOB_FILE).write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
 
         folder.mkdir(parents=True, exist_ok=True)
+        forget_lesson(folder)  # until this run ends well, the folder holds no reusable lesson
         remember(run)
         feed.begin(lesson_id)
         store.publish(LessonState(id=lesson_id, status="ocr"))
@@ -233,6 +239,8 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
                     remember(run - 1)  # ... and do not hold this run against the job
                 else:
                     (folder / JOB_FILE).unlink(missing_ok=True)
+                    if key is not None and task.exception() is None:
+                        remember_lesson(folder, task.result(), key)
             except OSError:  # the folder was swapped under us by a finishing write_package
                 pass
 
@@ -245,6 +253,7 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
             try:
                 request = json.loads(marker.read_text(encoding="utf-8"))
                 material_id, text, run = request.get("material_id"), request.get("text"), int(request.get("run", 1))
+                key = request.get("key") if isinstance(request.get("key"), str) else None
             except (OSError, ValueError, TypeError, AttributeError):
                 marker.unlink(missing_ok=True)
                 continue
@@ -258,7 +267,7 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
                     (marker.parent / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
                 continue
             log.info("resuming prep job %s (run %d)", lesson_id, run + 1)
-            start(lesson_id, material_id, text, run + 1)
+            start(lesson_id, material_id, text, run + 1, key)
 
     def prune(keep: set[str]) -> None:
         ttl = load_settings().lesson_ttl_days if lesson_ttl_days is None else lesson_ttl_days
@@ -313,10 +322,42 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
         if not body.material_id and not (body.text and body.text.strip()):
             raise HTTPException(422, detail="material_id or text is required")
         lesson_id = lesson_id_for(body.material_id, body.text)
-        if lesson_id not in jobs:  # else: the same request is being prepared, join it
-            start(lesson_id, body.material_id, body.text)
-            await asyncio.to_thread(prune, set(jobs) | (keep() if keep is not None else set()))
+        if lesson_id in jobs:  # the same request is being prepared: join it
+            return LessonCreated(lesson_id=lesson_id)
+        key = await cache_key(body.material_id, body.text)
+        if not body.force and key is not None and cached(lesson_id, key):
+            log.info("lesson %s: ready from the lesson cache", lesson_id)
+            return LessonCreated(lesson_id=lesson_id)
+        start(lesson_id, body.material_id, body.text, key=key)
+        await asyncio.to_thread(prune, set(jobs) | (keep() if keep is not None else set()))
         return LessonCreated(lesson_id=lesson_id)
+
+    async def cache_key(material_id: str | None, text: str | None) -> str | None:
+        """``pipeline.lesson_key`` of a request; None (no lesson cache this time) when the material cannot be read
+        now (the prep reports that) or the model wiring has no name."""
+        deps = get_deps()
+        sha: str | None = None
+        if material_id:
+            try:
+                sha = (await deps.materials.get(material_id)).index.sha256
+            except Exception:  # noqa: BLE001 - MaterialError and the like: no lesson cache this time
+                return None
+        try:
+            return lesson_key(deps.model, text=text, material_sha=sha)
+        except Exception:  # noqa: BLE001 - the cache is an optimization; the prep itself still runs
+            log.exception("lesson cache key failed")
+            return None
+
+    def cached(lesson_id: str, key: str) -> bool:
+        folder = store.dir / lesson_id
+        state = store.get(lesson_id)
+        if state is None or state.status != "ready" or not reusable_lesson(folder, key):
+            return False
+        try:  # a hit counts as use for the TTL prune
+            (folder / LESSON_CACHE_FILE).touch()
+        except OSError:
+            pass
+        return True
 
     @router.get("/lessons")
     async def list_lessons() -> list[str]:

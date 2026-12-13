@@ -1,6 +1,12 @@
 {
   "additionalProperties": false,
   "properties": {
+    "force": {
+      "default": false,
+      "description": "prepare again even when a ready lesson made from the same problem, prompts and model exists (the lesson cache)",
+      "title": "Force",
+      "type": "boolean"
+    },
     "material_id": {
       "anyOf": [
         {

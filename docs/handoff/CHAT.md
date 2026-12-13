@@ -128,8 +128,11 @@ be deleted from the sidebar).
 * Spoken questions are saved only once answered: a spoken turn that is cancelled, answered by the lesson's `_fallback`
   branch, cut off by the next question or ended without a sentence saves nothing (not even the question). Poll answers
   are not saved. Audio is never stored. Sessions are per machine, no accounts.
-* Sending the same problem twice gives two sessions sharing one lesson; the tutor re-runs that lesson's prep, so the
-  older session shows 备课中 again for a moment (it does not count as 「可以听了」 news).
+* Sending the same problem twice gives two sessions sharing one lesson. When that lesson is ready and complete and the
+  writing prompts and models have not changed, the second send links it at once without any model call (the lesson
+  cache, `docs/handoff/CACHE.md`); otherwise the tutor re-runs that lesson's prep (the model-answer cache replays the
+  unchanged steps), and the older session shows 备课中 again for a moment. `{"force": true}` on `POST /api/lessons`
+  always re-runs it.
 * Search is literal (`INSTR`), no ranking. No archive, folders or export.
 * The panel's autoplay relies on the 开始听课 click; when the browser blocks audio anyway, the play button is there.
 * The standalone `?lesson=` page keeps playing from `b0` (the readFirst switch only applies in the panel) so that the old

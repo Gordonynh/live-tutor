@@ -41,6 +41,17 @@ v0.6 (docs/V05-ARCH.md §3.2, §3.4, §3.5, §5.5):
   parameter (``tts.at_speed``) and baked per speed into ``lesson@<x>.json`` with ``Lesson.speed``; same ids, other
   audio and times. All or nothing per speed: a speed with a missing sentence is not written (the page then hides
   it). A silent lesson gets silent speed packages.
+
+Caching (docs/handoff/CACHE.md):
+
+* **Lesson cache** (``lesson_key`` / ``reusable_lesson`` / ``remember_lesson``, used by ``POST /api/lessons``): a
+  ready, complete lesson remembers the key it was made from (``<folder>/cache.json``): the problem (normalized text,
+  or the material's file sha256), the digests of the writing prompts and the lesson_writer / vision models. The same
+  key again returns that lesson without any model call; ``force`` prepares it again.
+* **Model answers** (``modelport.provider``): every model request is cached by its full content, so a prep whose
+  fig / scheme requests are unchanged replays them and asks the model only from the first changed step.
+* ``prepare`` records the prep's token totals (calls, uncached input, cache read / write, output, answer-cache
+  hits) in ``meta.json`` (``usage``) and the log; counts only.
 """
 
 from __future__ import annotations
@@ -60,11 +71,14 @@ from contracts import (Lesson, LessonState, MaterialDetail, Notice, Poll, PrepPr
                        TtsResult, Utt, VetCount)
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
+from ..modelport.provider import USAGE
 from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
 from . import generate, reading, stream
 from .config import repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
+from .prompts import HERE as PROMPTS_DIR
+from .store import JOB_FILE
 from .toolchain import Compiled, ScriptError, Toolchain
 from .tts import at_speed, is_silent
 
@@ -341,7 +355,91 @@ def write_package(folder: Path, lesson: Lesson, script: str, compiled: Compiled,
     tmp.rename(folder)
 
 
-async def prepare(
+# ---------------------------------------------------------------- lesson cache
+
+LESSON_CACHE_FILE = "cache.json"
+CACHE_PROMPTS = ("fig", "scheme", "script", "repair", "dual", "vision")  # what writes a lesson (not live)
+
+
+def prompt_digests() -> dict[str, str]:
+    """``{"fig@v2": sha256[:16], …}`` of the newest file of each writing prompt, read from disk (an edit without a
+    new version counts too), plus ``prompts/__init__.py`` (rules, modes, cheatsheets, examples picking)."""
+    out: dict[str, str] = {}
+    for name in CACHE_PROMPTS:
+        files = [(int(p.stem.rsplit(".v", 1)[1]), p) for p in PROMPTS_DIR.glob(f"{name}.v*.md")
+                 if p.stem.rsplit(".v", 1)[-1].isdigit() and p.stem.rsplit(".v", 1)[0] == name]
+        if files:
+            v, path = max(files)
+            out[f"{name}@v{v}"] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    init = PROMPTS_DIR / "__init__.py"
+    if init.is_file():
+        out["prompts"] = hashlib.sha256(init.read_bytes()).hexdigest()[:16]
+    return out
+
+
+def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None) -> str:
+    """What a lesson is made from: the problem (whitespace-normalized text; for a photo or PDF the sha256 of the
+    file, which also covers a material id reused for other bytes), the writing prompts and the models bound to
+    lesson_writer and vision. Compiler or kernel changes are not in it: ``force`` re-prepares."""
+    vision = getattr(getattr(model, "provider", model), "label", None)
+    basis = {"text": " ".join((text or "").split()), "material": material_sha, "prompts": prompt_digests(),
+             "writer": getattr(model, "name", None), "vision": vision("vision") if callable(vision) else None}
+    return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def complete_lesson(lesson: Lesson) -> bool:
+    """A lesson worth reusing: not cut short (``prep_tail``), not silent because the voice engine failed (a
+    re-prep fills the gaps from the TTS cache). A lesson silent by choice (no TTS engine) is complete."""
+    return not any(w.startswith("prep_tail") or ("按字数插值时间轴" in w and not w.startswith("未配音"))
+                   for w in lesson.warnings)
+
+
+def reusable_lesson(folder: Path, key: str) -> bool:
+    """The package in ``folder`` is a finished, complete lesson made from ``key``."""
+    try:
+        stored = json.loads((folder / LESSON_CACHE_FILE).read_text(encoding="utf-8")).get("key")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return stored == key and (folder / "lesson.json").is_file() and not (folder / JOB_FILE).exists()
+
+
+def forget_lesson(folder: Path) -> None:
+    (folder / LESSON_CACHE_FILE).unlink(missing_ok=True)
+
+
+def remember_lesson(folder: Path, state: LessonState, key: str) -> bool:
+    """After a prep run: record ``key`` when it ended ready with a complete lesson."""
+    if state.status != "ready":
+        return False
+    lesson = state.lesson
+    if lesson is None:
+        try:
+            lesson = Lesson.model_validate_json((folder / "lesson.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+    if not complete_lesson(lesson):
+        return False
+    _replace(folder / LESSON_CACHE_FILE, json.dumps({"key": key}))
+    return True
+
+
+# ---------------------------------------------------------------- prepare
+
+
+async def prepare(lesson_id: str, deps: PrepDeps, **kw) -> LessonState:
+    """Build one lesson package (``_prepare``) and record the prep's model token totals: ``meta.json`` gets them
+    as ``usage`` (written inside), the log a line. Counts only."""
+    totals: dict[str, int] = {}
+    token = USAGE.set(totals)
+    try:
+        return await _prepare(lesson_id, deps, **kw)
+    finally:
+        USAGE.reset(token)
+        if totals:
+            log.info("prep %s: model usage %s", lesson_id, " ".join(f"{k}={v}" for k, v in sorted(totals.items())))
+
+
+async def _prepare(
     lesson_id: str,
     deps: PrepDeps,
     *,
@@ -814,6 +912,9 @@ def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts
     detail = MaterialDetail(material=bundle.material, index=bundle.index, summary=bundle.summary)
     meta = {"model": who, "prompts": prompts, "tts": getattr(deps.tts, "name", None),
             "align": getattr(deps.tts, "align_name", None)}
+    usage = USAGE.get()
+    if usage:  # token counts of this prep's model calls so far (the writing is done by now)
+        meta["usage"] = dict(usage)
     if written is not None:  # v0.5 (§2.6.3): never the problem text, nor the model's unsupported reason
         vet = written.vet
         meta.update({"tier": written.tier, "fallback_from": written.fallback_from,

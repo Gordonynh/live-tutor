@@ -9,7 +9,7 @@ without updating docs/handoff/V04-DESIGN.md §3.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -91,6 +91,16 @@ class ChatRequest:
     effort: Literal["low", "medium", "high"] | None = None  # sent only when the model takes it (ModelInfo.effort)
     timeout_s: float = 300.0
     stop: tuple[str, ...] = ()
+    # Prompt caching: the leading ``cache_prefix`` messages are shared with later requests (a step's repair rounds
+    # resend its first user turn), so the client marks a cache breakpoint after them as well as after ``system``.
+    # 0 = only the system prompt is marked.
+    cache_prefix: int = 0
+    # Called once per finished call with token counts (``USAGE_KEYS``); counts only, never text.
+    on_usage: Callable[[dict[str, int]], None] | None = field(default=None, compare=False, repr=False)
+
+
+# Usage keys every client reports: uncached input, cache reads, cache writes, output.
+USAGE_KEYS = ("input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
 
 
 @dataclass(frozen=True)

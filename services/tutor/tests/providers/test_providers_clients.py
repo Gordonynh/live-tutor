@@ -74,7 +74,8 @@ async def test_anthropic_headers_version_images_and_merged_turns(provider_mock):
     assert entry["auth_ok"] and entry["headers"]["anthropic-version"] == "2026-10-21"
     assert entry["headers"]["x-gw"] == "gw-secret"
     body = entry["body"]
-    assert body["system"] == "sys" and body["stop_sequences"] == ["。"]
+    assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+    assert body["stop_sequences"] == ["。"]
     assert len(body["messages"]) == 1  # same-role turns merged
     blocks = body["messages"][0]["content"]
     assert blocks[0]["type"] == "image" and blocks[0]["source"]["media_type"] == "image/png"

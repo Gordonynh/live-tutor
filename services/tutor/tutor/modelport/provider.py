@@ -8,7 +8,15 @@
 ``model_not_configured`` exactly as in v0.3). ``ProviderError`` passes through; the pipeline maps
 its ``code`` to ``LessonState.reason`` (docs/V04-ARCH.md §2.7). Responses are cached in
 ``<data>/cache/model/<sha256(label + prompt version + request)>.txt`` (MVP-ARCH §6); live answers
-(``role="live"``) are never cached, and neither is anything with an image.
+(``role="live"``) are never cached. A request with images (``role="vision"``) keys on the sha256 of each image,
+never on the image itself, so reading the same photo again gives the same text and the steps after it hit their
+cache too. Streamed requests (``script@v2`` while the lesson plays) use the same cache: a hit replays the stored
+answer line by line, a miss is stored once the stream has ended normally.
+
+Provider prompt caching: lesson-writing requests (``script`` / ``model`` / ``repair``) ask the client to mark the
+system prompt and the first user turn (``ChatRequest.cache_prefix = 1``), so a step's repair rounds and the next
+prep of a problem with the same kind read the cached prefix. Each call logs its token counts (uncached input,
+cache read, cache write, output; never text), and a prep that sets ``USAGE`` (``prep.pipeline``) gets the totals.
 """
 
 from __future__ import annotations
@@ -18,10 +26,11 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from ..providers.base import REQUEST_ROLE, ChatMsg, ChatRequest, ImagePart, ResolvedRole
+from ..providers.base import REQUEST_ROLE, USAGE_KEYS, ChatMsg, ChatRequest, ImagePart, ResolvedRole
 from . import ModelNotConfigured, ModelPort, ModelRequest
 from .replay import _PROBLEM, ReplayModel
 
@@ -29,6 +38,26 @@ log = logging.getLogger("tutor.modelport")
 
 NOT_CONFIGURED = "未配置大模型：请在设置页给「{role}」选一个模型。"
 ROLE_ZH = {"lesson_writer": "备课写脚本", "answerer": "临场回答", "vision": "读题图"}
+# Requests whose first user turn is resent by later requests (repair rounds): cache through it too.
+PREFIX_ROLES = frozenset({"script", "model", "repair"})
+# Per-prep token totals: ``prep.pipeline.prepare`` sets a fresh dict, every model call of that prep adds to it.
+USAGE: ContextVar[dict[str, int] | None] = ContextVar("tutor_model_usage", default=None)
+
+
+def add_usage(counts: dict[str, int], *, hit: bool = False) -> None:
+    totals = USAGE.get()
+    if totals is None:
+        return
+    if hit:
+        totals["answer_cache_hits"] = totals.get("answer_cache_hits", 0) + 1
+        return
+    totals["calls"] = totals.get("calls", 0) + 1
+    for k in USAGE_KEYS:
+        totals[k] = totals.get(k, 0) + int(counts.get(k, 0))
+
+
+def usage_line(counts: dict[str, int]) -> str:
+    return " ".join(f"{k.removesuffix('_tokens')}={counts.get(k, 0)}" for k in USAGE_KEYS)
 
 
 class ProviderModel:
@@ -55,7 +84,7 @@ class ProviderModel:
         r = self.resolve(role)
         return r.label if r else None
 
-    def _target(self, req: ModelRequest) -> tuple[ResolvedRole, Any, ChatRequest]:
+    def _target(self, req: ModelRequest, usage: dict[str, int] | None = None) -> tuple[ResolvedRole, Any, ChatRequest]:
         r = self.resolve(req.role)
         if r is None:
             raise ModelNotConfigured(NOT_CONFIGURED.format(role=ROLE_ZH.get(REQUEST_ROLE.get(req.role, ""), req.role)))
@@ -75,44 +104,77 @@ class ProviderModel:
             max_tokens=max_tokens,
             effort=req.effort or r.binding.effort,
             timeout_s=req.timeout_s,
+            cache_prefix=1 if req.role in PREFIX_ROLES else 0,
+            on_usage=usage.update if usage is not None else None,
         )
         return r, client, creq
 
     # ---------------------------------------------------------------- cache
 
     def _cache_path(self, label: str, req: ModelRequest) -> Path | None:
-        if self.cache_dir is None or req.role == "live" or any(m.images for m in req.messages):
+        if self.cache_dir is None or req.role == "live":
             return None
-        body = json.dumps({"system": req.system, "messages": [[m.role, m.content] for m in req.messages],
+        messages = []
+        for m in req.messages:
+            msg: list[Any] = [m.role, m.content]
+            if m.images:  # the digest of each image, never the image
+                msg.append([[i.mime, hashlib.sha256(i.data_b64.encode()).hexdigest()] for i in m.images])
+            messages.append(msg)
+        body = json.dumps({"system": req.system, "messages": messages,
                            "max_tokens": req.max_tokens, "effort": req.effort}, ensure_ascii=False, sort_keys=True)
         key = hashlib.sha256(f"{label}\n{req.prompt or ''}\n{body}".encode()).hexdigest()
         return self.cache_dir / f"{key}.txt"
 
     # ---------------------------------------------------------------- ModelPort
 
+    @staticmethod
+    def _store(path: Path | None, text: str) -> None:
+        if path is None or not text.strip():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+
+    @staticmethod
+    def _used(r: ResolvedRole, req: ModelRequest, chars: int, usage: dict[str, int]) -> None:
+        log.info("model %s %s: %d chars, tokens %s", r.label, req.prompt or req.role, chars, usage_line(usage))
+        add_usage(usage)
+
     async def complete(self, req: ModelRequest) -> str:
-        r, client, creq = self._target(req)
+        usage: dict[str, int] = {}
+        r, client, creq = self._target(req, usage)
         path = self._cache_path(r.label, req)
         if path is not None and path.is_file():
             log.info("model %s %s: cached", r.label, req.prompt or req.role)
+            add_usage({}, hit=True)
             return path.read_text(encoding="utf-8")
         # Streamed (FIX4 #2): a lesson is several thousand output tokens plus thinking, too long for one
         # plain HTTP response; the client's idle guard applies, and a reply cut at the output limit
         # raises ProviderError("truncated") instead of handing half a script to the compiler.
         parts = [delta async for delta in client.stream(creq)]
         text = "".join(parts)
-        log.info("model %s %s: %d chars", r.label, req.prompt or req.role, len(text))
-        if path is not None and text.strip():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(text, encoding="utf-8")
-            tmp.replace(path)
+        self._used(r, req, len(text), usage)
+        self._store(path, text)
         return text
 
     async def stream(self, req: ModelRequest) -> AsyncIterator[str]:
-        _, client, creq = self._target(req)
+        usage: dict[str, int] = {}
+        r, client, creq = self._target(req, usage)
+        path = self._cache_path(r.label, req)
+        if path is not None and path.is_file():
+            log.info("model %s %s: cached (streamed)", r.label, req.prompt or req.role)
+            add_usage({}, hit=True)
+            for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+                yield line
+            return
+        parts: list[str] = []
         async for delta in client.stream(creq):
+            parts.append(delta)
             yield delta
+        text = "".join(parts)  # only reached when the stream ended normally (an error or a cancel skips it)
+        self._used(r, req, len(text), usage)
+        self._store(path, text)
 
 
 class ReplayFirst:
@@ -160,4 +222,4 @@ class ReplayFirst:
             yield delta
 
 
-__all__ = ["ModelNotConfigured", "ProviderModel", "ReplayFirst"]
+__all__ = ["USAGE", "ModelNotConfigured", "ProviderModel", "ReplayFirst", "add_usage"]

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 
 class Image(BaseModel):
-    """v0.4: a problem photo for the ``vision`` role. Never logged, never cached by content."""
+    """v0.4: a problem photo for the ``vision`` role. Never logged or stored; the answer cache keys on its sha256."""
 
     mime: Literal["image/png", "image/jpeg"]
     data_b64: str

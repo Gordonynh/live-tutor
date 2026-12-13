@@ -309,7 +309,9 @@ def test_a_clean_shutdown_keeps_the_job_and_does_not_count_the_run(settings, dep
     with TestClient(create_app(settings, lambda: deps)) as client:
         lesson_id = client.post("/api/lessons", json={"text": p01_text}).json()["lesson_id"]
         marker = settings.lessons_dir / lesson_id / JOB_FILE
-        assert json.loads(marker.read_text(encoding="utf-8")) == {"material_id": None, "text": p01_text, "run": 1}
+        request = json.loads(marker.read_text(encoding="utf-8"))
+        assert {k: request[k] for k in ("material_id", "text", "run")} == {"material_id": None, "text": p01_text, "run": 1}
+        assert len(request["key"]) == 64  # the lesson-cache key, recorded when the run ends well
         assert client.get(f"/api/lessons/{lesson_id}").json()["status"] == "model"
     # the app was shut down as by SIGTERM (reload, Ctrl-C): the job was cancelled, the request stays
     assert json.loads(marker.read_text(encoding="utf-8"))["run"] == 0
