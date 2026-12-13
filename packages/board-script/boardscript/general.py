@@ -15,7 +15,9 @@ student unchecked: the compiler collects every checkable claim (``claims.py``), 
   2. any open claim makes the block open, ``vet_why`` = the first open reason;
   3. a relation word (垂直, 单调, 最大 … ``claims.RELATION_WORDS``) in the block's own text makes it open
      (``text``);
-  4. a block with numbers or relation words but no claim is open (``text``); plain words get no mark;
+  4. a block with numbers or relation words but no claim is open (``text``); plain words get no mark, and so does a
+     restatement of the problem (2026-12-13, ``_restates``: every number is the problem's, prose numbers written with
+     the problem's own measure word, no relation word); the relation words of a ``jot term`` (a definition) do not count;
 
 * checks the narration (rules G2, G8) and writes ``Utt.vet = "open"`` where a sentence says a number or a
   property only backed by open claims, or a number written only far away (G2 "nearby", revision 8);
@@ -57,6 +59,7 @@ _SIGNED_RE = re.compile(rf"(负\s*)?(?:({_TERM})\s*分之\s*({_TERM})|百分之\
 COUNT_MEASURES = "种个类组对次"
 WAYS = "种"  # 「五种排法」: a count of ways is a result of the lesson, never a number copied from the problem
 _COUNTING_RE = re.compile(r"概率|排列|组合|多少种|几种|方法数|不同的.{0,6}(?:方法|排法|取法|选法)")
+_ENDS_REL = re.compile(r"(?:=|<|>|[≤≥≠＝＜＞]|\\(?:le|ge|leq|geq|ne|neq|lt|gt|approx))\s*$")
 _TERM_RE = re.compile(r"第\s*(\d+|[零〇一二两三四五六七八九十百千]+)\s*项")  # 第十一项: which term the prose means
 
 
@@ -132,6 +135,8 @@ class Block:
     implicit: list[Implicit] = field(default_factory=list)
     nums: list[tuple[str, str]] = field(default_factory=list)  # (as written, numval) of numbers no claim covers
     prose: list[tuple[str, str]] = field(default_factory=list)  # those of them said in words / prose (FIX5 #7)
+    prose_texts: list[str] = field(default_factory=list)  # the block's own prose stretches (problem quotes)
+    term: bool = False  # a ``jot term``: the definition of a word (its relation words describe the notion)
     relword: str | None = None
     cmpword: str | None = None  # FIX5 #7: a comparison word in the prose (counts only next to claims)
     unread: bool = False  # FIX5 #2: a relation the claim walk could not hand to the kernel (nested, wrapped)
@@ -182,6 +187,7 @@ class GeneralTier:
         self._last_tex: str | None = None  # last eq formula of this section (continuations extend it)
         self._named: dict[str, ClaimRec] = {}  # chain=<name> → its last claim
         self.problem_nums: set[str] = set()
+        self.problem = ""  # the problem text, spaces removed (problem quotes)
         self._counting: str | None = None
         self.fact_ok: set[str] = set()
         self.fact_open: set[str] = set()
@@ -285,6 +291,8 @@ class GeneralTier:
                 st["buf"] += self._slot_text(part, "tex")
                 st["slots"].append(part)
             elif part.kind == "=":
+                if not st["math"] and not st["buf"].strip() and out and out[-1].math and _ENDS_REL.search(out[-1].s):
+                    st.update(buf="", own="")  # 「$C_5^3=$ {=W.m}」: the space does not cut the relation from its value
                 flush(False)
                 st["buf"], st["slots"] = self._slot_text(part, "tex"), [part]
                 flush(True)
@@ -348,6 +356,7 @@ class GeneralTier:
                 said = self.said_numbers(p.own)
                 b.nums += said
                 b.prose += said + self._term_numbers(p.own)
+                b.prose_texts.append(p.own)
                 if b.relword is None and (words := cl.relation_words(p.own)):
                     b.relword = words[0]
                 if b.cmpword is None and (words := cl.compare_words(p.own)):
@@ -385,6 +394,7 @@ class GeneralTier:
         if act.role == "quote":  # the student's own question: nothing to check, never a claim
             return
         b = self._block("text", act.line, op)
+        b.term = act.role == "term"
         self._fill(b, self.pieces(act.text or []), "jot")
         if act.gloss:
             self._fill(b, self.pieces(act.gloss), "术语释义")
@@ -582,6 +592,7 @@ class GeneralTier:
         from .compiler import spoken_numbers
 
         problem = c.problem_string()
+        self.problem = re.sub(r"\s+", "", _nfkc(problem))
         self.problem_nums = {cl.numval(n) for n in c.numbers} | {cl.numval(v) for _, v in spoken_numbers(problem)} \
             | signed_literals(problem) | {v for _, v in self.spoken_values(problem, self._count_words())[0]}
         for fig in c.figs.values():
@@ -694,15 +705,20 @@ class GeneralTier:
             return b.fixed
         if b.unread:
             return "open", "parse"
+        relword = b.relword if not b.term else None  # a definition's relation words describe the word it defines
         if not b.claims and not b.implicit:
-            return ("open", "text") if any(v not in FREE for _, v in b.nums) or b.relword else (None, None)
+            if not any(v not in FREE for _, v in b.nums) and not relword:
+                return None, None  # plain words
+            if not relword and self._restates(b):
+                return None, None  # the problem's own data, said again: nothing derived, nothing to check
+            return "open", "text"
         first_open = next((r for r in b.claims if r.state == "open"), None)
         if first_open is not None:
             return "open", first_open.why
         imp_open = next((i for i in b.implicit if not i.ok), None)
         if imp_open is not None:
             return "open", imp_open.why or "model"
-        if b.relword is not None or b.cmpword is not None:
+        if relword is not None or b.cmpword is not None:
             return "open", "text"
         mine = {v for i in b.implicit for v in i.values} | {n for r in b.claims for n in r.nums}
         known = self.problem_nums | FREE | earlier | mine | (lesson_ok if b.lesson_wide else set())
@@ -711,9 +727,47 @@ class GeneralTier:
         # FIX5 #7: words around a checked formula are not checked. A number said in the prose of the block
         # must be one the block's own claims / slots write (「$a_{10}=29$，公差是 2」: 2 is a₁, not d → open);
         # a number of the problem text or of an earlier block says nothing about what the prose attaches it to
-        if any(v not in FREE and v not in mine for _, v in b.prose):
+        if any(v not in FREE and v not in mine and not self._quoted(b, w, v, 2) for w, v in b.prose):
             return "open", "text"
         return "ok", None
+
+    def _restates(self, b: Block) -> bool:
+        r"""2026-12-13: a block without claims that only says the problem's data again (「已知抛 5 次，每次正面概率为
+        $\frac{1}{2}$」, 「所求：$\cos^2\frac{\pi}{8}-\sin^2\frac{\pi}{8}$ 的值」, 「通项公式求第十项」): every number is a number
+        of the problem text, and every number in its prose is a quote of the problem (``_quoted``: written with the
+        problem's own measure word, 「5 次」 where the problem says 「5次」). It asserts nothing the lesson derived, so
+        like plain words it gets no mark; a number the problem does not have (「同为奇数：13，15，35」), a number in
+        prose the problem does not write that way (「奇数：1，3，5」), or a relation word keeps it open."""
+        if any(v not in FREE and v not in self.problem_nums for _, v in b.nums):
+            return False
+        return all(v in FREE or self._quoted(b, w, v, 1) for w, v in b.prose)
+
+    def _quoted(self, b: Block, word: str, value: str, k: int) -> bool:
+        """Is the prose number ``word`` (value ``value``) of block ``b`` a quote of the problem text: followed by the
+        same ``k`` Chinese characters as there (「恰好 3 次正面」 and 「恰好出现3次正面朝上」 with k = 2), the number
+        written as in the block or as its digits? A term index (「第十项」) is a quote when the problem names the same
+        term. In a block with claims (FIX5 #7) the test uses k = 2, a claimless restatement k = 1."""
+        if not self.problem:
+            return False
+        w = re.sub(r"\s+", "", _nfkc(word))
+        if not w:
+            return False
+        if w.startswith("第"):
+            m = _TERM_RE.fullmatch(w)
+            return bool(m) and any(f"第{f}项" in self.problem for f in {m.group(1), value})
+        forms = {w, value}
+        for text in b.prose_texts:
+            t = re.sub(r"\s+", "", _nfkc(text))
+            for m in re.finditer(re.escape(w), t):
+                if m.start() and (t[m.start() - 1].isdigit() or t[m.start() - 1] in _ZHN):
+                    continue
+                after = t[m.end():m.end() + k]
+                if len(after) < k or not all("\u4e00" <= ch <= "\u9fff" for ch in after):
+                    continue
+                for f in forms:
+                    if re.search(rf"(?<![\d.{_ZHN}]){re.escape(f + after)}", self.problem):
+                        return True
+        return False
 
     def _narration(self) -> None:
         """Rules G2 (numbers, with "nearby") and G8 (properties) on every sentence.

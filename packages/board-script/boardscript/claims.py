@@ -197,7 +197,29 @@ def split_eq(tex: str) -> list[tuple[str, bool]]:
         out.append((seg, step and bool(out)))
     if out and out[0][1]:
         out[0] = (out[0][0], False)
-    return out
+    return [piece for seg, step in out for piece in _comma_list(seg, step)]
+
+
+_EDGE = ",;，；"
+_SPACING_RE = re.compile(r"^(?:\\[ ,;:!]|~|\s)+|(?:\\[ ,;:!]|~|\s)+$")
+
+
+def _comma_list(seg: str, step: bool) -> list[tuple[str, bool]]:
+    """2026-12-13 (``a_1=3,\\quad a_2=6``, ``\\sin\\alpha=\\frac{2}{\\sqrt{5}},\\ \\cos\\alpha=\\frac{1}{\\sqrt{5}}``): a segment that is a
+    list of relations cut by top-level ASCII commas / semicolons is that many claims (the first keeps ``step``); a comma
+    inside braces or brackets (``(1,2)``, ``\\{1,3\\}``) or a list whose pieces are not all relations (``x=1,2``) is left
+    alone. Separators at the edges (``2^6=64,`` before a ``\\quad``) are dropped."""
+    depth = _depths(seg)
+    cuts = [i for i, ch in enumerate(seg) if ch in ",;" and not depth[i]]
+    pieces, pos = [], 0
+    for i in cuts + [len(seg)]:
+        pieces.append(_SPACING_RE.sub("", seg[pos:i].strip(_EDGE + " ")))
+        pos = i + 1
+    pieces = [p for p in pieces if p]
+    if len(pieces) > 1 and all(has_relation(p) for p in pieces):
+        return [(p, step if k == 0 else False) for k, p in enumerate(pieces)]
+    whole = _SPACING_RE.sub("", seg.strip(_EDGE + " "))
+    return [(whole, step)] if whole else []
 
 
 def continues(tex: str) -> bool:

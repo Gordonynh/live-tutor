@@ -28,6 +28,26 @@ def test_split_eq_steps_and_separators():
     assert cl.split_eq("x=1，\\therefore y=2") == [("x=1", False), ("y=2", True)]
 
 
+
+def test_a_list_of_relations_cut_by_ascii_commas_is_one_claim_each():
+    """2026-12-13 (g02: ``a_1=3,\\quad a_2=6`` was one unreadable claim): ASCII commas and semicolons at the top level cut a
+    list of relations; inside brackets, or when a piece is not a relation, they do not."""
+    assert cl.split_eq("2^6=64,\\quad 64-1=63") == [("2^6=64", False), ("64-1=63", False)]
+    assert cl.split_eq("a_1=3, a_2=6; a_3=12") == [("a_1=3", False), ("a_2=6", False), ("a_3=12", False)]
+    assert cl.split_eq("\\sin\\alpha=\\frac{2}{\\sqrt{5}},\\ \\cos\\alpha=\\frac{1}{\\sqrt{5}}") == \
+        [("\\sin\\alpha=\\frac{2}{\\sqrt{5}}", False), ("\\cos\\alpha=\\frac{1}{\\sqrt{5}}", False)]
+    assert cl.split_eq("x\\in(1,2)") == [("x\\in(1,2)", False)]
+    assert cl.split_eq("x=1,2") == [("x=1,2", False)]
+    assert cl.split_eq("x^2=4 \\Rightarrow x=2,") == [("x^2=4", False), ("x=2", True)]
+
+
+def test_a_formula_name_is_no_number():
+    from boardscript.compiler import spoken_numbers
+
+    assert spoken_numbers("代入二倍角公式") == [] and spoken_numbers("三倍角") == []
+    assert spoken_numbers("是它的二倍") == [("二", "2")]
+
+
 def test_continuation_and_last_side():
     assert cl.continues("=3n-1") and cl.continues(" \\le 5") and not cl.continues("a_n=3n-1")
     assert not cl.continues("\\left(x\\right)")

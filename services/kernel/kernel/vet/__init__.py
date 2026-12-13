@@ -24,8 +24,13 @@ kernel has checked that every branch lies in C and that no solution of C is miss
 branch whose set is C (the union 「x<2 或 x>3」 written as a step) is ``ok`` too. A partial set that nothing completes
 (a solution genuinely lost) stays ``bad``. Done on the verdicts of this call only, never cached.
 
+Names the board defines (2026-12-13, ``defs``): after the whole call, the claims that use a name the board itself
+defines (``N = C_5^3 = 10``, ``P_1 = …``) are judged again with its value; an ``open`` claim becomes ``ok`` when every
+such name it uses is confirmed against the basis (see ``defs``). Never a new ``bad``, never cached apart from the
+claims' own verdicts.
+
 Modules: ``latex_in`` (LaTeX → SymPy), ``binds`` (bindings and basis relations), ``claims`` (table
-2.4.4), ``chain`` (derivation steps, premise anchoring), ``sample`` (seeded points). The problem text
+2.4.4), ``chain`` (derivation steps, premise anchoring), ``sample`` (seeded points), ``defs`` (the board's names). The problem text
 in the basis is used only in memory and never logged.
 """
 
@@ -41,7 +46,7 @@ from contracts import Claim, VetBasis, VetVerdict
 
 from ..errors import KernelTimeout
 from ..guard import call_with_timeout
-from . import binds, chain, claims
+from . import binds, chain, claims, defs
 from .chain import BROKEN, Ctx
 from .latex_in import Group, VetOpen, read
 
@@ -149,6 +154,23 @@ def run(basis: VetBasis | dict, claim_list: list[Claim] | list[dict], budget_ms:
         env, env_why = None, "timeout"
     except Exception:  # noqa: BLE001 - an unreadable basis checks nothing
         env = None
+    out, results = _judge_all(claim_list, env, env_why, deadline, per)
+    if env is not None:
+        try:
+            _case_branches(claim_list, results, out, env, deadline)
+        except Exception:  # noqa: BLE001 - promise 2; the verdicts stay as judged
+            pass
+        try:
+            defs.apply(claim_list, out, env, lambda e: _judge_all(claim_list, e, env_why, deadline, per)[0])
+        except Exception:  # noqa: BLE001 - promise 2; the verdicts stay as judged
+            pass
+    return out
+
+
+def _judge_all(claim_list: list[Claim], env: binds.Env | None, env_why: str, deadline: float,
+               per: float) -> tuple[list[VetVerdict], list]:
+    """Every claim against ``env``, in order (the chain contexts flow from a claim to the ones that name it ``prev``):
+    the verdicts, and what each came from (None: decided before judging)."""
     referenced = {c.prev for c in claim_list if c.prev}
     ctxs: dict[str, object] = {}
     tainted: set[str] = set()  # claims at or below a timeout in their chain: never cached
@@ -217,12 +239,7 @@ def run(basis: VetBasis | dict, claim_list: list[Claim] | list[dict], budget_ms:
         out.append(_verdict(c.id, res))
         results.append(res)
     results.extend([None] * (len(out) - len(results)))
-    if env is not None:
-        try:
-            _case_branches(claim_list, results, out, env, deadline)
-        except Exception:  # noqa: BLE001 - promise 2; the verdicts stay as judged
-            pass
-    return out
+    return out, results
 
 
 def _truth(res: claims.Out | None):

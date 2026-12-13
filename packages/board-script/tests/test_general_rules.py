@@ -199,6 +199,49 @@ def test_plain_words_get_no_mark():
     assert ops(out.lesson)[-1].vet is None
 
 
+def test_a_restatement_of_the_problem_gets_no_mark():
+    """2026-12-13: a block without claims whose numbers are all the problem's, prose numbers written with the problem's
+    own measure word, restates the data (nothing derived, nothing to check): no mark, like plain words. A number the
+    problem does not have, a prose number the problem does not write that way, or a relation word keeps it open."""
+    def last(jot: str):
+        op = ops(build(BASE + f"> 再看题。@1 好。\n@1 jot derive := {jot}\n")[0].lesson)[-1]
+        return op.vet, op.vet_why
+
+    assert last("已知首项 $a_1$ 是 2，公差是 3，求前 10 项和") == ("open", "text")  # 「是 2」: no measure word
+    assert last("求 $a_{10}$ 和前 10 项和") == (None, None)  # 「10 项」 as the problem writes it
+    assert last("求前 12 项和") == ("open", "text")  # not a number of the problem
+    assert last("求前 3 项和") == ("open", "text")  # a number of the problem, but not of 「…项」
+    assert last("等差数列单调，求前 10 项和") == ("open", "text")  # a relation word
+
+
+def test_a_quoted_prose_number_next_to_a_claim_needs_the_problems_words():
+    """FIX5 #7 with problem quotes: in a block with claims a prose number is backed only when the problem writes it with
+    the same two characters after it (「前 10 项和」); 「前 10 个数的和」 does not quote it."""
+    def last(jot: str):
+        op = ops(build(BASE + f"> 写结论。@1 好。\n@1 jot conclusion := {jot}\n")[0].lesson)[-1]
+        return op.vet, op.vet_why
+
+    assert last("前 10 项和是 {=W.s10}") == ("ok", None)
+    assert last("前 10 个数的和是 {=W.s10}") == ("open", "text")
+
+
+def test_a_term_definition_may_use_relation_words():
+    """A ``jot term`` defines a word: its relation words (独立, 相等) describe the notion, not the problem's objects."""
+    body = BASE + "> 先说概念。@1 好。\n@1 jot term := 等差数列 | 相邻两项的差都相等\n"
+    assert ops(build(body)[0].lesson)[-1].vet is None
+    body = BASE + "> 先说概念。@1 好。\n@1 jot remark := 相邻两项的差都相等\n"
+    assert ops(build(body)[0].lesson)[-1].vet == "open"
+
+
+def test_a_space_between_a_relation_and_its_value_slot_keeps_one_claim():
+    """2026-12-13 (g09 「排法数 $C_5^3=$ {=W.m}」 was open / parse: the space cut 「C_5^3=」 from its value)."""
+    k = kernel(verdicts={"a_{10}=29": {"state": "ok", "sides": ["29"]}})
+    body = BASE.replace("所以 $a_{10}=${=W.a10}", "所以 $a_{10}=$ {=W.a10}")
+    out, k = build(body, k)
+    assert ["a_{10}=29"] in [c.parts for c in k.calls[0][1]]
+    assert ops(out.lesson)[1].vet == "ok"
+
+
 def test_open_claim_opens_the_block_with_its_reason():
     k = kernel(verdicts={"a_{10}=29": {"state": "open", "why": "timeout"}})
     out, _ = build(k=k, calc=NOCHECK)

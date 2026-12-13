@@ -1,4 +1,4 @@
-"""Symbol bindings of the vet layer (docs/V05-ARCH.md §2.4.3 item 5): ``VetBasis`` → ``Env``.
+r"""Symbol bindings of the vet layer (docs/V05-ARCH.md §2.4.3 item 5): ``VetBasis`` → ``Env``.
 
 What is bound, and how the LaTeX on the board reaches it (the parser asks ``Env`` while it reads,
 by placeholder, never by guessing names after parsing):
@@ -26,7 +26,10 @@ and a transformer that builds SymPy nodes from a fixed table; nothing is ever ``
 ``roots`` / ``interval`` ask (its relation and solution set; ``Fact.vet = open`` marks a ``dual``
 disagreement), every ``prove holds(…)`` over one unknown, and every relation written in the problem text
 (``$x^2-4x+3=0$``; these only anchor the head of a chain that is not a conclusion, they never make a
-claim ``bad``; relations inside choice options and conditional clauses 若 / 当 … 时 are skipped).
+claim ``bad``; relations inside choice options and conditional clauses 若 / 当 … 时 are skipped). The solutions
+of a given equation (``Env.givens``) are narrowed by what else the problem says about its unknown (2026-12-13): a
+range of the bare unknown (``0<α<\frac{\pi}{2}``, ``α∈(\frac{\pi}{2},π)``) and the kind of an angle in words (「α为锐角」,
+钝角, 第 k 象限角).
 
 v0.8 (WP8-H): units. A calc ``let`` with a unit and a fact with ``Fact.unit`` are quantities (SI magnitude ×
 ``calc_units.MARK`` markers), so a side that names them is dimensional; a calc unknown with a unit stays its
@@ -598,6 +601,7 @@ def _problem_refs(env: Env, problem: str) -> None:
     problem = problem or ""
     skip = _premise_spans(problem)
     found = [(m.start(), m.group(1)) for m in _MATH.finditer(problem)] + plain_relations(problem)
+    ranges: dict = {}  # Symbol -> [sp.Set]: what the problem says about the range of a bare unknown
     for start, tex in found:
         if any(a <= start < b for a, b in skip):
             continue
@@ -606,9 +610,14 @@ def _problem_refs(env: Env, problem: str) -> None:
         except VetOpen:
             continue
         for seg in segs:
-            if not isinstance(seg, Piece) or not seg.ops or "approx" in seg.ops or "in" in seg.ops or seg.unit_state:
+            if not isinstance(seg, Piece) or not seg.ops or "approx" in seg.ops or seg.unit_state:
                 continue
             atoms = tuple((op, seg.sides[k].expr, seg.sides[k + 1].expr) for k, op in enumerate(seg.ops))
+            bound = _range_of(atoms)
+            if bound is not None:
+                ranges.setdefault(bound[0], []).append(bound[1])
+            if "in" in seg.ops:
+                continue
             frees = set().union(*(a[1].free_symbols | a[2].free_symbols for a in atoms))
             if len(frees) != 1 or "__" in str(next(iter(frees))):
                 continue
@@ -630,6 +639,93 @@ def _problem_refs(env: Env, problem: str) -> None:
             samples = _guarded(lambda atoms=atoms, sym=sym, dom=dom: _samples(atoms, sym, dom))
             if samples:
                 env.givens.setdefault(sym, []).append(samples)
+    _narrow_givens(env, problem, skip, ranges)
+
+
+# 2026-12-13 (g11: 「已知sinα=3/5，且α为锐角」 — sin α = 3/5 alone has solutions with cos α = ±4/5, so cos α = 4/5 and
+# every line after it stayed open / premise). The kind of an angle said in words: 锐角 / 钝角 / 第一…四象限角.
+_ANGLE_WORD = re.compile(r"([α-ωA-Za-z])\s*(?:为|是)\s*(锐角|钝角|第([一二三四])象限(?:的)?角)")
+_QUADRANT = {"一": 1, "二": 2, "三": 3, "四": 4}
+
+
+def _range_of(atoms: tuple):
+    r"""(unknown, set) when a relation of the problem only bounds a bare unknown by constants (``0<α<\frac{\pi}{2}``,
+    ``x>0``, ``α∈(0,π)``); None for anything else (an equation, ``x^2-5x+6>0``: a relation to solve is no range)."""
+    syms = set()
+    for op, lhs, rhs in atoms:
+        if op == "in":
+            if not isinstance(lhs, sp.Symbol) or not isinstance(rhs, sp.Set) or rhs.free_symbols:
+                return None
+            syms.add(lhs)
+            continue
+        if op not in ("lt", "le", "gt", "ge"):
+            return None
+        free = [x for x in (lhs, rhs) if getattr(x, "free_symbols", None)]
+        if len(free) != 1 or not isinstance(free[0], sp.Symbol):
+            return None
+        syms.add(free[0])
+    if len(syms) != 1:
+        return None
+    sym = syms.pop()
+    if "__" in sym.name:
+        return None
+    out = sp.S.Reals
+    try:
+        for op, lhs, rhs in atoms:
+            t = chain.atom_truth(op, lhs, rhs, sym, sp.S.Reals)
+            if t is None:
+                return None
+            out = sp.Intersection(out, t)
+    except Exception:  # noqa: BLE001 - an unreadable bound narrows nothing
+        return None
+    return sym, out
+
+
+def _in_angle_kind(word: str, quadrant: str | None, v) -> bool:
+    """Is the angle ``v`` (radians) of this kind? 锐角 (0, π/2), 钝角 (π/2, π), 第 k 象限角 ((k-1)π/2, kπ/2) mod 2π."""
+    x = sp.N(v, 30)
+    if word == "锐角":
+        return bool(0 < x < sp.pi / 2)
+    if word == "钝角":
+        return bool(sp.pi / 2 < x < sp.pi)
+    k = _QUADRANT[quadrant]
+    r = sp.N(sp.Mod(v, 2 * sp.pi), 30)
+    return bool((k - 1) * sp.pi / 2 < r < k * sp.pi / 2)
+
+
+def _narrow_givens(env: Env, problem: str, skip: list, ranges: dict) -> None:
+    """The givens of an unknown are all the problem says about it: keep the solutions of each given equation that also
+    lie in every range of that unknown (``ranges``) and are of the angle kind the problem names (「α为锐角」). Words or
+    relations inside a conditional clause or a choice option (``skip``) narrow nothing; a given left with no solution is
+    dropped (the problem contradicts itself, or was misread: it then backs nothing)."""
+    kinds: dict = {}
+    for m in _ANGLE_WORD.finditer(problem):
+        if any(a <= m.start() < b for a, b in skip):
+            continue
+        try:
+            segs = read(m.group(1), env)
+        except VetOpen:
+            continue
+        side = segs[0].sides[0].expr if len(segs) == 1 and isinstance(segs[0], Piece) and not segs[0].ops else None
+        if isinstance(side, sp.Symbol):
+            kinds.setdefault(side, []).append((m.group(2) if not m.group(3) else "象限", m.group(3)))
+    for sym, lists in list(env.givens.items()):
+        rs, ks = ranges.get(sym, []), kinds.get(sym, [])
+        if not rs and not ks:
+            continue
+
+        def keep(v, rs=rs, ks=ks) -> bool:
+            try:
+                return all(r.contains(v) is sp.true for r in rs) and all(_in_angle_kind(w, q, v) for w, q in ks)
+            except Exception:  # noqa: BLE001 - undecided: the solution is not shown to be excluded, keep it
+                return True
+
+        narrowed = [[v for v in samples if keep(v)] for samples in lists]
+        narrowed = [vs for vs in narrowed if vs]
+        if narrowed:
+            env.givens[sym] = narrowed
+        else:
+            del env.givens[sym]
 
 
 _PERIODS = range(-2, 3)  # the solutions of a periodic relation tried: five periods around 0

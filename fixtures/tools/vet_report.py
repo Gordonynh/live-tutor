@@ -21,6 +21,8 @@ What is counted (per lesson, and summed):
 * **blocks**: ops that carry ``vet`` (the op that writes a block, or the first op that shows a figure);
   ``ok`` / ``open`` and the ``vet_why`` of the open ones. ``bad`` never reaches a lesson (the contract
   has no such value); ``run`` counts the vet diagnostics (``[核验]`` lines) the repair rounds received.
+  A block the compiler leaves unmarked (plain words, a restatement of the problem's data, a term's definition:
+  ``boardscript.general``, rule 4) is not counted, here or in the product; the report only reads the marks.
 * **utts**: sentences, and those with ``Utt.vet = open``.
 * **spoken numbers** (``boardscript.compiler.spoken_numbers`` + English words + Arabic digits in
   ``Utt.say``), each with the first source that has it: ``problem`` (the problem text; 0 and 1 are

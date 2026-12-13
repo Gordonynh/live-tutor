@@ -234,3 +234,65 @@ def test_a_bare_p_is_the_probability_ask_p():
                                    "facts": {**raw["facts"], "V.p": raw["facts"]["W.p"]}})
     (v,) = run(two, [rel("c", r"P=\dfrac{5}{16}")], 20000)
     assert v.state == "open"
+
+
+def test_the_kind_of_an_angle_narrows_a_given():
+    """g11 (2026-12-13): 「已知sinα=3/5，且α为锐角」. sin α = 3/5 alone has solutions with cos α = ±4/5, so cos α = 4/5 and
+    every line after it were open; the angle's kind (锐角 / 钝角 / 第 k 象限角) or a range of the problem (α∈(π/2, π))
+    keeps only the solutions of that kind. A line true only for the other kind, a wrong value and a conclusion stay
+    open; a kind said in a conditional clause narrows nothing."""
+    acute = "已知sinα=3/5，且α为锐角，求sin2α的值。"
+    vs = _plain(acute, r"\cos\alpha=\dfrac{4}{5}", r"\sin 2\alpha=2\sin\alpha\cos\alpha=2\times\dfrac{3}{5}\times\dfrac{4}{5}",
+                r"\sin 2\alpha=\dfrac{24}{25}", r"0<2\alpha<180°", r"\cos\alpha=\pm\sqrt{1-\sin^2\alpha}")
+    assert [v.state for v in vs] == ["ok"] * 5
+    vs = _plain(acute, r"\cos\alpha=-\dfrac{4}{5}", r"\sin 2\alpha=\dfrac{12}{25}", r"\alpha=\arcsin\dfrac{3}{5}")
+    assert [v.state for v in vs] == ["open"] * 3
+    # without the kind both polarities are solutions: the positive cosine is not shown
+    assert [v.state for v in _plain("已知sinα=3/5，求sin2α的值。", r"\cos\alpha=\dfrac{4}{5}")] == ["open"]
+    obtuse = _plain("已知sinα=3/5，且α为钝角，求sin2α的值。", r"\cos\alpha=-\dfrac{4}{5}", r"\cos\alpha=\dfrac{4}{5}")
+    assert [v.state for v in obtuse] == ["ok", "open"]
+    ranged = _plain(r"已知$\sin\alpha=\frac{3}{5}$，$\alpha\in(\frac{\pi}{2},\pi)$，求 cos α。", r"\cos\alpha=-\dfrac{4}{5}",
+                    r"\cos\alpha=\dfrac{4}{5}")
+    assert [v.state for v in ranged] == ["ok", "open"]
+    third = _plain("已知tanα=2，α是第三象限角，求sinα。", r"\sin\alpha=-\dfrac{2}{\sqrt{5}}", r"\sin\alpha=\dfrac{2}{\sqrt{5}}")
+    assert [v.state for v in third] == ["ok", "open"]
+    assert [v.state for v in _plain("若α为锐角，已知sinα=3/5，求sin2α。", r"\cos\alpha=\dfrac{4}{5}")] == ["open"]
+    assert [v.state for v in _plain("已知sinα=3/5，α不是锐角，求cosα。", r"\cos\alpha=\dfrac{4}{5}")] == ["open"]
+
+
+def _defs_basis(**facts):
+    raw = B["prob"].model_dump()  # 抛 5 枚硬币，恰有 2 枚正面: ask p = choose(5,2)/2^5 = 5/16
+    extra = {f"W.{k}": {**raw["facts"]["W.p"], "name": k, "expr": k, "exact": v} for k, v in facts.items()}
+    return VetBasis.model_validate({**raw, "facts": {**raw["facts"], **extra}})
+
+
+def _states(basis, *parts):
+    return [v.state for v in run(basis, [rel(k, p) for k, p in enumerate(parts)], 20000)]
+
+
+def test_names_the_board_defines_are_checked_where_they_meet_the_basis():
+    """g09 (2026-12-13): the board names its intermediate quantities (P_1, N), the calc block asks m and p. A definition
+    ``X = …`` of a name nothing binds is used by the other claims; a claim that uses only confirmed names (whose value
+    is a calc ask, or which meet a bound name such as the probability P in an ok claim) is ok, wherever in the lesson it
+    stands."""
+    with_m = _defs_basis(m="10")
+    board = [r"P_1=\left(\frac{1}{2}\right)^2\left(\frac{1}{2}\right)^3", r"P=N\times P_1",
+             r"N=C_5^2=\frac{5!}{2!\,3!}", r"N=\binom{5}{2}=10", r"P_1=\left(\frac{1}{2}\right)^5=\frac{1}{32}"]
+    assert _states(with_m, *board) == ["ok"] * 5
+    # P = N × P_1 alone confirms both names, even without an ask for the count
+    assert _states(B["prob"], *board) == ["ok"] * 5
+    # a definition that never meets the basis says only what the model meant by it
+    assert _states(B["prob"], r"N=\binom{5}{2}=10") == ["open"]
+    assert _states(with_m, r"N=\binom{5}{2}=10") == ["ok"]  # its value is the ask m
+    assert _states(B["prob"], r"N=10") == ["open"]  # a bare number computes nothing
+
+
+def test_a_wrong_definition_is_never_ok():
+    """The other direction: a definition whose use disagrees with the basis stays open, and so does the use; an arithmetic
+    slip inside a definition is bad; two values for one name define nothing; lower-case letters are never names."""
+    wrong = _states(B["prob"], r"P_1=\left(\frac{1}{2}\right)^4", r"N=\binom{5}{2}=10", r"P=N\times P_1")
+    assert wrong[0] == "open" and wrong[2] == "open"
+    assert _states(B["prob"], r"P_1=\left(\frac{1}{2}\right)^5=\frac{1}{16}") == ["bad"]
+    twice = _states(_defs_basis(m="10"), r"N=\binom{5}{2}=10", r"N=\binom{5}{1}=5", r"P=N\times\frac{1}{32}")
+    assert "ok" not in twice
+    assert _states(_defs_basis(m="10"), r"k=\binom{5}{2}=10", r"P=k\times\frac{1}{32}") == ["open", "open"]
