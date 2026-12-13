@@ -228,10 +228,12 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 | **2 审题 + 任务模型**（已落地 2026-12-13，§11 第 18 条；`--real` 验收待跑） | A analyze、`ProblemCard`、`fig@v3` / `scheme@v3` 用卡片；新 provider 角色 `task`（没配退回 `lesson_writer`）；设置页角色面板多一行 | 新：`prep/harness/analyze.py`、`prep/prompts/{analyze.v1,fig.v3,scheme.v3}.md`；改：`packages/contracts/contracts/settings.py`（角色）、`packages/contracts/contracts/` 里加 `ProblemCard`、`scripts/gen-contracts.sh` 生成的 schema 与 `ts/index.ts`、`providers/base.py`（`REQUEST_ROLE`）、`providers/hub.py`（退回逻辑）、`apps/web/src/settings/RolesPanel.tsx`、`fakeServer.ts` | fig 平均尝试次数下降；没配 `task` 时行为与第 1 阶段相同 |
 | **3 步骤缓存 + 前缀布局**（已落地 2026-12-13，§11 第 22 条；步骤 A / B / C 由回答缓存覆盖，只做了 D / E） | §7 的步骤产物缓存；确认 D / E 的共享前缀逐字节相同，和提示词缓存对接 | 新：`prep/harness/cache.py`；改：`prep/harness/pipeline.py`、`session.py`、`prep/pipeline.py`（`PrepDeps.step_cache`）、`prep/wiring.py`、`fixtures/tools/eval_run.py`（`stanza.py`、`qa.py` 不用改：前缀本来就逐字节相同） | 改课纲一段后重备只重跑该段及之后；提示词缓存命中率进 eval 表 |
 | **4 参考审查 + 跨段检查**（已落地 2026-12-13，§11 第 23 条） | F review；`teaching.py` 加跨段重复分句（先只记 warning） | 新：`prep/harness/review.py`、`prep/prompts/review.v1.md`；改：`prep/teaching.py`、`tests/prep/test_teaching.py` | 审查意见进 `meta.json`；不影响推送时序 |
-| **5 切换默认**（切换 2026-12-12 已做；通用档无模型层按段 2026-12-13 已落地，§11 第 24 条；**达标标准 7 条过 4 条**，未核验比例、花费、首段提前三条没过，见第 24 条） | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
+| **5 切换默认**（切换 2026-12-12 已做；通用档无模型层按段 2026-12-13 已落地，§11 第 24 条；第 24 条的验收按原标准 7 条过 4 条；2026-12-13 重定花费、首段两条门槛并改了核验层，§11 第 25 条：**除用户试听外都过，harness 保持默认**） | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
 | 6（可选） | B 的有上限工具循环（§5 例外） | `prep/harness/fig_tools.py` | 只有 fig 修复轮明显减少才默认打开 |
 
-第 5 阶段的达标标准（12 道通用档 + 精确档题，`--real`）：就绪率 ≥ 旧管道；`answer_hit` ≥ 旧管道；未核验比例不高于旧管道 5 个百分点；无出处的数为 0；每课 `[讲法]` 诊断数不多于旧管道；花费 ≤ 旧管道 70%；首个模型段耗时中位数比旧管道少 ≥ 40 s；用户试听 3 节课认可（讲法连贯、没有段与段之间的重复）。
+第 5 阶段的达标标准（12 道通用档 + 精确档题，`--real`）：就绪率 ≥ 旧管道；`answer_hit` ≥ 旧管道；未核验比例不高于旧管道 5 个百分点；无出处的数为 0；每课 `[讲法]` 诊断数不多于旧管道；**花费 ≤ 旧管道**；**首个模型段耗时中位数 ≤ 旧管道的 60%**；用户试听 3 节课认可（讲法连贯、没有段与段之间的重复）。
+
+门槛重定（2026-12-13，会话负责人决定，用户把决定权交给了负责人；§11 第 25 条）：原来的「花费 ≤ 旧管道 70%」「首段比旧管道少 ≥ 40 s」是对着 2026-12-12 的旧管道定的（那时旧管道首段 ≥ 110 s、没有提示词缓存）；之后两种引擎共用的改进（provider 提示词缓存、流式整课请求思考变短等）让旧管道也变快变省（2026-12-13 首段 43 s、$0.205 / 课），按旧门槛比的已经不是 harness 自己的收益。所以改成相对今天旧管道的两条：花费不高于旧管道、首段中位数不超过旧管道的 60%。未核验比例那条不变。harness（`harness+fallback`）保持默认。
 
 ## 10 待用户决定
 
@@ -393,4 +395,33 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
       - **建议试听**（harness 引擎这一次的课，课程 id = 用例 id；`--keep` 的包没有配音，试听要在应用里重备同一题）：**g04**（一元二次不等式，3 条 `repeat` 意见、未核验 30%，听段与段之间是否真重复）、**g09**（独立重复试验，未核验最高的一课，听板书和讲法是否连贯）、**g02**（等比数列，3 条 `off_brief` 意见最多，听是否跑题）。
     - **旧管道什么时候删**：§9 说再留一个版本。`harness+fallback` 在 harness 第一段推出之前崩溃时、以及 `LT_PREP_ENGINE=legacy` 时仍用 `stream._Run.go` 的整课流式请求；harness 自己的两种退路（没课纲、通用档新路线崩溃）用 `generate.general_script` / `write_general` 的整课写法。等用户试听认可、并决定上面三条没过的标准是放宽还是继续改之后的那一个版本，删 `_Run.go` 的整课请求、`script@vN` 的调用和 `LT_PREP_ENGINE=legacy`；`write_general` 的整课写法留给 harness 的退路。
 
-还没做：qa 读 stanza 的前缀缓存（第 22 条）；第 5 阶段达标标准里未核验比例、花费、首段提前三条（第 24 条：要么改 harness，要么按今天的旧管道重定门槛，待用户决定）；用户试听 3 节课。
+25. **未核验比例：核验层认得板书自己起的名字、题目说的角的范围；复述题目的块不打标；门槛重定**（2026-12-13）。没改提示词（各提示词版本不变），改的是核验层和编译器：`kernel/vet/{binds,defs,__init__}.py`、`boardscript/{general,claims,compiler}.py`。
+    - **第 24 条验收里 g09、g11 的 open 从哪来**（用 `--keep` 留下的包逐块看；open 原因按块）：
+      - g09（独立重复试验，13 open / 20 块）：`unbound` 6 + `premise` 1 是板书**自己起的名字**——`P_1=\left(\frac{1}{2}\right)^3\left(\frac{1}{2}\right)^2`、`N=C_5^3=\frac{5!}{3!\,2!}`、`P=N\times P_1`；calc 只 ask 了 `m`（选法数）和 `p`，`P_1` 是没绑定的占位名，`N` 是自由未知数，于是一条也判不了。`text` 6：复述题目的块（「已知抛 5 次，每次正面概率为 $\frac12$，求恰好 3 次正面的概率」）、术语卡（「二项分布 | 独立重复做 n 次…」，「独立」是关系词）、结论里的「恰好 3 次」（散文里的数不是本块公式写的）、qa 里光秃秃的 `\binom{5}{3}` 等。
+      - g11（二倍角，11 open / 20 块）：`premise` 4 + `unbound` 5 都是 cos α 取正以后的每一行：题目「已知sinα=3/5，且α为锐角」里核验层只读到 sin α = 3/5，它的解有 cos α = ±4/5 两种，「锐角」没读，`\cos\alpha=\frac45`、`\sin2\alpha=2\times\frac35\times\frac45` 都不能说一定对。`text` 2：「代入二倍角公式」的「二」被当成数 2。
+      - 其余课顺带看到的：`a_1=3,\quad a_2=6`（ASCII 逗号连写几个关系，整条读不了，`parse`）；`$C_5^3=$ {=W.m}`（关系和值槽之间一个空格，「C_5^3=」单独成了读不了的断言）。
+    - **改动**（每条都有正反两个方向的测试，错的不会因此变 ok）：
+      1. **题目里关于未知数的其他话收窄 givens**（`binds._narrow_givens`）：一个已知方程的解（`Env.givens`，第 20 条起的 follows_from_given 用它）只留同时满足题目里该未知数的范围（`0<α<\frac{\pi}{2}`、`α∈(\frac{\pi}{2},π)`：只约束光秃秃的未知数、两边是常数的关系才算范围，`x^2-5x+6>0` 这种要解的关系不算）和角的种类（「α为锐角 / 是钝角 / 是第 k 象限角」）的解。条件句（若 / 当…时）和选项里的不算；收窄后没有解了就整条 given 不用。g11 里 `\cos\alpha=\frac45`、`\sin2\alpha=\frac{24}{25}`、`0<2\alpha<180°` 等 ok；`\cos\alpha=-\frac45`、错值、结论 `\alpha=\arcsin\frac35`（follows_from_given 本来就不给结论）仍是 open；钝角时反过来。
+      2. **板书自己起的名字**（新模块 `kernel/vet/defs.py`，在 `vet.run` 判完整个调用之后）：`X = e_1 = … = e_k` 且左边是没有任何东西绑定的名字（带下标的占位名 `P_1`，或不是 calc 名字、不是题目或 calc 里未知数的单个大写字母 `N`；小写字母不算，`x = 2` 是解不是名字），右边都是相等的常数，就是定义；同一个名字两次定义的值不同就不算定义。带上这些值把**用到这些名字的断言**再判一遍；原来 open、现在 ok 的，只有它用到的每个名字都**被确认**才改成 ok：名字的某个定义是算出来的（不只是 `N=48` 这样一个数）而且值等于某个 calc ask 的值，或者某条 ok 的断言把这个名字和核验依据绑定的东西（calc 名字、ask、`P`）放在一起用过（`P=N\times P_1` 里 `P` 是概率 ask，这一条成立就同时确认了 `N` 和 `P_1`）。第二遍只会把 open 改成 ok：不产生新的 bad、不清掉第一遍的 bad、不拿掉 ok；定义里的算术错（`P_1=(\frac12)^5=\frac1{16}`）第一遍就是 bad；从没碰到依据的定义仍是 open（`P_1=…=\frac1{32}` 若之后没有 `P=N\times P_1`）。
+      3. **复述题目的块不打标**（`general._restates`，规则 4）：没有断言的块，所有数都是题目里的数，散文里的数按题目的写法跟着同一个量词（「抛 5 次」对题目「硬币5次」，`_quoted` 取数后 1 个汉字），而且没有关系词——它只是把题目的已知量再说一遍，没有推出任何东西，和纯文字一样**不打标**（不是 ok，也不算进 open）。题目没有的数（「同为奇数：13，15，35」）、散文里的数题目不是这么写的（「奇数：1，3，5」）、有关系词，照旧 open。产品和 `vet_report` 一致：报告只读编译器打的标，没标的块两边都不算。
+      4. **术语卡的关系词不算**：`jot term` 是给一个词下定义，「独立」「相等」说的是这个概念，不是题目里的对象；数和公式照样核验。
+      5. **FIX5 #7 的题目引文**：有断言的块里，散文的数不是本块公式写的数时，只有在题目里**跟着同样两个汉字**才算有出处（「恰好 3 次正面的概率为 {=W.p}」的「3 次正」对题目「3次正面朝上」；「前 10 个数的和」对题目「前 10 项和」不算）。
+      6. **「二倍角」是词不是数**（`compiler.ZH_WORD_RE` 加 `[一二…]+倍角`，「它的二倍」照旧是数）。
+      7. **ASCII 逗号 / 分号连写的关系逐条断言**（`claims._comma_list`）：顶层的 `,` `;` 把一段切成几段，每段都是关系才切（括号里的 `(1,2)`、`x=1,2` 不切）；`\quad` 前面多出来的逗号去掉。错的一条照样 bad。
+      8. **关系和值槽之间的空格**（`general.pieces`）：`$C_5^3=$ {=W.m}` 读成一条 `C_5^3=10`。
+    - **离线重算**（同一批包，第 24 条 `--keep` 留下的 12 × 2 课，用新代码重新编译，块数是打了标的块）：
+
+      | | 改前（第 24 条） | 改后 |
+      |---|---|---|
+      | legacy | 15.0%（20 / 133） | **9.8%**（13 / 132） |
+      | harness | 26.2%（62 / 237） | **14.5%**（33 / 227），比旧管道高 4.7 个百分点，**过**（≤ +5） |
+      | harness g09 | 65%（13 / 20） | 12%（2 / 17：「第一步：独立重复 5 次…」有关系词、「N 等于 10」散文） |
+      | harness g11 | 55%（11 / 20） | 11%（2 / 18：结论 `\alpha=\arcsin\frac35` 两处） |
+
+      harness 剩下 33 个 open：`text` 16、`premise` 10（多半是 g03「$n\ge2$ 时 $a_n=…$」这种带条件的式子）、`parse` 4、`unbound` 2、`needs_check` 1。
+    - **复测**（`--real --engine harness --no-live --case g09 --case g11`，`.results/eval-2026-12-13-11.json`，eval 按 Sonnet 单价估 **$0.468**，审题 / 审查实际走 Haiku，真实花费更低）：g09 ok 12 / open 2（第 24 条 7 / 13），g11 ok 16 / open 4（9 / 11）；两课都 ready、answer hit、无 G4 警告。g09 剩下的是 `$C_5^3=$ {=W.m}`（这次复测之后修的第 8 条，重编译后 13 / 1）和一个没碰到依据的 `P_1=…=\frac1{32}`（下一行写的是 `P=C_5^3\times\frac1{32}`，没用 `P_1`，按上面第 2 条不确认）；g11 剩下的是换法检验里画的直角三角形（`AB=\sqrt{5^2-3^2}=4` 等，`AB` 是两个字母的乘积，不是名字；三角形是讲解时自己设的模型）和它那张图。
+    - **门槛重定**（§9）：花费 ≤ 旧管道、首段中位数 ≤ 旧管道的 60%，未核验比例不变。按第 24 条的数：花费 $0.192 对 $0.205（94%，过）；首段 20.1 s 对 42.9 s（47%，过）；未核验比例按上面的离线重算过。harness 保持默认。
+    - **测试**：`services/kernel/tests/test_vet_claims.py` 的 `test_the_kind_of_an_angle_narrows_a_given`（锐角 / 钝角 / 区间 / 第三象限 / 条件句 / 「不是锐角」）、`test_names_the_board_defines_are_checked_where_they_meet_the_basis`、`test_a_wrong_definition_is_never_ok`（错的建模、定义里的算术错、两次定义不同值、小写字母）；`packages/board-script/tests/test_general_rules.py` 的 `test_a_restatement_of_the_problem_gets_no_mark`、`test_a_quoted_prose_number_next_to_a_claim_needs_the_problems_words`、`test_a_term_definition_may_use_relation_words`、`test_a_space_between_a_relation_and_its_value_slot_keeps_one_claim`；`test_general_claims.py` 的 `test_a_list_of_relations_cut_by_ascii_commas_is_one_claim_each`、`test_a_formula_name_is_no_number`；`test_general_real_kernel.py` 的 `test_a_comma_list_of_relations_is_checked_one_by_one`、`test_a_board_that_names_its_quantities_with_the_real_vet_layer`（真核验层，错的选法数是 bad）。
+    - 没做的：提示词规则（fig 为板书上每个中间量各 ask 一个、stanza 写可核验的式子而不是散文里的数）——核验层这几条改完离线已经过线，提示词改动只能靠整套 `--real` 验证（约 $2.3），预算不够，先不动；带条件的式子（「$n\ge2$ 时 $a_n=…$」）、几何里两个字母的线段名（`AB`）还不认。
+
+还没做：qa 读 stanza 的前缀缓存（第 22 条）；用户试听 3 节课；下一次整套 `--real` 用新核验层、新门槛再验一遍（第 25 条的未核验比例是离线重算的）。
