@@ -381,6 +381,16 @@ def card_block(card_text: str | None) -> str:
     return f"\n\n<problem_card>\n{card_text}\n</problem_card>" if card_text else ""
 
 
+# Prep harness phase 5 (docs/PREP-HARNESS.md §9, §11 item 24): after ``!unsupported`` or a template that kept failing,
+# one more fig request (same fig system prompt, a calc example) asks for a general model layer, so the answer is read
+# twice before any stanza is written. The last line of its user message (instead of 「请写出这道题的 lesson、use 和 fig
+# 块。」). Changing it changes that request (its answer-cache key), not a prompt file.
+GENERAL_LAYER = ("模板图表达不了这道题（或者没能写对），这节课改走通用档。这一次不要写模板图（solid3d、plot2d、chem、pedigree、mol3d、"
+                 "plane2d），用上面的第二种写法：只写 lesson、use 和一个 `fig W calc` 块（var、func、let、ask、prove、check），"
+                 "讲题时要算出来、写上板的每个量各写一个 ask，你自己算出的最后答案写 check；可以再加 line1d 数轴，题目有图时加一个 "
+                 "diagram 示意图。calc 也表达不了（例如只靠文字推理的证明）就只输出一行 `!unsupported <原因>`。")
+
+
 # Built-in general-tier sketch shown until fixtures/scripts/p08.bs exists (an arithmetic sequence: calc + tab).
 GENERAL_SKETCH = r"""lesson gen 等差数列求和
 use D1

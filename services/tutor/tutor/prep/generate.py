@@ -513,7 +513,26 @@ async def write_general(job: _Job, *, fig: Step | None = None, reason: str | Non
     fig_src = fig.src if fig is not None else ensure_head("")
     results: dict[str, KernelResult] = dict(fig.value) if fig is not None else {}  # type: ignore[arg-type]
     scheme = await write_scheme(job, fig_src, results, "general")
+    return await general_script(job, scheme, fig=fig, reason=reason, fallback_from=fallback_from)
 
+
+def why_general(reason: str | None, fallback_from: str | None) -> str:
+    """What the script request adds for a general-tier lesson without a model layer (empty with one)."""
+    if reason is not None:
+        return "\n\n<why_general>模板图表达不了这道题，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
+    if fallback_from == "fig_failed":
+        return "\n\n<why_general>模板图没能写对，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
+    return ""
+
+
+async def general_script(job: _Job, scheme: LessonScheme | None, *, fig: Step | None = None, reason: str | None = None,
+                         fallback_from: str | None = None) -> Written:
+    """``write_general`` once the scheme is written (or dropped): the second reading, the whole script, the late
+    reading and the cut. The prep harness calls it directly for a lesson without a model layer whose scheme was
+    dropped (it has no plan to write stanza by stanza)."""
+    job.tier = "general"
+    fig_src = fig.src if fig is not None else ensure_head("")
+    results: dict[str, KernelResult] = dict(fig.value) if fig is not None else {}  # type: ignore[arg-type]
     dual: str | None = None
     mark: DualMark | None = None
     # FIX5 #4: with a calc there is always an answer to read twice: the scheme's, else the last check's,
@@ -527,11 +546,7 @@ async def write_general(job: _Job, *, fig: Step | None = None, reason: str | Non
 
     kinds = fig_kinds(fig_src)
     ex = example(job.examples_dir, "line1d" if "line1d" in kinds else "calc")
-    extra = ""
-    if reason is not None:
-        extra = "\n\n<why_general>模板图表达不了这道题，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
-    elif fallback_from == "fig_failed":
-        extra = "\n\n<why_general>模板图没能写对，改用通用讲法（没有内核算好的量，板上的式子由你来写）。</why_general>"
+    extra = why_general(reason, fallback_from)
     # A second reading that did not agree is the checker's business, not the student's: the script is not told
     # to hedge (a tutor that says 「不一定」「不能保证」 teaches nothing); the vet layer still sends wrong steps back.
     # FIX5 #3: after a checked model layer the script step may not bring fig blocks of its own

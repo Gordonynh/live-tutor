@@ -25,9 +25,10 @@ The model and compile side is here; voicing, baking, files and the ``stanza.read
   pushed and the temporary qa branches.
 
 The general tier without a checked model layer (``!unsupported``, template figures that kept failing) is not
-streamed: the calc comes with the script there and its second reading may mark the answer after the whole script
+streamed here: the calc comes with the script there and its second reading may mark the answer after the whole script
 is compiled, which would change stanzas already played. Those lessons are written as in v0.5
-(``generate.write_general``) and pushed in one piece.
+(``generate.write_general``) and pushed in one piece. The prep harness streams them (``no_layer``,
+``harness/general.py``): it asks for a general model layer first, so the second reading is done before any stanza.
 
 Nothing here logs problem, script or answer text; diagnostics that mention a poll never reach a progress event or
 a warning (P1–P3 diagnostics quote the expected answer).
@@ -75,6 +76,8 @@ _LINE_NO = re.compile(r"^第(\d+)行")
 _POLL_RULE = re.compile(r"\[规则(P\d?)\]")
 
 OnUnit = Callable[[Lesson, str], Awaitable[None]]
+# no_layer(job, reason=…, fallback_from=…, run=…, on_unit=…): the general tier without a model layer (write_streamed)
+NoLayer = Callable[..., Awaitable["Outcome"]]
 
 
 # ---------------------------------------------------------------- cutting the streamed answer
@@ -284,13 +287,15 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
                          examples_dir: Path, emit: Callable[..., None], on_unit: OnUnit,
                          reading: str | None = None, timeout_s: float | None = None,
                          run: Callable[..., "_Run"] | None = None, card: str | None = None,
-                         card_figure: str | None = None) -> Outcome:
+                         card_figure: str | None = None, no_layer: NoLayer | None = None) -> Outcome:
     """``generate.write_unknown`` with the script step streamed (see the module docstring). Raises what
     ``write_unknown`` raises (StepFailed, ModelNotConfigured, ProviderError, asyncio.TimeoutError); StepFailed with
     step "script" when not even the first streamed stanza passes. ``run``: what writes the stanzas once fig and scheme
     passed (default ``_Run``, the one streamed script request; the prep harness passes its per-stanza writer).
     ``card`` / ``card_figure``: the prep harness's ProblemCard (step A) as text and its figure kind, for fig@v4 and
-    scheme@v6; None = today's requests."""
+    scheme@v6; None = today's requests. ``no_layer``: what writes the general tier without a model layer
+    (``!unsupported``, a template that kept failing): default ``generate.write_general`` in one piece; the prep harness
+    passes its own (``harness/general.py``: a general model layer and its second reading before any stanza)."""
     run_cls = run or _Run
     job = _Job(model, toolchain, bundle, problem, Path(examples_dir), emit,
                generate._problem_block(problem, bundle, reading), timeout_s or STEP_TIMEOUT_S,
@@ -303,6 +308,8 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
     except Unsupported as e:
         log.info("fig: the model says unsupported (%d characters) -> general tier, not streamed", len(e.reason))
         job.attempts["fig"] = job.repairs
+        if no_layer is not None:
+            return await no_layer(job, reason=e.reason, fallback_from="unsupported", run=run_cls, on_unit=on_unit)
         return Outcome(await generate.write_general(job, reason=e.reason, fallback_from="unsupported"), streamed=False)
     except StepFailed as e:
         log.info("fig: still failing after %d repairs (%d diagnostics) -> general tier, not streamed",
@@ -310,6 +317,8 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
         job.attempts["fig"] = MAX_ATTEMPTS
         job.prompts["repair"] = prompt("repair").id
         job.warnings.append(f"fig_fallback: 模板图修复 {MAX_FIXES} 次仍未通过编译，改用通用讲法")
+        if no_layer is not None:
+            return await no_layer(job, reason=None, fallback_from="fig_failed", run=run_cls, on_unit=on_unit)
         return Outcome(await generate.write_general(job, fallback_from="fig_failed"), streamed=False)
     job.used("fig", fig)
     results: dict[str, KernelResult] = dict(fig.value)  # type: ignore[arg-type]
@@ -320,14 +329,23 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
         ex = example(job.examples_dir, fig_kind(fig.src) or guess)
         writer = run_cls(job, "exact", fig.src, results, scheme, ex, "", None, True, on_unit)
         return await writer.go()
+    return await general_streamed(job, fig, run_cls, on_unit)
 
-    # the general tier with a checked model layer (generate.write_general up to the script step)
+
+async def general_streamed(job: _Job, fig: generate.Step, run_cls: Callable[..., "_Run"], on_unit: OnUnit, *,
+                           late: bool = False) -> Outcome:
+    """The general tier with a checked model layer (``generate.write_general`` up to the script step): scheme, the
+    second reading of the answer (before any stanza), then ``run_cls`` writes the stanzas; the script may not bring fig
+    blocks of its own. ``late``: the model layer was written after a fallback (the prep harness's general model layer,
+    ``harness/general.py``), so the answer read twice is picked as ``generate.late_reading`` picks it: the scheme's,
+    else the last check's, else the last ask."""
     job.tier = "general"
+    results: dict[str, KernelResult] = dict(fig.value)  # type: ignore[arg-type]
     fig_src = fig.src
     scheme = await generate.write_scheme(job, fig_src, results, "general")
     dual: str | None = None
     mark: DualMark | None = None
-    answer = answer_of(scheme, results) or generate.last_calc_ask(results)
+    answer = answer_of(scheme, results) or (answer_of(None, results) if late else None) or generate.last_calc_ask(results)
     if answer is not None and generate._fact(results, answer) is not None:
         dual, fig_src, results = await generate.second_reading(job, fig, scheme, answer)
         name, fact = answer.split(".", 1)

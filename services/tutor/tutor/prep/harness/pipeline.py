@@ -2,7 +2,7 @@
 # Source: deeptutor/agents/math_animator/pipeline.py (MathAnimatorPipeline: fixed stages in code, one prompt per stage,
 # a trace callback; _record_only_review) and agents/math_animator/retry_manager.py (repair_agent falls back to the main
 # model), structure only. Stages here: [analyze] → fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
-"""The prep harness, phases 1–4 (docs/PREP-HARNESS.md §3, §7, §9): a lesson written stanza by stanza.
+"""The prep harness, phases 1–5 (docs/PREP-HARNESS.md §3, §7, §9): a lesson written stanza by stanza.
 
     [analyze (task model) ─▶ ProblemCard] ─▶ fig ─▶ scheme ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit
                                                                     ├─ stanza b2 ─▶ …   (one call per stanza, in order)
@@ -13,7 +13,7 @@ aid for fig@v4 and scheme@v6. Without a card (no task model, or A failed) everyt
 
 ``write_harnessed`` returns the same ``stream.Outcome`` as ``stream.write_streamed``, so the pipeline, the player and
 the pushes (``on_unit`` → ``_Publisher.unit`` → ``stanza.ready``) do not change. Reused unchanged: the fig, scheme and
-dual steps and the general tier without a model layer (``stream.write_streamed``), the per-unit check, repair, poll cap
+dual steps (``stream.write_streamed``), the per-unit check, repair, poll cap
 and poll drop (``stream._Run.unit``), the whole-lesson compile (``stream._Run.whole``). New: each stanza is its own
 request (``stanza@v2``) with the lesson's shared prefix first, a repair sends only that stanza and its diagnostics, the
 qa branches are one request (``qa@v2``), every call goes through the prep's budget, and no step is ever retried as a
@@ -28,6 +28,11 @@ collected by the pipeline before meta.json), never acted on.
 Phase 3 (``cache.py``, ``PrepDeps.step_cache``): a stanza or qa part that passed in an earlier prep with the same inputs is
 reused (checked again, strictly, before it is pushed) instead of asked; a changed scheme part re-asks that stanza and the
 ones after it.
+
+Phase 5 (``general.py``): the general tier without a model layer (``!unsupported``, a template that kept failing) is
+written stanza by stanza too: one more fig request for a general model layer (calc), so its second reading is done after
+the scheme and before the first stanza; without one the stanzas are written against an empty model layer. A dropped
+scheme, or a crash before the first stanza, writes that lesson in one piece as before.
 
 Nothing here logs problem, script or answer text.
 """
@@ -52,6 +57,7 @@ from ..prompts import RULES, RULES_GENERAL, SCRIPT_MODE, cheatsheet, prompt
 from ..reading import TEMP_QAS
 from ..toolchain import DualMark, ScriptError, Toolchain
 from . import analyze as an
+from . import general
 from . import normalize
 from . import qa as qa_mod
 from . import review as rv
@@ -402,7 +408,8 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
         outcome = await stream.write_streamed(bm, toolchain, bundle, problem, examples_dir=examples_dir, emit=emit,
                                               on_unit=on_unit, reading=reading, timeout_s=budget.timeout("fig"), run=run,
                                               card=an.card_text(card) if card is not None else None,
-                                              card_figure=card.figure if card is not None else None)
+                                              card_figure=card.figure if card is not None else None,
+                                              no_layer=general.write_no_layer)
     except BudgetSpent as e:
         if review is not None:
             review.cancel()
@@ -413,8 +420,9 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
         raise
     if review is not None:
         outcome.review = review
-    if outcome.harness is None:  # the general tier without a model layer, written in one piece
-        outcome.harness = {"one_piece": True, "budget": meter.summary()}
+    if outcome.harness is None:  # written in one piece (the general tier without a model layer and without a scheme)
+        outcome.harness = {"one_piece": True}
+    outcome.harness.setdefault("budget", meter.summary())
     if found is not None:
         outcome.harness["card"] = found.summary(_fig_src(outcome.written.script))
         outcome.card = card

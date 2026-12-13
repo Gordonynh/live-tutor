@@ -14,7 +14,7 @@ import pytest
 from contracts import LessonScheme, SchemePoll
 
 from tutor.prep import stream
-from tutor.prep.prompts import prompt
+from tutor.prep.prompts import GENERAL_LAYER, prompt
 from tutor.prep.harness import BudgetSpent, BudgetedModel, HarnessRun, Meter, PrepBudget
 from tutor.prep.harness import stanza as st
 from tutor.prep.harness.retry import UnitFailed, UnitRetryManager
@@ -110,11 +110,116 @@ def test_nothing_after_b0_passes_is_a_script_error(tmp_path, toolchain):
     assert run.ids == ["b0"] and not (run.folder / "lesson.json").is_file()
 
 
-def test_the_general_tier_without_a_model_layer_is_still_one_piece(tmp_path, toolchain):
+# ---------------------------------------------------------------- phase 5: the general tier without a model layer
+
+
+def _streamed_unchanged(run: Run) -> None:
+    """Every push carries the stanzas pushed before it unchanged, and the final lesson carries them all unchanged."""
+    for k in range(1, len(run.events)):
+        assert run.pushed(k).model_dump(mode="json")["stanzas"][:k] == run.pushed(k - 1).model_dump(mode="json")["stanzas"]
+    last = run.pushed(len(run.events) - 1).model_dump(mode="json")["stanzas"]
+    assert run.final.lesson.model_dump(mode="json")["stanzas"] == last
+
+
+def test_unsupported_asks_for_a_general_layer_reads_it_twice_then_writes_stanza_by_stanza(tmp_path, toolchain):
+    sc = v05.scenario("unsupported")  # fig: !unsupported, then g01's calc; scheme: factless, then g01's; dual: a10 = 29
+    chat = FakeChat(sc.chat)
+    run = Run(tmp_path, sc, toolchain, chat=chat, **H)
+    assert run.final.status == "ready" and run.final.tier == "general"
+    assert run.ids == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]  # one push per stanza, not one piece
+    _streamed_unchanged(run)
+    assert sc.calls["fig"] == 2 and sc.repairs["fig"] == 0 and sc.calls["script"] == 0
+    assert sc.calls["stanza"] == 6 and sc.calls["qa"] == 1 and sc.calls["dual"] == 1
+    steps = [step for step, _ in sc.log]
+    assert steps.index("scheme") < steps.index("dual") < steps.index("stanza")  # read twice after C, before D
+    layer = [c for c in chat.calls if v05.classify(c.system) == "fig"][1]
+    assert layer.messages[-1].text.endswith(GENERAL_LAYER)
+    meta = _meta(run)
+    assert meta["fallback_from"] == "unsupported" and meta["dual"] == "agree" and meta["engine"] == "harness"
+    assert meta["harness"]["general"] == {"from": "unsupported", "layer": "calc", "layer_attempts": 1, "path": "stanzas"}
+    assert "one_piece" not in meta["harness"] and len(meta["harness"]["units"]) == 6
+    assert [r["unit"] for r in meta["calls"] if r["step"] == "fig"] == [None, "general"]
+
+
+def test_a_template_that_kept_failing_gets_the_general_layer_too(tmp_path, toolchain):
+    sc = v05.scenario("fig_fail")  # four broken templates, then g01's calc
+    run = Run(tmp_path, sc, toolchain, **H)
+    assert run.final.status == "ready" and run.ids == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]
+    assert sc.calls["fig"] == 5 and sc.calls["script"] == 0 and sc.calls["stanza"] == 6
+    meta = _meta(run)
+    assert meta["fallback_from"] == "fig_failed" and meta["dual"] == "agree"
+    assert meta["harness"]["general"]["layer"] == "calc"
+    assert any(w.startswith("fig_fallback") for w in run.final.lesson.warnings)
+
+
+def test_a_second_reading_that_differs_marks_the_answer_before_any_stanza_is_pushed(tmp_path, toolchain):
+    sc = v05.scenario("unsupported_differ")  # the dual misreads the problem (goal 59048)
+    run = Run(tmp_path, sc, toolchain, **H)
+    assert run.final.status == "ready" and run.ids[1:] == ["b1", "b2", "b3", "b4", "b5", "b6"]
+    _streamed_unchanged(run)  # legacy marked the answer only after the whole script: here the pushes already have it
+    assert _meta(run)["dual"] == "differ" and sc.calls["script"] == 0
+    first = run.pushed(run.ids.index("b3")).model_dump(mode="json")
+    b3 = next(s for s in first["stanzas"] if s["id"] == "b3")
+    assert any(u.get("vet") == "open" for u in b3["utts"] if "第十项" in u.get("say", ""))  # a10 open when pushed
+
+
+def _literal(script: str) -> str:
+    """g01's script without its calc block and with every slot said and written as a number (no model layer)."""
+    head, _, rest = script.partition("fig W calc")
+    rest = rest[rest.index("stanza b1"):]
+    return (head + rest).replace("{=W.a10}", "二十九").replace("{=W.s10}", "一百五十五")
+
+
+def test_no_general_layer_either_writes_the_stanzas_without_a_calc(tmp_path, toolchain):
+    case = v05.g01()
+    answers = dict(v05.case_answers(case))
+    answers.update(fig=(v05.UNSUPPORTED,), scheme=(v05.factless(case.scheme),), script=(_literal(case.script),))
+    sc = v05.Scenario("no_layer", case.problem, answers)
+    run = Run(tmp_path, sc, toolchain, **H)
+    assert run.final.status == "ready" and run.ids == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]
+    _streamed_unchanged(run)
+    assert sc.calls["fig"] == 2 and sc.calls["dual"] == 0 and sc.calls["script"] == 0  # nothing to read twice
+    assert not [f for f in run.final.lesson.figs.values() if f.kind == "calc"]
+    meta = _meta(run)
+    assert meta["harness"]["general"] == {"from": "unsupported", "layer": "none", "layer_attempts": 1, "why": "unsupported",
+                                          "path": "stanzas"}
+    assert meta["fallback_from"] == "unsupported" and meta["dual"] is None
+
+
+def test_no_layer_and_no_scheme_is_written_in_one_piece_as_before(tmp_path, toolchain):
+    case = v05.g01()
+    answers = dict(v05.case_answers(case))
+    answers.update(fig=(v05.UNSUPPORTED,), scheme=("这不是 JSON",), dual=(v05.DUAL_A10,))
+    sc = v05.Scenario("no_layer_no_scheme", case.problem, answers)
+    run = Run(tmp_path, sc, toolchain, **H)
+    assert run.final.status == "ready" and run.ids[1:] == [s.id for s in run.final.lesson.stanzas[1:]]
+    assert sc.calls["script"] == 1 and sc.calls["stanza"] == 0 and sc.calls["scheme"] == 3  # scheme asked once only
+    meta = _meta(run)
+    assert meta["harness"]["one_piece"] is True and meta["harness"]["general"]["one_piece_why"] == "scheme_dropped"
+    assert meta["dual"] == "agree"  # the calc came with the script: the late reading, as before
+
+
+def test_a_crash_on_the_new_path_writes_the_lesson_in_one_piece(tmp_path, toolchain, monkeypatch):
+    from tutor.prep.harness import general
+
+    def boom(*a, **kw):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(general, "layer_request", boom)
     sc = v05.scenario("unsupported")
     run = Run(tmp_path, sc, toolchain, **H)
     assert run.final.status == "ready" and run.ids[1:] == [s.id for s in run.final.lesson.stanzas[1:]]
-    assert _meta(run)["harness"]["one_piece"] is True
+    assert sc.calls["script"] == 1 and sc.calls["stanza"] == 0
+    meta = _meta(run)
+    assert meta["harness"]["one_piece"] is True and meta["harness"]["general"]["one_piece_why"] == "crash"
+    assert meta["fallback_from"] == "unsupported" and meta["dual"] == "agree"
+
+
+def test_the_legacy_engine_still_writes_the_general_tier_without_a_layer_in_one_piece(tmp_path, toolchain):
+    sc = v05.scenario("unsupported")
+    run = Run(tmp_path, sc, toolchain)
+    assert run.final.status == "ready" and sc.calls["fig"] == 1 and sc.calls["script"] == 1
+    assert sc.calls["stanza"] == 0 and v05.verify(sc, run.final, _meta(run)) == []
 
 
 def test_the_budget_stops_new_requests_and_keeps_what_was_pushed(tmp_path, toolchain, monkeypatch):

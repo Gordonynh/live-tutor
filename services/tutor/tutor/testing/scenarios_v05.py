@@ -410,6 +410,12 @@ def factless(scheme: str) -> str:
     return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
 
 
+def _answer(scheme: str, slot: str) -> str:
+    data = json.loads(scheme)
+    data["answer"] = slot
+    return json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+
+
 def _series_like(name: str, expect: Expect, *, fig: tuple[str, ...] | None = None, dual: tuple[str, ...] | None = None,
                  script: tuple[str, ...] | None = None, no_layer: bool = False) -> Scenario:
     case = g01()
@@ -420,8 +426,10 @@ def _series_like(name: str, expect: Expect, *, fig: tuple[str, ...] | None = Non
         answers["dual"] = dual
     if script is not None:
         answers["script"] = script
-    if no_layer:
-        answers["scheme"] = (factless(case.scheme),)
+    if no_layer:  # the prep harness asks for a general model layer first (phase 5): its scheme sees the calc, and the
+        # factless answer fails there (``answer`` null with a calc), so its repair round gets g01's own scheme with the
+        # answer these scenarios read twice (a10, the last check's: see DUAL_A10)
+        answers["scheme"] = (factless(case.scheme), _answer(case.scheme, "W.a10"))
     return Scenario(name, case.problem, answers, expect, heard=case.heard)
 
 
