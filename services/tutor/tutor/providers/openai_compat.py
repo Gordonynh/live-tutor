@@ -32,7 +32,7 @@ from contracts import ModelInfo
 
 from .base import RETRY_DELAYS_S, ChatMsg, ChatRequest, ChatResult, ProviderError, ResolvedConnection
 from .discovery import normalize_base_url, valid_url
-from .errors import call_with_retry, error, map_exception
+from .errors import call_with_retry, error, map_exception, next_streamed
 
 IDLE_TIMEOUT_S = 90.0
 NO_KEY = "no-key"
@@ -219,7 +219,7 @@ class OpenAICompatChat:
         while True:
             yielded = False
             try:
-                async for text in self._stream_once(kw):
+                async for text in self._stream_once(kw, req.timeout_s):
                     yielded = True
                     yield text
                 return
@@ -238,17 +238,17 @@ class OpenAICompatChat:
                 attempt += 1
                 await asyncio.sleep(wait)
 
-    async def _stream_once(self, kw: dict[str, Any]) -> AsyncIterator[str]:
+    async def _stream_once(self, kw: dict[str, Any], quiet_s: float) -> AsyncIterator[str]:
+        # Before the first content text a reasoning model may think silently up to the request's budget.
+        quiet_until: float | None = asyncio.get_running_loop().time() + max(self._idle, quiet_s)
         chunks = await self._client.chat.completions.create(**kw)
         it = chunks.__aiter__()
         try:
             while True:
                 try:
-                    chunk = await asyncio.wait_for(it.__anext__(), timeout=self._idle)
+                    chunk = await next_streamed(it, idle_s=self._idle, quiet_until=quiet_until)
                 except StopAsyncIteration:
                     return
-                except asyncio.TimeoutError:
-                    raise error("timeout", detail=f"stream idle > {self._idle:.0f}s") from None
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
                     continue  # the usage chunk
@@ -256,6 +256,7 @@ class OpenAICompatChat:
                 delta = getattr(choice, "delta", None)
                 text = getattr(delta, "content", None) if delta is not None else None
                 if text:
+                    quiet_until = None
                     yield str(text)
                 finish = getattr(choice, "finish_reason", None)
                 if finish == "content_filter":

@@ -82,8 +82,8 @@ def public(code: ProviderErrorCode) -> str:
 
 
 def error(code: ProviderErrorCode, *, status: int | None = None, retry_after: float | None = None,
-          detail: str = "") -> ProviderError:
-    return ProviderError(code, public(code), status=status, retry_after=retry_after, detail=detail)
+          detail: str = "", final: bool = False) -> ProviderError:
+    return ProviderError(code, public(code), status=status, retry_after=retry_after, detail=detail, final=final)
 
 
 def _class_named(exc: BaseException, *names: str) -> bool:
@@ -255,4 +255,28 @@ async def call_with_retry(fn: Callable[[], Awaitable[T]], *, delays: Sequence[fl
         await asyncio.sleep(wait)
 
 
-__all__ = ["PUBLIC", "call_with_retry", "error", "from_status", "map_exception", "parse_retry_after", "public"]
+async def next_streamed(it: Any, *, idle_s: float, quiet_until: float | None) -> Any:
+    """The next item of a provider stream. Until text starts (``quiet_until`` set, a loop time) the
+    stream may stay quiet up to the request's own deadline: a reasoning model can think silently for
+    minutes, with no ``ping`` from some Anthropic-compatible gateways. Once text flows (``quiet_until``
+    None), ``idle_s`` between items. A timeout before the first text is final (``ProviderError.final``),
+    never retried: every attempt would pay for the same long think again."""
+    wait = idle_s if quiet_until is None else max(0.0, quiet_until - asyncio.get_running_loop().time())
+    try:
+        return await asyncio.wait_for(it.__anext__(), timeout=wait)
+    except (StopAsyncIteration, asyncio.CancelledError):
+        raise
+    except asyncio.TimeoutError:
+        if quiet_until is None:
+            raise error("timeout", detail=f"stream idle > {idle_s:.0f}s") from None
+        raise error("timeout", detail="no text before the request deadline", final=True) from None
+    except Exception as exc:  # noqa: BLE001 - only the SDK's own read timeout is changed
+        if quiet_until is not None:
+            err = map_exception(exc)
+            if err.code == "timeout":
+                raise error("timeout", status=err.status, detail=err.detail, final=True) from None
+        raise
+
+
+__all__ = ["PUBLIC", "call_with_retry", "error", "from_status", "map_exception", "next_streamed", "parse_retry_after",
+           "public"]

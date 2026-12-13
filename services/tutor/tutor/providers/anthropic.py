@@ -14,8 +14,9 @@
   only when the model's listing metadata says it takes it (``ModelInfo.effort``).
 * Stream: raw events; ``text_delta`` out, ``thinking_delta`` / ``signature_delta`` dropped; an
   ``error`` event → ProviderError; ``stop_reason == "refusal"`` → ProviderError(refused);
-  ``stop_reason == "max_tokens"`` → ProviderError(truncated) after the text so far; 90 s
-  without an event → ProviderError(timeout). Event order:
+  ``stop_reason == "max_tokens"`` → ProviderError(truncated) after the text so far; once text
+  flows, 90 s without an event → ProviderError(timeout); before the first text block (silent
+  thinking) the wait is the request's ``timeout_s``, and that timeout is final, not retried. Event order:
   https://platform.claude.com/docs/en/build-with-claude/streaming (checked 2026-12-10).
 """
 
@@ -29,7 +30,7 @@ from contracts import ModelInfo
 
 from .base import DEFAULT_ANTHROPIC_VERSION, RETRY_DELAYS_S, ChatMsg, ChatRequest, ChatResult, ResolvedConnection
 from .discovery import normalize_base_url, valid_url
-from .errors import call_with_retry, error, map_exception
+from .errors import call_with_retry, error, map_exception, next_streamed
 
 IDLE_TIMEOUT_S = 90.0
 NO_KEY = "no-key"
@@ -132,7 +133,7 @@ class AnthropicChat:
         while True:
             yielded = False
             try:
-                async for text in self._stream_once(kw):
+                async for text in self._stream_once(kw, req.timeout_s):
                     yielded = True
                     yield text
                 return
@@ -147,23 +148,26 @@ class AnthropicChat:
                 attempt += 1
                 await asyncio.sleep(wait)
 
-    async def _stream_once(self, kw: dict[str, Any]) -> AsyncIterator[str]:
+    async def _stream_once(self, kw: dict[str, Any], quiet_s: float) -> AsyncIterator[str]:
+        # Before the first text block the model may think silently up to the request's budget.
+        quiet_until: float | None = asyncio.get_running_loop().time() + max(self._idle, quiet_s)
         events = await self._client.messages.create(**kw, stream=True)
         it = events.__aiter__()
         try:
             while True:
                 try:
-                    event = await asyncio.wait_for(it.__anext__(), timeout=self._idle)
+                    event = await next_streamed(it, idle_s=self._idle, quiet_until=quiet_until)
                 except StopAsyncIteration:
                     return
-                except asyncio.TimeoutError:
-                    raise error("timeout", detail=f"stream idle > {self._idle:.0f}s") from None
                 etype = getattr(event, "type", "")
-                if etype == "content_block_delta":
+                if etype == "content_block_start" and getattr(getattr(event, "content_block", None), "type", "") == "text":
+                    quiet_until = None
+                elif etype == "content_block_delta":
                     delta = getattr(event, "delta", None)
                     if getattr(delta, "type", "") == "text_delta":
                         text = str(getattr(delta, "text", "") or "")
                         if text:
+                            quiet_until = None
                             yield text
                 elif etype == "message_delta":
                     stop = getattr(getattr(event, "delta", None), "stop_reason", None)

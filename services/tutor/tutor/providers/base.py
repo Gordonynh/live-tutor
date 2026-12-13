@@ -106,17 +106,18 @@ class ProviderError(Exception):
     key, a header or an upstream response body (those can echo credentials or the question)."""
 
     def __init__(self, code: ProviderErrorCode, public: str, *, status: int | None = None,
-                 retry_after: float | None = None, detail: str = "") -> None:
+                 retry_after: float | None = None, detail: str = "", final: bool = False) -> None:
         super().__init__(f"{code}: {public}")
         self.code = code
         self.public = public
         self.status = status
         self.retry_after = retry_after
         self.detail = detail  # redacted diagnostic for debug logs only
+        self.final = final  # never retried, e.g. a timeout after a long silent think (a retry pays for it again)
 
     @property
     def transient(self) -> bool:
-        return self.code in ("rate_limited", "timeout", "unreachable", "server")
+        return not self.final and self.code in ("rate_limited", "timeout", "unreachable", "server")
 
 
 @runtime_checkable
