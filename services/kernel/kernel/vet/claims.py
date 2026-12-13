@@ -523,3 +523,197 @@ def judge_func(text: str, ref: str | None, env: Env) -> Out:
     if _identity(got, want, env):
         return Out("ok")
     return opened("plot")
+
+
+# ---------------------------------------------------------------- relations stated under a condition
+
+
+WHEN_FINITE = 12  # a condition with at most this many values is checked value by value
+_WITNESSES = [sp.Integer(0), sp.Integer(1), sp.Integer(-1), sp.Integer(2), sp.Integer(-2), sp.Rational(1, 2),
+              sp.Rational(-1, 2), sp.Integer(3), sp.Integer(-3), sp.Integer(5), sp.Integer(10)]
+
+
+def constant_condition(conds: list) -> bool | None:
+    """The truth of conditions that name no unknown once the basis is bound (「若 $a_1=3$」 with ``let a1 = 3``): True / False;
+    None when one has a free symbol or cannot be decided."""
+    try:
+        for node in conds:
+            for p in pieces(node):
+                if not p.ops or getattr(p, "unit_state", None) or "approx" in p.ops:
+                    return None
+                for op, ls, rs in atoms(p):
+                    if _frees(ls.expr) or _frees(rs.expr):
+                        return None
+                    if not const_truth(op, ls.expr, rs.expr):
+                        return False
+        return True
+    except VetOpen:
+        return None
+
+
+def condition_set(conds: list, env: Env):
+    """(unknown, the set of its values the conditions allow) for conditions that only bound one bare unknown by constants
+    (``n\\ge2``, ``x>0``, ``n=1``, ``0<x<1``, ``x\\ne1``), intersected with the unknown's domain; raises ``VetOpen`` for anything
+    else (a condition in two unknowns, a placeholder, an equation to solve such as ``x^2=4``: what it allows is no range the
+    board states)."""
+    atoms_all = []
+    for node in conds:
+        for p in pieces(node):
+            if not p.ops or getattr(p, "unit_state", None) or "approx" in p.ops:
+                raise VetOpen("parse", "condition")
+            atoms_all += atoms(p)
+    syms = set()
+    for op, ls, rs in atoms_all:
+        if op == "in":
+            if not isinstance(ls.expr, sp.Symbol) or not isinstance(rs.expr, sp.Set) or rs.expr.free_symbols:
+                raise VetOpen("premise", "condition")
+            syms.add(ls.expr)
+            continue
+        free = [x for x in (ls.expr, rs.expr) if _frees(x)]
+        if len(free) != 1 or not isinstance(free[0], sp.Symbol):
+            raise VetOpen("premise", "condition")
+        syms.add(free[0])
+    if len(syms) != 1:
+        raise VetOpen("premise", "condition")
+    sym = syms.pop()
+    if is_placeholder(sym):
+        raise VetOpen("unbound", "condition")
+    dom = env.domain(sym)[1]
+    allowed = dom
+    for node in conds:
+        t = chain.solve_guarded(lambda node=node: node_truth(node, sym, dom))
+        if t is None:
+            raise VetOpen("premise", "condition")
+        allowed = sp.Intersection(allowed, t)
+    allowed = chain.nice(allowed) if not isinstance(allowed, sp.Range) else allowed
+    if allowed is None or allowed == sp.S.EmptySet:
+        raise VetOpen("premise", "condition")
+    return sym, allowed
+
+
+def _subs_node(node, sym, val):
+    from dataclasses import replace
+
+    if isinstance(node, Piece):
+        return replace(node, sides=[replace(s, expr=s.expr.subs(sym, val) if isinstance(s.expr, sp.Basic) else s.expr)
+                                    for s in node.sides])
+    return Group(node.join, [_subs_node(k, sym, val) for k in node.kids])
+
+
+def _identity_on(node, sym, allowed, env: Env) -> bool:
+    """Every relation of ``node`` is an equation whose sides agree for every value of the other unknowns and every value of
+    ``sym`` in ``allowed`` (symbolically, else at the seeded points drawn inside ``allowed``)."""
+    if not isinstance(node, Piece):
+        return False
+    base = _domains(env)
+
+    def dom(s):
+        if s == sym:
+            kind = base(s)[0]
+            return kind, allowed
+        return base(s)
+
+    for op, ls, rs in atoms(node):
+        if op != "eq":
+            return False
+        if _simplify_zero(ls.expr - rs.expr):
+            continue
+        if sample.identity(ls.expr, rs.expr, dom) is not True:
+            return False
+    return True
+
+
+def judge_when(node, conds: list, env: Env) -> Out:
+    r"""2026-12-13 (g03: 「$n\ge2$ 时，$a_n=S_n-S_{n-1}$」, 「$n=1$ 时 $2\times1+1=3=a_1$」 — the condition was judged as a claim of
+    its own and stayed ``premise``). A relation stated under conditions on one unknown holds for **every** value they allow:
+
+    * a few values (``n=1``): the relation at each of them, after substitution: constant → exact arithmetic (a false one is
+      ``bad``, 「n=1 时：…」); an identity in what is left → ok; anything else open;
+    * a range (``n\ge2``, ``x>0``): the relation's solution set in that unknown contains the range, or it is an identity on the
+      range (the seeded test draws inside it) → ok. ``bad`` only for a relation in that unknown alone when nothing in the
+      basis solves for it (no calc / prove / problem relation, no given), it is no conclusion (「当 x>0 时 x=2」 may be one case
+      of a solution: left open) and a plain value of the range breaks it;
+    * a relation without that unknown is judged as without the condition, but only exact arithmetic or an identity counts
+      (an anchor on a basis set says nothing about the case the condition picks).
+
+    The condition is never anchored on, never a given and never a claim; a conditional claim hands no chain context on
+    (``BROKEN``) unless it is ok as plain arithmetic or an identity."""
+    sides = collect_sides(node)
+    by_units = unit_verdict(node, sides)
+    if by_units is not None:
+        return by_units
+    ps = pieces(node)
+    if all(not p.ops for p in ps):
+        return Out("ok", sides=sides)
+    if any(op == "approx" for p in ps for op in p.ops):
+        return Out("open", why="unbound", sides=sides, ctx=BROKEN)
+    sym, allowed = condition_set(conds, env)
+    every = [(op, ls.expr, rs.expr) for p in ps for op, ls, rs in atoms(p)]
+    frees = set().union(*(_frees(a) | _frees(b) for _, a, b in every))
+    if any(is_placeholder(s) for s in frees):
+        return Out("open", why="unbound", sides=sides, ctx=BROKEN)
+
+    def plain(nd) -> Out:
+        """Constant → exact arithmetic; else ok only as an identity; else open (never bad)."""
+        out = _judge_rel(nd, env, None, False, False)
+        fr = set().union(*(_frees(ls.expr) | _frees(rs.expr) for p in pieces(nd) for _, ls, rs in atoms(p)))
+        if not fr:
+            return out
+        if out.state == "ok" and out.ctx == PASS:  # true for every value (an identity), not an anchor on a basis set
+            return Out("ok", sides=sides)
+        return Out("open", why="premise", sides=sides, ctx=BROKEN)
+
+    if sym not in frees:
+        return plain(node)
+    if isinstance(allowed, sp.FiniteSet) and len(allowed) <= WHEN_FINITE:
+        worst = None
+        for v in allowed:
+            got = plain(_subs_node(node, sym, v))
+            if got.state == "bad":
+                return Out("bad", counter=f"{sym}={chain.show_value(v)} 时：{got.counter}", sides=sides, ctx=BROKEN)
+            if got.state != "ok":
+                worst = worst or got
+        return Out("ok", sides=sides) if worst is None else Out("open", why=worst.why, sides=sides, ctx=BROKEN)
+    if frees == {sym}:
+        dom = env.domain(sym)[1]
+        truth = chain.solve_guarded(lambda: node_truth(node, sym, dom))
+        if truth is not None:
+            try:
+                rest = sp.Complement(allowed, truth)
+            except (TypeError, ValueError, NotImplementedError):
+                rest = None
+            if rest == sp.S.EmptySet:
+                return Out("ok", sides=sides)
+        if _identity_on(node, sym, allowed, env):
+            return Out("ok", sides=sides)
+        solved = sym in env.givens or any(  # a relation that holds for every value (S_n = n^2+2n) solves for nothing
+            r.truth is None or chain.compare(r.truth, dom)[0] != "equal" for r in env.refs_for(sym))
+        if not solved and not _conclusion(every, sym):
+            for w in _witnesses(allowed):
+                if node_holds(node, sym, w) is False:
+                    got = plain(_subs_node(node, sym, w))
+                    if got.state == "bad":
+                        return Out("bad", counter=f"{sym}={chain.show_value(w)} 时：{got.counter}", sides=sides, ctx=BROKEN)
+        return Out("open", why="premise", sides=sides, ctx=BROKEN)
+    if _identity_on(node, sym, allowed, env):
+        return Out("ok", sides=sides)
+    return Out("open", why="premise", sides=sides, ctx=BROKEN)
+
+
+def _witnesses(allowed) -> list:
+    """A few plain values the condition allows: small integers and halves, then the lower end of the range."""
+    out = []
+    cands = list(_WITNESSES)
+    try:
+        lo = allowed.inf
+        if lo.is_number and lo.is_finite:
+            cands += [lo, lo + 1, lo + 2]
+    except (AttributeError, TypeError, ValueError, NotImplementedError):
+        pass
+    for v in cands:
+        try:
+            if allowed.contains(v) is sp.true and v not in out:
+                out.append(v)
+        except (TypeError, ValueError):
+            continue
+    return out[:12]

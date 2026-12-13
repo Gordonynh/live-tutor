@@ -118,3 +118,91 @@ qa _fallback
     with pytest.raises(ScriptError) as e:
         compile_detailed(src.replace("C_5^3=10", "C_5^3=20"), real, problem_text=problem)
     assert any("[核验]" in str(d) for d in e.value.diags)
+
+
+SUM_PROBLEM = "已知数列{a_n}的前n项和S_n=n^2+2n，求a_1、a_5和通项公式a_n。"
+SUM_SRC = r"""lesson t3 由前n项和求通项
+tier general
+aim 由前 n 项和求通项
+fig W calc
+  var n int > 0
+  func S(n) = n^2 + 2*n
+  func a(n) = S(n) - S(n - 1)
+  ask a1 = value(S, 1)
+  ask an = simplify(a(n))
+  check a1 == 3
+  check an == 2*n + 1
+
+stanza b1 求通项
+brief 首项单独求，n≥2 时相减
+> 首项就是 S 一，@1是 {=W.a1}。
+@1 jot derive := $n=1$ 时 $a_1=S_1=1^2+2\times1=3$
+> 再看 n 大于等于二，@1两式相减，得到 {=W.an}。
+@1 jot derive := $n\ge2$ 时，$a_n=S_n-S_{n-1}=${=W.an}
+> 写成一行，@1就是这样。
+@1 jot derive := $a_n=S_n-S_{n-1}\ (n\geq2)$
+qa _fallback
+> 这个问题我们课后再看。
+"""
+
+
+def test_a_condition_with_the_real_vet_layer(real):
+    """2026-12-13 (g03): the conditions 「$n=1$ 时」「$n\\ge2$ 时」「$(n\\geq2)$」 are not claims; the relations after them are
+    checked for every n they allow, and the blocks are ok. A line false at the condition's value is bad."""
+    out = compile_detailed(SUM_SRC, real, problem_text=SUM_PROBLEM)
+    assert [(c.when, v.state) for c, v in out.vet] == [(["n=1"], "ok"), ([r"n\ge2"], "ok"), ([r"n\geq2"], "ok")]
+    marks = [(op.k, op.vet) for st in out.lesson.stanzas for u in st.utts for op in u.ops]
+    assert marks == [("text", "ok")] * 3
+    with pytest.raises(ScriptError) as e:
+        compile_detailed(SUM_SRC.replace(r"1^2+2\times1=3", r"1^2+2\times1=4"), real, problem_text=SUM_PROBLEM)
+    assert any("[核验]" in str(d) for d in e.value.diags)
+    bad = SUM_SRC.replace(r"$n\ge2$ 时，$a_n=S_n-S_{n-1}=${=W.an}", r"$n\ge2$ 时，$a_n=2n$")
+    with pytest.raises(ScriptError) as e:
+        compile_detailed(bad, real, problem_text=SUM_PROBLEM)
+    assert any("[核验]" in str(d) and "n=2 时" in str(d) for d in e.value.diags)
+
+
+TRI_PROBLEM = "已知sinα=3/5，且α为锐角，求sin2α的值。"
+TRI_SRC = r"""lesson t4 直角三角形检验
+tier general
+aim 用直角三角形检验
+fig W calc
+  let sina = 3/5
+  ask cosa = sqrt(1 - sina^2)
+  ask sin2a = 2*sina*cosa
+  check sin2a == 24/25
+
+fig T diagram
+  pt A (0, 0)
+  pt B (4, 0)
+  pt C (4, 3)
+  line ab (0, 0) (4, 0)
+  line bc (4, 0) (4, 3)
+  line ca (4, 3) (0, 0)
+  label "5" at (1.8, 1.9)
+  label "3" at (4.3, 1.5)
+
+stanza b1 检验
+brief 对边 3、斜边 5
+> 画一个直角三角形，@1对边是三，斜边是五。
+@1 show T.ca
+> 由勾股定理，@1邻边是四。
+@1 eq := AB=\sqrt{5^2-3^2}=\sqrt{16}=4
+> 所以 cos α 是邻边比斜边，@1等于{=W.cosa}。
+@1 eq := \cos\alpha=\dfrac{AB}{AC}=\dfrac{4}{5}
+> 再代进二倍角公式，@1得到{=W.sin2a}。
+@1 eq := \sin2\alpha=2\times\dfrac{BC}{AC}\times\dfrac{AB}{AC}=\dfrac{24}{25}
+qa _fallback
+> 这个问题我们课后再看。
+"""
+
+
+def test_segment_names_with_the_real_vet_layer(real):
+    """2026-12-13 (g11): AB, AC, BC of the board's own right triangle are segments, not products; the diagram writes AC
+    and BC, the board computes AB, and cos α = AB/AC meets the problem: all ok. A wrong ratio stays open (AB is still
+    confirmed by the sin 2α line)."""
+    out = compile_detailed(TRI_SRC, real, problem_text=TRI_PROBLEM)
+    assert [v.state for _, v in out.vet] == ["ok", "ok", "ok"]
+    wrong = compile_detailed(TRI_SRC.replace(r"\dfrac{AB}{AC}=\dfrac{4}{5}", r"\dfrac{BC}{AC}=\dfrac{3}{5}")
+                             .replace("等于{=W.cosa}", "等于五分之三"), real, problem_text=TRI_PROBLEM)
+    assert [v.state for _, v in wrong.vet] == ["ok", "open", "ok"]

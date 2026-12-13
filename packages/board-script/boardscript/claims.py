@@ -222,6 +222,79 @@ def _comma_list(seg: str, step: bool) -> list[tuple[str, bool]]:
     return [(whole, step)] if whole else []
 
 
+# 2026-12-13: a condition written after a relation in brackets (``a_n=S_n-S_{n-1}\ (n\geq2)``, ``a_n=2n+1\quad(n\ge2)``)
+_LEAD_SPACE_RE = re.compile(r"(?:\\[ ,;:!]|\\q?quad(?![A-Za-z])|~|\s|[,，;；]|\\left(?![A-Za-z]))+$")
+_NAME_GROUPS = re.compile(r"\\(?:mathbb|mathbf|mathrm|text|operatorname)\s*\{[^{}]*\}")
+_GREEK = re.compile(r"\\(?:alpha|beta|gamma|theta|varphi|phi|omega|lambda|mu|varepsilon|epsilon)(?![A-Za-z])")
+
+
+def _condition_text(inner: str) -> list[str] | None:
+    """The conditions of a bracket's content (top-level commas / semicolons cut several), when every one of them is a
+    relation and they speak of one unknown (one Latin letter, or a Greek angle and no Latin letter); else None."""
+    depth = _depths(inner)
+    cuts = [i for i, ch in enumerate(inner) if ch in ",;，；" and not depth[i]]
+    parts, pos = [], 0
+    for i in cuts + [len(inner)]:
+        parts.append(_SPACING_RE.sub("", inner[pos:i].strip(_EDGE + " ")))
+        pos = i + 1
+    parts = [x for x in parts if x]
+    if not parts or not all(has_relation(x) for x in parts):
+        return None
+    bare = _NAME_GROUPS.sub("", inner)
+    greek = bool(_GREEK.search(bare))
+    letters = set(re.findall(r"[A-Za-z]", re.sub(r"\\[A-Za-z]+", "", bare)))
+    if not (len(letters) == 1 or (not letters and greek)):
+        return None
+    return parts
+
+
+def split_when(seg: str) -> tuple[str, list[str]]:
+    r"""``(relation, conditions)`` of a segment that ends in a bracketed condition: ``a_n=S_n-S_{n-1}\ (n\geq2)`` →
+    (``a_n=S_n-S_{n-1}``, [``n\geq2``]); a segment that is only the bracket (``(n\ge2)`` after a ``\quad``) gives
+    (``""``, [``n\ge2``]). The bracket must hold relations in one unknown and what is before it a relation (or nothing):
+    a factor ``(x-1)`` or a point ``(1,2)`` is no condition. Otherwise ``(seg, [])``."""
+    t = seg.rstrip()
+    right = None
+    for close in ("\\right)", "\\right）", ")", "）"):
+        if t.endswith(close):
+            right = len(t) - len(close)
+            break
+    if right is None:
+        return seg, []
+    depth = 0
+    k = right
+    start = None
+    while k > 0:
+        k -= 1
+        ch = t[k]
+        if ch in ")）" and not (k and t[k - 1] == "\\"):
+            depth += 1
+        elif ch in "(（":
+            if depth == 0:
+                start = k
+                break
+            depth -= 1
+    if start is None:
+        return seg, []
+    inner = t[start + 1:right]
+    if inner.endswith("\\right"):
+        inner = inner[:-6]
+    conds = _condition_text(inner)
+    if conds is None:
+        return seg, []
+    head = _LEAD_SPACE_RE.sub("", t[:start])
+    if head and (not has_relation(head) or re.search(
+            r"(?:=|<|>|[≤≥≠≈＝＜＞]|\\(?:le|ge|leq|geq|ne|neq|approx|lt|gt|in))\s*$", head)):
+        return seg, []  # 「x>(y>2)」: the bracket is a side of the relation, not its condition
+    return head, conds
+
+
+def strip_when(tex: str) -> str:
+    """The formula without a trailing bracketed condition (``split_when``), for a continued line's last side."""
+    head, conds = split_when(tex)
+    return head if conds and head else tex
+
+
 def continues(tex: str) -> bool:
     """A line that begins with a relation symbol (``=3n-1``, ``\\le 5``) continues the formula before it."""
     return bool(_CONT_RE.match(tex))

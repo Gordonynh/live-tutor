@@ -214,6 +214,37 @@ def test_a_restatement_of_the_problem_gets_no_mark():
     assert last("等差数列单调，求前 10 项和") == ("open", "text")  # a relation word
 
 
+def test_a_condition_is_no_claim_but_the_condition_of_the_claims_after_it():
+    """2026-12-13 (g03): 「$n\\ge2$ 时，$a_n=…$」「若 $x>0$，则 …」 — the relation before 时 (or after 当 / 若 up to 时 / ， / 则) is
+    the condition of the claims after it in the block, up to the end of the sentence; a bracket after a relation is its
+    condition; a relation asked about (「检验 $n=1$ 是否适用」) is no claim. The kernel gets the condition in
+    ``Claim.when``."""
+    def claims_of(jot: str):
+        _, k = build(BASE + f"> 再看。@1 好。\n@1 jot derive := {jot}\n")
+        return [(c.parts, c.when) for c in k.calls[-1][1] if c.line == k.calls[-1][1][-1].line]
+
+    assert claims_of(r"$n\ge2$ 时，$a_n=3n-1$") == [(["a_n=3n-1"], [r"n\ge2"])]
+    assert claims_of(r"当 $n=1$ 时 $a_1=2$，$a_2=5$") == [(["a_1=2", "a_2=5"], ["n=1"])]  # ，-joined: one claim
+    assert claims_of(r"若 $n>1$，则 $a_n>2$") == [(["a_n>2"], ["n>1"])]
+    assert claims_of(r"$n>3$ 或 $n<2$ 时 $a_n\ne8$") == [([r"a_n\ne8"], [r"n>3 \text{或} n<2"])]
+    assert claims_of(r"$n\ge2$ 时 $a_n=3n-1$。另有 $a_1=2$") == [(["a_n=3n-1"], [r"n\ge2"]), (["a_1=2"], [])]
+    assert claims_of(r"$a_n=a_{n-1}+3\ (n\geq2)$") == [(["a_n=a_{n-1}+3"], [r"n\geq2"])]
+    assert claims_of(r"检验 $n=1$ 是否适用，$a_1=2$") == [(["a_1=2"], [])]
+
+
+def test_a_condition_without_a_claim_keeps_its_numbers():
+    """The other direction: a condition no claim is stated under (「先求首项 → $n\\ge2$ 时相减」) is no claim, but its numbers
+    are the block's own, so the block stays open (never a restatement of the problem); a continued line keeps the
+    condition of the line it continues."""
+    op = ops(build(BASE + "> 思路。@1 好。\n@1 jot headline := 先求首项 → $n\\ge2$ 时相减\n")[0].lesson)[-1]
+    assert (op.vet, op.vet_why) == ("open", "text")
+    op = ops(build(BASE + "> 思路。@1 好。\n@1 jot headline := 检验 $n=1$ 是否适用\n")[0].lesson)[-1]
+    assert op.vet is None  # 1 is free: plain words
+    _, k = build(BASE + "> 写。@1 好。\n@1 eq := a_n=S_n-S_{n-1}\\ (n\\geq2)\n> 再写。@1 好。\n@1 eq := =3n-1\n")
+    tail = k.calls[-1][1][-2:]
+    assert [(c.parts, c.when) for c in tail] == [(["a_n=S_n-S_{n-1}"], [r"n\geq2"]), (["S_n-S_{n-1} =3n-1"], [r"n\geq2"])]
+
+
 def test_a_quoted_prose_number_next_to_a_claim_needs_the_problems_words():
     """FIX5 #7 with problem quotes: in a block with claims a prose number is backed only when the problem writes it with
     the same two characters after it (「前 10 项和」); 「前 10 个数的和」 does not quote it."""

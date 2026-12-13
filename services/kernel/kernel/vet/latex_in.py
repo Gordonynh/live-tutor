@@ -562,14 +562,27 @@ def text_of(toks) -> str:
 
 def rewrite_names(toks: list[Tok], env: Names) -> list[Tok]:
     """Bound multi-letter names (``BE``, ``a1``) → one ``name`` token, longest match from the left.
-    A run never crosses an operator, a subscript or a command."""
-    if not env.multi:
+    A run never crosses an operator, a subscript or a command.
+
+    2026-12-13: a run of two or more capital letters that are all points of the problem or a figure (``Env.points``:
+    ``AB``, ``BC``, ``ABC``) is one name too — a segment (or a figure) named by its points, never the product A·B. It means
+    what the basis binds to it (a fact with ``bind`` ``AB``), else it is an unbound placeholder."""
+    points = getattr(env, "points", None) or frozenset()
+    if not env.multi and not points:
         return toks
     out, i = [], 0
-    longest = max(len(m) for m in env.multi)
+    longest = max((len(m) for m in env.multi), default=0)
     while i < len(toks):
         t = toks[i]
-        if t.k == "let" and (not out or out[-1] != Tok("op", "_")):
+        if t.k == "let" and t.v in points and (not out or out[-1] != Tok("op", "_")):
+            j = i
+            while j < len(toks) and toks[j].k == "let" and toks[j].v in points:
+                j += 1
+            if j - i >= 2 and not (j < len(toks) and toks[j] == Tok("op", "_")):
+                out.append(Tok("name", "".join(x.v for x in toks[i:j])))
+                i = j
+                continue
+        if longest and t.k == "let" and (not out or out[-1] != Tok("op", "_")):
             best, best_j, acc, j = None, i, "", i
             while j < len(toks) and toks[j].k in ("let", "num") and len(acc) < longest:
                 acc += toks[j].v

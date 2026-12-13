@@ -19,6 +19,10 @@ student unchecked: the compiler collects every checkable claim (``claims.py``), 
      restatement of the problem (2026-12-13, ``_restates``: every number is the problem's, prose numbers written with
      the problem's own measure word, no relation word); the relation words of a ``jot term`` (a definition) do not count;
 
+* 2026-12-13: a relation followed by 时 (or between 当 / 若 and 时 / ， / 则), or a bracket after a relation
+  (``(n\\geq2)``), is no claim but the condition of the claims after it in the block (``Claim.when``, up to the end of the
+  sentence); a relation a sentence asks about (「检验 $n=1$ 是否适用」) is no claim; a condition no claim is stated under
+  keeps its numbers in the block;
 * checks the narration (rules G2, G8) and writes ``Utt.vet = "open"`` where a sentence says a number or a
   property only backed by open claims, or a number written only far away (G2 "nearby", revision 8);
 * applies the lesson-wide rules G4 (share of open claims), G5 (the conclusion matches the kernel's answer)
@@ -49,6 +53,7 @@ OPEN_LIMIT = 0.4  # rule G4
 FREE = frozenset({"0", "1"})  # numbers a sentence or a block may state without a source (一般, 统一, x^1 …)
 PREP_BUDGET_MS = 20000
 _BOUND_ARGS = {"sum": 1, "prod": 1, "limit": 1, "integral": 1, "deriv": 1}  # position of a bound variable
+_CMD_RE = re.compile(r"\\[A-Za-z]+")
 _EQ_NUM_RE = re.compile(r"(?<![A-Za-z])(?<![A-Za-z]_)(?<![A-Za-z]_\{)(?<![\d.])\d+(?:\.\d+)?")
 _PLAIN_CELL = re.compile(r"[A-Za-z0-9_{}^+\-*/().,=<>|'\s\\]*")
 _LIVE_QA = re.compile(r"live\d+")
@@ -61,6 +66,33 @@ WAYS = "种"  # 「五种排法」: a count of ways is a result of the lesson, n
 _COUNTING_RE = re.compile(r"概率|排列|组合|多少种|几种|方法数|不同的.{0,6}(?:方法|排法|取法|选法)")
 _ENDS_REL = re.compile(r"(?:=|<|>|[≤≥≠＝＜＞]|\\(?:le|ge|leq|geq|ne|neq|lt|gt|approx))\s*$")
 _TERM_RE = re.compile(r"第\s*(\d+|[零〇一二两三四五六七八九十百千]+)\s*项")  # 第十一项: which term the prose means
+
+
+# 2026-12-13: relations the board states as a condition or asks about, not as a claim (「$n\ge2$ 时，$a_n=…$」,
+# 「若 $x>0$，则 …」, 「检验 $n=1$ 是否适用」)
+_SHI_RE = re.compile(r"^\s*(?:时|的时候)")
+_LEAD_RE = re.compile(r"(?:当|若|如果|假如|倘若)\s*$")
+_LEAD_END_RE = re.compile(r"^\s*(?:时|的时候|[，,]|则)")
+_ASK_RE = re.compile(r"(?:检验|验证|判断|检查|看看|看)\s*$")
+_ASK_END_RE = re.compile(r"^\s*(?:是否|能否|是不是|对不对|成不成立)")
+_SENTENCE_END = re.compile(r"[。；;！？!?]")
+
+
+def _then_shi(pieces: list["Piece"], i: int) -> bool:
+    """Is the math piece ``i`` followed by 时 / 的时候: the condition of what comes after it?"""
+    return i + 1 < len(pieces) and not pieces[i + 1].math and bool(_SHI_RE.match(pieces[i + 1].own))
+
+
+def _lead_condition(pieces: list["Piece"], i: int) -> bool:
+    """当 / 若 / 如果 $x>0$ 时 / ， / 则: a condition opened by a word before it."""
+    return (i > 0 and not pieces[i - 1].math and bool(_LEAD_RE.search(pieces[i - 1].own))
+            and i + 1 < len(pieces) and not pieces[i + 1].math and bool(_LEAD_END_RE.match(pieces[i + 1].own)))
+
+
+def _asked(pieces: list["Piece"], i: int) -> bool:
+    """检验 / 验证 $n=1$ 是否 …: the relation is what the sentence asks about."""
+    return (i > 0 and not pieces[i - 1].math and bool(_ASK_RE.search(pieces[i - 1].own))
+            and i + 1 < len(pieces) and not pieces[i + 1].math and bool(_ASK_END_RE.match(pieces[i + 1].own)))
 
 
 def _nfkc(s: str) -> str:
@@ -107,7 +139,7 @@ class ClaimRec:
     @property
     def nums(self) -> set[str]:
         """Numbers this claim puts on the board: the values of its sides and every number written in it."""
-        out = {n for part in self.claim.parts for n in cl.digits(part) | signed_literals(part)}
+        out = {n for part in [*self.claim.parts, *self.claim.when] for n in cl.digits(part) | signed_literals(part)}
         if self.verdict is not None:
             out |= {cl.numval(s) for s in self.verdict.sides}
         return out
@@ -140,6 +172,7 @@ class Block:
     relword: str | None = None
     cmpword: str | None = None  # FIX5 #7: a comparison word in the prose (counts only next to claims)
     unread: bool = False  # FIX5 #2: a relation the claim walk could not hand to the kernel (nested, wrapped)
+    loose_condition: bool = False  # a condition (「$n\ge2$ 时相减」) no claim is stated under: never a restatement
     fixed: tuple[str, str | None] | None = None  # (state, why) decided without the kernel
     lesson_wide: bool = False  # tab, rule G7: an ok claim anywhere in the lesson accounts for a plain number
     state: str | None = None
@@ -185,6 +218,7 @@ class GeneralTier:
         self._chain: ClaimRec | None = None  # last claim of the default eq chain of this section (None: broken)
         self._last_eq: ClaimRec | None = None  # last eq claim of this section (continuations link to it)
         self._last_tex: str | None = None  # last eq formula of this section (continuations extend it)
+        self._last_when: list[str] = []  # the conditions of its last claim (a continuation is stated under them too)
         self._named: dict[str, ClaimRec] = {}  # chain=<name> → its last claim
         self.problem_nums: set[str] = set()
         self.problem = ""  # the problem text, spaces removed (problem quotes)
@@ -198,6 +232,7 @@ class GeneralTier:
         self.sec, self.say, self.sec_kind = idx, 0, sec.kind
         self._chain = self._last_eq = None
         self._last_tex = None
+        self._last_when = []
 
     def begin_say(self, idx: int) -> None:
         self.say = idx
@@ -208,10 +243,10 @@ class GeneralTier:
         return b
 
     def _claim(self, b: Block, kind: str, parts: list[str], where: str, *, join: str = "all",
-               prev: ClaimRec | None = None, ref: str | None = None) -> ClaimRec:
+               prev: ClaimRec | None = None, ref: str | None = None, when: list[str] | None = None) -> ClaimRec:
         self._n += 1
         rec = ClaimRec(Claim(id=f"c{self._n}", line=b.line, kind=kind, parts=parts, join=join,
-                             prev=prev.claim.id if prev is not None else None, ref=ref), b, where)
+                             prev=prev.claim.id if prev is not None else None, ref=ref, when=list(when or [])), b, where)
         b.claims.append(rec)
         self.recs.append(rec)
         return rec
@@ -321,10 +356,36 @@ class GeneralTier:
                 p.s = cl.unwrap(p.s)
         rel = [i for i, p in enumerate(pieces) if p.math and cl.has_relation(p.s)]
         used: set[int] = set()
+        lead = {i for i in rel if _lead_condition(pieces, i)}  # 当 / 若 $x>0$ ，/ 则 / 时
+        asked = {i for i in rel if _asked(pieces, i)}  # 检验 $n=1$ 是否适用: a question, not a claim
+        when: list[str] = []  # the condition the claims of the block are stated under, until a sentence ends
+        cond_nums: list[str] = []
+        taken = False
+        last = -1
+
+        def drop_condition() -> None:
+            nonlocal when, cond_nums, taken
+            if when and not taken:  # a condition no claim is stated under: its numbers are the block's own
+                b.nums += [(n, n) for n in cond_nums]
+                b.loose_condition = True
+            when, cond_nums, taken = [], [], False
+
         k = 0
         while k < len(rel):  # neighbouring relations joined by 或 / 且 / ， are one claim
+            if when and any(not pieces[j].math and _SENTENCE_END.search(pieces[j].own) for j in range(last + 1, rel[k])):
+                drop_condition()
+            if rel[k] in asked or rel[k] in lead:
+                i = rel[k]
+                used.add(i)
+                last, k = i, k + 1
+                if i in asked:
+                    b.nums += [(n, n) for n in self._math_numbers(pieces[i].s)]
+                    continue
+                drop_condition()
+                when, cond_nums = [pieces[i].s.strip()], self._math_numbers(pieces[i].s)
+                continue
             group, mode = [rel[k]], None
-            while k + 1 < len(rel) and rel[k + 1] == group[-1] + 2:
+            while k + 1 < len(rel) and rel[k + 1] == group[-1] + 2 and rel[k + 1] not in lead | asked:
                 j = cl.joiner(pieces[group[-1] + 1].own) if not pieces[group[-1] + 1].math else None
                 if j is None or (mode is not None and j != mode):
                     break
@@ -332,18 +393,35 @@ class GeneralTier:
                 group.append(rel[k + 1])
                 k += 1
             k += 1
+            last = group[-1]
             used.update(group)
             used.update(i + 1 for i in group[:-1])
+            if _then_shi(pieces, group[-1]):  # 「$n\ge2$ 时」「$x>1$ 或 $x<0$ 时」: the condition of what follows
+                drop_condition()
+                texts = [pieces[i].s.strip() for i in group]
+                when = [" \\text{或} ".join(texts)] if mode == "any" else texts
+                cond_nums = [n for i in group for n in self._math_numbers(pieces[i].s)]
+                continue
             if len(group) > 1:
-                self._claim(b, "rel", [pieces[i].s.strip() for i in group], where, join=mode or "all")
+                self._claim(b, "rel", [pieces[i].s.strip() for i in group], where, join=mode or "all", when=when)
+                taken = taken or bool(when)
                 continue
             prev: ClaimRec | None = None
+            mine: list[ClaimRec] = []
             for seg, step in cl.split_eq(pieces[group[0]].s):
-                if cl.has_relation(seg):
-                    prev = self._claim(b, "rel", [seg], where, prev=prev if step else None)
+                head, extra = cl.split_when(seg)
+                if extra and not head and mine:  # 「…\quad (n\ge2)」: the condition of this formula's claims
+                    for rec in mine:
+                        rec.claim.when = [*rec.claim.when, *extra]
+                    continue
+                if cl.has_relation(head):
+                    prev = self._claim(b, "rel", [head], where, prev=prev if step else None, when=[*when, *extra])
+                    mine.append(prev)
+                    taken = taken or bool(when)
                 else:
                     b.unread = b.unread or cl.nested_relation(seg)
                     b.nums += [(n, n) for n in self._math_numbers(seg)]
+        drop_condition()
         for i, p in enumerate(pieces):
             self._implicit(b, p.slots)
             if i in used:
@@ -383,7 +461,9 @@ class GeneralTier:
     def _math_numbers(tex: str) -> list[str]:
         """Numbers of a formula that are values, not the index of a name (x_1, a_{10}); FIX5 #8: also the
         signed whole of a fraction or a negative literal (``-\\frac{1}{4}`` → -1/4)."""
-        return [cl.numval(m.group()) for m in _EQ_NUM_RE.finditer(_nfkc(tex))] + sorted(signed_literals(tex))
+        bare = re.sub(r"\\[dt]?frac\s*(\d)\s*(\d)", r"\\frac{\1}{\2}", _nfkc(tex))
+        bare = _CMD_RE.sub(lambda m: " " * len(m.group()), bare)  # 「n\ge2」: the 2 is no index of a name
+        return [cl.numval(m.group()) for m in _EQ_NUM_RE.finditer(bare)] + sorted(signed_literals(tex))
 
     def _break_chain(self) -> None:
         self._chain = None
@@ -416,14 +496,23 @@ class GeneralTier:
         else:
             link = self._chain
         prev, first, last = link, True, None
+        inherited = list(self._last_when) if cont else []  # 「=2n+1」 after 「a_n=S_n-S_{n-1}\ (n\ge2)」: same condition
+        mine: list[ClaimRec] = []
         for seg, step in cl.split_eq(full):
-            if not cl.has_relation(seg):
+            head, extra = cl.split_when(seg)
+            if extra and not head and mine:  # 「a_n=2n+1\quad(n\ge2)」: the condition of this line's claims
+                for rec in mine:
+                    rec.claim.when = [*rec.claim.when, *extra]
+                continue
+            if not cl.has_relation(head):
                 b.unread = b.unread or cl.nested_relation(seg)
                 b.nums += [(n, n) for n in self._math_numbers(seg)]
                 continue
-            last = self._claim(b, "rel", [seg], "eq", prev=prev if (first or step) else None)
+            last = self._claim(b, "rel", [head], "eq", prev=prev if (first or step) else None, when=[*inherited, *extra])
+            mine.append(last)
             prev, first = last, False
-        self._last_tex = full
+        self._last_tex = cl.strip_when(full)
+        self._last_when = list(last.claim.when) if last is not None else []
         if last is not None:
             self._last_eq = last
             if act.chain is not None:
@@ -738,7 +827,7 @@ class GeneralTier:
         problem's own measure word, 「5 次」 where the problem says 「5次」). It asserts nothing the lesson derived, so
         like plain words it gets no mark; a number the problem does not have (「同为奇数：13，15，35」), a number in
         prose the problem does not write that way (「奇数：1，3，5」), or a relation word keeps it open."""
-        if any(v not in FREE and v not in self.problem_nums for _, v in b.nums):
+        if b.loose_condition or any(v not in FREE and v not in self.problem_nums for _, v in b.nums):
             return False
         return all(v in FREE or self._quoted(b, w, v, 1) for w, v in b.prose)
 

@@ -607,7 +607,10 @@ class Claim(Model):
       ``x**3-3*x+1``), compared with the calc function ``ref`` ("W.f"): identical → ok, otherwise open, why plot.
 
     ``prev`` links the steps of one derivation (an ``eq`` chain, §2.4.4): the kernel judges whether this
-    claim is equivalent to the claim ``prev`` names, and anchors the chain on the basis (premise)."""
+    claim is equivalent to the claim ``prev`` names, and anchors the chain on the basis (premise).
+
+    ``when`` (2026-12-13): conditions the relation is stated under. The kernel reads them as a range of one unknown and
+    checks the relation for all of it; a conditional claim anchors no chain step after it."""
 
     id: str = Field(description="chosen by the compiler, unique within one vet call; the verdict echoes it")
     line: int = Field(description="1-based source line, for the diagnostic")
@@ -617,6 +620,10 @@ class Claim(Model):
     prev: str | None = Field(default=None, description="id of the previous step of the same derivation, earlier in the "
                                                        "list; null = head of a chain or a standalone line")
     ref: str | None = Field(default=None, description='set / func: the fact or calc function compared with, "W.s", "W.f"')
+    when: list[str] = Field(default_factory=list, exclude_if=lambda v: not v,
+                            description='rel, 2026-12-13: the conditions the board states the relation under (「$n\\ge2$ 时 $a_n=…$」, '
+                                        '「$a_n=…\\ (n\\geq2)$」), LaTeX, all of them hold; the relation is checked for every value '
+                                        'of the condition\'s one unknown, the condition itself is neither a claim nor a given')
 
 
 class VetVerdict(Model):

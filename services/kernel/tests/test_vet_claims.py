@@ -296,3 +296,105 @@ def test_a_wrong_definition_is_never_ok():
     twice = _states(_defs_basis(m="10"), r"N=\binom{5}{2}=10", r"N=\binom{5}{1}=5", r"P=N\times\frac{1}{32}")
     assert "ok" not in twice
     assert _states(_defs_basis(m="10"), r"k=\binom{5}{2}=10", r"P=k\times\frac{1}{32}") == ["open", "open"]
+
+
+def _when(basis, part, *conds):
+    (v,) = run(basis, [rel("c", part, when=list(conds))], 20000)
+    return v
+
+
+def test_a_relation_stated_under_a_condition_holds_for_every_value_it_allows():
+    """g03 (2026-12-13): 「$n\\ge2$ 时，$a_n=…$」「$n=1$ 时 $2\\times1+1=3=a_1$」. The condition is no claim and no given; the
+    relation must hold for every value of its one unknown that the condition allows (a range: the solution set contains
+    it, or an identity drawn inside it; a few values: each one substituted)."""
+    seq = B["seq"]  # a_n = 2 + 3(n-1), n a positive integer
+    assert _when(seq, r"a_n\ge5", r"n\ge2").state == "ok"  # 3n-1 ≥ 5 exactly when n ≥ 2
+    assert one("seq", r"a_n\ge5").state != "ok"  # without the condition it fails at n = 1
+    assert _when(seq, r"a_n=a_{n-1}+3", r"n\geq 2").state == "ok"
+    assert _when(seq, r"a_n=2", "n=1").state == "ok"
+    assert _when(seq, r"2\times1+1=3", "n=1").state == "ok"  # a constant line under a condition: plain arithmetic
+    assert _when(B["none"], r"|x|=x", "x>0").state == "ok"
+    assert _when(B["none"], r"|x|=-x", "x<0").state == "ok"
+    assert _when(B["none"], r"\sqrt{x^2}=x", r"x\ge0").state == "ok"
+    assert _when(B["none"], r"x^2>1", "x>1", r"x<5").state == "ok"  # several conditions: all of them hold
+    # a condition the basis makes true is no condition at all; one it contradicts backs nothing
+    assert _when(seq, r"a_{10}=29", "a_1=2").state == "ok"
+    assert _when(seq, r"a_{10}=29", "a_1=5").state == "open"
+
+
+def test_a_conditional_relation_is_never_ok_by_its_condition():
+    """The other direction: a relation false somewhere in its condition's range is bad when nothing solves for that unknown
+    (the counter names the value), open when it may be one case of a solution (「当 x>0 时 x=2」) or the condition is no
+    range of one unknown; the same text without a condition keeps its own verdict."""
+    seq = B["seq"]
+    v = _when(seq, r"a_n\ge5", r"n\ge1")
+    assert v.state == "bad" and v.counter.startswith("n=1 时")
+    v = _when(seq, r"a_n=3", "n=1")
+    assert v.state == "bad" and "n=1" in v.counter
+    v = _when(B["none"], r"|x|=x", "x<0")
+    assert v.state == "bad" and v.counter.startswith("x=-")
+    assert _when(B["none"], r"|x|=x", "x>-1").state == "bad"
+    assert _when(B["none"], "x=2", "x>0").state == "open"
+    assert _when(B["quad"], r"x=3", "x>2").state == "open"  # a case of a solved unknown: never bad, not shown ok
+    assert _when(seq, r"a_n=3n-1", "n^2=4").state == "open"  # an equation to solve is no range
+    assert _when(B["none"], r"x+y=y+x+1", "x>y").state != "ok"  # two unknowns in the condition
+    assert _when(B["none"], r"S_n=n^2", r"n\ge1").state == "open"  # an unbound placeholder
+    # one call, the same relation with and without its condition: two verdicts, not one cached
+    a, b = run(seq, [rel("a", r"a_n\ge5", when=[r"n\ge2"]), rel("b", r"a_n\ge5")], 20000)
+    assert a.state == "ok" and b.state != "ok"
+
+
+def _seg_basis(problem: str, *scenes, facts=None):
+    return VetBasis.model_validate({"problem": problem, "numbers": [], "scenes": list(scenes), "facts": facts or {},
+                                    "binds": {}})
+
+
+def _triangle(*labels):
+    def item(name, kind, pts, label=None):
+        return {"name": name, "kind": kind, "pts": pts, "r": None, "deg": None, "right": False, "label": label, "line": 5}
+
+    items = [item("ab", "line", [[0, 0], [4, 0]]), item("bc", "line", [[4, 0], [4, 3]]), item("ca", "line", [[4, 3], [0, 0]])]
+    items += [item(f"label{k}", "label", [xy], text) for k, (text, xy) in enumerate(labels, 1)]
+    return {"name": "T", "kind": "diagram", "items": items,
+            "pts": [{"name": "A", "at": [0, 0], "line": 2}, {"name": "B", "at": [4, 0], "line": 3},
+                    {"name": "C", "at": [4, 3], "line": 4}]}
+
+
+G11 = [r"AB=\sqrt{5^2-3^2}=\sqrt{16}=4", r"\cos\alpha=\dfrac{AB}{AC}=\dfrac{4}{5}",
+       r"\sin2\alpha=2\times\dfrac{BC}{AC}\times\dfrac{AB}{AC}=2\times\dfrac{3}{5}\times\dfrac{4}{5}=\dfrac{24}{25}"]
+ACUTE = "已知sinα=3/5，且α为锐角，求sin2α的值。"
+
+
+def test_two_capital_points_are_a_segment_not_a_product():
+    """g11 (2026-12-13): the board draws a right triangle ABC and writes 「$AB=\\sqrt{5^2-3^2}=4$」. When the problem or a
+    figure names points, AB is one name: a segment. The problem's own lengths bind it (「AC=3」); the lengths a diagram
+    writes beside its segments are definitions (``defs``), used once a line meets the problem with them (cos α = AB/AC
+    against 「sinα=3/5，α为锐角」); otherwise it is unbound, never A·B."""
+    from kernel.vet import binds
+
+    labelled = _seg_basis(ACUTE, _triangle(("5", [1.8, 1.9]), ("3", [4.3, 1.5])))
+    assert binds.build(labelled).points == frozenset("ABC")
+    assert _states(labelled, *G11) == ["ok"] * 3
+    assert _states(_seg_basis(ACUTE, _triangle()), *G11) == ["open"] * 3  # no lengths: unbound, not products
+    assert [v.why for v in run(_seg_basis(ACUTE, _triangle()), [rel(0, G11[0])], 20000)] == ["unbound"]
+    rt = "在Rt△ABC中，∠C=90°，AC=3，BC=4，求AB的长。"
+    assert _states(_seg_basis(rt), r"AC+BC=7", r"AC^2+BC^2=25", r"CA=3") == ["ok"] * 3
+    assert _states(_seg_basis(f"{rt[:-6]}$AB=5$。"), r"AB^2=AC^2+BC^2") == ["ok"]
+    # no points named: letters stay what they were
+    assert _states(_seg_basis("事件A与B相互独立，求P(AB)。"), r"AB=A\cdot B") == ["ok"]
+
+
+def test_a_segment_is_never_ok_by_a_wrong_length():
+    """The other direction: a wrong length is bad where the problem binds it; a label that disagrees with the board, a
+    line that misses the problem, a definition that only uses given lengths (it confirms nothing by itself), a length
+    inside a conditional clause: open."""
+    rt = "在Rt△ABC中，∠C=90°，AC=3，BC=4，求AB的长。"
+    assert _states(_seg_basis(rt), r"AC\cdot BC=13") == ["bad"]
+    assert _states(_seg_basis(rt), r"AB=AC+BC=7") == ["open"]
+    assert _states(_seg_basis("在△ABC中，若AC=3，求BC。"), r"AC=3") == ["open"]
+    assert _states(_seg_basis(ACUTE, _triangle(("6", [1.8, 1.9]), ("3", [4.3, 1.5]))), *G11) == ["open"] * 3
+    wrong = _states(_seg_basis(ACUTE, _triangle(("5", [1.8, 1.9]), ("3", [4.3, 1.5]))), G11[0],
+                    r"\cos\alpha=\dfrac{BC}{AC}=\dfrac{3}{5}")
+    assert wrong == ["open", "open"]
+    # a label between two segments belongs to neither
+    assert _states(_seg_basis(ACUTE, _triangle(("5", [3.0, 1.0]), ("3", [4.3, 1.5]))), *G11) == ["open"] * 3

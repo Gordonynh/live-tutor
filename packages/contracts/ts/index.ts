@@ -656,6 +656,9 @@ export interface ChemTerm {
  *
  * ``prev`` links the steps of one derivation (an ``eq`` chain, §2.4.4): the kernel judges whether this
  * claim is equivalent to the claim ``prev`` names, and anchors the chain on the basis (premise).
+ *
+ * ``when`` (2026-12-13): conditions the relation is stated under. The kernel reads them as a range of one unknown and
+ * checks the relation for all of it; a conditional claim anchors no chain step after it.
  */
 export interface Claim {
   /** chosen by the compiler, unique within one vet call; the verdict echoes it */
@@ -671,6 +674,8 @@ export interface Claim {
   prev?: string | null;
   /** set / func: the fact or calc function compared with, "W.s", "W.f" */
   ref?: string | null;
+  /** rel, 2026-12-13: the conditions the board states the relation under (「$n\ge2$ 时 $a_n=…$」, 「$a_n=…\ (n\geq2)$」), LaTeX, all of them hold; the relation is checked for every value of the condition's one unknown, the condition itself is neither a claim nor a given */
+  when?: string[];
 }
 
 export interface ClientCaps {

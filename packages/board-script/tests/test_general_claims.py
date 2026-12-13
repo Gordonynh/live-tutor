@@ -41,6 +41,18 @@ def test_a_list_of_relations_cut_by_ascii_commas_is_one_claim_each():
     assert cl.split_eq("x^2=4 \\Rightarrow x=2,") == [("x^2=4", False), ("x=2", True)]
 
 
+def test_a_bracketed_condition_after_a_relation():
+    """2026-12-13 (g03: ``a_n=S_n-S_{n-1}\\ (n\\geq2)`` was one unreadable claim): a bracket at the end of a relation that
+    holds relations in one unknown is its condition; a factor, a point, an interval or a bracket that is a side is not."""
+    assert cl.split_when(r"a_n=S_n-S_{n-1}\ (n\geq2)") == ("a_n=S_n-S_{n-1}", [r"n\geq2"])
+    assert cl.split_when(r"a_n=2n+1\quad(n\ge2,\ n\in\mathbb{N}^*)") == ("a_n=2n+1", [r"n\ge2", r"n\in\mathbb{N}^*"])
+    assert cl.split_when(r"(n\ge2)") == ("", [r"n\ge2"])
+    assert cl.split_when(r"\cos\alpha=\frac45\left(0<\alpha<\frac{\pi}{2}\right)") == (r"\cos\alpha=\frac45", [r"0<\alpha<\frac{\pi}{2}"])
+    for keep in (r"y=(x-1)(x-3)", r"x\in(1,2)", r"P(X=2)", r"x>(y>2)", r"a=(x>y)", r"x+1"):
+        assert cl.split_when(keep) == (keep, [])
+    assert cl.strip_when(r"a_n=S_n-S_{n-1}\ (n\geq2)") == "a_n=S_n-S_{n-1}"
+
+
 def test_a_formula_name_is_no_number():
     from boardscript.compiler import spoken_numbers
 

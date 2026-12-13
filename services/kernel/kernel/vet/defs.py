@@ -18,6 +18,12 @@ every name it uses is **confirmed**:
 * an ok claim of the new pass uses the name together with something the basis binds (a calc name, an ask, ``P``):
   there the name's value met an independent reading of the problem.
 
+Segments (2026-12-13, g11): a segment named by two points (``AB``, ``binds.Env.points``) that nothing binds is a name too
+(``AB=\sqrt{5^2-3^2}=4`` defines AB and BA), and the lengths a diagram writes beside its segments (``Env.seg_labels``) are
+definitions that compute nothing. Besides a bound name, an unknown the problem or a calc block pins (a given such as
+「sinα=3/5，α为锐角」, a solved unknown) is the basis a line can meet. A definition never confirms the name it defines
+(「AB=AC+BC=7」 with AC, BC given says only what the model meant by AB).
+
 An unconfirmed name changes nothing (a definition that never meets the basis says only what the model meant by it),
 and the new pass only turns ``open`` into ``ok``: it never makes a claim ``bad``, never clears a ``bad`` of the first pass
 and never takes an ``ok`` away.
@@ -35,7 +41,7 @@ import sympy as sp
 from contracts import Claim, VetVerdict
 
 from .binds import Env
-from .claims import const_zero
+from .claims import const_zero, pieces
 from .latex_in import Piece, VetOpen, read
 
 
@@ -72,7 +78,7 @@ class DefEnv(Env):
 
     def named(self, name: str) -> sp.Expr:
         v = super().named(name)
-        if not (isinstance(v, sp.Symbol) and v.name == f"{name}__"):
+        if name not in self.defs and not (isinstance(v, sp.Symbol) and v.name == f"{name}__"):
             self.basis = True
         return v
 
@@ -96,6 +102,8 @@ def _fresh_key(head, env: Env) -> str | None:
     name = head.name
     if "__" in name:
         base, _, sub = name.partition("__")
+        if not sub and len(base) == 2 and set(base) <= env.points:  # a segment named by its points (``AB__``)
+            return None if base in env.table else base
         if not base or not sub or not sub.isalnum() or "__" in sub:
             return None
         key = f"{base}_{sub}"
@@ -117,9 +125,9 @@ def _computed(sides: list) -> bool:
     return len(sides) > 2 or not _LITERAL.fullmatch(re.sub(r"\s+", "", getattr(sides[1], "text", "") or ""))
 
 
-def definitions(claim_list: list[Claim], env: Env) -> tuple[dict, set]:
+def definitions(claim_list: list[Claim], env: Env, defining: dict | None = None) -> tuple[dict, set]:
     """(key -> value of every name the claims define consistently, the keys of those with a definition that computes
-    its value) (module docstring)."""
+    its value) (module docstring). ``defining`` (if given) collects claim id -> the key that claim defines."""
     found: dict[str, list] = {}
     computed: set[str] = set()
     broken: set[str] = set()
@@ -150,8 +158,20 @@ def definitions(claim_list: list[Claim], env: Env) -> tuple[dict, set]:
             broken.add(key)
             continue
         found.setdefault(key, []).append(rest[0])
+        if defining is not None:
+            defining[c.id] = key
         if _computed(p.sides):
             computed.add(key)
+    for key in list(found):  # AB = 4 says BA = 4 too
+        if len(key) == 2 and set(key) <= env.points and key[::-1] not in env.table:
+            found.setdefault(key[::-1], []).extend(found[key])
+            if key in computed:
+                computed.add(key[::-1])
+            if key in broken:
+                broken.add(key[::-1])
+    for key, value in env.seg_labels.items():  # the lengths a diagram writes (``binds._diagram_lengths``)
+        if key not in env.table:
+            found.setdefault(key, []).append(value)
     out = {}
     for key, values in found.items():
         if key in broken:
@@ -165,13 +185,20 @@ def definitions(claim_list: list[Claim], env: Env) -> tuple[dict, set]:
 
 
 def _uses(c: Claim, env: DefEnv) -> tuple[set, bool]:
+    r"""(the defined names a claim uses, does it also use something the basis pins: a bound name, or an unknown the
+    problem or a calc block solves — ``\cos\alpha=\frac{AB}{AC}`` with 「已知sinα=3/5，且α为锐角」)."""
     env.hits, env.basis = set(), False
+    pinned = set(env.givens) | {r.sym for r in env.refs}
+    frees: set = set()
     try:
-        for part in c.parts:
-            read(part, env)
+        for part in [*c.parts, *c.when]:
+            for seg in read(part, env):
+                for p in pieces(seg):
+                    for side in p.sides:
+                        frees |= getattr(side.expr, "free_symbols", set())
     except Exception:  # noqa: BLE001 - an unreadable claim uses nothing
         return set(), False
-    return set(env.hits), env.basis
+    return set(env.hits), env.basis or bool(frees & pinned)
 
 
 def _a_calc_value(value, env: Env) -> bool:
@@ -190,7 +217,8 @@ def apply(claim_list: list[Claim], out: list[VetVerdict], env: Env,
           judge: Callable[[Env], list[VetVerdict]]) -> None:
     """Upgrade the verdicts in ``out`` that the board's own definitions decide (module docstring). ``judge`` judges the
     whole call again against another environment."""
-    found, computed = definitions(claim_list, env)
+    defining: dict = {}
+    found, computed = definitions(claim_list, env, defining)
     if not found:
         return
     denv = DefEnv.over(env, found)
@@ -199,9 +227,10 @@ def apply(claim_list: list[Claim], out: list[VetVerdict], env: Env,
         return
     again = judge(denv)
     confirmed = {k for k, v in found.items() if k in computed and _a_calc_value(v, env)}
-    for (names, basis), v in zip(uses, again):
-        if v.state == "ok" and basis:
-            confirmed |= names
+    for c, (names, basis), v in zip(claim_list, uses, again):
+        if v.state == "ok" and basis:  # a definition never confirms the name it defines (「AB=AC+BC=7」 with AC, BC given)
+            key = defining.get(c.id)
+            confirmed |= names - {key, key[::-1] if key and len(key) == 2 else None}
     for i, ((names, _), v) in enumerate(zip(uses, again)):
         if names and v.state == "ok" and out[i].state == "open" and names <= confirmed:
             out[i] = v

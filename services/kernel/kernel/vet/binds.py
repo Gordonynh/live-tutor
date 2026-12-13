@@ -257,6 +257,10 @@ class Env:
     units_on: bool = False  # v0.8: the basis writes a unit somewhere
     unit_syms: dict = field(default_factory=dict)  # v0.8: unknown Symbol -> calc_units.Unit of its calc var
     ref_units: dict = field(default_factory=dict)  # v0.8: Dim -> the first calc_units.Unit the basis writes for it
+    # 2026-12-13: capital letters the problem or a figure uses as points (``AB`` is then a segment, not A·B), and the
+    # lengths a diagram writes beside its segments ("AB" -> value): not bindings, only definitions for ``defs``
+    points: frozenset = frozenset()
+    seg_labels: dict = field(default_factory=dict)
 
     # -- what the LaTeX parser asks (latex_in.Names)
     def explicit(self, key: str):
@@ -597,9 +601,47 @@ def plain_relations(problem: str) -> list[tuple[int, str]]:
     return out
 
 
+_PLAIN_LENGTH = re.compile(r"(?<![A-Za-z])([A-Z])([A-Z])\s*[=＝]\s*(\d+(?:\.\d+)?)(?![\d.A-Za-z°%′″\u4e00-\u9fff])")
+_TEX_LENGTH = re.compile(r"\s*([A-Z])\s*([A-Z])\s*=\s*([^=<>]+)")
+
+
+def _problem_lengths(env: Env, problem: str, skip: list) -> None:
+    r"""2026-12-13: the problem's own lengths of segments named by its points (「AC=3」, ``$BC=\sqrt{3}$``; not inside a
+    conditional clause or a choice option, no unit after the number) bind those names, in both orders. Two different
+    values for one segment bind neither."""
+    if not env.points:
+        return
+    got: dict = {}
+    blank = _MATH.sub(lambda m: " " * len(m.group()), problem)
+    found = [(m.start(), m.group(1), m.group(2), m.group(3)) for m in _PLAIN_LENGTH.finditer(blank)]
+    for m in _MATH.finditer(problem):
+        for part in re.split(r"[,，;；]|\\quad", m.group(1)):
+            t = _TEX_LENGTH.fullmatch(part)
+            if t:
+                found.append((m.start(), t.group(1), t.group(2), t.group(3)))
+    for start, a, b, rhs in found:
+        if a == b or not {a, b} <= env.points or any(x <= start < y for x, y in skip):
+            continue
+        try:
+            segs = read(rhs, NO_NAMES)
+        except (VetOpen, RecursionError, ValueError, TypeError):
+            continue
+        if len(segs) != 1 or not isinstance(segs[0], Piece) or segs[0].ops or segs[0].unit_state:
+            continue
+        v = segs[0].sides[0].expr
+        if not isinstance(v, sp.Expr) or v.free_symbols or not v.is_positive:
+            continue
+        for key in (a + b, b + a):
+            got.setdefault(key, set()).add(v)
+    for key, vals in got.items():
+        if len(vals) == 1 and key not in env.table:
+            env.table[key] = next(iter(vals))
+
+
 def _problem_refs(env: Env, problem: str) -> None:
     problem = problem or ""
     skip = _premise_spans(problem)
+    _problem_lengths(env, problem, skip)
     found = [(m.start(), m.group(1)) for m in _MATH.finditer(problem)] + plain_relations(problem)
     ranges: dict = {}  # Symbol -> [sp.Set]: what the problem says about the range of a bare unknown
     for start, tex in found:
@@ -811,11 +853,134 @@ def build(basis: VetBasis) -> Env:
         elif "." in target and target.split(".", 1)[1] in env.funcs:
             env.table[k] = ("func", target.split(".", 1)[1])
     _bind_probability(env)
+    _points(env, basis)
     multi = {k for k in env.table if "_" not in k and len(k) > 1}
     multi |= {k for k in env.names if len(k) > 1 and re.fullmatch(r"[A-Za-z]+\d*|[A-Za-z]\d+", k)}
     env.multi = frozenset(m for m in multi if m.isascii() and m.isalnum())
     _problem_refs(env, basis.problem)
     return env
+
+
+# 2026-12-13 (g11: 「$AB=\sqrt{5^2-3^2}=4$」「$\cos\alpha=\dfrac{AB}{AC}$」 were read as products of two letters). Capital letters
+# the problem names as points: after △ ∠ ⊙ / 三角形 / 四边形 / 线段 / 点 …, or inside $\triangle ABC$, $\angle ABC$.
+_POINT_HEAD = re.compile(r"(?:Rt\s*)?(?:△|▲|∠|⊙|\\triangle|\\angle|\\odot|三角形|四边形|五边形|多边形|平行四边形|梯形|矩形|长方形|正方形|"
+                         r"菱形|线段|直线|射线|弦|圆|棱锥|棱柱|长方体|正方体|四面体|点)\s*((?:[A-Z]\s*[′']*\s*(?:[、，,和与及\-–]\s*)?)+)")
+
+
+def _points(env: Env, basis: VetBasis) -> None:
+    """``Env.points``: the capital letters the problem text or a figure of the basis uses as points (a diagram's ``pt``, the
+    vertices of a plane2d / solid3d figure), minus any letter the basis binds otherwise (a calc name, a function, ``P``).
+    ``Env.seg_labels``: the lengths a diagram writes for its segments (``_diagram_lengths``)."""
+    found: set[str] = set()
+    for m in _POINT_HEAD.finditer(basis.problem or ""):
+        found |= set(re.findall(r"[A-Z]", m.group(1)))
+    for scene in basis.scenes:
+        kind = getattr(scene, "kind", None)
+        if kind in ("diagram", "plane2d"):
+            found |= {p.name for p in scene.pts if re.fullmatch(r"[A-Z]", p.name)}
+        if kind == "plane2d":
+            found |= {x.name for x in scene.lets if re.fullmatch(r"[A-Z]", x.name)}
+        if kind == "solid3d":
+            for seg in scene.segs:
+                found |= set(re.findall(r"[A-Z](?![0-9′'])", seg))
+    taken = {k for k in env.table if len(k) == 1} | {k for k in env.names if len(k) == 1} | set(env.funcs) | env.declared
+    env.points = frozenset(found - taken)
+    if not env.points:
+        return
+    for key in list(env.table):  # a fact bound to AB is BA's length too
+        if len(key) == 2 and set(key) <= env.points and key[::-1] not in env.table:
+            env.table[key[::-1]] = env.table[key]
+    for scene in basis.scenes:
+        if getattr(scene, "kind", None) == "diagram":
+            for name, value in _diagram_lengths(scene, env.points).items():
+                if env.seg_labels.get(name, value) != value:
+                    env.seg_labels[name] = None  # two labels disagree: neither is a length
+                else:
+                    env.seg_labels.setdefault(name, value)
+    env.seg_labels = {k: v for k, v in env.seg_labels.items() if v is not None}
+
+
+_LABEL_NUM = re.compile(r"\$?\s*([^$]+?)\s*\$?")
+
+
+def _label_value(text: str | None):
+    r"""A label that is one positive number (``5``, ``$\sqrt{3}$``, ``$\frac{1}{2}$``) → its value, else None."""
+    if not text:
+        return None
+    m = _LABEL_NUM.fullmatch(text.strip())
+    if m is None or re.search(r"[A-Za-z\u4e00-\u9fff]", re.sub(r"\\(?:sqrt|d?frac)", "", m.group(1))):
+        return None
+    try:
+        segs = read(m.group(1), NO_NAMES)
+    except (VetOpen, RecursionError, ValueError, TypeError):
+        return None
+    if len(segs) != 1 or not isinstance(segs[0], Piece) or segs[0].ops:
+        return None
+    v = segs[0].sides[0].expr
+    if not isinstance(v, sp.Expr) or v.free_symbols or not v.is_positive:
+        return None
+    return v
+
+
+def _diagram_lengths(scene, points: frozenset) -> dict:
+    """The lengths a diagram writes for its segments: a ``line`` / ``arrow`` between two named points with a number as its
+    label, or a free ``label`` that is a number and sits by one segment (its anchor nearer that segment's midpoint than
+    half the segment's length, and less than half as far as any other segment's). Coordinates are layout numbers, never
+    a length (``DiagramScene``); a label is what the lesson says the length is, so it is only a definition (``defs``:
+    used once the board meets the basis with it)."""
+    at = {p.name: (float(p.at[0]), float(p.at[1])) for p in scene.pts}
+
+    def name_of(pt) -> str | None:
+        if isinstance(pt, str):
+            return pt if pt in at else None
+        hit = [n for n, xy in at.items() if abs(xy[0] - float(pt[0])) < 1e-9 and abs(xy[1] - float(pt[1])) < 1e-9]
+        return hit[0] if len(hit) == 1 else None
+
+    segs: dict[str, tuple] = {}
+    out: dict = {}
+    for item in scene.items:
+        names = [name_of(p) for p in item.pts]
+        if item.kind in ("line", "arrow") and len(names) == 2 and all(names):
+            key = names[0] + names[1]
+            if set(key) <= points and names[0] != names[1]:
+                segs[key] = (at[names[0]], at[names[1]])
+                v = _label_value(item.label)
+                if v is not None:
+                    out[key] = v
+        if item.kind == "poly" and len(names) >= 3 and all(names):
+            for a, b in zip(names, names[1:] + names[:1]):
+                if a != b and {a, b} <= points:
+                    segs.setdefault(a + b, (at[a], at[b]))
+    for item in scene.items:
+        if item.kind != "label" or len(item.pts) != 1 or isinstance(item.pts[0], str):
+            continue
+        v = _label_value(item.label)
+        if v is None:
+            continue
+        x, y = float(item.pts[0][0]), float(item.pts[0][1])
+        dists = []
+        for key, ((x1, y1), (x2, y2)) in segs.items():
+            length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+            d = ((x - (x1 + x2) / 2) ** 2 + (y - (y1 + y2) / 2) ** 2) ** 0.5
+            dists.append((d, length, key))
+        dists.sort()
+        if not dists or dists[0][0] > dists[0][1] / 2 or (len(dists) > 1 and dists[0][0] * 2 > dists[1][0]):
+            continue
+        key = dists[0][2]
+        if out.get(key, v) != v:
+            out[key] = None
+        else:
+            out[key] = v
+    res = {}
+    for key, v in out.items():
+        if v is None:
+            continue
+        for k in (key, key[::-1]):
+            if res.get(k, v) != v:
+                res[k] = None
+            else:
+                res[k] = v
+    return {k: v for k, v in res.items() if v is not None}
 
 
 def _bind_probability(env: Env) -> None:

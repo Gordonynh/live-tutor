@@ -29,6 +29,13 @@ defines (``N = C_5^3 = 10``, ``P_1 = …``) are judged again with its value; an 
 such name it uses is confirmed against the basis (see ``defs``). Never a new ``bad``, never cached apart from the
 claims' own verdicts.
 
+Conditions (2026-12-13, ``Claim.when``): a relation the board states under a condition (「$n\\ge2$ 时 $a_n=…$」, a bracket
+``(n\\geq2)`` after it) is checked for every value of the condition's one unknown (``claims.judge_when``); the condition is
+never a claim, a given or an anchor. Conditions the basis makes true are dropped; a conditional claim anchors no chain.
+
+Segments (2026-12-13): capital letters the problem or a figure names as points make ``AB`` one name (``latex_in``), bound
+by the problem's own lengths or a fact, else unbound; a diagram's length labels are definitions for ``defs``.
+
 Modules: ``latex_in`` (LaTeX → SymPy), ``binds`` (bindings and basis relations), ``claims`` (table
 2.4.4), ``chain`` (derivation steps, premise anchoring), ``sample`` (seeded points), ``defs`` (the board's names). The problem text
 in the basis is used only in memory and never logged.
@@ -104,7 +111,7 @@ def clear_cache() -> None:
 
 
 def _norm(c: Claim) -> tuple:
-    return (c.kind, c.join, c.ref, tuple(" ".join(p.split()) for p in c.parts))
+    return (c.kind, c.join, c.ref, tuple(" ".join(p.split()) for p in c.parts), tuple(" ".join(w.split()) for w in c.when))
 
 
 def _judge(c: Claim, env: binds.Env, prev: Ctx | None, has_prev: bool, chained: bool) -> claims.Out:
@@ -116,6 +123,10 @@ def _judge(c: Claim, env: binds.Env, prev: Ctx | None, has_prev: bool, chained: 
     if not c.parts:
         raise VetOpen("parse", "no parts")
     segs_per_part = [read(p, env) for p in c.parts]
+    if c.when:
+        got = _judge_when(c, segs_per_part, env)
+        if got is not None:
+            return got
     if len(c.parts) > 1:
         if any(len(s) != 1 for s in segs_per_part):
             raise VetOpen("parse", "derivation arrows inside a joined claim")
@@ -135,6 +146,33 @@ def _judge(c: Claim, env: binds.Env, prev: Ctx | None, has_prev: bool, chained: 
     final_ctx = ctx if len(segs) > 1 else out_all[0].ctx
     sides = [s for o in out_all for s in o.sides]
     return claims.Out(worst.state, worst.why, worst.counter, sides, final_ctx)
+
+
+def _judge_when(c: Claim, segs_per_part: list, env: binds.Env) -> claims.Out | None:
+    """A claim stated under conditions (``Claim.when``, ``claims.judge_when``): every derivation segment of it must hold
+    for every value the conditions allow; the claim gets its worst segment. None: the conditions are true constants once
+    the basis is bound, judge the claim as if it had none."""
+    conds = []
+    for w in c.when:
+        got = read(w, env)
+        if len(got) != 1:
+            raise VetOpen("parse", "condition with derivation arrows")
+        conds.append(got[0])
+    fixed = claims.constant_condition(conds)
+    if fixed is True:  # the basis makes the condition true (「若 $a_1=3$」, a1 = 3): the claim is judged as without it
+        return None
+    if fixed is False:
+        raise VetOpen("premise", "the condition contradicts the basis")
+    if len(c.parts) > 1:
+        if any(len(s) != 1 for s in segs_per_part):
+            raise VetOpen("parse", "derivation arrows inside a joined claim")
+        return claims.judge_when(Group(c.join, [s[0] for s in segs_per_part]), conds, env)
+    outs = [claims.judge_when(seg, conds, env) for seg in segs_per_part[0]]
+    rank = {"bad": 2, "open": 1, "ok": 0}
+    worst = max(outs, key=lambda o: rank[o.state])
+    sides = [s for o in outs for s in o.sides]
+    ctx = claims.PASS if worst.state == "ok" else BROKEN
+    return claims.Out(worst.state, worst.why, worst.counter, sides, ctx)
 
 
 def run(basis: VetBasis | dict, claim_list: list[Claim] | list[dict], budget_ms: int,
