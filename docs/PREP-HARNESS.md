@@ -95,7 +95,7 @@
 - **数学先于讲稿**。B 的内核求解 + C 的课纲检查通过之前不写任何讲稿；D 的每一段只能引用 B 解出的槽位（精确档）或要过核验的式子（通用档），这和今天一样，只是今天这层保证要等整课写完才逐段兑现。
 - **跨段连贯**靠三样：课纲里每段的 `brief`、上一段正文、「板上已有」清单。另在 `teaching.py` 加一条跨段检查：同一分句在两段里出现（今天只查一句话之内），先只记 `warnings`，看过数据再决定要不要当错误。
 - **poll 不动**：仍在它的 `after` 段同一个调用里写、一起检查、一起推（修订 11）。
-- **通用档没有模型层的那条路**（`!unsupported`、fig 修不好）今天不走流式，先保持原样（第 5 阶段再说）。
+- **通用档没有模型层的那条路**（`!unsupported`、fig 修不好）今天不走流式，先保持原样（第 5 阶段再说）。（第 5 阶段已做：harness 下先多问一次通用档模型层，第二路读题在 C 之后、D 之前，按段推出，§11 第 24 条。）
 
 ## 4 模型、effort、并行、流式
 
@@ -228,7 +228,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 | **2 审题 + 任务模型**（已落地 2026-12-13，§11 第 18 条；`--real` 验收待跑） | A analyze、`ProblemCard`、`fig@v3` / `scheme@v3` 用卡片；新 provider 角色 `task`（没配退回 `lesson_writer`）；设置页角色面板多一行 | 新：`prep/harness/analyze.py`、`prep/prompts/{analyze.v1,fig.v3,scheme.v3}.md`；改：`packages/contracts/contracts/settings.py`（角色）、`packages/contracts/contracts/` 里加 `ProblemCard`、`scripts/gen-contracts.sh` 生成的 schema 与 `ts/index.ts`、`providers/base.py`（`REQUEST_ROLE`）、`providers/hub.py`（退回逻辑）、`apps/web/src/settings/RolesPanel.tsx`、`fakeServer.ts` | fig 平均尝试次数下降；没配 `task` 时行为与第 1 阶段相同 |
 | **3 步骤缓存 + 前缀布局**（已落地 2026-12-13，§11 第 22 条；步骤 A / B / C 由回答缓存覆盖，只做了 D / E） | §7 的步骤产物缓存；确认 D / E 的共享前缀逐字节相同，和提示词缓存对接 | 新：`prep/harness/cache.py`；改：`prep/harness/pipeline.py`、`session.py`、`prep/pipeline.py`（`PrepDeps.step_cache`）、`prep/wiring.py`、`fixtures/tools/eval_run.py`（`stanza.py`、`qa.py` 不用改：前缀本来就逐字节相同） | 改课纲一段后重备只重跑该段及之后；提示词缓存命中率进 eval 表 |
 | **4 参考审查 + 跨段检查**（已落地 2026-12-13，§11 第 23 条） | F review；`teaching.py` 加跨段重复分句（先只记 warning） | 新：`prep/harness/review.py`、`prep/prompts/review.v1.md`；改：`prep/teaching.py`、`tests/prep/test_teaching.py` | 审查意见进 `meta.json`；不影响推送时序 |
-| **5 切换默认** | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
+| **5 切换默认**（切换 2026-12-12 已做；通用档无模型层按段 2026-12-13 已落地，§11 第 24 条；**达标标准 7 条过 4 条**，未核验比例、花费、首段提前三条没过，见第 24 条） | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
 | 6（可选） | B 的有上限工具循环（§5 例外） | `prep/harness/fig_tools.py` | 只有 fig 修复轮明显减少才默认打开 |
 
 第 5 阶段的达标标准（12 道通用档 + 精确档题，`--real`）：就绪率 ≥ 旧管道；`answer_hit` ≥ 旧管道；未核验比例不高于旧管道 5 个百分点；无出处的数为 0；每课 `[讲法]` 诊断数不多于旧管道；花费 ≤ 旧管道 70%；首个模型段耗时中位数比旧管道少 ≥ 40 s；用户试听 3 节课认可（讲法连贯、没有段与段之间的重复）。
@@ -241,7 +241,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
+## 11 落地状态（2026-12-12，第 0、1 阶段；2026-12-13 第 5 阶段，第 24 条；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -363,4 +363,34 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - 没做的：意见量只在一课上看过改后的提示词，下一次五课 `--real` 再看 `review_remarks`；审查意见要不要挡还没推的段（§10 第 2 条）、跨段重复要不要升为错误（§10 第 4 条）等更多数据。
     - 测试：`tests/prep/test_harness_review.py`（`read_remarks` 的各种回答；`LT_PREP_REVIEW` 与 task 模型；提示词标记；有 task 模型时每段一审、走 task 模型、请求只带课纲条目 / 上一段 / 本段且是编译后的句子和板书、meta 只记个数种类、`review.json`、日志无意见和题目文字、不进修复；没 task 模型 / 关掉时不审；审查卡 30 s 时所有段照常推出、`late` 6；预算紧时不审、课完整；坏回答 / provider 错不影响备课）；`test_teaching.py` 的 `test_a_sentence_an_earlier_stanza_said_is_a_cross_stanza_repeat`、`test_the_written_lessons_have_no_cross_stanza_repeat`、`test_a_cross_stanza_repeat_is_recorded_and_never_sent_to_a_repair`；`fixtures/eval/general/test_eval_run.py` 的 `test_review_remarks_and_cross_stanza_repeats_per_engine_are_reported`；`test_harness_analyze.py` 关掉审查（它数的是 A 的调用）。
 
-还没做：qa 读 stanza 的前缀缓存（第 22 条）；F 意见量的五课复测（第 23 条）。
+24. **第 5 阶段：通用档无模型层按段写 + 验收**（2026-12-13）。`prep/harness/general.py`，`stream.general_streamed`，`prompts.GENERAL_LAYER`。
+    - **路线**：`stream.write_streamed` 多一个 `no_layer` 钩子（不给就是旧的 `generate.write_general` 整课写，旧管道不变），harness 传 `general.write_no_layer`。fig 回答 `!unsupported`、或模板图修 3 次仍不过之后：
+      - **L 通用档模型层**：再发一次 fig 请求（同一个 fig 系统提示，例子换成 calc 那节，user 最后一句是 `GENERAL_LAYER`：不要模板图，只写 `fig W calc`，可加 line1d、diagram，讲题要算的量各一个 ask，答案写 check；还表达不了就 `!unsupported`）。完成门 = `check_figs`（含「题目有图要画图」，diagram 算画了）+ 不许模板图；1 + 1 次。记账 `step: fig`、`unit: general`。没有新提示词文件：fig 提示词没改，只是 user 最后一句不同（回答缓存键随之不同），`prompts/README.md` 记了一行。
+      - **L 过了**：照「通用档有模型层」那条路走（`stream.general_streamed`，和原来 write_streamed 的通用分支是同一段代码）：C 课纲（看得到 calc 的事实）→ 第二路读题（可以再修一次 L 的 calc）→ D 按段。读两遍的答案按迟到读题的取法（`late=True`：课纲的 answer，没有就最后一条 check 的量，再没有就最后一个 ask）。**第二路读题在 C 之后、D 之前**，`differ` 时答案在第一段推出之前就已标 open，推出去的段不会再变。
+      - **L 也没有**（又说 `!unsupported`、或修一次仍不过）：C 课纲按空模型层写，D 按段写，共享前缀里带旧请求的 `<why_general>` 一句；`keep_figs` 关掉，讲稿不能自己带 calc，所以没有要在讲稿之后读两遍的东西（`dual` 为 null），推出的段也不会变。
+      - **退路**（照 `harness+fallback`）：没有课纲时（`scheme_dropped`）没法逐段写，整课一次写（`generate.general_script`，不再重写课纲；calc 随讲稿来、迟到读题照旧）；这条路自己崩溃（代码异常，不是检查不过、provider 错、超时、预算）且还没推出任何段时，整课一次写（`generate.write_general`）。
+    - **记账**：`meta.json` 的 `harness.general` = `{from, layer: calc | none, layer_attempts, why?, path: stanzas | one_piece, one_piece_why?: scheme_dropped | crash}`；整课写时仍有 `harness.one_piece`。`fallback_from` 照旧。
+    - **模拟场景**：`unsupported` / `unsupported_after_repair` / `fig_fail` / `unsupported_differ` 本来就给了「管道再要一次 calc」时的 fig 回答（g01 的 calc）；课纲多给一个修复回答（g01 自己的课纲、answer 指向 a10），因为 harness 的课纲看得到 calc，factless 的那份过不了。旧管道只问一次课纲，不受影响。
+    - **测试**（`test_harness.py`）：`test_unsupported_asks_for_a_general_layer_reads_it_twice_then_writes_stanza_by_stanza`（fig 2 次、0 次整课请求、6 段各推一次、scheme < dual < 第一段、L 请求的最后一句、`harness.general`、calls 行的 `unit`）、`test_a_template_that_kept_failing_gets_the_general_layer_too`、`test_a_second_reading_that_differs_marks_the_answer_before_any_stanza_is_pushed`（b3 推出时「第十项」那句已经是 open）、`test_no_general_layer_either_writes_the_stanzas_without_a_calc`、`test_no_layer_and_no_scheme_is_written_in_one_piece_as_before`、`test_a_crash_on_the_new_path_writes_the_lesson_in_one_piece`、`test_the_legacy_engine_still_writes_the_general_tier_without_a_layer_in_one_piece`。
+    - **验收**（`--real --engine both --no-live`，12 道通用档题；`eval_run` 里没有精确档题，所以没有可去掉的精确档用例；`.results/eval-2026-12-13-10.json`；花费按默认单价估 legacy $2.455 + harness $2.300 = **$4.76**，没有另跑小检查）。这 12 道题都有 calc，没有一道走到无模型层那条路（那条路只有模拟测试）。
+
+      | 标准 | legacy | harness | 结果 |
+      |---|---|---|---|
+      | 就绪率 ≥ 旧管道 | 12/12 | 12/12 | 过 |
+      | `answer_hit` ≥ 旧管道 | 12/12 | 12/12 | 过 |
+      | 未核验比例 ≤ 旧管道 + 5 个百分点 | 15.0%（open 20 / 133 块） | 26.2%（62 / 237） | **不过**（+11.2） |
+      | 无出处的数为 0 | 0 | 0 | 过 |
+      | 每课 `[讲法]` 诊断数 ≤ 旧管道 | 3 / 12 课（0.25） | 1 / 12 课（0.08） | 过 |
+      | 花费 ≤ 旧管道 70% | $0.205 / 课 | $0.192 / 课 | **不过**（94%） |
+      | 首个模型段中位数早 ≥ 40 s | 42.9 s | 20.1 s | **不过**（早 22.8 s） |
+      | 用户试听 3 节课认可 | — | — | 待用户 |
+
+      说明：
+      - **未核验**：harness 的板书块多（237 对 133），open 多半是 `text` 27、`unbound` 12、`premise` 15，集中在 g09（65%，独立重复试验）、g11（55%，二倍角），这两课各有一条 G4 警告。旧管道的 15% 里有两课是 `prep_tail` 截断的（g07 只剩 1 块、g08 5 块，都没有 open），比例偏低；harness 12 课全部讲完，没有 `prep_tail`。
+      - **花费**：设计估的「省一半」是对 2026-12-12 以前的旧管道（effort high、修复带整课、没有提示词缓存）；现在旧管道也有 provider 提示词缓存（命中 75%），harness 多出 A（审题）和 F（审查）两类 task 调用，所以只省 6%。harness 修复 2.08 次 / 课（旧管道 4.67，主要是 `1:cue_missing×57`，harness 由代码先修了 46 处）。
+      - **首段**：旧管道今天的首段是 43 s，不是设计时估的 110 s 以上（流式整课请求现在思考短得多），差 40 s 这条在今天的旧管道上达不到；harness 首段中位数 20 s。
+      - **F 审查意见量**（`review@v1` 最终版第一次测）：67 段全审（67/67 有回答），31 段（46%）至少有一条意见，共 35 条：`repeat` 16、`unclear` 11、`off_brief` 5、`skip` 3。同一批课代码的跨段重复检查（`cross_repeat`）是 0，所以 `repeat` 多半是审查模型把「承上启下的回顾」也算重复，不能直接拿来挡段（§10 第 2 条维持只记录）。
+      - **建议试听**（harness 引擎这一次的课，课程 id = 用例 id；`--keep` 的包没有配音，试听要在应用里重备同一题）：**g04**（一元二次不等式，3 条 `repeat` 意见、未核验 30%，听段与段之间是否真重复）、**g09**（独立重复试验，未核验最高的一课，听板书和讲法是否连贯）、**g02**（等比数列，3 条 `off_brief` 意见最多，听是否跑题）。
+    - **旧管道什么时候删**：§9 说再留一个版本。`harness+fallback` 在 harness 第一段推出之前崩溃时、以及 `LT_PREP_ENGINE=legacy` 时仍用 `stream._Run.go` 的整课流式请求；harness 自己的两种退路（没课纲、通用档新路线崩溃）用 `generate.general_script` / `write_general` 的整课写法。等用户试听认可、并决定上面三条没过的标准是放宽还是继续改之后的那一个版本，删 `_Run.go` 的整课请求、`script@vN` 的调用和 `LT_PREP_ENGINE=legacy`；`write_general` 的整课写法留给 harness 的退路。
+
+还没做：qa 读 stanza 的前缀缓存（第 22 条）；第 5 阶段达标标准里未核验比例、花费、首段提前三条（第 24 条：要么改 harness，要么按今天的旧管道重定门槛，待用户决定）；用户试听 3 节课。

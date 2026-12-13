@@ -481,6 +481,14 @@ opt C {=W.s3} why=忘了开口方向
 - 全部段通过后再完整编译一次（规则 6、`qa`、poll 的「一课 1–4 个」与方案对应）；问答分支在最后写，不阻塞开讲。
 - 播放追上备课时：播 `_filler`（或固定的「我们稍等一下」），`tutor.state{state:"thinking"}`。
 
+### 3.6 备课 harness（2026-12，默认引擎）
+
+上面 §3.2、§3.5 写的是**旧管道**：fig → scheme → [dual] → 一次流式请求写完整课，再逐段切开检查。2026-12-12 起默认引擎是 `harness+fallback`（`LT_PREP_ENGINE`，`prep/config.py`）：同样的 fig、scheme、dual 步，讲稿改成**每段一次调用**（`stanza@vN`）、问答分支单独一次（`qa@vN`），修复只带本段，所有调用走一份按 step 记账的预算；另有审题卡片（A，task 模型）、步骤产物缓存、只记录的参考审查（F）。§3.5 的契约（`on_unit` → `stanza.ready`、推出去的段不收回、poll 跟着它的 `after` 段、整课编译最后做）不变，播放器那边没有改。
+
+通用档没有模型层的那条路（`!unsupported`、模板图修不好，§2.6.3）在旧管道里仍整课一次写完、一次推出（calc 随讲稿来，第二路读题只能在整课编译后做）；harness 下先多问一次通用档模型层（calc），第二路读题在课纲之后、第一段之前做完，所以也按段推出。
+
+设计、步骤契约、和设计不一样的地方、每一阶段的 `--real` 数据都在 **`docs/PREP-HARNESS.md`**（§3 步骤与契约、§6 预算与失败、§9 分阶段落地、§11 落地状态）。旧管道（`stream.py` 的整课流式请求、`script@vN`）在 harness 成为默认后**再留一个版本**：harness+fallback 在 harness 第一段推出之前崩溃时还要用它，`LT_PREP_ENGINE=legacy` 也还能选；下一个版本（第 5 阶段验收通过、用户试听认可之后的那次发布）删掉 `stream.py` 里 `_Run.go` 的整课请求和 `script@vN` 的调用，`generate.write_general` 的整课写法同时只留给 harness 的两种退路（课纲丢掉、harness 自己崩溃），见 PREP-HARNESS.md §11 第 24 条。
+
 ---
 
 ## 4 板面引擎
