@@ -1,0 +1,242 @@
+# 备课 harness：把「一次大调用」拆成可检查的小步
+
+日期：2026-12-12。基线 HEAD `e5e4573`。只是设计，不改代码。
+
+用户的话：「备课应该类似于现代harness架构/deep tutor类似架构而不是模型单次生成，不仅昂贵还很可能出错」；后来补充：「自己做harness架构可能不一定好，你可以照搬dsh/deep tutor或者其他做的好的」。所以本文**不自创编排**：选一个已经跑通的开源 harness，照它的结构来搬，搬了什么、从哪个文件搬的都写清楚。
+
+依据（只读过这些）：`prep/{pipeline,generate,stream,scheme,teaching,config}.py`、`prep/prompts/README.md` 与提示词文件的大小、`modelport/__init__.py`、`modelport/provider.py` 的缓存说明、`providers/base.py` 的 `REQUEST_ROLE`、`docs/V05-ARCH.md` §3、`fixtures/eval/general/`、`fixtures/tools/eval_run.py` 的说明、最近一节真实课的 `meta.json` 和 `script.bs`。外部：HKUDS/DeepTutor 和 deepseek-ai/deepseek-harness 的公开仓库（文件树和下面点名的几个文件）。
+
+---
+
+## 1 现状与问题
+
+```
+读题 b0（确定性）─▶ fig@v2（≤4 次）─▶ scheme@v2（≤3 次）─▶ [dual] ─▶ script@v3 一次流式写完整课 ─▶ 按段编译 / 修复 ≤2 ─▶ on_unit ─▶ TTS
+```
+
+最近一节真实课（精确档，6 个 stanza、10 个 qa、2 个 fig，脚本 10.6K 字符）：fig 3 次、scheme 2 次、script 6 次（1 次流式 + 5 次单元修复）。
+
+| 问题 | 原因 |
+|---|---|
+| 首个模型写的段要等很久 | script 请求 effort=high，要先想 90 s 以上才出第一个字，因为它要一口气规划整节课 |
+| 贵 | script 的输入约 2.3 万字符（system：script@v3 7.9K + 速查表 3.9K + 规则 + 整节示例课 4.6K；user：题目、模型层、事实表、实体、课纲）。每次单元修复把**整个首轮请求 + 已写的脚本 + 带行号的脚本**再发一遍，effort 仍是 high |
+| 一错重来贵 | 流断了、超时、截断，就是整节课重付；fig 和 scheme 的修复轮也都带完整上下文 |
+| 所有步骤同一个强模型 | `REQUEST_ROLE` 把 model / script / repair 都映射到 `lesson_writer`；抽取、自查这类小活也用它 |
+
+已经做对的（保留）：每段编译 + 内核 + 核验 + `[讲法]` 检查、单元级修复、边备边播（`on_unit` → `_Publisher.unit` → `stanza.ready`）、推出去的段不收回、poll 跟着 `after` 段一起写。缺的是**生成**这一侧也按段走。
+
+## 2 选哪个 harness
+
+### 2.1 「dsh」是什么
+
+查到的是 **DeepSeek Harness**：仓库 `deepseek-ai/deepseek-harness`，命令名 `dsh`，MIT，TypeScript / Node（基于 Cordis 插件框架），2026-08 建库，最新发布 `dsh-v0.3.0-rc.1`（2026-12-12），README 写明是开发者预览版、会有不兼容的改动。定位是通用 / 写代码的 agent（web UI、桌面端、shell、浏览器、sandbox、subagent、team、todo、plan-mode、compaction 等插件）。它的 `docs/architecture.md` 定义：一个 **step** 是一次模型请求加上它调用的工具，一个 **turn** 由若干 step 组成；会话日志是模型上下文的唯一来源；工具执行分 pre / execute / post 三段；扩展点是事件（`agent/*`、`llm/stream`、`tools/*`）。模型接入走 `llm` 适配层（自带 DeepSeek 适配器，其他厂商经 `llm-pi-ai`）。Python SDK 只是把 Node 写的 `dsh` CLI 打进 wheel 再启动它。
+
+### 2.2 对比
+
+| 候选 | 许可 | 语言 | 形态 | 和我们的契约（编译 / 内核 / 按段推给播放器） | 两种接口（Anthropic 兼容、百炼 / OpenAI 兼容） | 维护 | 结论 |
+|---|---|---|---|---|---|---|---|
+| **DeepTutor**（HKUDS） | Apache-2.0（`THIRD_PARTY_NOTICES.md` 已经记了） | Python | 一个产品，里面有**固定阶段的多 agent 流水线**（`agents/math_animator/pipeline.py`：概念分析 → 设计 → 生成代码 → 渲染检查 → 修复循环 → 可选的视觉审查），以及「确定性主干 + 模型执行」的 solve（`capabilities/solve/`） | 好：它的「渲染器」位置就是我们的编译器 + 内核；修复循环按检查结果回喂，和我们的修复轮同构 | 我们的 provider 层本来就是从它抄的（V04-ARCH §3） | 6.7 万星，2026-12-13 还在推 | **照搬结构（移植），不当依赖** |
+| DeepSeek Harness（dsh） | MIT | TypeScript / Node | 通用 agent 运行时，模型自己决定调哪个工具 | 要把编译器、内核包成工具，由模型驱动；按段推送要自己接事件 | 有适配层，但要在服务端多带一个 Node 运行时 | 很活跃，但预览版、不兼容改动频繁 | 不当依赖；借两个**概念**：step 记账、按 step 记 token（`llm/token-meter`） |
+| LangGraph | MIT | Python | 状态图 + checkpoint + 节点缓存 + 流式 | 能表达，但我们的图是一条线加两处分叉，用不上它的大部分能力 | 要经 langchain 的模型封装，或在节点里调我们自己的 `ModelPort` | 活跃 | 不引入：多一套依赖换来的东西我们几十行就有 |
+| LangChain deepagents | MIT | Python（基于 LangGraph） | 模型自主的循环：写 todo、虚拟文件系统、子 agent | 控制流交给模型，调用次数和花费不可预测；我们的步骤本来就是确定的 | 同上 | 活跃 | 不用：和「小步、可检查、可预算」相反 |
+| Claude Agent SDK | SDK 代码 MIT，但运行时是 Claude Code CLI | Python 封装 CLI | 写代码的 agent 循环（文件、bash、工具） | 形态不对 | 只能走 Anthropic 协议，百炼的 OpenAI 兼容模型接不上 | 活跃 | 不用 |
+
+（LangGraph、deepagents、Claude Agent SDK 这一行是按已知情况写的，这次没有再去看它们的仓库。）
+
+### 2.3 推荐：照 DeepTutor 的 math_animator 流水线和 solve 主干移植
+
+理由：
+
+1. **形状一样**。math_animator 解决的正是我们的问题：模型写一段要被机器检查的代码（它是 Manim，我们是 boardscript），检查失败就带着错误修。它没让模型自己转圈，而是**代码驱动的固定阶段**，每个阶段一个小 agent、一个契约；我们照这个结构搬，只是把「渲染」换成「编译 + 内核 + 核验 + 讲法检查」。
+2. **两种接口都能用**。固定流水线只需要普通的补全 / 流式补全，不依赖工具调用。DeepTutor 自己为了在 DeepSeek 一类模型上跑工具循环，就专门写了 `agents/loop/dsml_tool_calls.py` 和 `reasoning_recovery.py`，说明工具调用在不同厂商之间并不好使。
+3. **许可、语言、来源都已经对上**：Apache-2.0、Python、已经在 NOTICES 里；V04 抄 provider 层时用的「文件头写来源行 + NOTICES 记账」照用。
+4. **不当依赖**：DeepTutor 是整个产品（自己的配置、模型目录、提示词服务），装进来只为一条流水线不划算；照它的结构写我们自己的小类，代码量小，测试用现有的 `FakeModel` / `provider_mock`。
+
+搬的内容（逐项对照，移植时文件头写「来源：HKUDS/DeepTutor `<路径>`（Apache-2.0），按本仓库改写」）：
+
+| DeepTutor | 它做什么 | 我们这边 |
+|---|---|---|
+| `agents/math_animator/pipeline.py` 的 `MathAnimatorPipeline` | 固定阶段：`ConceptAnalysisAgent` → `ConceptDesignAgent` → `CodeGeneratorAgent` → 渲染 → 修复 → `SummaryAgent`；每个 agent 一份提示词；`set_trace_callback` 统一记轨迹 | `PrepPipeline`：analyze → fig → plan → stanza×N（+poll）→ qa；每步一个提示词文件；`emit` / `PrepProgress` 当 trace callback |
+| `agents/math_animator/retry_manager.py` 的 `CodeRetryManager` | 渲染失败就调 `repair_callback(code, error, attempt)`，有 `max_retries`、修复超时、审查超时；先把「环境错误、不该重试」的分出来；`review_is_advisory` 时审查只记录不阻塞 | `UnitRetryManager`：编译 / 内核 / 核验 / 讲法诊断回喂，只修这一单元；`ProviderError`、超时、截断这类不重试，按失败走（§6）；模型审查只当参考 |
+| 同一文件里的 `repair_agent = task_model_agent(...) or self.code_agent` | 修复优先用配置的「任务模型」，没配就退回主模型 | 抽取和审查走新的 `task` 角色，没配就退回 `lesson_writer`（§4） |
+| `services/model_selection/task_agent.py` 的 `task_model_agent` | 「给小而具体的调用用的快模型」，没配置时返回 None，调用方退回主模型 | 同上，落在 `providers/base.py` 的角色映射里 |
+| `capabilities/solve/session.py` 的 `SolveSession` + `tools.py` 的 `solve_plan` / `solve_finish_step` / `solve_replan` | 「确定性主干」：先提交一份计划（最多 12 步），每一步有完成门，重新规划有预算（`DEFAULT_MAX_REPLANS = 2`），预算由设置给、不由模型给 | `PrepSession`：课纲就是提交的计划；每个单元的「完成门」是编译 + 内核通过；重新规划 = 课纲修复，预算由代码给（§6）。**我们不让模型调这三个工具**，由代码推进同一套状态（理由见 §5） |
+| `math_animator/pipeline.py` 的 `_record_only_review` | 修复轮用完后审查仍不通过：保持 `passed=False` 让界面提示，但不再阻塞 | 模型审查的意见写进 `meta.json` 和 `warnings`，不卡推送 |
+
+不搬的：DeepTutor 的 `agents/video_lesson/lesson_writer.py` 是一次调用写完整个 Remotion 课件，正是我们要拆掉的那种写法。
+
+从 dsh 借的概念（不搬代码）：step = 一次模型请求，按 step 记账（请求、token、耗时、结果），写进课程包的 `meta.json`；按 step 计 token 来执行预算（对应 `llm/token-meter`）。
+
+## 3 步骤与契约
+
+```
+        ┌─ reading b0（确定性，已有）──────────────────────────────────────────────▶ 推 b0
+材料 ──┤
+        └─ [vision]（已有）─▶ A analyze（task）─▶ B fig（writer）─▶ C plan（writer）─▶ D stanza b1 ─▶ 推
+                                                                     │                 ├ D stanza b2 ─▶ 推 …
+                                                                     │                 └ （每段：生成 → 检查 → 只修本段 ≤2）
+                                                                     └──────────────▶ E qa 分支（与 D 并行）
+                                              F review（task，参考意见，每段推出后跑，不阻塞）
+                                              G whole：整课编译（规则 6、qa、poll 个数），已有
+```
+
+| 步 | 输入（只给它要的） | 输出 | 确定性检查（「完成门」） | 尝试次数 |
+|---|---|---|---|---|
+| **A analyze** | 题目原文 + 锚点、vision 校对稿 | `ProblemCard` JSON：`givens[{name, value, quote, anchor}]`、`asks[{what, kind}]`、`conditions[]`、`key_facts[]`（要用的定理 / 公式名）、`kind_guess`（模板图种类或 `general`） | 每个 `quote` 和锚点那一行原文一致（复用规则 4 的比较）；`value` 里的数都在原文里；`asks` 非空；`kind_guess` 合法 | 1 + 1 修复；不过就丢掉卡片，B 照今天的样子走 |
+| **B fig** | `ProblemCard` + 题目块 + **只这一种图**的速查和示例（今天靠 `guess_kind` 的正则选，改成用 `kind_guess`） | lesson / use / fig 块 | 编译 + 内核求解（今天的 `check_figs`）；另查：卡片里每个 `ask` 在 calc 里有对应的 `ask` | 1 + 2 修复（今天 1 + 3）；失败照旧转通用档 |
+| **C plan**（= 课纲，经内核核过） | 题目块、模型层、事实表、卡片 | `LessonScheme`（今天的格式不变） | 今天的 `read_scheme` 全部检查，再加：`answer` 指向的事实内核已经解出（精确档要有值，通用档里 `dual` 不是 `agree` 时不许当 poll 期望答案，今天 P1 已有）；每个 `solve` 段的 `facts` 非空 | 1 + 2；不过就 `scheme_dropped`，D 按默认分段 |
+| **D stanza**（每段一次调用） | 共享前缀（§4.2）+ 本段的课纲条目 + 上一段已通过的正文 + 「板上已有」清单（已写出的块和 `#标签`，由编译结果生成）+ 本段要不要带 poll | 一个 `stanza bK`，后面紧跟它的 `poll` 块 | 今天 `_Run.check` 的全部：课纲 id、`partial` 编译、规则 2 / 2G、核验、P1–P4、本单元的 `[讲法]` | 1 + 2 修复（修复请求只带：共享前缀 + 本单元 + 带行号的本单元 + 诊断，不再带整课）；仍不过：只有 poll 的错就丢 poll，否则换一次**全新生成**（不带坏稿，预算够时），再不过就 `prep_tail` |
+| **E qa** | 共享前缀 + 课纲 + 事实表（不需要等 stanza） | 全部 qa 分支（含 `_fallback`、`_filler`） | 整课编译里 qa 部分的错误 + qa 的 `[讲法]` | 1 + 2；不过就用 `TEMP_QAS`（已有） |
+| **F review**（可选，第 4 阶段） | 一个已通过的单元 + 它的课纲条目 + 前一段 | `{skip, repeat, off_brief, unclear}` 各一条短说明 | 无（只当参考，照 `_record_only_review`） | 1 |
+| **G whole** | 已推的单元 + qa | 整课 | 今天的 `_Run.whole` | 已有 |
+
+几点说明：
+
+- **数学先于讲稿**。B 的内核求解 + C 的课纲检查通过之前不写任何讲稿；D 的每一段只能引用 B 解出的槽位（精确档）或要过核验的式子（通用档），这和今天一样，只是今天这层保证要等整课写完才逐段兑现。
+- **跨段连贯**靠三样：课纲里每段的 `brief`、上一段正文、「板上已有」清单。另在 `teaching.py` 加一条跨段检查：同一分句在两段里出现（今天只查一句话之内），先只记 `warnings`，看过数据再决定要不要当错误。
+- **poll 不动**：仍在它的 `after` 段同一个调用里写、一起检查、一起推（修订 11）。
+- **通用档没有模型层的那条路**（`!unsupported`、fig 修不好）今天不走流式，先保持原样（第 5 阶段再说）。
+
+## 4 模型、effort、并行、流式
+
+### 4.1 模型与 effort
+
+| 步 | provider 角色 | effort | 输出上限 |
+|---|---|---|---|
+| A analyze | `task`（新，没配就 `lesson_writer`） | low | 2K |
+| B fig 及修复 | `lesson_writer` | high（形式化是最容易错、错了最贵的地方） | 16K |
+| C plan 及修复 | `lesson_writer` | medium | 6K |
+| D stanza | `lesson_writer` | medium | 6K |
+| D 修复 | `lesson_writer` | medium（诊断已经指到行） | 6K |
+| E qa | `lesson_writer` | medium | 8K |
+| F review | `task` | low | 1K |
+
+`ModelRequest.role` 加 `analyze`、`review` 两个值，`REQUEST_ROLE` 映射到新的 provider 角色 `task`；`task` 没有分配模型时 `ProviderHub` 退回 `lesson_writer`（照 `task_model_agent` 返回 None 时退回主模型）。百炼上 `task` 可以配 qwen 的快档，Anthropic 兼容接口上配小模型。
+
+### 4.2 提示词结构（和正在做的 provider 提示词缓存对齐）
+
+每个请求按「不变 → 一节课内不变 → 每次调用都变」排：
+
+1. **system**：角色 + 输出格式 + 本层速查表 + 规则 + 一个示例。同一种图、同一提示词版本的所有课都一样。
+2. **第一条 user 的前半**：题目块、模型层、事实表、实体清单、课纲。同一节课的 D / E 调用都一样。
+3. **最后**：本段的课纲条目、上一段正文、板上已有、本次要求（修复时是本单元 + 诊断）。
+
+缓存断点放在 1、2 的末尾。断点怎么标、厂商差异怎么处理是正在加提示词缓存的那位同事的事，本设计只保证这个顺序，并且一节课里 D / E 的第 1、2 部分**逐字节相同**（同一个函数生成、不夹时间戳和计数）。新提示词：`stanza@v1`、`qa@v1`（从 `script@v3` 拆出来，讲法规则原样带上）、`analyze@v1`、`fig@v3`（多一个 `<problem_card>`）、`scheme@v3`（同上）、`review@v1`；按 `prompts/README.md` 的规矩加新文件，不改旧文件。
+
+### 4.3 并行
+
+- A 和 b0 的配音并行（b0 已经在推）。
+- C 通过后：D(b1) 和 E 同时发。
+- D 的流水：b(k) 的**草稿**一到就发 b(k+1) 的请求（带 b(k) 的草稿当上一段）；b(k) 检查 / 修复 / 配音和 b(k+1) 生成重叠。b(k) 如果被修改了且改动碰到 b(k+1) 引用的标签，b(k+1) 的检查会报错，进它自己的修复轮。最多同时 2 个 stanza 请求在飞。
+- 不做「所有段同时写」：板上标签、P3（期望答案不能提前出现）和过渡句都依赖前一段，全并行会多出大量修复。
+- F 在每段推出后异步跑，不进关键路径。
+
+### 4.4 流式
+
+D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不变，播放器那边不用改。单个 stanza 请求仍可用流式（`ModelPort.stream`），但不再需要 `Splitter` 去切整课；拿到完整一段再检查即可（一段约 1.5K 字符）。播放追上备课时照旧播 `_filler`。
+
+## 5 工具与「要不要让模型自己转圈」
+
+推荐：**代码驱动的固定编排，备课里不给模型工具**。
+
+- 可靠：每一步的输入、输出、检查都是确定的，失败能定位到步和单元；模型自主循环出错时很难说清是哪一步。
+- 花费可控：调用次数上限是代码写死的（§6），不会因为模型多调几次工具而翻倍。
+- 两种接口一致：只用补全，不依赖各家工具调用的兼容性（DeepTutor 自己为此写了专门的兼容代码，见 §2.3）。
+- 延迟：工具循环每一轮都是一次往返；我们要的信息（事实表、实体、板上已有、卡片）在请求前就能由代码算好塞进去，没有必要让模型来问。
+
+「工具」以**代码预先算好的上下文**形式出现：内核事实表（`facts_table`）、实体清单（`entity_list`）、板上已有（从已通过单元的编译结果算）、题目卡片的已知量和所求。编译一个单元、查内核，都是代码在检查环节里做。
+
+例外留到第 6 阶段、默认关：如果评测显示 B fig 的尝试次数仍高，可以给 B 开一个**有上限**的工具循环（`kernel_eval(expr)` 试算、`compile_fig(src)` 预检），状态管理照 DeepTutor `SolveSession` 的「提交计划 / 完成一步 / 有预算的重规划」。只有它在评测集上明显减少 fig 修复轮时才打开。
+
+## 6 预算与失败
+
+每节课的上限（`PrepBudget`，设置可改，默认值）：
+
+| 项 | 默认 |
+|---|---|
+| 模型调用（不含 vision、TTS） | 24 |
+| 输出 token（含思考） | 120K |
+| 输入 token（缓存命中按 0.1 计） | 400K |
+| 墙钟 | 8 分钟 |
+| 单次调用超时 | A / F 60 s，D / E 120 s，B / C 180 s（今天每次都是 600 s） |
+
+按 step 记账，预算从 `ProviderModel` 返回的 usage 累加；provider 不返回 usage 时按字符数 / 1.5 估算。
+
+| 失败 | 处理 |
+|---|---|
+| A 不过或超时 | 不要卡片，B 用今天的提示词 |
+| B 修完仍不过 / 模型说 `!unsupported` | 转通用档（已有） |
+| C 不过 | 没有课纲（已有 `scheme_dropped`） |
+| D 某段修完仍不过 | 只有 poll 错 → 丢 poll；否则预算够就全新生成一次；再不过 → `prep_tail`，停在上一段（已有） |
+| E 不过 | `TEMP_QAS`（已有） |
+| 预算用完 | 不再发新请求：已推的段保留，`prep_tail`；qa 没写完就用 `TEMP_QAS` |
+| `ProviderError`（4xx、密钥、额度） | 不重试（provider 层已有的 1 / 2 / 4 s 只管瞬时错误），按该步失败处理 |
+| 截断（`truncated`） | 该步失败一次，同一请求不再重发；D 的截断按「全新生成」处理 |
+
+**任何情况下都没有整课重来**。harness 在第一个模型写的段推出之前就崩了（不是检查不过，而是代码异常），且设置是 `harness+fallback` 时，才整体换旧管道（§9）。
+
+## 7 缓存
+
+四层，各管各的：
+
+| 层 | 谁做 | 键 | 管什么 |
+|---|---|---|---|
+| 课程级 | 另一位同事正在做 | 整课输入 | 同一题直接拿整个课程包 |
+| provider 提示词缓存 | 另一位同事正在做 | 前缀 | 同一节课 D / E 的共享前缀（§4.2） |
+| 模型回答缓存 | 已有（`modelport/provider.py`） | `sha256(label + prompt 版本 + 请求)` | 完全相同的请求不再付钱 |
+| **步骤产物缓存**（新） | 本设计 | 见下 | 课程级没命中时，只重跑变了的步 |
+
+步骤产物缓存存的是**通过检查的产物**（不是原始回答），放在 `<data>/cache/prep/<step>/<key>.json`：
+
+- `key = sha256(step 名, 提示词 id, 模型 label, 工具链版本, 输入摘要)`。工具链版本 = 编译器 / 内核 / 核验 / `teaching.py` 检查集的版本串，换了检查规则就自然失效（回答缓存做不到这一点：它会回放一份现在已经过不了检查的旧回答，再付修复的钱）。
+- 输入摘要：A = 规范化题目文字 + 锚点；B = 题目 + A 的产物摘要；C = B 的产物摘要 + 事实表；D(bK) = C 中 bK 条目 + 共享上下文摘要 + b(K-1) 产物摘要；E = C 产物摘要 + 事实表。
+- 所以改了课纲里一段，只有那一段及其后的段重写；改了题目一个数，从 A 开始全部重来（这是对的）。
+- 和课程级缓存的关系：先查课程级，命中就不进 harness；没命中才逐步查步骤缓存。规范化 / 取摘要的函数如果那位同事已经写了一个，就用同一个，不另写。
+- 图片题：vision 的回答今天不缓存（含图片），A 的键用 vision 校对稿的文字，不用图片。
+- 不存学生数据；产物是课程内容，跟课程包一样按 `lesson_ttl_days` 清理。
+
+## 8 预期花费与延迟
+
+按上面那节真实课估（中英混排按约 1.5 字符 / token；思考按 high ≈ 90 s × 60 token/s，medium 约其三分之一；价格只用来比相对值，取「输入 3、输出 15、缓存读 0.3、缓存写 3.75（单位：美元 / 百万 token）」）：
+
+| | 今天 | harness |
+|---|---|---|
+| A analyze | — | 输入 3K、输出 1K（task 模型，便宜一个数量级，下面不计） |
+| fig | 3 次：输入约 22K、输出约 15K | 约 1.5 次（卡片 + 单一示例）：输入约 9K、输出约 7K |
+| scheme / plan | 2 次：输入约 12K、输出约 8K | 约 1.3 次：输入约 7K、输出约 3K |
+| 讲稿 | 1 次整课：输入 16K、输出约 13K（7K 正文 + 思考）；5 次修复每次输入约 25K、输出约 5K → 输入约 141K、输出约 38K | 6 段：共享前缀 10K（写一次、读五次）+ 每段独有 1.5K，输出每段约 2.6K；约 3 次修复每次独有约 3K、输出约 2K；qa 1 次输出约 3.5K → 折合输入约 35K、输出约 26K |
+| 合计 | 输入约 175K、输出约 61K → **约 1.45 美元** | 输入约 51K、输出约 36K → **约 0.70 美元** |
+| 首个模型写的段可播 | fig + scheme 之后再等约 110 s（思考 90 s + 写 b1） | fig + plan 之后约 20–30 s |
+| 一处失败的代价 | 流断 / 截断 = 整课重付 | 最多一个单元重付 |
+
+即花费约降一半；provider 提示词缓存上线后旧管道的修复轮也会便宜一些，公平比较大概是**省 35%–55%**。首个模型段提前约 80 s。整课备完的总时间差不多或略短（qa 并行，单元修复变小）。这些都是估算，要用下面的测量来定。
+
+测量（第 0 阶段先做）：
+
+- 每次模型调用记一行：step、单元 id、尝试次数、输入 / 输出 / 缓存读写 token、首字耗时、总耗时、结果码。写进课程包 `meta.json` 的 `calls`，不记题目和脚本文字。
+- `fixtures/tools/eval_run.py` 加：每课花费（按设置里的单价）、首个模型段耗时、每段修复次数、`[讲法]` 诊断数，并支持 `--engine legacy|harness`，同一批题两种各跑一遍出对比表。
+- 题目集：`fixtures/eval/general/` 的 12 道通用档题 + `fixtures/scripts/p01–p11` 对应的精确档题（手写课当讲法的参照，不当逐字答案）。`--mock` 只验管道；`--real` 是用户手动跑、要花钱的那一种。
+
+## 9 分阶段落地
+
+每个阶段单独能合并、能测；旧管道一直在，由设置 `LT_PREP_ENGINE`（`legacy` | `harness` | `harness+fallback`，默认 `legacy`）选择，读在 `prep/config.py`。
+
+| 阶段 | 内容 | 动的文件 | 验收 |
+|---|---|---|---|
+| **0 测量** | 每次调用记账；`meta.json` 的 `calls`；eval 出花费与首段耗时；`LT_PREP_ENGINE` 设置 | `modelport/__init__.py`（`ModelRequest` 加 `step`、`unit` 两个只用于记账的字段，不进缓存键）、`modelport/provider.py`（取 usage）、`prep/pipeline.py`（`_meta_files`）、`prep/config.py`、`fixtures/tools/eval_run.py`、`tests/prep/test_meta_calls.py` | mock eval 全过；对旧管道跑一次 `--real` 得到基线（用户来跑） |
+| **1 按段生成**（主要收益） | `PrepPipeline`、`PrepSession`、`UnitRetryManager`；B、C 原样复用 `generate` 里今天的 fig / scheme 步；D 每段一次调用、E 单独一次；`stanza@v1`、`qa@v1`；入口 `harness.write_harnessed` 返回和 `stream.write_streamed` 一样的 `Outcome`，`pipeline._prepare_streamed` 按设置二选一 | 新：`prep/harness/{__init__,pipeline,session,retry,stanza,qa,budget}.py`、`prep/prompts/{stanza,qa}.v1.md`；改：`prep/pipeline.py`（选引擎）、`prep/prompts/README.md`、`testing/scenarios_v05.py`（把用例脚本切成每段一份模拟回答）、`THIRD_PARTY_NOTICES.md`（DeepTutor 名下加移植的文件列表）；测试 `tests/prep/test_harness_{units,retry,budget,stream}.py` | mock eval 在 `harness` 下全过；`test_v06_stream.py` 的边备边播行为不变；`--real` 对比：就绪率不低于旧管道，花费 ≤ 75%，首段提前 ≥ 40 s |
+| **2 审题 + 任务模型** | A analyze、`ProblemCard`、`fig@v3` / `scheme@v3` 用卡片；新 provider 角色 `task`（没配退回 `lesson_writer`）；设置页角色面板多一行 | 新：`prep/harness/analyze.py`、`prep/prompts/{analyze.v1,fig.v3,scheme.v3}.md`；改：`packages/contracts/contracts/settings.py`（角色）、`packages/contracts/contracts/` 里加 `ProblemCard`、`scripts/gen-contracts.sh` 生成的 schema 与 `ts/index.ts`、`providers/base.py`（`REQUEST_ROLE`）、`providers/hub.py`（退回逻辑）、`apps/web/src/settings/RolesPanel.tsx`、`fakeServer.ts` | fig 平均尝试次数下降；没配 `task` 时行为与第 1 阶段相同 |
+| **3 步骤缓存 + 前缀布局** | §7 的步骤产物缓存；确认 D / E 的共享前缀逐字节相同，和提示词缓存对接 | 新：`prep/harness/cache.py`；改：`prep/harness/stanza.py`、`qa.py` | 改课纲一段后重备只重跑该段及之后；提示词缓存命中率进 eval 表 |
+| **4 参考审查 + 跨段检查** | F review；`teaching.py` 加跨段重复分句（先只记 warning） | 新：`prep/harness/review.py`、`prep/prompts/review.v1.md`；改：`prep/teaching.py`、`tests/prep/test_teaching.py` | 审查意见进 `meta.json`；不影响推送时序 |
+| **5 切换默认** | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
+| 6（可选） | B 的有上限工具循环（§5 例外） | `prep/harness/fig_tools.py` | 只有 fig 修复轮明显减少才默认打开 |
+
+第 5 阶段的达标标准（12 道通用档 + 精确档题，`--real`）：就绪率 ≥ 旧管道；`answer_hit` ≥ 旧管道；未核验比例不高于旧管道 5 个百分点；无出处的数为 0；每课 `[讲法]` 诊断数不多于旧管道；花费 ≤ 旧管道 70%；首个模型段耗时中位数比旧管道少 ≥ 40 s；用户试听 3 节课认可（讲法连贯、没有段与段之间的重复）。
+
+## 10 待用户决定
+
+1. `task` 角色配什么：Anthropic 兼容接口上的小模型，还是百炼的 qwen 快档？第 2 阶段之前不需要定。
+2. 参考审查（F）以后能不能**阻塞尚未推出的段**（多一次修复、晚几秒）？本设计默认只记录。
+3. stanza 的「草稿一到就发下一段」会偶尔浪费一次调用（前一段被大改时）。接受，还是严格一段过了再写下一段（慢一些、更省）？
+4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
+5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
