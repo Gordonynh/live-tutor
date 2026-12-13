@@ -279,6 +279,8 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       expect(roles.ok()).toBe(true);
 
       // ---- home: paste the problem; the prep progress names the two new steps
+      // acceptance 7 times the reading stanza b0: with 「先读一遍题目」 off a streamed lesson waits for b1 instead
+      await page.addInitScript(() => localStorage.setItem('lt.pref.readFirst', '1'));
       await recordPrep(page);
       const asked = Date.now();
       // the chat home makes a session and does not open the lesson; open it as the home page used to (first playable)

@@ -1,7 +1,7 @@
-"""Deterministic checks of how a model-written lesson teaches (``script@v3``; docs/V05-ARCH.md §3.2.1).
+"""Deterministic checks of how a model-written lesson teaches (``script@v3`` / ``script@v4``; docs/V05-ARCH.md §3.2.1).
 
-The compiler checks that a lesson is *correct* (rules 1–6, the kernel, the vet layer). These checks catch two ways a
-correct lesson still teaches badly, both seen in a real prepared lesson:
+The compiler checks that a lesson is *correct* (rules 1–6, the kernel, the vet layer). These checks catch three ways a
+correct lesson still teaches badly, all seen in real prepared lessons:
 
 * ``[讲法] 重复``: one sentence says the same clause twice. The usual cause is a slot that already reads out the
   conclusion (``{?F.p}`` reads 「AB 垂直于平面 PCD」) right after the writer said it in its own words. The check runs on
@@ -13,7 +13,13 @@ correct lesson still teaches badly, both seen in a real prepared lesson:
   is not one. With a scheme the check covers solve / verify stanzas (read, idea and recap may name a method without
   doing it) and every qa branch except the reserved ones; without a scheme every stanza.
 
-Both are ``ScriptError`` diagnostics on the line of the ``>`` sentence, so they go into the repair round
+* ``[讲法] 照读`` (读题只看关键, ``script@v4``): the read stanza (scheme kind ``read``; without a scheme a stanza titled
+  读题 / 审题) reads the problem out instead of picking out what matters: its sentences, joined, cover at least
+  ``VERBATIM_SHARE`` of the problem text (the lesson's material text, read the way ``reading.speakable_zh`` says it) with
+  runs of ``VERBATIM_RUN`` characters or more, or quote one run of ``VERBATIM_LONG`` characters. The verbatim reading is
+  the stanza ``b0``, which the script does not write; the hand-written lessons stay below 0.45 and 16 characters.
+
+All three are ``ScriptError`` diagnostics on the line of the ``>`` sentence, so they go into the repair round
 (``repair@v2``) like a compile error. Prep runs them only on strict compiles: the last repair round is not strict, so a
 lesson is never failed or cut over how it teaches. Diagnostics quote the sentence in 「」 (``public_detail`` masks
 that before a progress event); nothing here logs text.
@@ -25,12 +31,20 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .reading import speakable_zh
+
 TAG = "[讲法]"
 MIN_CLAUSE = 4  # characters (spaces dropped) a clause needs before a repeat counts: 「A 对，C 对」 is not one
 HAND_WAVE = ("列出方程", "列方程", "解得", "可得", "求得", "代入")
 # 代入 alone also names a method (「代入数据前先换单位」「思路：先代入求项」): it counts when the sentence goes on to a result
 _HAND_WAVE = re.compile(r"列出方程|列方程|解得|可得|求得|代入(?=[^。！？!?]*?(?:得|等于|就是|是|为))")
 STEP_KINDS = frozenset({"solve", "verify"})
+READ_KINDS = frozenset({"read"})
+READ_TITLES = ("读题", "审题")
+VERBATIM_RUN = 6  # characters (letters, digits, CJK) a shared run needs before it counts as quoted
+VERBATIM_SHARE = 0.6  # share of the problem text a read stanza may not cover with quoted runs
+VERBATIM_LONG = 30  # one quoted run this long is a stem read out
+MIN_PROBLEM = 20  # a shorter problem text is not checked
 _CLAUSE_SPLIT = re.compile(r"[，,。；;！!？?：:、\n]+")
 _LEAD = re.compile(r"^(?:所以|因此|因而|于是|那么|也就是说|也就是|就是|即|而且|并且|又|而|则|故)")
 _RELATION = re.compile(
@@ -85,6 +99,43 @@ def writes_equation(utt: Any) -> bool:
     return any(op.k in _BOARD and any(_RELATION.search(t) for t in _texts(op)) for op in utt.ops)
 
 
+def _plain(text: str) -> str:
+    """Letters, digits and CJK only, symbols read out (``reading.speakable_zh``): 「AB=2」 and 「AB 等于 2」 match."""
+    return "".join(ch for ch in speakable_zh(text).lower() if ch.isalnum())
+
+
+def verbatim(problem: str, spoken: str) -> tuple[float, int]:
+    """How much of ``problem`` ``spoken`` reads out word for word: (share of the problem's characters inside runs of at
+    least ``VERBATIM_RUN`` characters that ``spoken`` also says, longest such run). Both are compared as ``_plain``."""
+    p, s = _plain(problem), _plain(spoken)
+    n = VERBATIM_RUN
+    if len(p) < n or len(s) < n:
+        return 0.0, 0
+    grams = {s[i:i + n] for i in range(len(s) - n + 1)}
+    covered = [False] * len(p)
+    longest = run = 0
+    for i in range(len(p) - n + 1):
+        if p[i:i + n] in grams:
+            covered[i:i + n] = [True] * n
+            run += 1
+            longest = max(longest, run + n - 1)
+        else:
+            run = 0
+    return sum(covered) / len(p), longest
+
+
+def problem_text(lesson: Any) -> str:
+    """The text of the lesson's materials (the problem as the learner sees it)."""
+    mats = getattr(lesson, "materials", None) or {}
+    return "\n".join(getattr(m, "text", None) or "" for m in mats.values())
+
+
+def _reads(stanza: Any, kinds: Mapping[str, str]) -> bool:
+    if kinds:
+        return kinds.get(stanza.id) in READ_KINDS
+    return any(t in (stanza.title or "") for t in READ_TITLES)
+
+
 # ---------------------------------------------------------------- script lines
 
 
@@ -135,6 +186,17 @@ def teaching_problems(lesson: Any, lines: Mapping[str, int], kinds: Mapping[str,
                                   "方程或关系式用口语说出来，同一句用 @n eq（问答分支里用 jot $…$）写上板，一步一条，再说结果；"
                                   "式子里的数只用题目原文里的数或槽位，写不出数就先用字母写出关系。"
                                   "不能只说「列出方程，解得…」「代入可得…」"))
+    problem = problem_text(lesson)
+    if len(_plain(problem)) >= MIN_PROBLEM:
+        for st in lesson.stanzas:
+            line = next((lines[u.id] for u in st.utts if u.id in lines), None)
+            if line is None or not _reads(st, kinds):
+                continue
+            share, longest = verbatim(problem, "".join(u.say for u in st.utts))
+            if share >= VERBATIM_SHARE or longest >= VERBATIM_LONG:
+                out.append((line, f"第{line}行 {TAG} 照读：「{st.title}」这一段把题目原文照着念了（约 {round(share * 100)}%）。"
+                                  "逐句念题由系统的读题段负责，这一段只挑关键：决定解法的已知条件（说到一个就用 @n mark 在题目卡上"
+                                  "标出位置）、题目要求什么；选择题每个选项用几个字点出要判断什么，不念原文"))
     return [d for _, d in sorted(out, key=lambda x: x[0])]
 
 
@@ -144,5 +206,5 @@ def check_teaching(src: str, lesson: Any, kinds: Mapping[str, str] | None = None
     return teaching_problems(lesson, lines, kinds) if lines else []
 
 
-__all__ = ["HAND_WAVE", "TAG", "check_teaching", "hand_wave", "repeated_clause", "teaching_problems", "utt_lines",
-           "writes_equation"]
+__all__ = ["HAND_WAVE", "TAG", "check_teaching", "hand_wave", "problem_text", "repeated_clause", "teaching_problems",
+           "utt_lines", "verbatim", "writes_equation"]

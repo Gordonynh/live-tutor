@@ -12,7 +12,7 @@ import { SliderBars } from './lesson/SliderBar';
 import { NoticeStack, dropNotice, pushNotice, type NoticeItem } from './lesson/NoticeStack';
 import { PollCard, RAIL_CSS, RAIL_TEXT, cardWritten, pollOfUtt, railMark, type RailMark } from './lesson/PollCard';
 import { POLL_PROMPT, PollTimer, freezeCountdown, remainingOf, startCountdown, thawCountdown, type Countdown } from './lesson/PollTimer';
-import { readPrefs, readReadFirst, startStanza, writePref, writeReadFirst, type Prefs, type Speed } from './lesson/prefs';
+import { canStart, readPrefs, readReadFirst, startStanza, writePref, writeReadFirst, type Prefs, type Speed } from './lesson/prefs';
 import { openness, withOpened } from './lesson/opened';
 import { Dock, DOCK_CSS } from './lesson/Dock';
 import { MicCard, watchMicPermit, type PermitQuery } from './lesson/MicCard';
@@ -324,13 +324,15 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
     const early = new Promise<StanzaReady>((r) => (firstStanza = r));
     let onStanza: ((r: StanzaReady) => void) | null = null;
     let streaming = false; // playing a lesson that is still being prepared
+    const readFirstAtOpen = readReadFirst();
     if (!id.startsWith('golden-') && typeof EventSource !== 'undefined') {
       const es = new EventSource(`/api/lessons/${encodeURIComponent(id)}/events`);
       es.addEventListener('stanza.ready', (e) => {
         try {
           const r = JSON.parse((e as MessageEvent<string>).data) as StanzaReady;
           if (!r?.lesson?.stanzas) return;
-          firstStanza(r);
+          // 「先读一遍题目」 off: a streamed lesson starts once the stanza after the reading stanza b0 is ready
+          if (canStart(r.lesson.stanzas, readFirstAtOpen)) firstStanza(r);
           onStanza?.(r);
         } catch {
           /* not a StanzaReady */
@@ -648,10 +650,10 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         if (pos.stanza) setRailStanza(pos.stanza);
         setCapOpen(!!pos.utt && openUtts.has(pos.utt));
         src.lesson.warnings.forEach((w) => say('sys', warningText(w)));
-        // chat client: start after the reading stanza unless the learner wants the problem read first (the lesson data is
-        // unchanged and the stanza nav still jumps back to it)
-        if (embedRef.current && !streaming) {
-          const first = startStanza(src.lesson.stanzas, readReadFirst());
+        // start after the reading stanza unless the learner wants the problem read first (chat panel and direct links,
+        // finished or streamed; the lesson data is unchanged and the stanza nav still jumps back to it)
+        {
+          const first = startStanza(src.lesson.stanzas, readFirstAtOpen);
           if (first) player.seekStanza(first);
         }
 

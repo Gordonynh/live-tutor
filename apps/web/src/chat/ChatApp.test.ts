@@ -2,7 +2,7 @@
 import type { ChatSession, ChatStatus } from '@lt/contracts';
 import { describe, expect, it } from 'vitest';
 import { APP_TITLE, newlyReady, tabTitle } from './ChatApp';
-import { readReadFirst, startStanza, writeReadFirst } from '../lesson/prefs';
+import { canStart, readReadFirst, startStanza, writeReadFirst } from '../lesson/prefs';
 
 const S = (id: string, status: ChatStatus): ChatSession => ({ id, title: id, lesson_id: null, pinned: false, created_at: 0, updated_at: 0, status });
 
@@ -50,5 +50,12 @@ describe('先读一遍题目 (lt.pref.readFirst)', () => {
     expect(startStanza(st, true)).toBeNull();
     expect(startStanza([{ id: 'b0' }], false)).toBeNull(); // nothing after it yet
     expect(startStanza([{ id: 's1' }, { id: 's2' }], false)).toBeNull(); // no reading stanza
+  });
+  it('a streamed lesson waits for the stanza after b0 unless the reading is wanted', () => {
+    expect(canStart([{ id: 'b0' }], false)).toBe(false);
+    expect(canStart([{ id: 'b0' }], true)).toBe(true);
+    expect(canStart([{ id: 'b0' }, { id: 'b1' }], false)).toBe(true);
+    expect(canStart([{ id: 'b1' }], false)).toBe(true); // prep left the reading stanza out
+    expect(canStart([], true)).toBe(false);
   });
 });

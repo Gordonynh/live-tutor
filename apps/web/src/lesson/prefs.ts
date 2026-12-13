@@ -106,8 +106,9 @@ export function speedLabel(s: number): string {
   return `${s}×`;
 }
 
-// ---- chat client (docs/handoff/CHAT.md): 「先读一遍题目」. Lessons start with the reading stanza `b0` (读题); off (the
-// default) opens a lesson in the chat panel at the first stanza after it. Only "1" means on.
+// ---- chat client (docs/handoff/CHAT.md): 「先读一遍题目」. Lessons start with the reading stanza `b0` (读题, the problem read
+// out line by line); off (the default) opens a lesson at the first stanza after it, the 审题 part that picks out only what
+// matters: in the chat panel and on a direct `?lesson=` link, finished or still being prepared. Only "1" means on.
 //
 //   lt.pref.readFirst  "1" | "0"   read the problem aloud first
 
@@ -130,8 +131,14 @@ export function writeReadFirst(on: boolean, store: PrefStore | null = defaultSto
   return on;
 }
 
-/** The stanza a lesson starts at: after the reading stanza `b0` unless the learner wants it read first. */
+/** The stanza a lesson starts at: after the reading stanza `b0` unless the learner wants it read first (null: the start). */
 export function startStanza(stanzas: readonly { id: string }[], readFirst: boolean): string | null {
   if (readFirst || stanzas[0]?.id !== 'b0' || stanzas.length < 2) return null;
   return stanzas[1]!.id;
+}
+
+/** May a lesson still being prepared start playing with the stanzas it has so far? Not while all it has is the reading
+ * stanza `b0` and the learner skips it: it starts with the stanza after `b0`, once that one is ready. */
+export function canStart(stanzas: readonly { id: string }[], readFirst: boolean): boolean {
+  return stanzas.length > 0 && (readFirst || stanzas[0]!.id !== 'b0' || stanzas.length >= 2);
 }

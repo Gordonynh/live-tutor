@@ -32,6 +32,12 @@ verify part still cites a checked ask or a proof) and gives an option that needs
 ``script@v3`` asks for the equation behind every computed result (spoken and written as one board line), bans
 「列出方程，解得…」-style hand waves, repeated clauses and circular sentences. Same inputs and markers as the versions
 before; ``scheme@v1`` and ``script@v2`` stay readable (``prompt(name, version)``).
+
+读题只看关键 (2026-12-12): ``scheme@v3`` and ``script@v4`` make the read part (审题) pick out only what matters: the
+givens that decide the method (each marked on the problem card), what is asked and, for multiple choice, what each option
+asks in a few words. No reading of the stem: the verbatim reading is the deterministic stanza ``b0`` (``reading.py``),
+which the learner may skip (``lt.pref.readFirst``). ``teaching.py`` flags a read stanza that still reads the problem out
+(``[讲法] 照读``). Same inputs and markers; ``scheme@v2`` and ``script@v3`` stay readable.
 """
 
 from __future__ import annotations

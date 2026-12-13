@@ -15,7 +15,7 @@ from contracts import Lesson
 from tutor.prep.generate import check_script
 from tutor.prep.materials import text_material
 from tutor.prep.stream import own_lines
-from tutor.prep.teaching import (hand_wave, repeated_clause, teaching_problems, utt_lines,
+from tutor.prep.teaching import (hand_wave, problem_text, repeated_clause, teaching_problems, utt_lines, verbatim,
                                  writes_equation)
 from tutor.prep.toolchain import ScriptError, load_toolchain
 from tutor.testing import scenarios_v05 as v05
@@ -164,3 +164,64 @@ def test_stream_raises_only_the_findings_of_the_part_it_checks():
     assert own_lines(src, diags, True) == ["第5行 [讲法] b", "第7行 [讲法] c"]  # the unit b2 (and the qa after it)
     assert own_lines(src, diags, False) == ["第7行 [讲法] c"]  # the whole-lesson compile: the qa part
     assert own_lines("lesson t x\n", diags, True) == []
+
+
+# ---------------------------------------------------------------- 读题只看关键: [讲法] 照读
+
+# The material text and the first two stanzas of the real lesson the learner called redundant (lb85c40b0f2): b0 read the
+# problem line by line, b1 (审题) then picked out the givens and named the four options.
+OCTA = ("C.AB•CB=9\nD.|BC+BA|=2√13\n11.如图，两个共底面的正四棱锥组成一个八面体EABCDF，AB=2,AE=AF，则下列结论正\n确的是\n"
+        "A.AE∥平面BCF\nB.AE⊥平面BDF\nC.当AB=AE时，从B点出发沿着该八面体表面到D点的最短路程为2√3\n"
+        "D.当该八面体表面积为16时，二面角E—BC—F的大小为120°")
+OCTA_B0 = ["我们先把题目读一遍。", "11.如图，两个共底面的正四棱锥组成一个八面体EABCDF，AB等于2,AE等于AF，则下列结论正", "确的是",
+           "A.AE平行于平面BCF", "B.AE垂直于平面BDF", "C.当AB等于AE时，从B点出发沿着该八面体表面到D点的最短路程为2根号3",
+           "D.当该八面体表面积为16时，二面角E—BC—F的大小为120度"]
+OCTA_B1 = ["先看题目。两个共底面的正四棱锥，拼成一个八面体 EABCDF。", "已知条件有两个：底边 AB 等于 2，而且 AE 等于 AF。",
+           "看图， E 在上，F 在下，中间是正方形 ABCD。", "前两个选项问线面关系，选项 C 问表面上的最短路程，选项 D 问二面角。",
+           "我们逐项判断，每一项先给结论，再给理由。"]
+
+
+def octa(says: list[str], title: str = "审题", sid: str = "b1") -> Lesson:
+    d = lesson({sid: [utt(f"{sid}.u{i}", s) for i, s in enumerate(says, 1)]}).model_dump()
+    d["stanzas"][0]["title"] = title
+    d["materials"] = {"D1": {"id": "m1", "kind": "photo", "pages": [], "text": OCTA}}
+    return Lesson.model_validate(d)
+
+
+def octa_lines(says: list[str], sid: str = "b1") -> dict[str, int]:
+    return {f"{sid}.u{i}": 10 + i for i in range(1, len(says) + 1)}
+
+
+def test_verbatim_tells_the_reading_from_picking_out():
+    share, longest = verbatim(OCTA, "".join(OCTA_B0))
+    assert share >= 0.8 and longest >= 60  # b0 reads the problem out
+    share, longest = verbatim(OCTA, "".join(OCTA_B1))
+    assert share < 0.3 and longest < 16  # b1 picks out the givens: 「AB=2」 and 「AB 等于 2」 compare equal, but are short
+    assert verbatim("短", "短") == (0.0, 0)
+
+
+def test_a_read_stanza_that_reads_the_problem_out_is_flagged():
+    diags = teaching_problems(octa(OCTA_B0), octa_lines(OCTA_B0), {"b1": "read"})
+    assert len(diags) == 1 and diags[0].startswith("第11行 [讲法] 照读：「审题」") and "mark" in diags[0]
+    assert teaching_problems(octa(OCTA_B1), octa_lines(OCTA_B1), {"b1": "read"}) == []
+    # only the read part: an idea / solve stanza may quote an option it judges
+    assert teaching_problems(octa(OCTA_B0), octa_lines(OCTA_B0), {"b1": "idea"}) == []
+    # without a scheme: a stanza titled 读题 / 审题
+    assert teaching_problems(octa(OCTA_B0, "读题"), octa_lines(OCTA_B0), None)
+    assert teaching_problems(octa(OCTA_B0, "思路"), octa_lines(OCTA_B0), None) == []
+    # the reading stanza b0 the script did not write has no line: never checked
+    assert teaching_problems(octa(OCTA_B0, "读题", "b0"), {}, None) == []
+    # one long quoted run is enough (a stem read out, the options not)
+    stem = ["题目是这样的：两个共底面的正四棱锥组成一个八面体EABCDF，AB等于2,AE等于AF，则下列结论正确的是"]
+    assert teaching_problems(octa(stem), octa_lines(stem), {"b1": "read"})
+
+
+@pytest.mark.parametrize("name", ["p01", "p02", "p03", "p04", "p05", "p06", "p08", "p09", "p10", "p11"])
+def test_the_hand_written_lessons_pick_out_and_do_not_read(name):
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4] / "fixtures"
+    l = Lesson.model_validate_json((root / "golden" / f"{name}.lesson.json").read_text(encoding="utf-8"))
+    lines = utt_lines((root / "scripts" / f"{name}.bs").read_text(encoding="utf-8"), l)
+    assert lines and problem_text(l)
+    assert [d for d in teaching_problems(l, lines, None) if "照读" in d] == []
