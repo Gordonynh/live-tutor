@@ -2,7 +2,7 @@
 # Source: deeptutor/agents/math_animator/pipeline.py (MathAnimatorPipeline: fixed stages in code, one prompt per stage,
 # a trace callback; _record_only_review) and agents/math_animator/retry_manager.py (repair_agent falls back to the main
 # model), structure only. Stages here: [analyze] → fig → scheme → stanza × N (+ poll) ∥ qa → whole-lesson compile.
-"""The prep harness, phases 1 and 2 (docs/PREP-HARNESS.md §3, §9): a lesson written stanza by stanza.
+"""The prep harness, phases 1–3 (docs/PREP-HARNESS.md §3, §7, §9): a lesson written stanza by stanza.
 
     [analyze (task model) ─▶ ProblemCard] ─▶ fig ─▶ scheme ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit
                                                                     ├─ stanza b2 ─▶ …   (one call per stanza, in order)
@@ -20,6 +20,10 @@ qa branches are one request (``qa@v2``), every call goes through the prep's budg
 whole lesson. A stanza still failing after its repairs gets one fresh draft (the budget permitting), then the lesson
 stops before it (``prep_tail``). A lesson whose scheme was dropped has no plan to write by: it is written by the
 legacy streamed request (deviation from §3, see the doc).
+
+Phase 3 (``cache.py``, ``PrepDeps.step_cache``): a stanza or qa part that passed in an earlier prep with the same inputs is
+reused (checked again, strictly, before it is pushed) instead of asked; a changed scheme part re-asks that stanza and the
+ones after it.
 
 Nothing here logs problem, script or answer text.
 """
@@ -48,6 +52,7 @@ from . import normalize
 from . import qa as qa_mod
 from . import stanza as st
 from .budget import BudgetedModel, BudgetSpent, Meter, PrepBudget
+from .cache import StepCache
 from .retry import UnitFailed, UnitRetryManager
 from .session import PrepSession
 
@@ -65,8 +70,12 @@ class HarnessRun(stream._Run):
 
     def __init__(self, job: generate._Job, tier: str, fig_src: str, results: dict[str, KernelResult],
                  scheme: LessonScheme | None, ex: str, extra: str, dual: DualMark | None, keep_figs: bool,
-                 on_unit: stream.OnUnit, *, meter: Meter, budget: PrepBudget) -> None:
-        self.meter, self.budget = meter, budget
+                 on_unit: stream.OnUnit, *, meter: Meter, budget: PrepBudget, cache: StepCache | None = None) -> None:
+        self.meter, self.budget, self.cache = meter, budget, cache
+        self.cached: dict[str, Counter[str]] = {"stanza": Counter(), "qa": Counter()}  # hit / miss / stale (phase 3)
+        self._qa_key: str | None = None
+        self._qa_cached = False  # the qa branches came from the step cache
+        self._last_qa: str | None = None  # the qa branches the whole-lesson compile checked last
         self.session = PrepSession.plan(scheme) if scheme is not None else PrepSession()
         self.retry = UnitRetryManager(meter)
         self._cur: str | None = None  # the stanza being checked / repaired
@@ -92,7 +101,56 @@ class HarnessRun(stream._Run):
         self.asks = st.asks_of(self.fig_src)
         job.prompts["stanza"], job.prompts["qa"] = sp.id, qp.id
         self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"))
+        if self.cache is not None:
+            self._qa_key = self.cache.key("qa", qp.id, self._label(), f"{st.EFFORT}/{qa_mod.QA_MAX_TOKENS}",
+                                          self.qa_system, self.prefix, qa_mod.QA_TASK)
         return self._qa_req
+
+    # ------------------------------------------------------------ step cache (phase 3, cache.py)
+
+    def _label(self) -> str:
+        label = getattr(self.job.model, "label", None)
+        got = label("script") if callable(label) else None
+        return got or str(getattr(self.job.model, "name", "?"))
+
+    def _unit_key(self, part: SchemePart) -> str | None:
+        """What stanza ``part`` can depend on (cache.py): the shared prefix with the scheme cut after this part, and
+        the stanza's own task as its first draft would get it."""
+        if self.cache is None or self.scheme is None:
+            return None
+        parts = self.scheme.parts
+        at = next((i for i, p in enumerate(parts) if p.id == part.id), len(parts))
+        cut = self.scheme.model_copy(update={"parts": parts[:at + 1]})
+        prefix = st.shared_prefix(self.job.head, self.fig_src, self.tier, self.results, cut, self.extra)
+        prev = self.accepted[-1] if self.accepted else None
+        task = st.stanza_task(part, prev, self.accepted, scheme=self.scheme, results=self.results, asks=self.asks)
+        return self.cache.key("stanza", prompt("stanza").id, self._label(), f"{st.EFFORT}/{st.STANZA_MAX_TOKENS}",
+                              self.stanza_system, prefix, task)
+
+    async def _reuse(self, part: SchemePart, key: str | None) -> bool:
+        """Push the cached stanza for ``key`` when it passes the strict check a first draft gets (no repair); False
+        when there is none or it no longer passes (the stanza is then written as without a cache)."""
+        if key is None or self.cache is None:
+            return False
+        text = self.cache.get("stanza", key)
+        if text is None:
+            self.cached["stanza"]["miss"] += 1
+            return False
+        text = self._cap_polls(text)
+        src = self.build([*self.accepted, text], TEMP_QAS)
+        try:
+            if missing := self._missing_poll(src, part.id, text):
+                raise ScriptError(missing)
+            compiled = await asyncio.to_thread(self.check, src, True)
+        except ScriptError:
+            self.cached["stanza"]["stale"] += 1
+            log.info("stanza %s: the cached stanza no longer passes, writing it again", part.id)
+            return False
+        self.cached["stanza"]["hit"] += 1
+        self.accepted.append(text)
+        self.session.unit(part.id).cached = True
+        await self.on_unit(compiled.lesson, part.id)
+        return True
 
     def _repair(self, src: str, diags: list[str], part: str) -> ModelRequest:
         """repair@v2 for the stanza being checked, or for the qa part (``whole``): only that part, numbered as in the
@@ -138,6 +196,7 @@ class HarnessRun(stream._Run):
             return qa
         out, n = normalize.qa(qa, self.accepted, normalize.figs_of(self.results))
         self.normalized.update(n)
+        self._last_qa = out
         return out
 
     async def unit(self, text: str) -> tuple[bool, list[str]]:
@@ -167,6 +226,13 @@ class HarnessRun(stream._Run):
         """Step E: the qa branches, or None (failed, timed out, out of budget: the whole-lesson compile uses the
         temporary branches)."""
         assert self._qa_req is not None
+        if self.cache is not None and self._qa_key is not None:
+            kept = self.cache.get("qa", self._qa_key)
+            if kept is not None:  # checked by the whole-lesson compile like a model's answer (repaired there if need be)
+                self.cached["qa"]["hit"] += 1
+                self._qa_cached = True
+                return kept
+            self.cached["qa"]["miss"] += 1
         self.calls["qa"] += 1
         try:
             out = await generate._ask(self.job.model, self._qa_req)
@@ -189,10 +255,16 @@ class HarnessRun(stream._Run):
         last: list[str] = []
         try:
             for part in self.scheme.parts:
+                key = self._unit_key(part)
+                if await self._reuse(part, key):
+                    self.session.done(part.id)
+                    continue
                 try:
                     await self.retry.run(part.id, lambda fresh, p=part: self._draft(p, fresh),
                                          lambda text, fixes, sid=part.id: self._check(sid, text, fixes))
                     self.session.done(part.id)
+                    if key is not None and self.cache is not None:
+                        self.cache.put("stanza", key, self.accepted[-1])
                 except UnitFailed as e:
                     last = e.diagnostics
                     self.session.failed(part.id, e.why)
@@ -242,9 +314,16 @@ class HarnessRun(stream._Run):
         return stream.Outcome(written, True, units, stopped, self.dropped, self.repairs, harness=self.summary())
 
     async def whole(self) -> tuple[str, Any]:
-        """``stream._Run.whole``; a qa repair the budget or the provider cannot give keeps the temporary branches."""
+        """``stream._Run.whole``; a qa repair the budget or the provider cannot give keeps the temporary branches. qa
+        branches that passed (strict or on the last round, not the fallbacks) go into the step cache."""
         try:
-            return await super().whole()
+            warned = len(self.job.warnings)
+            src, compiled = await super().whole()
+            qa = self._last_qa
+            if self.cache is not None and self._qa_key is not None and qa and len(self.job.warnings) == warned \
+                    and qa.strip() in src:
+                self.cache.put("qa", self._qa_key, qa)
+            return src, compiled
         except (BudgetSpent, ProviderError, asyncio.TimeoutError, TimeoutError) as e:
             log.info("whole-lesson compile: qa repair not possible (%s), keeping the temporary branches", type(e).__name__)
             src = self.build(self.accepted, TEMP_QAS)
@@ -259,16 +338,20 @@ class HarnessRun(stream._Run):
             out["normalized"] = dict(normalized)
         if legacy_script:
             out["legacy_script"] = True  # no scheme: written by the legacy streamed request
+        if self.cache is not None:
+            out["cache"] = {k: dict(v) for k, v in self.cached.items() if v}
         return out
 
 
 async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
                           examples_dir: Path, emit: Callable[..., None], on_unit: stream.OnUnit,
-                          reading: str | None = None, budget: PrepBudget | None = None) -> stream.Outcome:
+                          reading: str | None = None, budget: PrepBudget | None = None,
+                          step_cache: StepCache | None = None) -> stream.Outcome:
     """Same arguments, result and exceptions as ``stream.write_streamed``; the prep's budget (``LT_PREP_BUDGET``) applies
     to every model call. Running out before any stanza passed is a ``StepFailed`` (script_error). Step A (``analyze``)
     runs first when ``analyze.enabled``: its card goes to fig and scheme, its summary to ``harness.card`` and the card
-    itself to ``Outcome.card`` (the lesson folder's ``card.json``); without a card the prep is phase 1's."""
+    itself to ``Outcome.card`` (the lesson folder's ``card.json``); without a card the prep is phase 1's. ``step_cache``
+    (phase 3, ``cache.py``): stanzas and qa branches that passed in an earlier prep are reused instead of asked."""
     budget = budget or PrepBudget.from_env()
     meter = Meter(budget)
     bm = BudgetedModel(model, meter)
@@ -280,7 +363,7 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
     card = found.card if found is not None else None
 
     def run(*args: Any) -> HarnessRun:
-        r = HarnessRun(*args, meter=meter, budget=budget)
+        r = HarnessRun(*args, meter=meter, budget=budget, cache=step_cache)
         runs.append(r)
         return r
 

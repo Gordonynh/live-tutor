@@ -184,7 +184,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 | 课程级 | 另一位同事正在做 | 整课输入 | 同一题直接拿整个课程包 |
 | provider 提示词缓存 | 另一位同事正在做 | 前缀 | 同一节课 D / E 的共享前缀（§4.2） |
 | 模型回答缓存 | 已有（`modelport/provider.py`） | `sha256(label + prompt 版本 + 请求)` | 完全相同的请求不再付钱 |
-| **步骤产物缓存**（新） | 本设计 | 见下 | 课程级没命中时，只重跑变了的步 |
+| **步骤产物缓存**（第 3 阶段，已落地，§11 第 22 条：只管 D / E） | 本设计 | 见下 | 课程级没命中时，只重跑变了的步 |
 
 步骤产物缓存存的是**通过检查的产物**（不是原始回答），放在 `<data>/cache/prep/<step>/<key>.json`：
 
@@ -226,7 +226,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 | **0 测量**（已落地，§11） | 每次调用记账；`meta.json` 的 `calls`；eval 出花费与首段耗时；`LT_PREP_ENGINE` 设置 | `modelport/__init__.py`（`ModelRequest` 加 `step`、`unit` 两个只用于记账的字段，不进缓存键）、`modelport/provider.py`（取 usage）、`prep/pipeline.py`（`_meta_files`）、`prep/config.py`、`fixtures/tools/eval_run.py`、`tests/prep/test_meta_calls.py` | mock eval 全过；对旧管道跑一次 `--real` 得到基线（用户来跑） |
 | **1 按段生成**（主要收益；已落地，§11） | `PrepPipeline`、`PrepSession`、`UnitRetryManager`；B、C 原样复用 `generate` 里今天的 fig / scheme 步；D 每段一次调用、E 单独一次；`stanza@v1`、`qa@v1`；入口 `harness.write_harnessed` 返回和 `stream.write_streamed` 一样的 `Outcome`，`pipeline._prepare_streamed` 按设置二选一 | 新：`prep/harness/{__init__,pipeline,session,retry,stanza,qa,budget}.py`、`prep/prompts/{stanza,qa}.v1.md`；改：`prep/pipeline.py`（选引擎）、`prep/prompts/README.md`、`testing/scenarios_v05.py`（把用例脚本切成每段一份模拟回答）、`THIRD_PARTY_NOTICES.md`（DeepTutor 名下加移植的文件列表）；测试 `tests/prep/test_harness_{units,retry,budget,stream}.py` | mock eval 在 `harness` 下全过；`test_v06_stream.py` 的边备边播行为不变；`--real` 对比：就绪率不低于旧管道，花费 ≤ 75%，首段提前 ≥ 40 s |
 | **2 审题 + 任务模型**（已落地 2026-12-13，§11 第 18 条；`--real` 验收待跑） | A analyze、`ProblemCard`、`fig@v3` / `scheme@v3` 用卡片；新 provider 角色 `task`（没配退回 `lesson_writer`）；设置页角色面板多一行 | 新：`prep/harness/analyze.py`、`prep/prompts/{analyze.v1,fig.v3,scheme.v3}.md`；改：`packages/contracts/contracts/settings.py`（角色）、`packages/contracts/contracts/` 里加 `ProblemCard`、`scripts/gen-contracts.sh` 生成的 schema 与 `ts/index.ts`、`providers/base.py`（`REQUEST_ROLE`）、`providers/hub.py`（退回逻辑）、`apps/web/src/settings/RolesPanel.tsx`、`fakeServer.ts` | fig 平均尝试次数下降；没配 `task` 时行为与第 1 阶段相同 |
-| **3 步骤缓存 + 前缀布局** | §7 的步骤产物缓存；确认 D / E 的共享前缀逐字节相同，和提示词缓存对接 | 新：`prep/harness/cache.py`；改：`prep/harness/stanza.py`、`qa.py` | 改课纲一段后重备只重跑该段及之后；提示词缓存命中率进 eval 表 |
+| **3 步骤缓存 + 前缀布局**（已落地 2026-12-13，§11 第 22 条；步骤 A / B / C 由回答缓存覆盖，只做了 D / E） | §7 的步骤产物缓存；确认 D / E 的共享前缀逐字节相同，和提示词缓存对接 | 新：`prep/harness/cache.py`；改：`prep/harness/pipeline.py`、`session.py`、`prep/pipeline.py`（`PrepDeps.step_cache`）、`prep/wiring.py`、`fixtures/tools/eval_run.py`（`stanza.py`、`qa.py` 不用改：前缀本来就逐字节相同） | 改课纲一段后重备只重跑该段及之后；提示词缓存命中率进 eval 表 |
 | **4 参考审查 + 跨段检查** | F review；`teaching.py` 加跨段重复分句（先只记 warning） | 新：`prep/harness/review.py`、`prep/prompts/review.v1.md`；改：`prep/teaching.py`、`tests/prep/test_teaching.py` | 审查意见进 `meta.json`；不影响推送时序 |
 | **5 切换默认** | 评测集上 harness 全面不差于旧管道后，默认改 `harness+fallback`；通用档无模型层那条路也改成按段（它的二次读题在 C 之后、D 之前做完，这样就不会改已播的段） | `prep/config.py`、`prep/harness/pipeline.py`、`docs/V05-ARCH.md` §3 补一节指向本文 | 达标标准见下；旧管道再留一个版本后删 `stream.py` 的整课请求部分 |
 | 6（可选） | B 的有上限工具循环（§5 例外） | `prep/harness/fig_tools.py` | 只有 fig 修复轮明显减少才默认打开 |
@@ -241,7 +241,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条）
+## 11 落地状态（2026-12-12，第 0、1 阶段；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -339,4 +339,14 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - 没做的：分情况的两支分在两段写（b3 写同正、b4 写同负）时，b3 自己检查的那一次看不到 b4，仍会报一次（逐段检查只有到这一段为止的断言）；支和条件对应错（「同正时 x<2」）内核查不出，那是字，不是式子。`\lor` 写的并集内核读不了（`parse`），这次没动。
     - 测试：kernel `test_case_branches_that_make_up_the_solution_set_are_ok`、`test_a_partial_set_nothing_completes_is_still_lost_solutions`；fixtures/eval `test_vet_report_g2_reads_claims_like_the_compiler`（两种：ok 断言在 open 块里，两边都不标；数只在 open 块的字里，两边都标）、`test_vet_report_problem_numbers_said_in_words_are_problem_numbers`。
 
-还没做：步骤产物缓存（§7，第 3 阶段）、F review（第 4 阶段）、跨段重复分句检查（第 4 阶段）。
+
+22. **第 3 阶段：步骤产物缓存 + 前缀布局**（2026-12-13）。`prep/harness/cache.py`（`StepCache`）。
+    - **先看已有的两层缓存够不够**：课程缓存（`cache.json`）只管整课命中。回答缓存（`data/cache/model/<sha>.txt`）逐字节重放发过的请求：A / B / C（analyze、fig、scheme）的请求和修复轮只取决于它们的输入，输入没变就全部命中，**这三步不另做步骤缓存**。D / E 不一样：stanza 请求的第一条 user 带**整份课纲**（qa 请求也是），课纲改一段，所有 stanza 请求都变，回答缓存连改动之前的段也全部落空——缺的只是这一块，所以只做 D / E。
+    - **键**（`HarnessRun._unit_key`）：stanza 提示词 id、写稿模型、effort / 输出上限、渲染后的 system、**课纲截到本段为止**的共享前缀、本段第一次草稿会收到的 `stanza_task`（本段课纲条目、上一段正文、板上已有、poll id、后面各段提问的答案、还没引用的所求）。改了第 K 段：K 的条目变、K 之后各段的截断课纲和「上一段」变，K 之前的键不变。qa 的键是整份共享前缀（qa 可能引用任何一段）。存的是通过检查的文字（规范化、修复之后），`<data>/cache/prep/<step>/<sha256>.json`，`wiring.default_deps` 打开（`PrepDeps.step_cache`），超过 `lesson_ttl_days` 的文件在打开时删掉；eval 和测试默认不用（量的是冷备课）。
+    - **检查不进键，命中照样检查**：命中的 stanza 按模型首稿的严格检查（编译、内核、核验、P、`[讲法]`、缺 poll）过一遍，不修；不过就当没命中（记 `stale`），照没有缓存时的路子写。所以和设计不同，**工具链版本不进键**：换了检查规则，旧产物还过得了就直接用，过不了就重写；命中一次 0 次调用，检查的措辞变了也不花修复的钱（回答缓存会重放首稿、再为措辞变了的修复请求付钱）。qa 命中后照旧进整课编译，要修照修；整课编译严格或末轮通过、没有落到兜底分支的 qa 才存。
+    - **前缀布局**：stanza 的 system 一样、第一条 user 逐字节相同、修复只往后追加，第 1 阶段起就是这样（`test_the_shared_prefix_is_byte_identical_and_marked_for_caching` 一直在查），`stanza.py` / `qa.py` 不用改。qa 和 stanza 的第一条 user 相同但 system 不同（第 11 节偏差 4），且 qa 和 b1 同时发出，谁也读不到谁的缓存写入；把 qa 的说明挪到第二条 user、等 b1 回来再发 qa 能省一次前缀写入（约 $0.02 / 课），要改提示词和并行方式，这次没做。
+    - **记账**：`meta.json` 的 `harness.cache` = `{stanza: {hit, miss, stale}, qa: {hit, miss}}`，`harness.units[].cached`；`eval_run` 每个引擎多 `prompt_cache_hit`（cache read / 全部输入 = 未缓存 + 读 + 写）和 `prompt_cache_hit_by_step`，表格多一行 `prompt cache hit … by step: …`。
+    - **复测**（一次五课 `--real` $0.85，`.results/eval-2026-12-13-7.json`；第 21、22 条一起）：ready 5/5、answer hit 5/5、**passed 5/5**（4/5）、$0.170/课（$0.179）、修复 1.6 次/课（2.0）、未核验 10%（10%）、首段 p50 22 s（21 s）、**`g2_unflagged` 0**（1）、**`核验:solutions` 0**（4；g04 这次的讲稿没有按情况分行写，b3 修了一次 `placement` / `5`，所以这次复测不能单独证明第 21 条的核验改动，靠离线复现和测试）；**提示词缓存命中 80%**（基线 eval-2026-12-13-6 按 token 合计算是 79.7%，那时没有分步），分步：stanza 85%、analyze 73%、dual 66%、fig 61%、scheme 60%、qa 57%。原因 `2:number_unsourced×4 scheme:number×2 1:tag_unknown×1 2:said_early×1 4:anchor×1 5×1 placement×1 syntax×1 讲法:照读×1`。eval 不开步骤缓存，所以第 3 阶段本身的效果不在这张表里，见下面的测试。
+    - 测试：`test_harness.py` 的 `test_a_changed_scheme_part_reprepares_only_that_stanza_and_the_ones_after`（第一次 6 段 + qa 全问、全存；同一课再备 0 次 stanza / qa 请求、脚本相同、`units[].cached`；只改 b4 的 brief：只问 b4、b5、b6 和 qa）、`test_a_cached_stanza_that_no_longer_passes_is_written_again`（存的 b2 被改成过不了检查：`stale` 1、只重写 b2、首稿就过）、`test_no_step_cache_means_phase_two_unchanged`。
+
+还没做：F review（第 4 阶段）、跨段重复分句检查（第 4 阶段）、qa 读 stanza 的前缀缓存（第 22 条）。

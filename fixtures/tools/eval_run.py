@@ -41,7 +41,8 @@ Engines (docs/PREP-HARNESS.md §8, §9): without ``--engine`` a lesson is writte
 as before). ``--engine legacy`` / ``--engine harness`` prepare it the way the app does, while it plays (``PrepDeps.stream``),
 with the legacy streamed writer or the per-stanza harness; ``--engine both`` runs every case with each and prints a
 comparison. With an engine every case also reports its cost (``meta.json``-style call rows priced with ``--price``),
-token counts, the time of the first model-written stanza (``stanza.ready`` after b0), repair rounds per stanza and the
+token counts (and, phase 3, the provider prompt-cache hit rate: cache read / all input, overall and per step), the time
+of the first model-written stanza (``stanza.ready`` after b0), repair rounds per stanza and the
 ``[讲法]`` diagnostics sent back to repair rounds. Every case (with or without an engine) reports ``repair_causes``: the
 rule ids / categories of the diagnostics its repair rounds sent back (``tutor.prep.causes``, counts only), summed per
 engine and printed as a "top repair causes" line. Phase 2 (step A, the task model's ProblemCard): with the harness, when
@@ -137,6 +138,7 @@ class CaseRun:
     # with --engine (docs/PREP-HARNESS.md §8)
     engine: str | None = None
     tokens: dict[str, int] = field(default_factory=dict)
+    step_tokens: dict[str, dict[str, int]] = field(default_factory=dict)  # per step (phase 3: prompt-cache hits)
     cost_usd: float | None = None
     first_unit_ms: float | None = None  # first model-written stanza.ready (after b0), from the start of the prep
     unit_repairs: dict[str, int] = field(default_factory=dict)  # stanza id -> repair rounds (harness rows)
@@ -322,6 +324,24 @@ def cost(rows: list[dict[str, Any]], price: tuple[float, float, float, float] = 
     return tokens, round(usd, 4)
 
 
+def cache_hit(tokens: dict[str, int]) -> float | None:
+    """Provider prompt-cache hit rate: cache read / all input (uncached + cache read + cache write); None without input."""
+    total = sum(int(tokens.get(k, 0)) for k in ("input_tokens", "cache_read_tokens", "cache_write_tokens"))
+    return round(tokens.get("cache_read_tokens", 0) / total, 3) if total else None
+
+
+def step_tokens(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Token totals per step (live answers excluded)."""
+    out: dict[str, dict[str, int]] = {}
+    for r in rows:
+        if r.get("step") == "live":
+            continue
+        got = out.setdefault(str(r.get("step")), {k: 0 for k in TOKEN_KEYS})
+        for k in TOKEN_KEYS:
+            got[k] += int(r.get(k, 0))
+    return out
+
+
 def repair_causes(rows: list[dict[str, Any]], step: str | None = None) -> dict[str, int]:
     """The ``causes`` of the repair rows (of one ``step``, or all), added up: which rules sent drafts back."""
     out: Counter[str] = Counter()
@@ -391,6 +411,7 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     out.repair_causes = repair_causes(rows)
     if engine is not None:
         out.tokens, out.cost_usd = cost(rows, price)
+        out.step_tokens = step_tokens(rows)
         out.unit_repairs = unit_repairs(rows)
     return out
 
@@ -505,9 +526,19 @@ def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
     n = len(runs)
     firsts = [r.first_unit_ms for r in runs if r.first_unit_ms is not None]
     usd = sum(r.cost_usd or 0 for r in runs)
+    tokens = {k: sum(r.tokens.get(k, 0) for r in runs) for k in TOKEN_KEYS}
+    by_step: dict[str, dict[str, int]] = {}
+    for r in runs:
+        for step, t in r.step_tokens.items():
+            got = by_step.setdefault(step, {k: 0 for k in TOKEN_KEYS})
+            for k in TOKEN_KEYS:
+                got[k] += t.get(k, 0)
     return {
         "cost_usd": round(usd, 4), "cost_usd_per_case": round(usd / n, 4) if n else None,
-        "tokens": {k: sum(r.tokens.get(k, 0) for r in runs) for k in TOKEN_KEYS},
+        "tokens": tokens,
+        # phase 3 (docs/PREP-HARNESS.md §7): provider prompt-cache hit rate, overall and per step
+        "prompt_cache_hit": cache_hit(tokens),
+        "prompt_cache_hit_by_step": {step: cache_hit(t) for step, t in sorted(by_step.items())},
         "first_unit_ms_p50": _pct(firsts, 0.5), "first_unit_ms_p95": _pct(firsts, 0.95),
         "unit_repairs": sum(sum(r.unit_repairs.values()) for r in runs),
         "teaching_diags": sum(r.teaching_diags for r in runs),
@@ -613,6 +644,10 @@ def text_table(data: dict[str, Any]) -> str:
                     f"first stanza p50 {ms(es['first_unit_ms_p50'])} ms  repairs/case {es['repairs_per_case']}  "
                     f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms  "
                     f"fig attempts/case {es['fig_attempts_avg']}  cards {es['cards_ok']}/{es['cards']}")
+        hit = es.get("prompt_cache_hit")
+        steps = "  ".join(f"{k} {'-' if v is None else f'{100 * v:.0f}%'}"
+                          for k, v in (es.get("prompt_cache_hit_by_step") or {}).items())
+        rows.append(f"[{e}] prompt cache hit (cache read / input) {'-' if hit is None else f'{100 * hit:.0f}%'}  by step: {steps}")
         rows.append(f"[{e}] top repair causes: {top_causes(es.get('repair_causes') or {})}"
                     + (f"  fixed in code: {top_causes(es['normalized'])}" if es.get("normalized") else ""))
     if not data.get("engines"):

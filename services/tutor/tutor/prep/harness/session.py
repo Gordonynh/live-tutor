@@ -24,6 +24,7 @@ class UnitState:
     calls: int = 0  # requests for this stanza (first draft, repairs, fresh draft)
     repairs: int = 0
     fresh: bool = False  # a fresh draft was asked after the repairs ran out
+    cached: bool = False  # phase 3: reused from the step cache (no model call)
     stop: str | None = None  # why the lesson stopped here: check | budget:<what> | provider:<code> | timeout
 
 

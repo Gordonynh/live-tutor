@@ -353,3 +353,73 @@ def test_the_lesson_cache_key_tells_the_engines_apart():
     assert legacy == lesson_key(model, text="题", material_sha=None, engine="legacy")  # old keys still hit
     assert legacy != lesson_key(model, text="题", material_sha=None, engine="harness") == \
         lesson_key(model, text="题", material_sha=None, engine="harness+fallback")
+
+
+# ---------------------------------------------------------------- phase 3: the step artifact cache (harness/cache.py)
+
+
+def _g01(brief_b4: str | None = None) -> v05.Scenario:
+    from .test_v06_stream import G01
+
+    answers = dict(v05.case_answers(G01))
+    if brief_b4 is not None:  # one part of the scheme changed: b4's brief
+        answers["scheme"] = (G01.scheme.replace("用求和公式算前十项和", brief_b4),)
+        assert answers["scheme"][0] != G01.scheme
+    return v05.Scenario("g01", G01.problem, answers)
+
+
+def test_a_changed_scheme_part_reprepares_only_that_stanza_and_the_ones_after(tmp_path, toolchain):
+    from tutor.prep.harness.cache import StepCache
+
+    cache = StepCache(tmp_path / "cache" / "prep")
+    first = _g01()
+    run = Run(tmp_path / "1", first, toolchain, step_cache=cache, **H)
+    assert run.final.status == "ready" and first.calls["stanza"] == 6 and first.calls["qa"] == 1
+    assert _meta(run)["harness"]["cache"] == {"stanza": {"miss": 6}, "qa": {"miss": 1}}
+    stored = sorted(p.parent.name for p in (tmp_path / "cache" / "prep").glob("*/*.json"))
+    assert stored == ["qa"] + ["stanza"] * 6
+
+    # the same lesson again (a forced re-prep): no stanza or qa request, the same lesson
+    again = _g01()
+    run2 = Run(tmp_path / "2", again, toolchain, step_cache=cache, **H)
+    assert run2.final.status == "ready" and again.calls["stanza"] == 0 and again.calls["qa"] == 0
+    assert run2.ids == run.ids and _script(run2) == _script(run)
+    meta = _meta(run2)
+    assert meta["harness"]["cache"] == {"stanza": {"hit": 6}, "qa": {"hit": 1}}
+    assert all(u["cached"] and u["calls"] == 0 and u["status"] == "done" for u in meta["harness"]["units"])
+
+    # b4's part of the scheme changed: b1–b3 come from the cache, b4–b6 and the qa branches (whole plan) are asked
+    changed = _g01("用等差数列求和公式算前十项和")
+    run3 = Run(tmp_path / "3", changed, toolchain, step_cache=cache, **H)
+    assert run3.final.status == "ready" and run3.ids == run.ids
+    asked = [r["unit"] for r in _meta(run3)["calls"] if r["step"] == "stanza"]
+    assert asked == ["b4", "b5", "b6"] and changed.calls["qa"] == 1
+    assert _meta(run3)["harness"]["cache"] == {"stanza": {"hit": 3, "miss": 3}, "qa": {"miss": 1}}
+
+
+def test_a_cached_stanza_that_no_longer_passes_is_written_again(tmp_path, toolchain):
+    from tutor.prep.harness.cache import StepCache
+
+    cache = StepCache(tmp_path / "cache")
+    Run(tmp_path / "1", _g01(), toolchain, step_cache=cache, **H)
+    for path in (tmp_path / "cache" / "stanza").glob("*.json"):  # what a changed check would now reject
+        data = json.loads(path.read_text())
+        if data["text"].startswith("stanza b2"):
+            data["text"] += "\n> 这一句说了题目里没有的数七十七。\n"
+            path.write_text(json.dumps(data, ensure_ascii=False))
+    sc = _g01()
+    run = Run(tmp_path / "2", sc, toolchain, step_cache=cache, **H)
+    assert run.final.status == "ready" and sc.calls["stanza"] == 1  # only b2, and as a first draft (no repair)
+    assert _meta(run)["harness"]["cache"]["stanza"] == {"hit": 5, "stale": 1}
+    assert "七十七" not in _script(run)
+
+
+def test_no_step_cache_means_phase_two_unchanged(tmp_path, toolchain):
+    sc = _g01()
+    run = Run(tmp_path, sc, toolchain, **H)
+    assert run.final.status == "ready" and "cache" not in _meta(run)["harness"]
+    assert not any(u["cached"] for u in _meta(run)["harness"]["units"])
+
+
+def _script(run: Run) -> str:
+    return (run.folder / "script.bs").read_text(encoding="utf-8")

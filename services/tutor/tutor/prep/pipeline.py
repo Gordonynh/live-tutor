@@ -50,6 +50,9 @@ Caching (docs/handoff/CACHE.md):
   key again returns that lesson without any model call; ``force`` prepares it again.
 * **Model answers** (``modelport.provider``): every model request is cached by its full content, so a prep whose
   fig / scheme requests are unchanged replays them and asks the model only from the first changed step.
+* **Step artifacts** (``harness.cache``, ``PrepDeps.step_cache``; harness only): the stanzas and qa branches that
+  passed, keyed on what each can depend on, so a re-prep whose scheme changed in one part asks the model only from
+  that stanza on (docs/PREP-HARNESS.md §7, phase 3).
 * ``prepare`` records the prep's token totals (calls, uncached input, cache read / write, output, answer-cache
   hits) in ``meta.json`` (``usage``) and the log, and one row per model call (``calls``: step, unit, attempt, tokens,
   ms to the first delta and in all, result code; docs/PREP-HARNESS.md §8); counts only.
@@ -66,7 +69,7 @@ import secrets
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Awaitable, Callable, Iterator
+from typing import Any, Awaitable, Callable, Iterator
 
 from contracts import (Lesson, LessonState, MaterialDetail, Notice, Poll, PrepProgress, Qa, Stanza, StanzaReady, TtsPort,
                        TtsResult, Utt, VetCount)
@@ -133,6 +136,9 @@ class PrepDeps:
     pictures: Callable[[], tuple[bool, object | None]] | None = None
     # docs/PREP-HARNESS.md §9: legacy | harness | harness+fallback (``Settings.prep_engine``); streamed lessons only
     engine: str = "legacy"
+    # docs/PREP-HARNESS.md §7, phase 3: the harness's step artifact cache (``harness.cache.StepCache``,
+    # ``<data>/cache/prep``); None = none (tests, the eval tool)
+    step_cache: Any = None
 
 
 def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
@@ -793,7 +799,7 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
             try:
                 outcome = await write_harnessed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
                                                 emit=lambda status, progress, **kw: emit(status, progress, **kw),
-                                                on_unit=on_unit, reading=photo)
+                                                on_unit=on_unit, reading=photo, step_cache=deps.step_cache)
             except (generate.StepFailed, asyncio.TimeoutError, ModelNotConfigured, ProviderError, PrepFailed):
                 raise
             except Exception:  # a bug in the harness, not a check that failed (docs/PREP-HARNESS.md §6)

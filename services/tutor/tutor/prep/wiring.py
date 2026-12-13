@@ -61,6 +61,7 @@ def default_deps(settings: Settings, tts: str | None = None, hub: ProviderHub | 
     provider = ProviderModel(hub, cache_dir=cache / "model")
     model = ReplayFirst(replay, provider) if isinstance(replay, ReplayModel) else replay
     v03 = load_tts(tts or settings.tts, settings.tts_voice, cache / "tts")
+    from .harness.cache import StepCache
     from .pictures import image_port, load_prefs, prefs_path
 
     prefs_file = prefs_path(settings.providers_file)
@@ -82,4 +83,5 @@ def default_deps(settings: Settings, tts: str | None = None, hub: ProviderHub | 
         package_meta=True,
         examples_dir=settings.root / "fixtures" / "scripts",
         engine=settings.prep_engine,
+        step_cache=StepCache(cache / "prep", settings.lesson_ttl_days),
     )
