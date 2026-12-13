@@ -26,14 +26,18 @@ class Msg(BaseModel):
 
 
 class ModelRequest(BaseModel):
-    # v0.4 adds "vision" (read a problem image). Provider role: tutor.providers.REQUEST_ROLE.
-    role: Literal["model", "script", "repair", "live", "vision"]
+    # v0.4 adds "vision" (read a problem image); the prep harness (docs/PREP-HARNESS.md §4.1) adds "analyze" and
+    # "review", small calls served by the ``task`` provider role. Provider role: tutor.providers.REQUEST_ROLE.
+    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review"]
     system: str
     messages: list[Msg]
     max_tokens: int = 4096
     effort: Literal["low", "medium", "high"] | None = None
     timeout_s: float = 300
     prompt: str | None = None  # v0.4: "<prompt file>@<version>", part of the response cache key
+    # Per-call accounting only (docs/PREP-HARNESS.md §8, meta.json ``calls``); never part of the cache key.
+    step: str | None = None  # fig | scheme | dual | stanza | qa | … (default: the prompt's name)
+    unit: str | None = None  # the stanza id a stanza / qa call writes or repairs
 
 
 @runtime_checkable

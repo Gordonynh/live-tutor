@@ -36,6 +36,15 @@ Measured per case (all numbers, codes and ids; never problem, script, question o
 
 Totals: ready / answer-hit / live-ok rates, repair rounds per case, overall ``open`` ratio (G4 wants < 40 %),
 p50 / p95 of preparation and first-live-sentence times.
+
+Engines (docs/PREP-HARNESS.md §8, §9): without ``--engine`` a lesson is written in one piece (``generate.write_unknown``,
+as before). ``--engine legacy`` / ``--engine harness`` prepare it the way the app does, while it plays (``PrepDeps.stream``),
+with the legacy streamed writer or the per-stanza harness; ``--engine both`` runs every case with each and prints a
+comparison. With an engine every case also reports its cost (``meta.json``-style call rows priced with ``--price``),
+token counts, the time of the first model-written stanza (``stanza.ready`` after b0), repair rounds per stanza and the
+``[讲法]`` diagnostics sent back to repair rounds. The old-vs-new comparison on five problems (manual, billable):
+
+    scripts/py python fixtures/tools/eval_run.py --real --engine both --no-live --case g01 --case g02 --case g04 --case g07 --case g10
 """
 
 from __future__ import annotations
@@ -58,7 +67,12 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "fixtures" / "eval" / "general"
 RESULTS = ROOT / ".results"
-STEPS = ("fig", "scheme", "dual", "script", "live")
+STEPS = ("fig", "scheme", "dual", "script", "stanza", "qa", "live")
+ENGINES = ("legacy", "harness")
+# USD per million tokens: uncached input, output, cache read, cache write (docs/PREP-HARNESS.md §8; a Sonnet-class price,
+# only for relative numbers: the gateway's bill is the truth). ``--price`` overrides.
+PRICE = (3.0, 15.0, 0.3, 3.75)
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 MOCK_MODEL = "claude-opus-5-5"  # a model the provider mock lists (any of its Anthropic models works)
 TOOL_VERSION = 1
 # asked when a case has no ``heard`` line: a plain follow-up any lesson can take (fixed text, never the student's)
@@ -114,6 +128,13 @@ class CaseRun:
     g2_unflagged: int = 0
     warnings: list[str] = field(default_factory=list)
     live: LiveRun = field(default_factory=LiveRun)
+    # with --engine (docs/PREP-HARNESS.md §8)
+    engine: str | None = None
+    tokens: dict[str, int] = field(default_factory=dict)
+    cost_usd: float | None = None
+    first_unit_ms: float | None = None  # first model-written stanza.ready (after b0), from the start of the prep
+    unit_repairs: dict[str, int] = field(default_factory=dict)  # stanza id -> repair rounds (harness rows)
+    teaching_diags: int = 0  # [讲法] diagnostics sent back to repair rounds
 
     @property
     def passed(self) -> bool:
@@ -153,11 +174,20 @@ def _timed_model(hub: Any) -> Any:
             self.repairs: Counter[str] = Counter()
             self.ms: Counter[str] = Counter()
             self.vet_lines = 0
+            self.teaching_lines = 0
+            self.rows: list[dict[str, Any]] = []
+            self.on_call = self.rows.append  # the accounting rows (tokens per call), counts only
 
         def take(self) -> tuple[dict[str, int], dict[str, int], dict[str, float], int]:
             out = dict(self.calls), dict(self.repairs), {k: round(v, 1) for k, v in self.ms.items()}, self.vet_lines
             self.calls, self.repairs, self.ms, self.vet_lines = Counter(), Counter(), Counter(), 0
             return out
+
+        def take_rows(self) -> tuple[list[dict[str, Any]], int]:
+            rows, n = list(self.rows), self.teaching_lines
+            self.rows.clear()
+            self.teaching_lines = 0
+            return rows, n
 
         def _count(self, req: Any, t0: float) -> None:
             step = _step_of(req)
@@ -167,11 +197,20 @@ def _timed_model(hub: Any) -> Any:
             self.ms[step] += (time.perf_counter() - t0) * 1000
             if repair and req.messages:  # counted, the prompt itself is not kept
                 self.vet_lines += len(_vet_report().vet_lines(req.messages[-1].content))
+                self.teaching_lines += req.messages[-1].content.count("[讲法]")
 
         async def complete(self, req: Any) -> str:
             t0 = time.perf_counter()
             try:
                 return await super().complete(req)
+            finally:
+                self._count(req, t0)
+
+        async def stream(self, req: Any):  # the legacy streamed script request
+            t0 = time.perf_counter()
+            try:
+                async for delta in super().stream(req):
+                    yield delta
             finally:
                 self._count(req, t0)
 
@@ -262,9 +301,27 @@ async def _live(case: Any, lesson: Any, folder: Path, hub: Any, model: Any, voic
     return run
 
 
+def cost(rows: list[dict[str, Any]], price: tuple[float, float, float, float] = PRICE) -> tuple[dict[str, int], float]:
+    """Token totals of the call rows (live answers excluded) and their price in USD (``price`` per million tokens:
+    uncached input, output, cache read, cache write)."""
+    tokens = {k: sum(int(r.get(k, 0)) for r in rows if r.get("step") != "live") for k in TOKEN_KEYS}
+    usd = sum(tokens[k] * p for k, p in zip(TOKEN_KEYS, price)) / 1e6
+    return tokens, round(usd, 4)
+
+
+def unit_repairs(rows: list[dict[str, Any]]) -> dict[str, int]:
+    out: Counter[str] = Counter()
+    for r in rows:
+        if r.get("unit") and r.get("repair"):
+            out[str(r["unit"])] += 1
+    return dict(out)
+
+
 async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, live: bool = True,
-                   on_request: Callable[[Any], None] | None = None) -> CaseRun:
-    """Prepare one case through ``hub`` (whatever its connection serves) and measure it."""
+                   on_request: Callable[[Any], None] | None = None, engine: str | None = None,
+                   price: tuple[float, float, float, float] = PRICE) -> CaseRun:
+    """Prepare one case through ``hub`` (whatever its connection serves) and measure it. ``engine``: prepare it while
+    it plays with that writer (legacy | harness); None writes it in one piece."""
     from tutor.prep.pipeline import PrepDeps, prepare
     from tutor.prep.toolchain import load_toolchain
     from tutor.tts import SilentTts
@@ -275,12 +332,17 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     lessons.mkdir(parents=True, exist_ok=True)
     deps = PrepDeps(model=model, toolchain=load_toolchain(), tts=SilentTts(),
                     materials=vr._offline_materials(lessons), lessons_dir=lessons, package_meta=True,
-                    examples_dir=ROOT / "fixtures" / "scripts")
-    out = CaseRun(case.id, case.topic)
+                    examples_dir=ROOT / "fixtures" / "scripts", stream=engine is not None, engine=engine or "legacy")
+    out = CaseRun(case.id, case.topic, engine=engine)
     if on_request is not None:
         on_request(case)
     t0 = time.perf_counter()
-    final = await prepare(case.id, deps, text=case.problem)
+
+    def on_stanza(r: Any) -> None:
+        if out.first_unit_ms is None and r.stanza != "b0":
+            out.first_unit_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    final = await prepare(case.id, deps, text=case.problem, on_stanza=on_stanza)
     out.prep_ms = round((time.perf_counter() - t0) * 1000, 1)
     out.status, out.reason, out.tier, out.dual = final.status, final.reason, final.tier, final.dual
     folder = lessons / case.id
@@ -299,6 +361,10 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
         if live and final.lesson is not None:
             out.live = await _live(case, final.lesson, folder, hub, model, voice)
     out.calls, out.repairs, out.model_ms, out.vet_diagnostics = model.take()
+    rows, out.teaching_diags = model.take_rows()
+    if engine is not None:
+        out.tokens, out.cost_usd = cost(rows, price)
+        out.unit_repairs = unit_repairs(rows)
     return out
 
 
@@ -315,7 +381,9 @@ def _cases(ids: list[str] | None) -> list[Any]:
     return [cases[i] for i in ids] if ids else list(cases.values())
 
 
-async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live: bool = True) -> tuple[list[CaseRun], dict[str, Any]]:
+async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live: bool = True,
+                   engines: tuple[str | None, ...] = (None,),
+                   price: tuple[float, float, float, float] = PRICE) -> tuple[list[CaseRun], dict[str, Any]]:
     """Every case against ``provider_mock`` through a real ProviderHub (temporary settings file)."""
     from contracts import ConnectionIn, RoleAssign, RoleBinding
     from tutor.providers import ProviderHub
@@ -340,9 +408,11 @@ async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live:
                 srv.cfg.reply = sc.reply
 
             try:
-                for case in cases:
-                    runs.append(await run_case(case, hub, base, live=live, on_request=serve))
-                    srv.cfg.log.clear()
+                for engine in engines:
+                    for case in cases:
+                        runs.append(await run_case(case, hub, base / (engine or "one-piece"), live=live, on_request=serve,
+                                                   engine=engine, price=price))
+                        srv.cfg.log.clear()
             finally:
                 await hub.aclose()
     finally:
@@ -362,7 +432,8 @@ def _labels(hub: Any) -> dict[str, Any]:
 
 
 async def run_real(ids: list[str] | None = None, keep: Path | None = None, live: bool = True, voice: bool = False,
-                   settings: Any = None, env: dict[str, str] | None = None) -> tuple[list[CaseRun], dict[str, Any]]:
+                   settings: Any = None, env: dict[str, str] | None = None, engines: tuple[str | None, ...] = (None,),
+                   price: tuple[float, float, float, float] = PRICE) -> tuple[list[CaseRun], dict[str, Any]]:
     """Every case with the configured provider. ``settings``: the app's ``Settings`` (default ``load_settings()``);
     ``env``: the environment the hub reads role overrides from (default the process environment, as in the app).
     Tests pass both, pointing at a settings file of their own that only knows the provider mock."""
@@ -382,8 +453,10 @@ async def run_real(ids: list[str] | None = None, keep: Path | None = None, live:
             raise SystemExit("--voice: 设置页里没有配置语音合成（tts 角色），不跑。")
         with tempfile.TemporaryDirectory(prefix="lt-eval-real-") as tmp:
             base = Path(keep) if keep else Path(tmp)
-            for case in cases:
-                runs.append(await run_case(case, hub, base, voice=tts, live=live))
+            for engine in engines:
+                for case in cases:
+                    runs.append(await run_case(case, hub, base / (engine or "one-piece"), voice=tts, live=live,
+                                               engine=engine, price=price))
     finally:
         await hub.aclose()
     return runs, {"mode": "real", "voice": voice, **labels}
@@ -398,6 +471,20 @@ def _pct(values: list[float], p: float) -> float | None:
         return None
     s = sorted(values)
     return s[min(len(s) - 1, max(0, math.ceil(p * len(s)) - 1))]
+
+
+def engine_summary(runs: list[CaseRun]) -> dict[str, Any]:
+    """Cost, tokens, first model-written stanza and repairs of the runs of one engine."""
+    n = len(runs)
+    firsts = [r.first_unit_ms for r in runs if r.first_unit_ms is not None]
+    usd = sum(r.cost_usd or 0 for r in runs)
+    return {
+        "cost_usd": round(usd, 4), "cost_usd_per_case": round(usd / n, 4) if n else None,
+        "tokens": {k: sum(r.tokens.get(k, 0) for r in runs) for k in TOKEN_KEYS},
+        "first_unit_ms_p50": _pct(firsts, 0.5), "first_unit_ms_p95": _pct(firsts, 0.95),
+        "unit_repairs": sum(sum(r.unit_repairs.values()) for r in runs),
+        "teaching_diags": sum(r.teaching_diags for r in runs),
+    }
 
 
 def summary(runs: list[CaseRun]) -> dict[str, Any]:
@@ -432,8 +519,13 @@ def summary(runs: list[CaseRun]) -> dict[str, Any]:
 
 
 def report(runs: list[CaseRun], head: dict[str, Any]) -> dict[str, Any]:
-    return {"tool": "eval_run", "version": TOOL_VERSION, "date": date.today().isoformat(), **head,
-            "summary": summary(runs), "cases": [r.as_dict() for r in runs]}
+    out = {"tool": "eval_run", "version": TOOL_VERSION, "date": date.today().isoformat(), **head,
+           "summary": summary(runs), "cases": [r.as_dict() for r in runs]}
+    engines = [e for e in dict.fromkeys(r.engine for r in runs) if e is not None]
+    if engines:
+        out["engines"] = {e: {**summary([r for r in runs if r.engine == e]),
+                              **engine_summary([r for r in runs if r.engine == e])} for e in engines}
+    return out
 
 
 def results_path(day: date | None = None, folder: Path = RESULTS) -> Path:
@@ -467,6 +559,20 @@ def text_table(data: dict[str, Any]) -> str:
                 f"repairs/case {s['repairs_per_case']}  open {ratio}  unsourced {s['unsourced']}  "
                 f"prep p50/p95 {ms(s['prep_ms_p50'])}/{ms(s['prep_ms_p95'])} ms  "
                 f"live ok {s['live_ok']}/{s['live_asked']}  first sentence p50/p95 {ms(s['live_first_ms_p50'])}/{ms(s['live_first_ms_p95'])} ms")
+    for e, es in (data.get("engines") or {}).items():
+        rows.append(f"[{e}] ready {es['ready']}/{es['cases']}  answer hit {es['answer_hit']}/{es['cases']}  "
+                    f"cost ${es['cost_usd']:.3f} (${es['cost_usd_per_case'] or 0:.3f}/case)  "
+                    f"tokens in/out/cache r/w {es['tokens']['input_tokens']}/{es['tokens']['output_tokens']}/"
+                    f"{es['tokens']['cache_read_tokens']}/{es['tokens']['cache_write_tokens']}  "
+                    f"first stanza p50 {ms(es['first_unit_ms_p50'])} ms  repairs/case {es['repairs_per_case']}  "
+                    f"stanza repairs {es['unit_repairs']}  [讲法] {es['teaching_diags']}  prep p50 {ms(es['prep_ms_p50'])} ms")
+    eng = data.get("engines") or {}
+    if "legacy" in eng and "harness" in eng and eng["legacy"]["cost_usd"]:
+        a, b = eng["legacy"], eng["harness"]
+        gain = (None if a["first_unit_ms_p50"] is None or b["first_unit_ms_p50"] is None
+                else a["first_unit_ms_p50"] - b["first_unit_ms_p50"])
+        rows.append(f"harness / legacy: cost {100 * b['cost_usd'] / a['cost_usd']:.0f}%  "
+                    f"first stanza earlier by {ms(gain)} ms  ready {b['ready']} vs {a['ready']}")
     return "\n".join(rows)
 
 
@@ -483,7 +589,17 @@ def main(argv: list[str] | None = None, *, settings: Any = None, env: dict[str, 
     ap.add_argument("--keep", type=Path, help="write the lesson packages here instead of a temporary folder")
     ap.add_argument("--json", action="store_true", help="print JSON instead of a table")
     ap.add_argument("--out", type=Path, help="also write the JSON here (--real always writes .results/eval-<date>.json)")
+    ap.add_argument("--engine", choices=(*ENGINES, "both"),
+                    help="prepare while playing with this writer (both: each case with each, plus a comparison)")
+    ap.add_argument("--price", default=",".join(f"{p:g}" for p in PRICE),
+                    help="USD per million tokens: input,output,cache_read,cache_write (default %(default)s)")
     args = ap.parse_args(argv)
+    engines: tuple[str | None, ...] = ENGINES if args.engine == "both" else ((args.engine,) if args.engine else (None,))
+    try:
+        price = tuple(float(x) for x in args.price.split(","))
+        assert len(price) == 4
+    except (ValueError, AssertionError):
+        ap.error("--price wants four numbers: input,output,cache_read,cache_write")
 
     if args.real:
         if os.environ.get("CI"):
@@ -491,11 +607,11 @@ def main(argv: list[str] | None = None, *, settings: Any = None, env: dict[str, 
                   file=sys.stderr)
             return 2
         runs, head = asyncio.run(run_real(args.case, args.keep, live=not args.no_live, voice=args.voice,
-                                         settings=settings, env=env))
+                                         settings=settings, env=env, engines=engines, price=price))
     else:
         if args.voice:
             ap.error("--voice needs --real")
-        runs, head = asyncio.run(run_mock(args.case, args.keep, live=not args.no_live))
+        runs, head = asyncio.run(run_mock(args.case, args.keep, live=not args.no_live, engines=engines, price=price))
     data = report(runs, head)
     text = json.dumps(data, ensure_ascii=False, indent=1)
     print(text if args.json else text_table(data))

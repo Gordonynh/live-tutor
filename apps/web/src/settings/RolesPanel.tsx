@@ -17,6 +17,7 @@ const NONE_TEXT: Partial<Record<Role, string>> = {
   stt: '浏览器自带的语音识别（Web Speech）',
   align: '按字数估计每个字的时间',
   lesson_writer: '只能讲备好脚本的样例题',
+  task: '用备课模型',
   answerer: '只回答预备好的问答',
   vision: '不读题图',
 };
@@ -94,7 +95,7 @@ function RoleRow({
   const [trying, setTrying] = useState(false);
   useEffect(() => setTrial(null), [b?.connection, b?.model, b?.voice]);
   const model = b ? settings.connections.find((c) => c.id === b.connection)?.models?.find((m) => m.id === b.model) : undefined;
-  const chat = role === 'lesson_writer' || role === 'answerer';
+  const chat = role === 'lesson_writer' || role === 'task' || role === 'answerer';
 
   const pick = (value: string): void => {
     if (value === AUTO) return void assign(null);

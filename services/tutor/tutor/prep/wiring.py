@@ -81,4 +81,5 @@ def default_deps(settings: Settings, tts: str | None = None, hub: ProviderHub | 
         lessons_dir=settings.lessons_dir,
         package_meta=True,
         examples_dir=settings.root / "fixtures" / "scripts",
+        engine=settings.prep_engine,
     )

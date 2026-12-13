@@ -58,7 +58,7 @@ def test_rest_connection_lifecycle(client, provider_mock, tmp_path):
     assert got.status_code == 200
     data = ProviderSettings.model_validate(got.json())
     assert KEY not in got.text and "org-secret-1" not in got.text
-    assert [r.role for r in data.roles] == ["lesson_writer", "answerer", "vision", "tts", "stt", "align"]
+    assert [r.role for r in data.roles] == ["lesson_writer", "task", "answerer", "vision", "tts", "stt", "align"]
     assert {p.id for p in data.presets} >= {"anthropic", "openai", "deepseek", "dashscope"}
     conn = data.connections[0]
     assert conn.detected_at and {m.id for m in conn.models} >= {"deepseek-chat", "whisper-1"}

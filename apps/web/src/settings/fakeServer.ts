@@ -22,7 +22,7 @@ import type {
 
 export const MOCK_KEY = 'lt-mock-key';
 
-const ROLE_CAP: Record<Role, Capability> = { lesson_writer: 'chat', answerer: 'chat', vision: 'vision', tts: 'tts', stt: 'stt', align: 'stt_words' };
+const ROLE_CAP: Record<Role, Capability> = { lesson_writer: 'chat', task: 'chat', answerer: 'chat', vision: 'vision', tts: 'tts', stt: 'stt', align: 'stt_words' };
 const ROLES = Object.keys(ROLE_CAP) as Role[];
 
 export const PRESETS: Preset[] = [

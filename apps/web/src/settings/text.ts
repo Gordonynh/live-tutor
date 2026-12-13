@@ -2,10 +2,11 @@
 // normalised provider error codes (§2.7). One table, so the page and the tests read the same words.
 import type { CapEvidence, Capability, ProviderErrorCode, Role, RoleSource } from '@lt/contracts';
 
-export const ROLES: readonly Role[] = ['lesson_writer', 'answerer', 'vision', 'tts', 'stt', 'align'];
+export const ROLES: readonly Role[] = ['lesson_writer', 'task', 'answerer', 'vision', 'tts', 'stt', 'align'];
 
 export const ROLE_TEXT: Record<Role, { label: string; hint: string }> = {
   lesson_writer: { label: '备课', hint: '读题、写讲稿和板书脚本（没有手写脚本的题目才用）' },
+  task: { label: '备课小任务', hint: '审题抽取、自查这类小活，用便宜的快模型；不选就自动挑小模型，没有就用备课模型' },
   answerer: { label: '临场回答', hint: '学生的问题对不上预备好的问答时，由它现场回答' },
   vision: { label: '读题图', hint: '看懂题目照片里的图形（可选）' },
   tts: { label: '老师的声音', hint: '讲稿和临场回答的配音；不选就用免费的 edge-tts' },
@@ -16,6 +17,7 @@ export const ROLE_TEXT: Record<Role, { label: string; hint: string }> = {
 /** The capability a model needs to serve each role (V04-ARCH §2.5). */
 export const ROLE_CAP: Record<Role, Capability> = {
   lesson_writer: 'chat',
+  task: 'chat',
   answerer: 'chat',
   vision: 'vision',
   tts: 'tts',

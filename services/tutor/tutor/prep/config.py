@@ -39,6 +39,10 @@ class Settings:
     tts: str  # "edge" | "silent"
     tts_voice: str
     lesson_ttl_days: float = 7.0  # uploaded lessons (generated ids) unused this long are deleted; 0 = keep
+    # docs/PREP-HARNESS.md §9: which writer prepares a streamed lesson (LT_PREP_ENGINE): "legacy" (one streamed
+    # script request), "harness" (one request per stanza), "harness+fallback" (harness; a crash before the first
+    # model-written stanza is pushed reruns the legacy writer)
+    prep_engine: str = "legacy"
 
     @property
     def lessons_dir(self) -> Path:
@@ -56,6 +60,15 @@ class Settings:
         return self.root / "fixtures" / "golden"
 
 
+PREP_ENGINES = ("legacy", "harness", "harness+fallback")
+
+
+def prep_engine(value: str | None) -> str:
+    """``LT_PREP_ENGINE`` normalised; an unknown value is the default (legacy)."""
+    v = (value or "").strip().lower()
+    return v if v in PREP_ENGINES else "legacy"
+
+
 def load_settings(**overrides) -> Settings:
     root = repo_root()
     env = {**_dev_env(root), **os.environ}
@@ -66,6 +79,7 @@ def load_settings(**overrides) -> Settings:
         tts=env.get("LT_TTS", "edge"),
         tts_voice=env.get("LT_TTS_VOICE", "zh-CN-XiaoxiaoNeural"),
         lesson_ttl_days=float(env.get("LT_LESSON_TTL_DAYS", "7")),
+        prep_engine=prep_engine(env.get("LT_PREP_ENGINE")),
     )
     values.update(overrides)
     return Settings(**values)

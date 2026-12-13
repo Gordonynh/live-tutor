@@ -86,6 +86,34 @@ def best_chat(cands: list[Candidate], *, live: bool = False) -> tuple[Candidate,
     return best, f"自动：{where}上按偏好表排第一的模型（{why}）"
 
 
+# The ``task`` role (docs/PREP-HARNESS.md §4.1): small, fast models for extraction and review calls. First a small
+# model on an Anthropic-compatible connection, then a fast qwen on Bailian (DashScope); none → the lesson_writer model.
+TASK_ANTHROPIC = re.compile(r"haiku|(?:^|[-_])(?:flash|mini|lite|air|turbo)(?:$|[-_])")
+TASK_QWEN = re.compile(r"^qwen(\d+(?:\.\d+)?)?-(?:flash|turbo)$")  # undated, no omni / audio / realtime variants
+
+
+def _dashscope(c: Candidate) -> bool:
+    return c.conn.preset == "dashscope" or "dashscope" in c.conn.base_url
+
+
+def task_model(cands: list[Candidate]) -> tuple[Candidate, str] | None:
+    """The automatic ``task`` model and the reason shown on the page, or None (the caller uses lesson_writer)."""
+    def name(c: Candidate) -> str:
+        return c.model.id.lower().rsplit("/", 1)[-1]
+
+    chat = [c for c in cands if "chat" in c.model.caps and not NOT_PREFERRED.search(name(c)) and not reasoning_only(c.model.id)]
+    small = [c for c in chat if c.conn.kind == "anthropic" and TASK_ANTHROPIC.search(name(c))]
+    if small:
+        best = min(small, key=lambda c: (c.conn.origin != "settings", c.conn_index, c.model_index))
+        return best, f"自动：{best.conn.name} 连接（Anthropic 兼容）上的小模型，做抽取、自查这类小活"
+    qwen = [(c, m) for c in chat if _dashscope(c) and (m := TASK_QWEN.match(name(c)))]
+    if qwen:
+        best = min(qwen, key=lambda cm: (-float(cm[1].group(1) or 0), cm[0].conn.origin != "settings", cm[0].conn_index,
+                                         cm[0].model_index))[0]
+        return best, f"自动：{best.conn.name} 连接（百炼）上的通义千问快档，做抽取、自查这类小活"
+    return None
+
+
 def first_with(cands: list[Candidate], cap: str) -> Candidate | None:
     found = [c for c in cands if cap in c.model.caps]
     if not found:
@@ -94,4 +122,4 @@ def first_with(cands: list[Candidate], cap: str) -> Candidate | None:
 
 
 __all__ = ["CHAT_PREFERENCE", "NOT_PREFERRED", "REASONING_ONLY", "Candidate", "best_chat", "chat_rank", "first_with",
-           "reasoning_only"]
+           "reasoning_only", "task_model"]

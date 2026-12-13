@@ -20,6 +20,7 @@ DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 # A role can only be served by a model with this capability (docs/V04-ARCH.md §2.4).
 ROLE_CAPS: dict[str, Capability] = {
     "lesson_writer": "chat",
+    "task": "chat",
     "answerer": "chat",
     "vision": "vision",
     "tts": "tts",
@@ -34,6 +35,9 @@ REQUEST_ROLE: dict[str, Role] = {
     "repair": "lesson_writer",
     "live": "answerer",
     "vision": "vision",
+    # docs/PREP-HARNESS.md §4.1: small extraction / review calls; ``task`` falls back to lesson_writer (hub)
+    "analyze": "task",
+    "review": "task",
 }
 
 # Retry policy copied from DeepTutor's LLMProvider: transient failures only, 1 / 2 / 4 s.

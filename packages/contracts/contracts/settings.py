@@ -22,8 +22,10 @@ Capability = Literal["chat", "vision", "tts", "stt", "stt_words", "embedding", "
 """What a model can do. ``stt_words``: transcription with word timestamps (verbose_json +
 timestamp_granularities=word), the only kind of STT model the ``align`` role can use."""
 
-Role = Literal["lesson_writer", "answerer", "vision", "tts", "stt", "align"]
-"""What a model is used for. lesson_writer: problem → .bs script at prep; answerer: live answers
+Role = Literal["lesson_writer", "task", "answerer", "vision", "tts", "stt", "align"]
+"""What a model is used for. lesson_writer: problem → .bs script at prep; task: small, cheap prep calls
+(extraction, review; docs/PREP-HARNESS.md §4.1), automatically a small model on an Anthropic-compatible connection,
+else a fast qwen model on Bailian, else the lesson_writer model; answerer: live answers
 when no qa branch matches; vision: read a problem image; tts: speech; stt: the student's
 question; align: word timings of synthesized speech when the TTS engine gives none."""
 

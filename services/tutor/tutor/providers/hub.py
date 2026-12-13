@@ -38,7 +38,7 @@ from . import redact, store
 from .base import ROLE_CAPS, ChatClient, ChatMsg, ChatRequest, ImagePart, ProviderError, ResolvedConnection, ResolvedRole
 from .discovery import merge_models, probe
 from .errors import error, public
-from .prefs import Candidate, best_chat, first_with
+from .prefs import Candidate, best_chat, first_with, task_model
 from .presets import PRESETS
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("tutor.providers")
 
-ROLES: tuple[Role, ...] = ("lesson_writer", "answerer", "vision", "tts", "stt", "align")
+ROLES: tuple[Role, ...] = ("lesson_writer", "task", "answerer", "vision", "tts", "stt", "align")
 BACKGROUND_DETECT_TIMEOUT_S = 10.0
 # Presets whose native speech adapters may give word timings themselves (docs/V04-ARCH.md §5.1).
 _TIMED_TTS_PRESETS = frozenset({"dashscope", "volcengine", "minimax"})
@@ -177,6 +177,15 @@ class ProviderHub:
                 return RoleBinding(connection=c.conn.id, model=c.model.id, effort="low"), \
                     why + ("；与备课同一个模型，调低思考档" if same else "；现场回答优先用不先长篇推理的模型，调低思考档")
             return RoleBinding(connection=c.conn.id, model=c.model.id), why
+        if role == "task":  # docs/PREP-HARNESS.md §4.1, like DeepTutor's task_model_agent → main model
+            found = task_model(cands)
+            if found is not None:
+                c, why = found
+                return RoleBinding(connection=c.conn.id, model=c.model.id), why
+            writer = self._state("lesson_writer", cands)
+            if writer.binding is not None:
+                return writer.binding, "自动：没有认得出的小模型（Anthropic 兼容接口上的 Haiku 一类、百炼的 qwen flash / turbo），用备课模型"
+            return None, "没有可用的对话模型：添加连接并探测模型"
         if role == "vision":
             writer = self._state("lesson_writer", cands)
             if writer.binding is not None:
@@ -491,7 +500,7 @@ class ProviderHub:
             return round((time.monotonic() - t0) * 1000)
 
         try:
-            if req.role in ("lesson_writer", "answerer", "vision"):
+            if req.role in ("lesson_writer", "task", "answerer", "vision"):
                 images: tuple[ImagePart, ...] = ()
                 prompt = TRIAL_PROMPT
                 if req.role == "vision":

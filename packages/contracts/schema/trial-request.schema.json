@@ -9,6 +9,7 @@
     "role": {
       "enum": [
         "lesson_writer",
+        "task",
         "answerer",
         "vision",
         "tts",

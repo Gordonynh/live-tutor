@@ -292,7 +292,7 @@ export type ConnKind = "anthropic" | "openai";
 
 export type Capability = "chat" | "vision" | "tts" | "stt" | "stt_words" | "embedding" | "image_gen";
 
-export type Role = "lesson_writer" | "answerer" | "vision" | "tts" | "stt" | "align";
+export type Role = "lesson_writer" | "task" | "answerer" | "vision" | "tts" | "stt" | "align";
 
 export type RoleSource = "settings" | "env" | "auto" | "none";
 

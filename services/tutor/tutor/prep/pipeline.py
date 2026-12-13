@@ -51,7 +51,8 @@ Caching (docs/handoff/CACHE.md):
 * **Model answers** (``modelport.provider``): every model request is cached by its full content, so a prep whose
   fig / scheme requests are unchanged replays them and asks the model only from the first changed step.
 * ``prepare`` records the prep's token totals (calls, uncached input, cache read / write, output, answer-cache
-  hits) in ``meta.json`` (``usage``) and the log; counts only.
+  hits) in ``meta.json`` (``usage``) and the log, and one row per model call (``calls``: step, unit, attempt, tokens,
+  ms to the first delta and in all, result code; docs/PREP-HARNESS.md §8); counts only.
 """
 
 from __future__ import annotations
@@ -71,7 +72,7 @@ from contracts import (Lesson, LessonState, MaterialDetail, Notice, Poll, PrepPr
                        TtsResult, Utt, VetCount)
 
 from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
-from ..modelport.provider import USAGE
+from ..modelport.provider import CALLS, USAGE
 from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
 from . import generate, reading, stream
@@ -129,6 +130,8 @@ class PrepDeps:
     # v0.8 (WP8-G, optional, default off): ``() -> (switch on, image port or None)``, read once per lesson after
     # ``ready``; None = no generated pictures at all (every ``pic gen`` card is marked failed).
     pictures: Callable[[], tuple[bool, object | None]] | None = None
+    # docs/PREP-HARNESS.md §9: legacy | harness | harness+fallback (``Settings.prep_engine``); streamed lessons only
+    engine: str = "legacy"
 
 
 def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
@@ -431,10 +434,12 @@ async def prepare(lesson_id: str, deps: PrepDeps, **kw) -> LessonState:
     as ``usage`` (written inside), the log a line. Counts only."""
     totals: dict[str, int] = {}
     token = USAGE.set(totals)
+    calls_token = CALLS.set([])
     try:
         return await _prepare(lesson_id, deps, **kw)
     finally:
         USAGE.reset(token)
+        CALLS.reset(calls_token)
         if totals:
             log.info("prep %s: model usage %s", lesson_id, " ".join(f"{k}={v}" for k, v in sorted(totals.items())))
 
@@ -915,6 +920,9 @@ def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts
     usage = USAGE.get()
     if usage:  # token counts of this prep's model calls so far (the writing is done by now)
         meta["usage"] = dict(usage)
+    calls = CALLS.get()
+    if calls:  # docs/PREP-HARNESS.md §8: one row per model call (step, unit, tokens, times, result; never text)
+        meta["calls"] = [dict(r) for r in calls]
     if written is not None:  # v0.5 (§2.6.3): never the problem text, nor the model's unsupported reason
         vet = written.vet
         meta.update({"tier": written.tier, "fallback_from": written.fallback_from,
