@@ -218,6 +218,18 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
         if sc.pts:
             c.err(sc.pts[0].line, 1, "有 net 的图不再写 pt：展开图的点由立体的面算出（要别的点用 let 构造）")
     for line, _, what, d in sorted(stmts, key=lambda s: (s[0], s[1])):
+        if what == "net" and d.cut:  # 2026-12: the lateral surface of a cylinder / cone / frustum
+            got = side_net(c, d, line)
+            if got is None:
+                n.pts.update(p + "'" * k for p in d.cut for k in range((d.laps or 1) + 1))
+                continue
+            names, outline, arcs = got
+            n.pts.update(names)
+            n.polys.add("".join(outline))
+            for i, (a, b) in enumerate(zip(outline, outline[1:] + outline[:1])):
+                if i not in arcs:
+                    drawn.setdefault(frozenset((a, b)), f"展开图的边 {a}{b}")
+            continue
         if what == "net":
             faces = net_faces(c, d, line)
             if faces is None:
@@ -254,11 +266,8 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
             n.scalar(d.expr, line)
 
 
-def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
-    """Rule 1 of a ``net`` line: the solid figure exists above this block and is a solid3d, the faces are faces of it
-    and form a chain (``net.chain``), every param the solid declares and the faces' coordinates use is given a value,
-    and a value written as ``W.x`` is a fact of an earlier figure. Returns the chain (faces in the solid's vertex
-    order) or None after reporting."""
+def _net_solid(c: "_Compiler", net, line: int):
+    """The solid figure a ``net`` line unfolds, or None after reporting (rule 1: above this block, a solid3d)."""
     fig = c.figs.get(net.solid)
     if fig is None:
         what = "还没有定义（立体图要写在展开图上面）" if net.solid not in c.broken else "有错，先改好它"
@@ -267,12 +276,12 @@ def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
     if fig.kind != "solid3d":
         c.err(line, 1, f"net 展开的是立体图（solid3d），图「{net.solid}」是 {fig.kind}")
         return None
-    faces, why = nets.chain(fig.result.fig.faces, net.faces)
-    if why:
-        c.err(line, 1, f"net {net.solid}：{why}")
-        return None
+    return fig
+
+
+def _net_given(c: "_Compiler", net, fig, used: set[str], line: int, example: str, what: str = "这几个面") -> bool:
+    """The ``name=value`` of a ``net`` line: params of the solid, every param ``used`` given, facts ``W.x`` exist."""
     params = {p.name for p in getattr(fig.block.scene, "params", [])}
-    used = {name for f in faces for v in f for x in fig.result.pts_exact.get(v, ()) for name in IDENT_RE.findall(x)}
     ok = True
     for key in net.given:
         if key not in params:
@@ -280,8 +289,8 @@ def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
                            + (f"（它的参数：{'、'.join(sorted(params))}）" if params else "（它没有 param）"))
             ok = False
     for key in sorted((used & params) - set(net.given)):
-        c.err(line, 1, f"net {net.solid}：立体图的参数 {key} 决定这几个面的形状，展开图要给出它的值，"
-                       f"如 net {net.solid} {' '.join(''.join(f) for f in net.faces)} {key}=…（可以写 calc 的事实，如 {key}=W.x）")
+        c.err(line, 1, f"net {net.solid}：立体图的参数 {key} 决定{what}的形状，展开图要给出它的值，"
+                       f"如 net {net.solid} {example} {key}=…（可以写 calc 的事实，如 {key}=W.x）")
         ok = False
     for key, val in net.given.items():
         if FACT_REF_RE.fullmatch(val):
@@ -294,6 +303,49 @@ def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
             elif src.result.facts[name].float is None:
                 c.err(line, 1, f"net 的参数 {key}={val} 不是一个数")
                 ok = False
+    return ok
+
+
+def side_net(c: "_Compiler", net, line: int) -> tuple[list[str], list[str], list[int]] | None:
+    """Rule 1 of ``net F side PA [laps=2]`` (2026-12): F is a cylinder, cone or frustum above this block, PA is one of
+    its generatrices (apex to a base rim point; a base rim point to the top rim point at the same angle), every param
+    the solid uses is given. Returns (the 2D names, the outline corners, the arc pieces) or None after reporting."""
+    fig = _net_solid(c, net, line)
+    if fig is None:
+        return None
+    body = fig.result.fig.round
+    if body is None:
+        c.err(line, 1, f"net {net.solid} side … 只用于圆柱、圆锥、圆台；多面体写面的链，如 net {net.solid} <面> <面>")
+        return None
+    cut, why = nets.side_cut(body, fig.result.fig.pts, net.cut)
+    if why:
+        c.err(line, 1, f"net {net.solid} side {''.join(net.cut)}：{why}")
+        return None
+    used = {name for x in fig.result.pts_exact.values() for c_ in x for name in IDENT_RE.findall(c_)}
+    if not _net_given(c, net, fig, used, line, f"side {''.join(net.cut)}", "侧面"):
+        return None
+    laps = net.laps or 1
+    outline, arcs = nets.side_outline(body.kind, cut, laps)
+    return nets.side_names(body, fig.result.fig.pts, cut, laps), outline, arcs
+
+
+def net_faces(c: "_Compiler", net, line: int) -> list[list[str]] | None:
+    """Rule 1 of a ``net`` line: the solid figure exists above this block and is a solid3d, the faces are faces of it
+    and form a chain (``net.chain``), every param the solid declares and the faces' coordinates use is given a value,
+    and a value written as ``W.x`` is a fact of an earlier figure. Returns the chain (faces in the solid's vertex
+    order) or None after reporting."""
+    fig = _net_solid(c, net, line)
+    if fig is None:
+        return None
+    if fig.result.fig.round is not None:
+        c.err(line, 1, f"net {net.solid}：圆柱、圆锥、圆台的侧面展开写 net {net.solid} side <剪开的母线>，如 net {net.solid} side PA")
+        return None
+    faces, why = nets.chain(fig.result.fig.faces, net.faces)
+    if why:
+        c.err(line, 1, f"net {net.solid}：{why}")
+        return None
+    used = {name for f in faces for v in f for x in fig.result.pts_exact.get(v, ()) for name in IDENT_RE.findall(x)}
+    ok = _net_given(c, net, fig, used, line, " ".join("".join(f) for f in net.faces))
     return faces if ok else None
 
 
@@ -414,11 +466,11 @@ def entity(c: "_Compiler", fig: "_Fig", ref: Ref, line: int) -> str | None:
         for key, item in f.items.items():
             if len(run) == 2 and item.kind in ("seg", "line") and item.pts == run[::-1]:
                 return key
-            if len(run) >= 3 and item.kind == "poly" and _same_poly(item.pts, run):
+            if len(run) >= 3 and item.kind in ("poly", "sector") and _same_poly(item.pts, run):
                 return key
         if len(run) == 2:
             for item in f.items.values():
-                if item.kind == "poly" and _is_edge(item.pts, run):
+                if item.kind in ("poly", "sector") and _is_edge(item.pts, run, item.arcs or ()):
                     return name
             c.err(line, 1, f"线段 {name} 不是图 {ref.head} 里画出的线段（seg、line 或多边形的边）；呈现层不能新增实体")
             return None
@@ -447,6 +499,8 @@ def meas_entities(c: "_Compiler", fig: "_Fig", act: Action, ents: list[str | Non
     return out
 
 
-def _is_edge(poly: list[str], pair: list[str]) -> bool:
-    edges = {frozenset((a, b)) for a, b in zip(poly, poly[1:] + poly[:1])}
+def _is_edge(poly: list[str], pair: list[str], arcs: Iterable[int] = ()) -> bool:
+    """A straight edge of a polygon (or of a sector, whose arc pieces are not segments)."""
+    skip = set(arcs)
+    edges = {frozenset((a, b)) for i, (a, b) in enumerate(zip(poly, poly[1:] + poly[:1])) if i not in skip}
     return frozenset(pair) in edges

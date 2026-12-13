@@ -914,11 +914,13 @@ export interface Fig {
   convex: boolean;
   /** every named point, solid vertices and derived points */
   pts: Record<string, Vec3>;
-  /** faces of the solid, CCW seen from outside */
+  /** faces of the solid, CCW seen from outside (empty for a round body) */
   faces: string[][];
   /** auxiliary segments: name -> [point, point] */
   segs: Record<string, [string, string]>;
   camera: Camera;
+  /** 2026-12: the cylinder / cone / frustum this figure is; absent = a polyhedron */
+  round?: RoundBody | null;
 }
 
 /**
@@ -1373,6 +1375,12 @@ export interface NetDecl {
   names?: string[][];
   /** exact 3D coordinates of the chain's vertices, filled by the compiler */
   coords?: Record<string, [string, string, string]>;
+  /** 2026-12, lateral net of a round solid (net F side PA): the generatrix cut open, [apex, rim point] or [base rim point, top rim point]; faces is then empty */
+  cut?: string[];
+  /** lateral net: how many copies of the lateral surface side by side (laps=2: a string wound twice round a cylinder); absent = 1 */
+  laps?: number | null;
+  /** lateral net, filled by the compiler: [base centre, top centre or apex] and the round solid's kind, e.g. ["O", "P", "cone"] */
+  axis?: string[];
   line: number;
 }
 
@@ -1932,9 +1940,13 @@ export interface PlaneFig {
  *   (first point repeated at the end); ``r`` = radius in board px
  * * curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing
  * * angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared
+ * * sector (2026-12, the lateral net of a cone or frustum): ``pts`` = the corners in order (``[P, A, A']`` for a
+ *   sector, ``[A, A', A1', A1]`` for an annular sector); ``path`` = one closed polyline of the outline (first point
+ *   repeated at the end); ``arcs`` = the indices i whose boundary piece pts[i] → pts[i+1] is a circular arc, the
+ *   other pieces are straight (they count as segments, like polygon edges)
  */
 export interface PlaneItem {
-  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle";
+  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle" | "sector";
   pts: string[];
   path: Pair[][];
   /** circ: radius in board px; null for the other kinds */
@@ -1947,6 +1959,8 @@ export interface PlaneItem {
   at: Pair | null;
   /** side of the label box relative to at, chosen by the kernel; null without label */
   side: LabelSide | null;
+  /** sector: indices i of the arc pieces pts[i] -> pts[i+1]; absent for the other kinds */
+  arcs?: number[] | null;
 }
 
 /**
@@ -1967,7 +1981,7 @@ export interface PlaneItem {
 export interface PlaneItemDecl {
   /** seg / line: the two point names run together; poly: the vertex run; circ / curve / angle: a lower-case name */
   name: string;
-  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle";
+  kind: "seg" | "line" | "poly" | "circ" | "curve" | "angle" | "sector";
   /** seg / line: [A, B]; poly: the vertices in order (3+); angle: [P, V, Q]; circ / curve: empty */
   pts: string[];
   /** circ: circle(…); curve: implicit(<expression in x and y>); null otherwise */
@@ -2429,6 +2443,26 @@ export interface RolesUpdate {
   assign: RoleAssign[];
 }
 
+/**
+ * A solid of revolution (2026-12: ``solid cylinder|cone|frustum``). The axis is vertical (the world z axis
+ * direction): the base circle lies in the plane z = z(bottom) with centre ``bottom``, the top circle in
+ * z = z(top) with centre ``top`` (a cone has an apex there instead, ``r2`` = 0). The page draws the two rims
+ * (the hidden half dashed), the two silhouette generatrices and nothing else for ``body``; ``Fig.faces`` is empty.
+ */
+export interface RoundBody {
+  kind: "cylinder" | "cone" | "frustum";
+  /** centre of the base circle, a point of Fig.pts */
+  bottom: string;
+  /** centre of the top circle (cylinder, frustum) or the apex (cone), a point of Fig.pts */
+  top: string;
+  /** radius of the base circle */
+  r: number;
+  /** radius of the top circle: r for a cylinder, 0 for a cone */
+  r2: number;
+  /** the points the solid line names (centres, apex, points on the rims), shown with body */
+  pts: string[];
+}
+
 export interface Ruling {
   t: "ruling";
   verdict: "commit" | "resume";
@@ -2518,11 +2552,13 @@ export interface SliderDecl {
 
 /**
  * ``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of
- * point names (``top=A1,B1,C1``).
+ * point names (``top=A1,B1,C1``). 2026-12, solids of revolution: ``base=circle(O; r=1)``, ``top=O1`` /
+ * ``top=circle(O1; r=1)``, and the points on the rims ``rim=A(0),B(180)`` / ``rim2=A1(0)``, each a ``Call`` whose
+ * ``fn`` is the point name and whose one argument is its angle in degrees (counter-clockwise seen from above).
  */
 export interface SolidSpec {
-  template: "pyramid" | "prism" | "cube" | "cuboid" | "bipyramid";
-  args: Record<string, string | Call | string[]>;
+  template: "pyramid" | "prism" | "cube" | "cuboid" | "bipyramid" | "cylinder" | "cone" | "frustum";
+  args: Record<string, string | Call | Term[]>;
   /** 1-based source line, for diagnostics */
   line: number;
 }

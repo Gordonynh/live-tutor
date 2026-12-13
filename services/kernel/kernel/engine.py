@@ -23,7 +23,7 @@ from typing import Callable
 import sympy as sp
 
 from contracts import (AnyScene, CalcScene, Call, Camera, CheckResult, ChemScene, Claim, DiagramScene, Fact, Fig, KernelResult,
-                       LineScene, MolScene, PedScene, PlaneScene, PlotScene, Proof, Scene, VetBasis, VetVerdict)
+                       LineScene, MolScene, PedScene, PlaneScene, PlotScene, Proof, RoundBody, Scene, VetBasis, VetVerdict)
 
 from . import geom as g
 from . import reader_zh as rd
@@ -31,12 +31,13 @@ from .camera import choose_camera
 from .errors import KernelError, KernelTimeout
 from .exprs import CONSTS, FUNCS, parse_scalar
 from .guard import call_with_timeout
-from .templates import build_solid
+from .templates import ROUND, Round, build_round, build_solid
 
 POINT = rd.POINT
 IDENT = re.compile(r"[A-Za-z_]\w*")
 ANGLE_FNS = ("dihedral", "line_plane", "ang", "line_line")
 KIND = {"len": "length", "dist": "length", "area": "area", "volume": "volume",
+        "lateral": "area", "slant": "length", "arc": "length",
         "cos": "scalar", "sin": "scalar", "tan": "scalar", **{f: "angle" for f in ANGLE_FNS}}
 CONSTRUCTORS = ("mid", "foot", "meet", "divide")
 RELATIONS = ("perp", "parallel", "coplanar", "collinear", "eq")
@@ -68,6 +69,7 @@ class Solved:
     ask_src: dict[str, Call] = field(default_factory=dict)
     verdicts: dict[str, bool | None] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    round: Round | None = None  # 2026-12: a cylinder / cone / frustum (no faces)
 
     # ------------------------------------------------------------ term resolution
 
@@ -246,7 +248,16 @@ class Solved:
             if self.is_line(a[1]):
                 return g.dist_point_line(x, *self.line(a[1]))
             return g.norm(x - self.point(a[1]))
+        if fn in ("lateral", "slant") or (fn in ("area", "volume") and a == ["body"] and self.round is not None):
+            if a != ["body"] or self.round is None:
+                raise KernelError(f"{fn}(body) is for a cylinder, cone or frustum: {rd.show_term(c)}")
+            return {"lateral": self.round.lateral, "area": self.round.area, "volume": self.round.volume,
+                    "slant": lambda: self.round.slant}[fn]()
+        if fn == "arc":
+            return self.arc(a, c)
         if fn == "area":
+            if a == ["body"]:  # total surface of a polyhedron
+                return g.canon(sum((g.polygon_area([self.pts[p] for p in f]) for f in self.faces), sp.Integer(0)))
             if len(a) == 1 and self.is_plane(a[0]):
                 return g.polygon_area(self.plane(a[0]).pts)
             if len(a) >= 3:
@@ -261,6 +272,19 @@ class Solved:
         if len(a) != 1:  # cos / sin / tan of an angle
             raise bad
         return g.canon(FUNCS[fn](self.angle_value(a[0])))
+
+    def arc(self, a: list, c: Call) -> sp.Expr:
+        """``arc(A, B)``: the shorter arc between two points of one rim of a round solid (the half circle when they are
+        opposite). Only points the solid line puts on a rim (``rim=`` / ``rim2=``)."""
+        rims = self.round.rims if self.round is not None else {}
+        if len(a) != 2 or not all(isinstance(t, str) and t in rims for t in a):
+            raise KernelError(f"arc(A, B) takes two points on a rim of a cylinder, cone or frustum: {rd.show_term(c)}")
+        (r1, t1), (r2, t2) = rims[a[0]], rims[a[1]]
+        if r1 != r2:
+            raise KernelError(f"{rd.show_term(c)}: {a[0]} and {a[1]} are not on the same circle")
+        d = sp.Mod(t1 - t2, 2 * sp.pi)
+        d = g.canon(d if float(d) <= float(sp.pi) else 2 * sp.pi - d)
+        return g.canon((self.round.r if r1 == 0 else self.round.r2) * d)
 
     def _distinct(self, c: Call, *pairs) -> None:
         for p, q in pairs:
@@ -371,6 +395,28 @@ class Solved:
             return rd.spoken(v)
         except rd.ReaderError:
             return rd.approx_spoken(self.number(v))
+
+
+# ---------------------------------------------------------------- round solids (2026-12)
+
+
+def _round_segs(b: Round) -> dict[str, tuple[str, str]]:
+    """The segments of a round solid a lesson may show without a ``seg`` line: the axis (the height), each generatrix
+    through a named rim point (apex to a base point; a base point to the top point at the same angle) and each
+    radius from a centre to a named point of its rim."""
+    out: dict[str, tuple[str, str]] = {b.bottom + b.top: (b.bottom, b.top)}
+    for p, (rim, t) in b.rims.items():
+        if rim == 0:
+            out[b.bottom + p] = (b.bottom, p)
+            if b.kind == "cone":
+                out[b.top + p] = (b.top, p)
+        elif b.kind != "cone":
+            out[b.top + p] = (b.top, p)
+        if rim == 0:
+            for q, (rim2, t2) in b.rims.items():
+                if rim2 == 1 and sp.simplify(sp.Mod(t - t2, 2 * sp.pi)) == 0:
+                    out[p + q] = (p, q)
+    return out
 
 
 # ---------------------------------------------------------------- params
@@ -586,7 +632,11 @@ class Kernel:
 
         _declare_params(st)
         solid = scene.solid
-        st.pts, st.faces = run("solid", solid.line, lambda: build_solid(solid, lambda s: st.scalar(s, solid.line)))
+        if solid.template in ROUND:
+            st.pts, st.round = run("solid", solid.line, lambda: build_round(solid, lambda s: st.scalar(s, solid.line)))
+            st.segs.update(_round_segs(st.round))
+        else:
+            st.pts, st.faces = run("solid", solid.line, lambda: build_solid(solid, lambda s: st.scalar(s, solid.line)))
 
         for d in scene.lets:
             if not POINT.fullmatch(d.name):
@@ -648,8 +698,12 @@ class Kernel:
             checks[d.name] = CheckResult(name=d.name, expected=str(want), got=str(got), ok=same is not False)
 
         num = {k: tuple(round(float(sp.N(x.subs(st.instance), 20)), 6) + 0.0 for x in v) for k, v in st.pts.items()}
+        rb = None
+        if st.round is not None:
+            b = st.round
+            rb = RoundBody(kind=b.kind, bottom=b.bottom, top=b.top, r=st.number(b.r), r2=st.number(b.r2), pts=b.names)
         fig = Fig(kind="solid3d", convex=True, pts=num, faces=st.faces, segs=st.segs,
-                  camera=Camera(**choose_camera(num, st.faces, st.segs)))
+                  camera=Camera(**choose_camera(num, st.faces, st.segs)), round=rb)
         result = KernelResult(
             name=scene.name, fig=fig,
             pts_exact={k: tuple(str(x) for x in v) for k, v in st.pts.items()},

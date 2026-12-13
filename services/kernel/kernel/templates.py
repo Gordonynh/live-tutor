@@ -15,6 +15,11 @@ lies on +x, the base is in z = 0 and counter-clockwise seen from above, the soli
     prism   base=… top=A1,B1,C1 height=h             right prism, top[i] above base[i]
     cuboid  base=rect|square(…) top=… height=h
     cube    base=square(…) top=…                     height = side
+    cylinder base=circle(O; r=…) top=O1 height=h [rim=A(0),B(90)] [rim2=A1(0)]           (2026-12, ``build_round``)
+    cone     base=circle(O; r=…) apex=P height=h|slant=l [rim=…]
+    frustum  base=circle(O; r=…) top=circle(O1; r=…) height=h|slant=l [rim=…] [rim2=…]
+                                                     solids of revolution about the z axis: no faces; the points
+                                                     on the rims are given by their angle in degrees
 
 Faces are counter-clockwise seen from outside: bottom ``[v0, vn-1, …, v1]``, pyramid sides
 ``[apex, vi, vi+1]``, prism top ``[t0, t1, …]`` and sides ``[vi, vi+1, ti+1, ti]``.
@@ -177,3 +182,103 @@ def build_solid(spec: SolidSpec, scalar: Scalar) -> tuple[dict[str, Vec], list[l
     if args:
         raise KernelError(f"solid {spec.template}: unknown argument '{next(iter(args))}'", line)
     return pts, faces
+
+
+# ---------------------------------------------------------------- solids of revolution (2026-12)
+
+ROUND = ("cylinder", "cone", "frustum")
+
+
+class Round:
+    """The exact data of a cylinder / cone / frustum: the axis is the z axis, the base circle (centre ``bottom``,
+    radius ``r``) lies in z = 0 and the top circle (centre ``top``, radius ``r2``) in z = h; a cone has its apex at
+    ``top`` and ``r2`` = 0. ``rims`` maps each point the solid line puts on a rim to (rim, angle): rim 0 is the base
+    circle, 1 the top circle; the angle is exact, in radians, counter-clockwise seen from above from +x."""
+
+    def __init__(self, kind: str, bottom: str, top: str, r: sp.Expr, r2: sp.Expr, h: sp.Expr):
+        self.kind, self.bottom, self.top, self.r, self.r2, self.h = kind, bottom, top, r, r2, h
+        self.rims: dict[str, tuple[int, sp.Expr]] = {}
+
+    @property
+    def slant(self) -> sp.Expr:
+        return canon(sp.sqrt(self.h**2 + (self.r - self.r2) ** 2))
+
+    def lateral(self) -> sp.Expr:
+        return canon(sp.pi * (self.r + self.r2) * self.slant)
+
+    def area(self) -> sp.Expr:
+        return canon(self.lateral() + sp.pi * self.r**2 + sp.pi * self.r2**2)
+
+    def volume(self) -> sp.Expr:
+        return canon(sp.pi * self.h * (self.r**2 + self.r * self.r2 + self.r2**2) / 3)
+
+    @property
+    def names(self) -> list[str]:
+        return [self.bottom, self.top, *self.rims]
+
+
+def build_round(spec: SolidSpec, scalar: Scalar) -> tuple[dict[str, Vec], Round]:
+    """``cylinder base=circle(O; r=…) top=O1 height=h [rim=A(0),B(90)] [rim2=A1(0)]``,
+    ``cone base=circle(O; r=…) apex=P height=h|slant=l [rim=…]``,
+    ``frustum base=circle(O; r=…) top=circle(O1; r=…) height=h|slant=l [rim=…] [rim2=…]``.
+    Returns (points in declaration order: centres / apex first, then the rim points) and the ``Round``."""
+    line, args, kind = spec.line, dict(spec.args), spec.template
+    pts: dict[str, Vec] = {}
+
+    def new_point(name) -> str:
+        if not (isinstance(name, str) and POINT.fullmatch(name) and "'" not in name):
+            raise KernelError(f"'{name}' is not a point name", line)
+        if name in pts:
+            raise KernelError(f"point {name} is defined twice", line)
+        return name
+
+    def circle(c, key: str) -> tuple[str, sp.Expr]:
+        if not isinstance(c, Call) or c.fn != "circle" or len(c.args) != 1 or set(c.kw) != {"r"}:
+            raise KernelError(f"solid {kind} needs {key}=circle(<centre>; r=<radius>)", line)
+        return new_point(c.args[0]), _positive("r", scalar(c.kw["r"]), line)
+
+    bottom, r = circle(args.pop("base", None), "base")
+    pts[bottom] = vec(0, 0, 0)
+    if kind == "cylinder":
+        top, r2 = new_point(args.pop("top", None)), r
+    elif kind == "cone":
+        top, r2 = new_point(args.pop("apex", None)), sp.Integer(0)
+    else:
+        top, r2 = circle(args.pop("top", None), "top")
+        if sp.simplify(r2 - r) == 0:
+            raise KernelError("frustum: the two radii are equal (that is a cylinder)", line)
+    h_text, l_text = args.pop("height", None), args.pop("slant", None)
+    if kind == "cylinder" and l_text is not None:
+        raise KernelError("cylinder: give height=…, its generatrix is the height", line)
+    if (h_text is None) == (l_text is None) or not isinstance(h_text or l_text, str):
+        raise KernelError(f"solid {kind} needs height=… or slant=… (one of them)", line)
+    if h_text is not None:
+        h = _positive("height", scalar(h_text), line)
+    else:
+        l = _positive("slant", scalar(l_text), line)
+        h2 = canon(l**2 - (r - r2) ** 2)
+        if h2.is_positive is False or h2 == 0:
+            raise KernelError(f"{kind}: the slant height must be longer than {'r' if kind == 'cone' else '|r - r2|'}", line)
+        h = canon(sp.sqrt(h2))
+    pts[top] = vec(0, 0, h)
+    body = Round(kind, bottom, top, r, r2, h)
+    for key, rim in (("rim", 0), ("rim2", 1)):
+        items = args.pop(key, None)
+        if items is None:
+            continue
+        if rim == 1 and kind == "cone":
+            raise KernelError("cone: there is no top circle (rim2), the apex is apex=…", line)
+        for it in items if isinstance(items, list) else [items]:
+            if not isinstance(it, Call) or len(it.args) != 1 or it.kw or not isinstance(it.args[0], str):
+                raise KernelError(f"{key}= lists points with their angle in degrees, e.g. {key}=A(0),B(180)", line)
+            name = new_point(it.fn)
+            deg = scalar(it.args[0])
+            if deg.free_symbols:
+                raise KernelError(f"{key}: the angle of {name} must be a number of degrees", line)
+            theta = canon(deg * sp.pi / 180)
+            rr, z = (r, 0) if rim == 0 else (r2, h)
+            pts[name] = canon_vec(vec(rr * sp.cos(theta), rr * sp.sin(theta), z))
+            body.rims[name] = (rim, theta)
+    if args:
+        raise KernelError(f"solid {kind}: unknown argument '{next(iter(args))}'", line)
+    return pts, body

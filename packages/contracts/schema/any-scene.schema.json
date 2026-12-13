@@ -1127,6 +1127,14 @@
       "additionalProperties": false,
       "description": "``net F EBC ECD [h=sqrt(2)]`` in a ``fig N plane2d`` block (2026-12, 展开图): the faces of the solid figure ``F``\nunfolded into one plane, a chain of two or more faces where each face shares an edge with the one before it. The\nfirst face keeps its vertex names; each later face is turned about the edge it shares with the face before it into\nthe plane, and every vertex it brings is a moved copy named with a prime (``D'``; a name already taken gets\nanother prime, ``A''``). The kernel lays the faces out from the solid's exact edge lengths (an isometry of each\nface; the first shared edge upright, the end with the larger z on top, the first face on its left) and adds one\n``poly`` item per face, named by its 2D vertex run (``EBC``, ``ECD'``).\n\nThe parser fills ``solid``, ``faces``, ``given`` and ``line``; before calling the kernel the compiler checks the\nchain against the solid's faces and fills ``names`` (the 2D names, face by face, same order as ``faces``) and\n``coords`` (the solid's exact coordinates of every vertex of the chain, SymPy ``str()``, with the solid's ``param``\nnames left as symbols). ``given`` binds those params to exact scalar expressions (a fact of an earlier figure is\nfolded to its exact value by the compiler); a param the coordinates use must be given.",
       "properties": {
+        "axis": {
+          "description": "lateral net, filled by the compiler: [base centre, top centre or apex] and the round solid's kind, e.g. [\"O\", \"P\", \"cone\"]",
+          "items": {
+            "type": "string"
+          },
+          "title": "Axis",
+          "type": "array"
+        },
         "coords": {
           "additionalProperties": {
             "maxItems": 3,
@@ -1148,6 +1156,14 @@
           "title": "Coords",
           "type": "object"
         },
+        "cut": {
+          "description": "2026-12, lateral net of a round solid (net F side PA): the generatrix cut open, [apex, rim point] or [base rim point, top rim point]; faces is then empty",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cut",
+          "type": "array"
+        },
         "faces": {
           "description": "the faces of the chain in unfolding order, vertex names as written: [[\"E\",\"B\",\"C\"], [\"E\",\"C\",\"D\"]]",
           "items": {
@@ -1166,6 +1182,19 @@
           "description": "param -> exact scalar expression: {\"h\": \"sqrt(2)\"}",
           "title": "Given",
           "type": "object"
+        },
+        "laps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lateral net: how many copies of the lateral surface side by side (laps=2: a string wound twice round a cylinder); absent = 1",
+          "title": "Laps"
         },
         "line": {
           "title": "Line",
@@ -1349,7 +1378,8 @@
             "poly",
             "circ",
             "curve",
-            "angle"
+            "angle",
+            "sector"
           ],
           "title": "Kind",
           "type": "string"
@@ -1788,7 +1818,7 @@
     },
     "SolidSpec": {
       "additionalProperties": false,
-      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``).",
+      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``). 2026-12, solids of revolution: ``base=circle(O; r=1)``, ``top=O1`` /\n``top=circle(O1; r=1)``, and the points on the rims ``rim=A(0),B(180)`` / ``rim2=A1(0)``, each a ``Call`` whose\n``fn`` is the point name and whose one argument is its angle in degrees (counter-clockwise seen from above).",
       "properties": {
         "args": {
           "additionalProperties": {
@@ -1801,7 +1831,14 @@
               },
               {
                 "items": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/Call"
+                    }
+                  ]
                 },
                 "type": "array"
               }
@@ -1821,7 +1858,10 @@
             "prism",
             "cube",
             "cuboid",
-            "bipyramid"
+            "bipyramid",
+            "cylinder",
+            "cone",
+            "frustum"
           ],
           "title": "Template",
           "type": "string"

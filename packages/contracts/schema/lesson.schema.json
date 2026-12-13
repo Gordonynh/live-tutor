@@ -467,7 +467,7 @@
           "type": "boolean"
         },
         "faces": {
-          "description": "faces of the solid, CCW seen from outside",
+          "description": "faces of the solid, CCW seen from outside (empty for a round body)",
           "items": {
             "items": {
               "type": "string"
@@ -503,6 +503,18 @@
           "description": "every named point, solid vertices and derived points",
           "title": "Pts",
           "type": "object"
+        },
+        "round": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoundBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "2026-12: the cylinder / cone / frustum this figure is; absent = a polyhedron"
         },
         "segs": {
           "additionalProperties": {
@@ -3240,8 +3252,24 @@
     },
     "PlaneItem": {
       "additionalProperties": false,
-      "description": "One drawn object of a plane construction, in figure-box coordinates (board px, origin bottom-left, y up).\n\n* seg: ``pts`` = [A, B]; ``path`` empty (drawn between the two points)\n* line: ``pts`` = [A, B]; ``path`` = [[start, end]], the line clipped to the drawing\n* poly: ``pts`` = the vertices in order; ``path`` empty (closed polygon through the points)\n* circ: ``pts`` = [centre] when the centre is a named point, else empty; ``path`` = one closed polyline\n  (first point repeated at the end); ``r`` = radius in board px\n* curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing\n* angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared",
+      "description": "One drawn object of a plane construction, in figure-box coordinates (board px, origin bottom-left, y up).\n\n* seg: ``pts`` = [A, B]; ``path`` empty (drawn between the two points)\n* line: ``pts`` = [A, B]; ``path`` = [[start, end]], the line clipped to the drawing\n* poly: ``pts`` = the vertices in order; ``path`` empty (closed polygon through the points)\n* circ: ``pts`` = [centre] when the centre is a named point, else empty; ``path`` = one closed polyline\n  (first point repeated at the end); ``r`` = radius in board px\n* curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing\n* angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared\n* sector (2026-12, the lateral net of a cone or frustum): ``pts`` = the corners in order (``[P, A, A']`` for a\n  sector, ``[A, A', A1', A1]`` for an annular sector); ``path`` = one closed polyline of the outline (first point\n  repeated at the end); ``arcs`` = the indices i whose boundary piece pts[i] → pts[i+1] is a circular arc, the\n  other pieces are straight (they count as segments, like polygon edges)",
       "properties": {
+        "arcs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "sector: indices i of the arc pieces pts[i] -> pts[i+1]; absent for the other kinds",
+          "title": "Arcs"
+        },
         "at": {
           "anyOf": [
             {
@@ -3272,7 +3300,8 @@
             "poly",
             "circ",
             "curve",
-            "angle"
+            "angle",
+            "sector"
           ],
           "title": "Kind",
           "type": "string"
@@ -4087,6 +4116,59 @@
         "utts"
       ],
       "title": "Qa",
+      "type": "object"
+    },
+    "RoundBody": {
+      "additionalProperties": false,
+      "description": "A solid of revolution (2026-12: ``solid cylinder|cone|frustum``). The axis is vertical (the world z axis\ndirection): the base circle lies in the plane z = z(bottom) with centre ``bottom``, the top circle in\nz = z(top) with centre ``top`` (a cone has an apex there instead, ``r2`` = 0). The page draws the two rims\n(the hidden half dashed), the two silhouette generatrices and nothing else for ``body``; ``Fig.faces`` is empty.",
+      "properties": {
+        "bottom": {
+          "description": "centre of the base circle, a point of Fig.pts",
+          "title": "Bottom",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "cylinder",
+            "cone",
+            "frustum"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "pts": {
+          "description": "the points the solid line names (centres, apex, points on the rims), shown with body",
+          "items": {
+            "type": "string"
+          },
+          "title": "Pts",
+          "type": "array"
+        },
+        "r": {
+          "description": "radius of the base circle",
+          "title": "R",
+          "type": "number"
+        },
+        "r2": {
+          "description": "radius of the top circle: r for a cylinder, 0 for a cone",
+          "title": "R2",
+          "type": "number"
+        },
+        "top": {
+          "description": "centre of the top circle (cylinder, frustum) or the apex (cone), a point of Fig.pts",
+          "title": "Top",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "bottom",
+        "top",
+        "r",
+        "r2",
+        "pts"
+      ],
+      "title": "RoundBody",
       "type": "object"
     },
     "Run": {

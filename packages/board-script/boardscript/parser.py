@@ -39,11 +39,14 @@ FIG_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "calc",
 TEMPLATE_KINDS = frozenset({"solid3d", "plot2d", "chem", "pedigree", "mol3d", "plane2d"})
 TIERS = ("exact", "general")  # v0.5 header `tier <name>`; exact when absent
 
-TEMPLATES = {"pyramid", "prism", "cube", "cuboid", "bipyramid"}
-SOLID_KEYS = {"apex", "apex2", "base", "over", "height", "depth", "top"}
-BASES = {"square", "rect", "rtri", "regtri"}
+TEMPLATES = {"pyramid", "prism", "cube", "cuboid", "bipyramid", "cylinder", "cone", "frustum"}
+ROUND_TEMPLATES = {"cylinder", "cone", "frustum"}  # 2026-12: solids of revolution (rims, generatrices, lateral nets)
+SOLID_KEYS = {"apex", "apex2", "base", "over", "height", "depth", "top", "slant", "rim", "rim2"}
+RIM_KEYS = ("rim", "rim2")  # points on the base / top circle with their angle in degrees: rim=A(0),B(180)
+BASES = {"square", "rect", "rtri", "regtri", "circle"}
 CONSTRUCTORS = {"mid", "foot", "meet", "divide"}
-MEASURES = {"len", "ang", "dihedral", "line_plane", "line_line", "dist", "volume", "area", "cos", "sin", "tan"}
+MEASURES = {"len", "ang", "dihedral", "line_plane", "line_line", "dist", "volume", "area", "cos", "sin", "tan",
+            "lateral", "slant", "arc"}
 PREDICATES = {"perp", "parallel", "coplanar", "eq"}
 OBJECTS = {"plane", "face"}
 GEOM_FNS = BASES | CONSTRUCTORS | MEASURES | PREDICATES | OBJECTS
@@ -959,23 +962,34 @@ def _plane_line(head: str, rest: str, no: int, fig: dict) -> None:
         _check(rest, no, fig, FUNC_FNS)
 
 
-NET_USAGE = "net 要写成「net <立体图名> <面> <面> … [参数=值]」，面是立体的面的顶点连写，如 net F EBC ECD h=sqrt(2)"
+NET_USAGE = ("net 要写成「net <立体图名> <面> <面> … [参数=值]」，面是立体的面的顶点连写，如 net F EBC ECD h=sqrt(2)；"
+             "圆柱、圆锥、圆台的侧面展开写「net <立体图名> side <剪开的母线> [laps=2]」，如 net F side PA、net F side AA1")
 
 
 def _plane_net(rest: str, no: int, fig: dict) -> None:
     """``net F EBC ECD [h=sqrt(2)] [h=W.hc]`` (2026-12, 展开图): the faces of the solid figure ``F``, in unfolding order,
     and values for the solid's params (a scalar expression without spaces, or a fact of an earlier figure). Whether the
-    faces are faces of ``F`` and form a chain is the compiler's (it has the solid); the layout is the kernel's."""
+    faces are faces of ``F`` and form a chain is the compiler's (it has the solid); the layout is the kernel's.
+    ``net F side PA [laps=2]``: the lateral surface of a cylinder / cone / frustum cut open along the generatrix PA
+    (``laps``: copies side by side, 1 to 3)."""
     if fig["net"] is not None:
         raise _Bad("一张图只能有一行 net（一张展开图）")
     words = rest.split()
     if len(words) < 3 or not IDENT_RE.fullmatch(words[0]):
         raise _Bad(NET_USAGE)
     faces: list[list[str]] = []
+    cut: list[str] = []
+    laps: int | None = None
     given: dict[str, str] = {}
-    for w in words[1:]:
+    side = words[1] == "side"
+    for w in words[2 if side else 1:]:
         if "=" in w:
             key, _, val = w.partition("=")
+            if side and key == "laps":
+                if val not in ("1", "2", "3") or laps is not None:
+                    raise _Bad(f"laps= 是展开几圈：1、2 或 3，而不是「{val}」")
+                laps = int(val) if val != "1" else None
+                continue
             if not NAME_RE.fullmatch(key) or not val:
                 raise _Bad(f"net 的参数要写成「名字=值」（值里不要空格），而不是「{w}」")
             if key in given:
@@ -985,15 +999,36 @@ def _plane_net(rest: str, no: int, fig: dict) -> None:
             else:
                 given[key] = _scalar(_tree("m_expr", val).children[0], FUNC_FNS)
             continue
-        if given:
+        if given or laps:
             raise _Bad("net 的参数（名字=值）写在所有的面后面")
         pts = split_points(w)
+        if side:
+            if cut or pts is None or len(pts) != 2 or pts[0] == pts[1] or any(p.endswith("'") for p in pts):
+                raise _Bad(f"net … side 后面是剪开的那条母线（两个点名连写，如 PA、AA1），而不是「{w}」；{NET_USAGE}")
+            cut = pts
+            continue
         if pts is None or len(pts) < 3 or len(set(pts)) != len(pts) or any(p.endswith("'") for p in pts):
             raise _Bad(f"net 的每个面是三个以上不同的顶点连写（立体图里的点名，不带撇），而不是「{w}」；{NET_USAGE}")
         faces.append(pts)
+    if side:
+        if not cut:
+            raise _Bad(f"net … side 要写剪开的母线；{NET_USAGE}")
+        fig["net"] = {"solid": words[0], "faces": [], "cut": cut, "laps": laps, "given": given, "line": no}
+        return
     if len(faces) < 2:
         raise _Bad(f"net 至少要两个面（沿公共棱展开）；{NET_USAGE}")
     fig["net"] = {"solid": words[0], "faces": faces, "given": given, "line": no}
+
+
+def _rim_point(node: Tree | Token, key: str) -> Call:
+    """``A(0)`` in ``rim=A(0),B(180)``: a point on a circle of a solid of revolution and its angle in degrees
+    (counter-clockwise seen from above, 0 along +x). Kept as ``Call(fn=<point>, args=[<angle>])``."""
+    if not (isinstance(node, Tree) and node.data == "call"):
+        raise _Bad(f"{key}= 的每一项是「点名(角度)」，如 {key}=A(0),B(180)（角度是度，从上往下看逆时针）")
+    fn, args, kws = node.children
+    if not POINT_RE.fullmatch(str(fn)) or "'" in str(fn) or kws is not None or args is None or len(args.children) != 1:
+        raise _Bad(f"{key}= 的每一项是「点名(角度)」，如 {key}=A(0),B(180)，而不是「{fn}(…)」")
+    return Call(fn=str(fn), args=[_scalar(args.children[0])])
 
 
 def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
@@ -1008,7 +1043,11 @@ def _solid_line(head: str, rest: str, no: int, fig: dict) -> None:
             key, *vals = item.children
             if key not in SOLID_KEYS or key in args:
                 raise _Bad(f"solid 的参数「{key}」不认识或重复，可用：{'、'.join(sorted(SOLID_KEYS))}")
-            if len(vals) > 1 or key == "top":
+            if key in RIM_KEYS:
+                args[str(key)] = [_rim_point(v, str(key)) for v in vals]
+            elif key == "top" and template in ROUND_TEMPLATES and len(vals) == 1:
+                args[str(key)] = _term(vals[0], {"circle"})
+            elif len(vals) > 1 or key == "top":
                 args[str(key)] = [_scalar(v) for v in vals]
             else:
                 args[str(key)] = _term(vals[0], BASES)

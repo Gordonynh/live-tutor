@@ -69,7 +69,7 @@ args: expr ("," expr)*
 kws:  kw ("," kw)*
 kw:   ID "=" expr
 
-ID:     /[A-Za-z_][A-Za-z0-9_]*'*/      // trailing primes: a moved vertex of an unfolded net (D', A1'')
+ID:     /[A-Za-z_][A-Za-z0-9_]*(?:'+[A-Za-z0-9_]+)*'*/  // primes: moved vertices of an unfolded net (D', A1'', AA'A1'A1)
 NUMBER: /\d+(\.\d+)?/
 QUOTE:  /~"[^"]*"/
 CMP:    ">=" | "<=" | ">" | "<"

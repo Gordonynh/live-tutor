@@ -76,12 +76,19 @@ def entity_list(results: Mapping[str, KernelResult]) -> str:
                 for a, b in zip(face, face[1:] + face[:1]):
                     if f"{b}{a}" not in edges and f"{a}{b}" not in edges:
                         edges.append(f"{a}{b}")
-            parts.append("棱 " + " ".join(f"{name}.{e}" for e in edges))
+            body = fig.get("round")  # 2026-12: a cylinder / cone / frustum (no faces; rims and generatrices)
+            if edges:
+                parts.append("棱 " + " ".join(f"{name}.{e}" for e in edges))
             if fig.get("segs"):
-                parts.append("辅助线 " + " ".join(f"{name}.{s}" for s in fig["segs"]))
-            parts.append("面 " + " ".join(f"{name}.face({','.join(f)})" for f in fig.get("faces", [])))
+                what = "轴、母线、半径和辅助线" if body else "辅助线"
+                parts.append(f"{what} " + " ".join(f"{name}.{s}" for s in fig["segs"]))
+            if fig.get("faces"):
+                parts.append("面 " + " ".join(f"{name}.face({','.join(f)})" for f in fig["faces"]))
             parts.append(f"整体 {name}.body；直角记号 {name}.rt(X,Y,Z)（直角在 Y）；角 {name}.ang(X,Y,Z)")
-            parts.append(f"展开（几个面绕公共棱转平，面的顺序和展开图的 net 行一样）{name}.net(EBC,ECD)")
+            if body:
+                parts.append(f"侧面展开（沿一条母线剪开、卷开摊平，括号里写那条母线，和展开图的 net … side 行一样）{name}.net(PA)")
+            else:
+                parts.append(f"展开（几个面绕公共棱转平，面的顺序和展开图的 net 行一样）{name}.net(EBC,ECD)")
         elif kind == "plot2d":
             parts.append("曲线 " + " ".join(f"{name}.{c}" for c in fig.get("curves", {})))
             if fig.get("pts"):
@@ -102,7 +109,8 @@ def entity_list(results: Mapping[str, KernelResult]) -> str:
         elif kind == "plane2d":  # exact plane constructions and unfolded nets (2026-12: moved vertices are primed, D')
             parts.append("点 " + " ".join(f"{name}.{p}" for p in fig.get("pts", {})))
             items = fig.get("items", {})
-            word = {"seg": "线段", "line": "直线", "poly": "多边形", "circ": "圆", "curve": "曲线", "angle": "角"}
+            word = {"seg": "线段", "line": "直线", "poly": "多边形", "sector": "扇形（侧面展开图）", "circ": "圆",
+                    "curve": "曲线", "angle": "角"}
             for k, w in word.items():
                 names = [n for n, it in items.items() if it.get("kind") == k]
                 if names:

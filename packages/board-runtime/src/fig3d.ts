@@ -1,7 +1,8 @@
 // 3D figures without WebGL: orthographic projection, analytic hidden-edge rule for convex solids,
 // and a pure (fig, state) → SVG markup renderer. Camera convention: docs/handoff/WP0.md §4.
 import type { Camera, Fig, MarkRel, Op, Vec3 } from '@lt/contracts';
-import { netMoved, netPose, splitNetPts, type NetPose } from './net3d';
+import { netMoved, netPose, splitNetPts } from './net3d';
+import { rimRuns, roundGeo, roundSamples, roundSegVisible, sideCut, sidePose, sidePoint, silhouettes, toViewer } from './round3d';
 import { typesetMath, mathMarkup } from './typeset';
 import { clamp, clamp01, easeInOut, easeOut, esc, f2 } from './util';
 
@@ -137,8 +138,10 @@ export function classifySegs(fig: Fig, cam: Camera = fig.camera): Record<string,
   const front = frontFaces(fig, cam);
   const edges = solidEdges(fig);
   const out: Record<string, 'solid' | 'dashed'> = {};
+  const d = toViewer(cam);
   const put = (a: string, b: string): void => {
-    out[segKey(a, b)] = segVisible(fig, a, b, front, edges) ? 'solid' : 'dashed';
+    const vis = fig.round ? roundSegVisible(fig, a, b, d) : segVisible(fig, a, b, front, edges);
+    out[segKey(a, b)] = vis ? 'solid' : 'dashed';
   };
   for (const e of edges.values()) put(e.a, e.b);
   for (const [a, b] of Object.values(fig.segs)) put(a, b);
@@ -146,7 +149,7 @@ export function classifySegs(fig: Fig, cam: Camera = fig.camera): Record<string,
 }
 
 export function figExtent(fig: Fig): number {
-  const ps = Object.values(fig.pts);
+  const ps = [...Object.values(fig.pts), ...roundSamples(fig)];
   let m = 0;
   for (let i = 0; i < 3; i++) m = Math.max(m, Math.max(...ps.map((p) => p[i]!)) - Math.min(...ps.map((p) => p[i]!)));
   return m || 1;
@@ -166,6 +169,8 @@ export interface FigState {
   meas: Map<string, { a: string; b: string; tex: string; p: number }>;
   /** unfolding nets (`net(…)` entities) and their progress */
   nets: Map<string, { faces: string[][]; p: number }>;
+  /** 2026-12: progress of `body` on a round solid (its rims and silhouettes; Fig.round) */
+  body: number;
   /** entities being flashed, with intensity 0..1 */
   pulses: { ent: Ent; v: number }[];
 }
@@ -174,7 +179,7 @@ export interface FigState {
 export const pulseLevel = (p: number): number => (p <= 0 || p >= 1 ? 0 : 0.5 - 0.5 * Math.cos(4 * Math.PI * p));
 
 export function figState(fig: Fig, ops: Iterable<readonly [FigOp, number]>): FigState {
-  const st: FigState = { cam: { ...fig.camera }, pts: new Map(), segs: new Map(), faces: new Map(), marks: new Map(), meas: new Map(), nets: new Map(), pulses: [] };
+  const st: FigState = { cam: { ...fig.camera }, pts: new Map(), segs: new Map(), faces: new Map(), marks: new Map(), meas: new Map(), nets: new Map(), body: 0, pulses: [] };
   const showPt = (name: string, p: number): void => {
     if (fig.pts[name]) st.pts.set(name, Math.max(st.pts.get(name) ?? 0, p));
   };
@@ -196,6 +201,10 @@ export function figState(fig: Fig, ops: Iterable<readonly [FigOp, number]>): Fig
     else {
       for (const e of solidEdges(fig).values()) showSeg(e.a, e.b, p);
       for (const f of fig.faces) for (const v of f) showPt(v, p);
+      if (fig.round) {
+        st.body = Math.max(st.body, p);
+        for (const v of fig.round.pts) showPt(v, p);
+      }
     }
   };
   for (const [op, p] of ops) {
@@ -268,7 +277,7 @@ export interface FigFit {
  * camera, which is centred in the block), so dragging turns it about `center` without rescaling.
  */
 export function figFit(fig: Fig, w: number, h: number, extra: readonly Vec3[] = []): FigFit {
-  const ps = [...Object.values(fig.pts), ...extra];
+  const ps = [...Object.values(fig.pts), ...roundSamples(fig), ...extra];
   const center = [0, 1, 2].map((i) => (Math.max(...ps.map((p) => p[i]!)) + Math.min(...ps.map((p) => p[i]!))) / 2) as Vec3;
   const qs = ps.map((p) => project(p, fig.camera));
   const [x0, x1, y0, y1] = [Math.min(...qs.map((q) => q.x)), Math.max(...qs.map((q) => q.x)), Math.min(...qs.map((q) => q.y)), Math.max(...qs.map((q) => q.y))];
@@ -291,6 +300,19 @@ function labelMarkup(name: string, x: number, y: number, opacity: number, color:
   return `<text x="${f2(x)}" y="${f2(y)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman',Times,serif" font-size="17" font-style="italic" fill="${color}" stroke="${FIG_COLORS.halo}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke" opacity="${f2(opacity)}">${esc(m?.[1] ?? name)}${sub}${primes}</text>`;
 }
 
+/** A net entity at progress t: its pieces (polygons in 3D) and its named points that are not drawn by the solid
+ * (moved copies; on a round solid every point of the lateral net). Null when the entity does not fit the figure. */
+export function netShape(fig: Fig, faces: readonly (readonly string[])[], t: number): { polys: { pts: Vec3[]; name: string }[]; moved: { name: string; at: Vec3 }[] } | null {
+  if (fig.round) {
+    const cut = faces.length === 1 ? sideCut(fig, faces[0]!) : null;
+    const pose = cut && sidePose(fig, cut, t);
+    return pose ? { polys: [{ pts: pose.outline, name: cut!.join('') }], moved: pose.pts } : null;
+  }
+  if (!faces.every((f) => f.length >= 3 && f.every((v) => fig.pts[v]))) return null;
+  const pose = netPose(fig, faces, t);
+  return { polys: pose.faces.map((f) => ({ pts: f.pts, name: f.names.join('') })), moved: netMoved(pose) };
+}
+
 /** SVG markup of the figure in a `w × h` box. Pure: same (fig, state, view) → same string. */
 export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   const C = FIG_COLORS;
@@ -298,9 +320,9 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   const flat: Vec3[] = []; // where the nets the lesson unfolds end up: the fit keeps room for them all along
   for (const s of view.used ?? []) {
     const e = parseEnt(s);
-    if (e?.t === 'net' && e.faces.every((f) => f.every((v) => fig.pts[v]))) flat.push(...netPose(fig, e.faces, 1).faces.flatMap((f) => f.pts));
+    if (e?.t === 'net') flat.push(...(netShape(fig, e.faces, 1)?.polys.flatMap((f) => f.pts) ?? []));
   }
-  for (const n of st.nets.values()) if (n.faces.every((f) => f.every((v) => fig.pts[v]))) flat.push(...netPose(fig, n.faces, 1).faces.flatMap((f) => f.pts));
+  for (const n of st.nets.values()) flat.push(...(netShape(fig, n.faces, 1)?.polys.flatMap((f) => f.pts) ?? []));
   const { scale, center, ox, oy } = figFit(fig, view.w, view.h, flat);
   const c0 = project(center, cam);
   const toScreen = (p: Vec3): P2 => {
@@ -322,6 +344,28 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   // segments: hidden ones first so solid lines paint over them
   const drawn: { a: P2; b: P2 }[] = [];
   const solid: string[] = [];
+  const toward = toViewer(cam);
+  const geo = roundGeo(fig);
+  if (geo && st.body > 0) {
+    // a round solid: the rims (hidden stretches dashed) and the silhouette generatrices
+    const e = easeOut(st.body);
+    const polyline = (ps: Vec3[]): string => ps.map((q) => { const s2 = toScreen(q); return `${f2(s2.x)},${f2(s2.y)}`; }).join(' ');
+    for (const rim of geo.kind === 'cone' ? [0] as const : [0, 1] as const) {
+      for (const run of rimRuns(geo, rim, toward, e)) {
+        const sp = run.pts.map(toScreen);
+        for (let i = 0; i + 1 < sp.length; i += 4) drawn.push({ a: sp[i]!, b: sp[Math.min(i + 4, sp.length - 1)]! });
+        if (run.vis) solid.push(`<polyline data-rim="${rim}" points="${polyline(run.pts)}" fill="none" stroke="${C.ink}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+        else out.push(`<polyline data-rim="${rim}" points="${polyline(run.pts)}" fill="none" stroke="${C.hidden}" stroke-width="1.4" stroke-dasharray="5 4.5"/>`);
+      }
+    }
+    for (const th of silhouettes(geo, toward)) {
+      const [a, b] = [toScreen(sidePoint(geo, th, 0)), toScreen(sidePoint(geo, th, 1))];
+      const tip = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
+      drawn.push({ a, b: tip });
+      solid.push(`<line data-silhouette="1" x1="${f2(a.x)}" y1="${f2(a.y)}" x2="${f2(tip.x)}" y2="${f2(tip.y)}" stroke="${C.ink}" stroke-width="2" stroke-linecap="round"/>`);
+    }
+  }
+  const visible = (a: string, b: string): boolean => (fig.round ? roundSegVisible(fig, a, b, toward) : segVisible(fig, a, b, front, edges));
   for (const [key, s] of st.segs) {
     const [a, b] = [S(s.a), S(s.b)];
     const e = easeOut(s.p);
@@ -329,21 +373,21 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
     drawn.push({ a, b: tip });
     const isEdge = edges.has(key);
     const line = `x1="${f2(a.x)}" y1="${f2(a.y)}" x2="${f2(tip.x)}" y2="${f2(tip.y)}" stroke-linecap="round"`;
-    if (segVisible(fig, s.a, s.b, front, edges)) solid.push(`<line ${line} stroke="${isEdge ? C.ink : C.aux}" stroke-width="${isEdge ? 2 : 1.8}"/>`);
+    if (visible(s.a, s.b)) solid.push(`<line ${line} stroke="${isEdge ? C.ink : C.aux}" stroke-width="${isEdge ? 2 : 1.8}"/>`);
     else out.push(`<line ${line} stroke="${isEdge ? C.hidden : C.aux}" stroke-opacity="${isEdge ? 1 : 0.8}" stroke-width="1.4" stroke-dasharray="5 4.5"/>`);
   }
   out.push(...solid);
 
   // unfolding nets: the chain turning about its hinges into the first face's plane, outlined in the auxiliary colour;
   // the moved copies of vertices get their primed names as the turn ends
-  const netDrawn: { pose: NetPose; p: number }[] = [];
+  const netDrawn: { moved: { name: string; at: Vec3 }[]; pts: Vec3[]; p: number }[] = [];
   for (const n of st.nets.values()) {
-    if (!n.faces.every((f) => f.every((v) => fig.pts[v]))) continue;
-    const pose = netPose(fig, n.faces, easeInOut(n.p));
-    netDrawn.push({ pose, p: n.p });
-    pose.faces.forEach((f, k) => {
+    const shape = netShape(fig, n.faces, easeInOut(n.p));
+    if (!shape) continue;
+    netDrawn.push({ moved: shape.moved, pts: shape.polys.flatMap((f) => f.pts), p: n.p });
+    shape.polys.forEach((f, k) => {
       const pts = f.pts.map((q) => { const s2 = toScreen(q); return `${f2(s2.x)},${f2(s2.y)}`; }).join(' ');
-      out.push(`<polygon data-net="${esc(f.names.join(''))}" points="${pts}" fill="${C.face}" fill-opacity="${f2((k ? 0.16 : 0.1) * clamp01(n.p * 3))}" stroke="${C.aux}" stroke-width="1.8" stroke-linejoin="round" stroke-opacity="${f2(clamp01(n.p * 3))}"/>`);
+      out.push(`<polygon data-net="${esc(f.name)}" points="${pts}" fill="${C.face}" fill-opacity="${f2((k || fig.round ? 0.16 : 0.1) * clamp01(n.p * 3))}" stroke="${C.aux}" stroke-width="1.8" stroke-linejoin="round" stroke-opacity="${f2(clamp01(n.p * 3))}"/>`);
       for (let i = 0; i < f.pts.length; i++) {
         const [a, b] = [toScreen(f.pts[i]!), toScreen(f.pts[(i + 1) % f.pts.length]!)];
         drawn.push({ a, b });
@@ -407,13 +451,20 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
       const line = `x1="${f2(pa.x)}" y1="${f2(pa.y)}" x2="${f2(pb.x)}" y2="${f2(pb.y)}" stroke="${C.pulse}" stroke-linecap="round"`;
       out.push(`<line ${line} stroke-width="${f2(7 + 6 * v)}" stroke-opacity="${f2(0.28 * v)}"/>`, `<line ${line} stroke-width="${f2(2.2 + 1.6 * v)}" stroke-opacity="${f2(v)}"/>`);
     };
-    if (ent.t === 'net' && ent.faces.every((f) => f.every((v) => fig.pts[v]))) {
+    if (ent.t === 'net') {
       const p = st.nets.get(ent.faces.map((f) => f.join('')).join(','))?.p ?? 1;
-      for (const f of netPose(fig, ent.faces, easeInOut(p)).faces)
+      for (const f of netShape(fig, ent.faces, easeInOut(p))?.polys ?? [])
         out.push(`<polygon points="${f.pts.map((q) => { const s2 = toScreen(q); return `${f2(s2.x)},${f2(s2.y)}`; }).join(' ')}" fill="${C.pulse}" fill-opacity="${f2(0.22 * v)}" stroke="${C.pulse}" stroke-opacity="${f2(v)}" stroke-width="2" stroke-linejoin="round"/>`);
     }
     if (ent.t === 'seg') glow(ent.a, ent.b);
-    else if (ent.t === 'body') for (const e of edges.values()) glow(e.a, e.b);
+    else if (ent.t === 'body' && geo) {
+      const line = (ps: Vec3[]): void => {
+        const d = ps.map((q, i) => { const s2 = toScreen(q); return `${i ? 'L' : 'M'}${f2(s2.x)} ${f2(s2.y)}`; }).join('');
+        out.push(`<path d="${d}" fill="none" stroke="${C.pulse}" stroke-linecap="round" stroke-width="${f2(7 + 6 * v)}" stroke-opacity="${f2(0.28 * v)}"/>`, `<path d="${d}" fill="none" stroke="${C.pulse}" stroke-linecap="round" stroke-width="${f2(2.2 + 1.6 * v)}" stroke-opacity="${f2(v)}"/>`);
+      };
+      for (const rim of geo.kind === 'cone' ? [0] as const : [0, 1] as const) line(rimRuns(geo, rim, toward).flatMap((r) => r.pts));
+      for (const th of silhouettes(geo, toward)) line([sidePoint(geo, th, 0), sidePoint(geo, th, 1)]);
+    } else if (ent.t === 'body') for (const e of edges.values()) glow(e.a, e.b);
     else if (ent.t === 'pt' && fig.pts[ent.p]) {
       const q = S(ent.p);
       out.push(`<circle cx="${f2(q.x)}" cy="${f2(q.y)}" r="${f2(5 + 5 * v)}" fill="${C.pulse}" fill-opacity="${f2(0.25 * v)}" stroke="${C.pulse}" stroke-opacity="${f2(v)}" stroke-width="1.5"/>`);
@@ -449,12 +500,12 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   }
 
   // the moved copies of an unfolding net: a dot and the primed name, away from the net's middle
-  for (const { pose, p } of netDrawn) {
-    const all = pose.faces.flatMap((f) => f.pts.map(toScreen));
+  for (const { moved, pts, p } of netDrawn) {
+    const all = pts.map(toScreen);
     const mid = { x: all.reduce((a, q) => a + q.x, 0) / (all.length || 1), y: all.reduce((a, q) => a + q.y, 0) / (all.length || 1) };
     const show = clamp01((p - 0.7) / 0.3);
     if (show <= 0) continue;
-    for (const m of netMoved(pose)) {
+    for (const m of moved) {
       const q = toScreen(m.at);
       const d = Math.hypot(q.x - mid.x, q.y - mid.y) || 1;
       const [lx, ly] = [q.x + ((q.x - mid.x) / d) * 15, q.y + ((q.y - mid.y) / d) * 15];

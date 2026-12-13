@@ -92,6 +92,14 @@ and the vet layer can check the formulas that use it (g07: only ``p`` was asked,
 Prep harness, phase 4 (docs/PREP-HARNESS.md §3 step F, §11 item 23): ``review@v1`` (role ``task``): one stanza that passed
 its checks, its scheme part and the stanza before it → ``{skip, repeat, off_brief, unclear}``, each a short remark or empty.
 Record-only (``harness/review.py``): never a repair, never in front of a push.
+
+圆柱、圆锥 (2026-12, docs/V05-ARCH.md §2.3.4): ``fig@v6``, ``scheme@v8``, ``stanza@v7`` and ``script@v8`` are the files
+before plus the solids of revolution: ``solid cylinder|cone|frustum`` with the points on the rims (``rim=A(0)``), their
+measures (``lateral`` ``slant`` ``arc``, ``area`` / ``volume`` of ``body``), the lateral net ``net F side PA`` (a sector,
+a rectangle or an annular sector; the cut's points twice, A and A'), the scheme's solve part saying along which
+generatrix it is cut and where the sector angle / the rectangle's length come from, and the stanza showing
+``F.net(PA)`` (the surface unrolling in the 3D view) before the flat net. The cheat sheet gains the same. Same inputs and
+markers; the older files stay readable.
 """
 
 from __future__ import annotations
@@ -247,7 +255,7 @@ def cheatsheet(layer: str = "all") -> str:
             "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法；角默认是角度制，读作「一百二十度」、写 120°，"
             "{=F.x:rad} 才取弧度），{?F.c1} 念出一条已证的断言",
             "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
-            "F.net(EBC,ECD)（立体图上这几个面绕公共棱转平）、展开图 N.BD'；"
+            "F.net(EBC,ECD)（立体图上这几个面绕公共棱转平）、F.net(PA)（圆柱、圆锥的侧面沿母线 PA 剪开摊平）、展开图 N.BD'；"
             "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
             "【当场演算】% 行，语句与 calc 块相同，块名固定 Z：% let t = F.be（导入事实的精确值）；"
             "% ask u = sqrt(t)；% 行里只能写 0、1 和题目原文里的数；讲稿和板书用 {=Z.u}",
@@ -258,6 +266,10 @@ def cheatsheet(layer: str = "all") -> str:
         *[f"  {kind}：{' / '.join(heads)}（必需：{p.REQUIRED[kind]}）" for kind, heads in p.KIND_HEADS.items()],
         "  模板图（精确档）：" + j(p.TEMPLATE_KINDS) + "；calc / line1d / diagram 两档都能用",
         "  solid3d 模板：" + j(p.TEMPLATES) + "；底面：" + j(p.BASES) + "；模板参数键：" + j(p.SOLID_KEYS),
+        "  圆柱 / 圆锥 / 圆台：solid cylinder base=circle(O; r=1) top=O1 height=h；solid cone base=circle(O; r=1) apex=P "
+        "slant=3（或 height=）；solid frustum base=circle(O; r=2) top=circle(O1; r=1) height=h；圆周上的点 rim=A(0),B(180)"
+        "（下底面）、rim2=A1(0)（上底面），括号里是角度（度，从上往下看逆时针，不受规则 2 限制）；度量 lateral(body) 侧面积、"
+        "area(body) 表面积、volume(body)、slant(body) 母线长、arc(A, B) 劣弧长；轴、母线、半径不写 seg 也能 show",
         "  solid3d 构造子（let）：" + j(p.CONSTRUCTORS) + "；度量（ask）：" + j(p.MEASURES)
         + "；关系（prove）：" + j(p.PREDICATES) + "；对象：" + j(p.OBJECTS),
         "  plot2d 度量：" + j(p.PLOT_MEASURES) + "；关系：" + j(p.PLOT_PREDICATES) + "；函数体可用：" + j(p.FUNC_FNS),
@@ -275,7 +287,9 @@ def cheatsheet(layer: str = "all") -> str:
         "  plane2d 展开图（表面上的最短路程、把侧面展开）：第一行 net F EBC ECD h=W.hc：立体图 F 的面按展开顺序写，"
         "相邻两个面共一条棱；第一个面的点名不变，后面的面转下来带来的点加撇（D'，再转出一次是 D''）；立体图的 param "
         "要给值（h=sqrt(2) 或 calc 的事实 h=W.hc）；坐标由内核从棱长算出，有 net 的图不写 pt。之后照常 seg BD'、"
-        "angle t B E D'、ask bd = len(B, D')、ask a = ang(B, E, D')；面是多边形实体 N.EBC、N.ECD'",
+        "angle t B E D'、ask bd = len(B, D')、ask a = ang(B, E, D')；面是多边形实体 N.EBC、N.ECD'；"
+        "圆柱、圆锥、圆台的侧面写 net F side PA（side 后面写剪开的母线：圆锥 PA、圆柱和圆台 AA1；laps=2 绕两圈）：圆锥是扇形 "
+        "N.PAA'，圆柱是矩形、圆台是扇环 N.AA'A1'A1，剪开处的点出现两次（A、A'），侧面上的其他点按位置放好",
         "  点名：一个大写字母加可选数字（A、A1），展开图里转下来的点带撇（D'、A1'）；两个点名连写是线段（PC、A1M、BD'）；"
         "坐标字面量只许写在 diagram 块里，模板图里没有坐标字面量。",
     ]
@@ -298,7 +312,8 @@ def cheatsheet(layer: str = "all") -> str:
         "  槽位：{=F.x} 取内核算出的值（讲稿里念成中文读法；角默认是角度制，读作「一百二十度」、写 120°，"
         "{=F.x:rad} 才取弧度），{?F.c1} 念出一条已证的断言",
         "  引用：F.P、F.PC、F.face(P,A,C)、F.ang(B,E,D)、F.rt(B,E,P)（直角在中间那个点）、F.body、"
-        "F.net(EBC,ECD)（立体图上这几个面绕公共棱转下来摊平，面的顺序和 net 行一样）；展开图 N.EBC、N.BD'、N.D'；"
+        "F.net(EBC,ECD)（立体图上这几个面绕公共棱转下来摊平，面的顺序和 net 行一样）、F.net(PA)（圆柱、圆锥、圆台的侧面"
+        "沿母线 PA 剪开、卷开摊平）；展开图 N.EBC、N.BD'、N.D'、N.PAA'；"
         "材料 D1.q1.L2 ~\"引文\"（引文与该行原文一字不差）",
         "  保留的问答分支：qa _fallback（兜底，不带触发短语）、qa _filler（垫话，不带触发短语）",
     ]

@@ -298,6 +298,11 @@ def _measure_solid(fig, ent: str):
     xy = _solid_xy(fig)
     if ent in xy:
         return 0, 1  # a dot and its name
+    if ent == "body" and getattr(fig, "round", None) is not None:  # 2026-12: two rims (one for a cone) and two silhouettes
+        b = fig.round
+        k = FIG_PX / max(2 * max(b.r, b.r2), abs(fig.pts[b.top][2] - fig.pts[b.bottom][2]), 1e-9)
+        h = abs(fig.pts[b.top][2] - fig.pts[b.bottom][2]) * k
+        return (2 * math.pi * (b.r + b.r2) * k * 0.6 + 2 * h), len(b.pts)
     if ent == "body":
         edges = {frozenset(pair) for face in fig.faces for pair in zip(face, face[1:] + face[:1])}
         verts = {p for face in fig.faces for p in face}

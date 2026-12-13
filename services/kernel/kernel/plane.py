@@ -126,6 +126,11 @@ class Solved:
     verdicts: dict[str, bool | None] = field(default_factory=dict)
     names: dict[str, int] = field(default_factory=dict)  # every name -> its line (one namespace per figure)
     warnings: list[str] = field(default_factory=list)
+    # 2026-12, the lateral net of a cone / frustum: item name -> corners and the arc pieces {i: (cx, cy, r, a0, a1)}
+    # (numeric, the arc from angle a0 to a1 about (cx, cy), maths units)
+    sectors: dict[str, tuple[list[str], dict[int, tuple[float, float, float, float, float]]]] = \
+        field(default_factory=dict)
+    sector_area: dict[str, sp.Expr] = field(default_factory=dict)  # exact area of each sector item
 
     # ------------------------------------------------------------ terms
 
@@ -393,6 +398,8 @@ class Solved:
         if fn == "area":
             if len(a) == 1 and isinstance(a[0], str) and a[0] in self.circles:
                 return sp.pi * self.circles[a[0]].r2
+            if len(a) == 1 and isinstance(a[0], str) and a[0] in self.sector_area:
+                return self.sector_area[a[0]]
             names = rd.split_points(a[0]) if len(a) == 1 and isinstance(a[0], str) else a
             if len(names) < 3 or (len(a) == 1 and "".join(names) != a[0]):
                 raise bad
@@ -784,7 +791,21 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
     items: list = []
 
     for line, what, d in sorted(steps, key=lambda s: s[0]):  # source order; the sort is stable
-        if what == "net":
+        if what == "net" and d.cut:  # 2026-12: the lateral surface of a cylinder / cone / frustum
+            placed, outline, arcs, area = run(f"net {d.solid}", line, lambda d=d: unfold_round(st, d))
+            for name, v in placed.items():
+                _claim(st, name, line, point=True)
+                st.pts[name] = v
+            kind = "sector" if arcs else "poly"
+            item = PlaneItemDecl(name="".join(outline), kind=kind, pts=outline, expr=None, right=False, line=line)
+            if arcs:
+                st.sectors[item.name] = (outline, arcs)
+                st.sector_area[item.name] = area
+                st.polys[item.name] = list(outline)
+            else:
+                _item(st, item, run)
+            items.append(item)
+        elif what == "net":
             placed = run(f"net {d.solid}", line, lambda d=d: unfold(st, d))
             for name, v in placed.items():
                 _claim(st, name, line, point=True)
@@ -931,6 +952,125 @@ def unfold(st: Solved, net: NetDecl) -> dict[str, g.Vec]:
                 raise KernelError(f"net：点名 {name[v]} 用了两次", net.line)
             out[name[v]] = place(pa, pb, d2(v, a), d2(v, b), side)
     return out
+
+
+def _exact_angle(x: sp.Expr, y: sp.Expr) -> sp.Expr:
+    """The polar angle of (x, y), exact: a rational multiple of pi when it is one (an angle written in whole or decimal
+    degrees comes back as one even when ``atan2`` cannot simplify cos / sin of it), else ``atan2``."""
+    raw = sp.atan2(y, x)
+    if raw.is_Rational or (raw / sp.pi).is_Rational or g.is_fast():
+        return g.canon(raw)
+    v = sp.N(raw, 40)
+    q = sp.nsimplify(float(v / sp.pi), rational=True, tolerance=1e-13)
+    if q.q <= 3600 and abs(sp.N(q * sp.pi - v, 40)) < 1e-30:
+        return q * sp.pi
+    return raw
+
+
+def unfold_round(st: Solved, net: NetDecl) -> tuple[dict[str, g.Vec], list[str], dict[int, tuple], sp.Expr]:
+    """The lateral surface of a cylinder, cone or frustum cut along one generatrix (``net F side PA``) and laid flat,
+    ``laps`` copies side by side. Returns the exact 2D position of every name of ``net.names[0]`` (a point of the
+    solid on the lateral surface, the copy on lap k carrying k primes; a point on the cut also gets the copy at the far
+    end, laps primes), the corners of the outline in order, its arc pieces (empty for the cylinder's rectangle) and its
+    exact area.
+
+    Layout: going round the solid counter-clockwise seen from above is going right in the net. Cylinder: the cut's
+    base end at the origin, the rectangle 2·pi·r·laps wide and h high. Cone: the apex at the origin, the sector (radius
+    the slant height l, angle 2·pi·r/l per lap) opening downwards, symmetric about the vertical; frustum: the annular
+    sector about the apex of the cone it was cut from (opening upwards when the top circle is the larger)."""
+    line = net.line
+    if len(net.cut) != 2 or len(net.axis) != 3 or len(net.names) != 1:
+        raise KernelError("net 侧面展开：编译器没有填好 cut / axis / names", line)
+    given = {k: st.scalar(v, line) for k, v in net.given.items()}
+    P3: dict[str, g.Vec] = {}
+    for v, xyz in net.coords.items():
+        try:
+            P3[v] = g.vec(*(parse_text(c, given.get, line) for c in xyz))
+        except KernelError:
+            P3[v] = None
+        if P3[v] is None or any(c.free_symbols for c in P3[v]):
+            raise KernelError(f"net：立体图 {net.solid} 的点 {v} 还含参数，展开图要给出参数的值（如 h=…）", line)
+    bottom, top, kind = net.axis
+    for v in (bottom, top, *net.cut):
+        if v not in P3:
+            raise KernelError(f"net：没有点 {v} 的坐标", line)
+    laps = net.laps or 1
+    O, T = P3[bottom], P3[top]
+    h = g.canon(T[2] - O[2])
+
+    def radial(p: g.Vec) -> sp.Expr:
+        return g.canon(sp.sqrt((p[0] - O[0]) ** 2 + (p[1] - O[1]) ** 2))
+
+    a, b = net.cut
+    base = b if kind == "cone" else a
+    r = radial(P3[base])
+    r2 = sp.Integer(0) if kind == "cone" else radial(P3[b]) if kind == "frustum" else r
+    theta0 = _exact_angle(P3[base][0] - O[0], P3[base][1] - O[1])
+    slant = g.canon(sp.sqrt(h**2 + (r - r2) ** 2))
+    two_pi = 2 * sp.pi
+
+    def where(name: str) -> tuple[sp.Expr, sp.Expr]:
+        """(u, t): the angle walked round the axis from the cut, laps included, and the height share 0..1."""
+        src = name.rstrip("'")
+        k = len(name) - len(src)
+        if src not in P3:
+            raise KernelError(f"net：{name} 不是立体图 {net.solid} 的点", line)
+        p = P3[src]
+        t = g.canon((p[2] - O[2]) / h)
+        if _polarity(t) < 0 or _polarity(t - 1) > 0 or g.zero3(radial(p) - (r + (r2 - r) * t)) is not True:
+            raise KernelError(f"net：点 {src} 不在{'圆柱' if kind == 'cylinder' else '圆锥' if kind == 'cone' else '圆台'}的侧面上", line)
+        if kind == "cone" and g.zero3(t - 1) is True:
+            if k:
+                raise KernelError(f"net：顶点 {src} 在展开图里只有一个", line)
+            return sp.Integer(0), sp.Integer(1)
+        d = g.canon(sp.Mod(_exact_angle(p[0] - O[0], p[1] - O[1]) - theta0, two_pi))
+        on_cut = g.zero3(d) is True
+        if k > laps or (k == laps and not on_cut):
+            raise KernelError(f"net：{name} 的撇太多（展开 {laps} 圈，点在第几圈就带几撇）", line)
+        return g.canon((0 if on_cut else d) + two_pi * k), t
+
+    out: dict[str, g.Vec] = {}
+    arcs: dict[int, tuple] = {}
+    end = "'" * laps
+    if kind == "cylinder":
+        for name in net.names[0]:
+            u, t = where(name)
+            out[name] = g.vec(g.canon(r * u), g.canon(h * t), 0)
+        outline = [a, a + end, b + end, b]
+        area = g.canon(two_pi * r * laps * h)
+    else:
+        tilt = 1 if _polarity(r - r2) > 0 else -1  # the apex is above the base: the fan opens downwards
+        R0 = g.canon(slant * r / sp.Abs(r - r2))  # apex to the base rim (the cone's slant height)
+        R1 = g.canon(slant * r2 / sp.Abs(r - r2))
+        alpha = g.canon(two_pi * r / R0)  # angle of one lap in the net
+        start = -tilt * sp.pi / 2 - tilt * laps * alpha / 2
+
+        def at(u: sp.Expr, t: sp.Expr) -> g.Vec:
+            psi = start + tilt * u * alpha / two_pi
+            rho = g.canon(R0 + (R1 - R0) * t)
+            return g.canon_vec(g.vec(rho * sp.cos(psi), rho * sp.sin(psi), 0))
+
+        for name in net.names[0]:
+            out[name] = at(*where(name))
+        a0, a1 = _num(start), _num(start + tilt * laps * alpha)
+        area = g.canon(laps * alpha * (R0**2 - R1**2) / 2)
+        if kind == "cone":
+            outline = [a, b, b + end]
+            arcs[1] = (0.0, 0.0, _num(R0), a0, a1)
+        else:
+            outline = [a, a + end, b + end, b]
+            arcs[0] = (0.0, 0.0, _num(R0), a0, a1)
+            arcs[2] = (0.0, 0.0, _num(R1), a1, a0)
+    for v in outline:
+        if v not in out:
+            raise KernelError(f"net：展开图的角上的点 {v} 没有算出来（编译器没有填好 names）", line)
+    return out, outline, arcs, area
+
+
+def _arc_line(arc: tuple[float, float, float, float, float]) -> list[tuple[float, float]]:
+    cx, cy, rr, a0, a1 = arc
+    n = max(12, min(144, math.ceil(abs(a1 - a0) / (2 * math.pi) * 144)))
+    return [(cx + rr * math.cos(a0 + (a1 - a0) * k / n), cy + rr * math.sin(a0 + (a1 - a0) * k / n)) for k in range(n + 1)]
 
 
 def _item(st: Solved, d, run) -> None:
@@ -1195,6 +1335,10 @@ def figure(st: Solved, items: list) -> PlaneFig:
     circ = {k: ((_num(c.centre[0]), _num(c.centre[1])), _num(c.r)) for k, c in st.circles.items()}
     xs = [p[0] for p in num.values()] + [c[0] + s * r for c, r in circ.values() for s in (-1, 1)]
     ys = [p[1] for p in num.values()] + [c[1] + s * r for c, r in circ.values() for s in (-1, 1)]
+    for _, arcs in st.sectors.values():
+        for arc in arcs.values():
+            xs += [p[0] for p in _arc_line(arc)]
+            ys += [p[1] for p in _arc_line(arc)]
     if scene.axes:
         xs.append(0.0)
         ys.append(0.0)
@@ -1229,6 +1373,16 @@ def figure(st: Solved, items: list) -> PlaneFig:
             ring = [px((cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n))) for k in range(n)]
             it.update(pts=[st.circles[d.name].centre_name] if st.circles[d.name].centre_name else [],
                       path=[ring + [ring[0]]], r=snap(rp))
+        elif d.kind == "sector":
+            corners, arcs = st.sectors[d.name]
+            ring: list[tuple[float, float]] = []
+            for i, v in enumerate(corners):
+                piece = _arc_line(arcs[i]) if i in arcs else [num[v], num[corners[(i + 1) % len(corners)]]]
+                ring += [px(p) for p in piece]
+            ring = _dedupe(ring)
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            it.update(path=[ring], arcs=sorted(arcs))
         elif d.kind == "curve":
             paths = []
             for line, closed in contour(_numeric(st.curves[d.name].expr), win):
@@ -1328,7 +1482,7 @@ def _obstacles(scene: PlaneScene, items: list, pts: dict, out_items: dict, w: fl
             add([pts[d.pts[0]], pts[d.pts[1]]])
         elif d.kind == "poly":
             add([pts[p] for p in d.pts] + [pts[d.pts[0]]])
-        elif d.kind in ("line", "circ", "curve"):
+        elif d.kind in ("line", "circ", "curve", "sector"):
             for line in it["path"]:
                 add(line)
         elif d.kind == "angle":
@@ -1361,8 +1515,8 @@ def _labels(st: Solved, scene: PlaneScene, items: list, pts: dict, out_items: di
     placed: list[tuple[float, float, float, float]] = []
     nbrs: dict[str, set[str]] = {k: set() for k in pts}
     for d in items:
-        if d.kind in ("seg", "line", "angle", "poly"):
-            ring = d.pts + [d.pts[0]] if d.kind == "poly" else d.pts
+        if d.kind in ("seg", "line", "angle", "poly", "sector"):
+            ring = d.pts + [d.pts[0]] if d.kind in ("poly", "sector") else d.pts
             for a, b in zip(ring, ring[1:]):
                 nbrs[a].add(b)
                 nbrs[b].add(a)

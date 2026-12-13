@@ -85,6 +85,7 @@
 | 角标记 | `diagram` 里 `angle th B A C [right]`；立体图沿用 `@1 mark F.rt(B,E,P)` | 图内实体 | v0.5（diagram）/ 已有 | OPS §8 |
 | 精确平面构图 | `fig P plane2d` + `tri` `circ` `let M = mid(B, C)` `prove q = perp(AH, BC)` | `PlaneFig` | v0.8 | TEACH §20.3 |
 | 展开图（表面最短路程） | `fig N plane2d` + `net F EBC ECD h=W.hc`；立体图上 `@1 show F.net(EBC,ECD)` | `PlaneScene.net`（`NetDecl`）→ `PlaneFig`；solid3d 实体 `net(…)` | 2026-12 | — （见 §2.3.4） |
+| 圆柱、圆锥、圆台和侧面展开 | `solid cone base=circle(O; r=1) apex=P slant=3 rim=A(0)`；`net G side PA`；立体图上 `@1 show G.net(PA)` | `SolidSpec`（cylinder / cone / frustum）→ `Fig.round`（`RoundBody`）；`NetDecl.cut` / `laps` / `axis` → `PlaneItem` kind `sector`（`arcs`） | 2026-12 | — （见 §2.3.4 第 8 条起） |
 | 演算（求解先行） | `fig W calc` + `var` `func` `let` `ask` `prove` `check` | `CalcFig`（板上不占块）+ 事实 | v0.5 | TEACH §20.2 |
 | 选择题 / 检查问题 | `poll k2 after=b5 choice wait=45` + `opt A {=W.s}` … | `Lesson.polls[]` + 板上 `OpPoll` 卡片 | v0.6 | OPS §13.1、TEACH §9 |
 | 滑块 | `plot2d` 里 `param a in [-2, 2] step 0.5` | `PlotCurve.family`，页面本地切换 | v0.8 | OPS §13.2、TEACH §10 |
@@ -176,7 +177,37 @@ fig N plane2d
 4. **编译器**（规则 1，`plane.check_scene` / `net_faces`）查立体图存在、面在立体里、成链、参数齐全；然后把场景折好再交内核（`_fold_net`）：`faces` 换成立体的顶点顺序，填 `names`（二维点名，逐面）和 `coords`（立体的精确坐标，参数是符号），`given` 里的事实换成精确值。有 `net` 的图不写 `pt`，其余语句（`let`、`seg`、`angle`、`ask`、`prove`、`check`、关系标记）照常。
 5. **内核**（`kernel/plane.py` 的 `unfold`）：每个面按立体的精确棱长等距摆平：第一条公共棱竖直（立体里 z 大的一端在上），第一个面在它左边；公共棱两端等高时横放，第一个面在立体里低于这条棱就放在下面。后面每个面的新点由它到公共棱两端的距离定位，落在公共棱的另一侧。每个面加一个 `poly` 条目，名字是二维点名连写（`EBC`、`ECD'`），所以 `show N.ECD'`、`N.ED'`（面的边）都是实体。
 6. **立体图上的转动**：solid3d 实体 `net(EBC,ECD)`（编译器同样查成链，写成立体的顶点顺序），`fig.show` 的进度里后面的面依次绕公共棱转到第一个面所在的平面（转角是两个面外法向的夹角，凸多面体即 π 减二面角），转完标出带撇的点名（`board-runtime/src/net3d.ts`）。课里用到 `net(…)` 时，立体图的缩放一开始就给摊平后的面留出位置。烘焙按至少 `NET_TURN_PX` 的笔程给时长（约 1.4 s 起）。
-7. 只支持多面体（棱锥、双锥、棱柱、正方体、长方体的面）；圆柱、圆锥的侧面展开没有做（solid3d 没有这两种立体）。
+7. 面的链只用于多面体（棱锥、双锥、棱柱、正方体、长方体的面）；圆柱、圆锥、圆台的侧面见下面第 8 条起。
+
+**圆柱、圆锥、圆台**（2026-12）：
+
+```
+fig F solid3d
+  solid cylinder base=circle(O; r=1) top=O1 height=pi rim=A(0) rim2=A1(0),B(180)
+  ask lat = lateral(body)            # 侧面积；area(body) 表面积、volume(body)、slant(body) 母线长
+  ask arcb = arc(A1, B)              # 同一圆周上两点之间的劣弧
+fig N plane2d
+  net F side AA1                     # 沿母线 AA1 剪开：矩形 AA'A1'A1（长 2πr、宽 h）
+  seg AB
+  ask ab = len(A, B)                 # sqrt(2)*pi
+  check ab == sqrt(pi^2 + pi^2)
+
+fig G solid3d
+  solid cone base=circle(O; r=1) apex=P slant=3 rim=A(0)
+fig M plane2d
+  net G side PA                      # 沿母线 PA 剪开：扇形 PAA'（半径 l = 3，圆心角 2πr/l = 120°）
+  seg AA'
+  angle t A P A'
+  ask aa = len(A, A')                # 3*sqrt(3)：从 A 绕侧面一周回到 A
+  check aa == 3*sqrt(3)
+```
+
+8. **立体**（`kernel/templates.py` 的 `build_round`）：`cylinder base=circle(O; r=…) top=O1 height=h`、`cone base=circle(O; r=…) apex=P height=h|slant=l`、`frustum base=circle(O; r=…) top=circle(O1; r=…) height=h|slant=l`。轴是 z 轴，底面圆心在原点，没有面（`Fig.faces` 为空），`Fig.round`（`RoundBody`：种类、两个圆心或顶点的点名、两个半径的浮点值、立体行写的点）告诉页面这是旋转体。圆周上的点写在 `rim=`（底面）/ `rim2=`（上底面）里，每个是 `点名(角度)`：角度是度，从上往下看逆时针，0 在 +x；契约里是 `Call(fn=<点名>, args=[<角度>])`。角度不受规则 2 限制（是位置，像不带 axes 的平面图坐标；意义由 check 钉住）。度量：`lateral(body)`、`area(body)`（多面体也可以，是所有面的面积和）、`volume(body)`、`slant(body)`、`arc(A, B)`（同一圆周的两个点，劣弧；对径点是半圆）。轴、过圆周上的点的母线（锥顶到底面的点、底面的点到上底面同角度的点）和圆心到圆周上的点的半径自动是 `Fig.segs`，不写 seg 也能 show。
+9. **画法**（`board-runtime/src/round3d.ts`，fig3d.ts 调用）：`body` 是两个圆周（圆锥一个）加两条轮廓母线；圆周上一段在侧面背向观察者、它围的圆面也背向时画虚线。线段按中点分类：在侧面上看侧面朝向，在底面 / 上底面上看那个圆面，在立体里面（轴、穿过立体的弦）是虚线，外面是实线。缩放和范围把两个圆周算进去。
+10. **侧面展开图**（plane2d 语句 `net F side PA [laps=2] [h=…]`）：`side` 后面是剪开的母线（圆锥：顶点和底面圆周上的点；圆柱、圆台：底面圆周上的点和上底面圆周上同角度的点；`boardscript/net.py` 的 `side_cut` 换成内核的顺序）。点名（`side_names`）：立体的点里在侧面上的都进展开图（圆周上的点、锥顶、`let M = mid(P, A)` 这样建在侧面上的点；圆心和内部的点不进），第 k 圈的副本带 k 个撇，剪开处的点在另一头再出现一次（A、A'；绕两圈 A、A'、A''），锥顶只有一个。外框（`side_outline`）：圆柱 `[A, A', A1', A1]`（poly）、圆锥 `[P, A, A']`、圆台 `[A, A', A1', A1]`（新的 `PlaneItem` 种类 `sector`：`path` 是整圈外框，`arcs` 列出哪几段是圆弧，其余的直边像多边形的边一样是线段实体）。编译器（`plane.side_net`、`_fold_net`）把 `cut` 排好、填 `names`（一行）、`axis`（底面圆心、上底面圆心或锥顶、种类）和立体所有点的精确坐标。
+11. **内核**（`kernel/plane.py` 的 `unfold_round`）：从坐标精确算出半径、高、母线长，逆时针绕立体（从上往下看）就是展开图里往右走。圆柱：剪开处底端在原点，矩形宽 2πr·laps、高 h；圆锥：锥顶在原点，扇形半径 l、每圈圆心角 2πr/l，开口向下、左右对称；圆台：以截出它的圆锥的锥顶为圆心的扇环（上底大时开口向上）。点的角度用 `_exact_angle`：整数或小数度的角回到 π 的有理倍（`atan2` 化简不了 cos 100° 的情形），否则留 `atan2`。扇形的 `area(PAA')` 是扇形面积，不是多边形面积。
+12. **立体图上的卷开**（solid3d 实体 `net(PA)`，`round3d.ts` 的 `sidePose`）：剪开处对面的那条母线不动，侧面在它的切平面里摊平，每一刻都是等距的（圆柱以 r/(1−t) 的半径展开；圆锥母线长不变，底面半径从 r 长到 l，那时就是平的扇形），同时整块转到正对默认镜头、平移到立体右边；t = 1 时和平面展开图一样（A 在左、A' 在右，扇形挂在锥顶下面），带撇的点名在转完时标出。烘焙时 `body` 按两个圆周和两条轮廓线的笔程给时长。
+13. 没做：圆柱、圆锥的截面和内切球；圆台上底比下底大时立体图上的卷开转向和平面图不一样（平面图开口向上，3D 里挂在锥顶下面）；侧面上的点只认立体行和 `let` 给的点（展开图里另加的点用 plane2d 的 `let`）。
 
 ### 2.4 核验层 `vet`
 

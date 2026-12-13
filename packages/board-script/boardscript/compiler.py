@@ -83,6 +83,8 @@ from .parser import (
     MODES,
     MOL_SIG,
     PED_SIG,
+    RIM_KEYS,
+    ROUND_TEMPLATES,
     SCALAR_FNS,
     SHAPES,
     emphasis,
@@ -522,7 +524,6 @@ class _Compiler:
         ``W.x`` folded to its value, which counts as a use for rule 6). ``plane.check_scene`` has checked it all."""
         net = sc.net
         solid = self.figs[net.solid]
-        faces, _ = nets.chain(solid.result.fig.faces, net.faces)
         given = {}
         for key, val in net.given.items():
             if FACT_REF_RE.fullmatch(val):
@@ -530,6 +531,15 @@ class _Compiler:
                 self.figs[head].used.add(name)
                 val = self.figs[head].result.facts[name].exact
             given[key] = val
+        body = solid.result.fig.round
+        if net.cut and body is not None:  # the lateral surface of a cylinder / cone / frustum
+            cut, _ = nets.side_cut(body, solid.result.fig.pts, net.cut)
+            names = nets.side_names(body, solid.result.fig.pts, cut, net.laps or 1)
+            coords = {v: tuple(x) for v, x in solid.result.pts_exact.items()}
+            return sc.model_copy(update={"net": net.model_copy(update={
+                "cut": cut, "names": [names], "given": given, "coords": coords,
+                "axis": [body.bottom, body.top, body.kind]})})
+        faces, _ = nets.chain(solid.result.fig.faces, net.faces)
         coords = {v: tuple(solid.result.pts_exact[v]) for f in faces for v in f}
         return sc.model_copy(update={"net": net.model_copy(update={
             "faces": faces, "names": nets.names(faces), "given": given, "coords": coords})})
@@ -860,8 +870,8 @@ class _Compiler:
         for key, val in sc.solid.args.items():
             if isinstance(val, Call):
                 pts.update(a for a in val.args if isinstance(a, str) and split_points(a))
-            elif isinstance(val, list) or key in ("apex", "apex2"):
-                pts.update([val] if isinstance(val, str) else val)
+            elif isinstance(val, list) or key in ("apex", "apex2") or (key == "top" and sc.solid.template in ROUND_TEMPLATES):
+                pts.update(v.fn if isinstance(v, Call) else v for v in ([val] if isinstance(val, str) else val))
         names = {p.name for p in sc.params} | {"pi"}
 
         def need(term: str | Call, line: int) -> None:
@@ -956,7 +966,9 @@ class _Compiler:
                 else:
                     flat.append(v)
 
-            walk(list(fb.scene.solid.args.values()))
+            # the angles of points on the circles of a round solid (rim=A(0),B(180)) are positions, like the
+            # coordinates of a plane figure without axes: what they mean is pinned by check lines
+            walk([v for k, v in fb.scene.solid.args.items() if k not in RIM_KEYS])
             solids.append((fb.scene.solid.line, "模板", {m.group() for m in NUM_RE.finditer(" ".join(flat))}))
         text = self.problem_text
         if text is None and self.materials:
@@ -1689,6 +1701,13 @@ class _Compiler:
             kind = "事实" if name in res.facts else "断言" if name in res.proofs else None
             self.err(line, 1, f"{ref} 是{kind}，不是图中的实体" if kind else f"{ref} 不是图中的实体（点、线段、face(…)、ang(…)、body）")
             return None
+        if name == "net" and res.fig.round is not None:  # 2026-12: the lateral surface unrolling (net.py)
+            run = split_points(ref.args[0]) if len(ref.args) == 1 else None
+            cut, why = nets.side_cut(res.fig.round, res.fig.pts, run or []) if run else (None, None)
+            if cut is None:
+                self.err(line, 1, f"{ref}：{why or '圆柱、圆锥、圆台的 net(…) 写剪开的那条母线，如 F.net(PA)、F.net(AA1)'}")
+                return None
+            return f"net({''.join(cut)})"
         if name == "net":  # 2026-12: the faces flattening about their shared edges (net.py)
             runs = [split_points(a) or [] for a in ref.args]
             if any(len(r) < 3 for r in runs):

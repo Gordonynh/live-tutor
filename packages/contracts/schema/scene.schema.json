@@ -179,7 +179,7 @@
     },
     "SolidSpec": {
       "additionalProperties": false,
-      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``).",
+      "description": "``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of\npoint names (``top=A1,B1,C1``). 2026-12, solids of revolution: ``base=circle(O; r=1)``, ``top=O1`` /\n``top=circle(O1; r=1)``, and the points on the rims ``rim=A(0),B(180)`` / ``rim2=A1(0)``, each a ``Call`` whose\n``fn`` is the point name and whose one argument is its angle in degrees (counter-clockwise seen from above).",
       "properties": {
         "args": {
           "additionalProperties": {
@@ -192,7 +192,14 @@
               },
               {
                 "items": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/Call"
+                    }
+                  ]
                 },
                 "type": "array"
               }
@@ -212,7 +219,10 @@
             "prism",
             "cube",
             "cuboid",
-            "bipyramid"
+            "bipyramid",
+            "cylinder",
+            "cone",
+            "frustum"
           ],
           "title": "Template",
           "type": "string"

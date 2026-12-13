@@ -42,10 +42,12 @@ Term = Union[str, Call]
 
 class SolidSpec(Model):
     """``solid <template> key=value…``. Values: a raw string, a ``Call`` (the base) or a list of
-    point names (``top=A1,B1,C1``)."""
+    point names (``top=A1,B1,C1``). 2026-12, solids of revolution: ``base=circle(O; r=1)``, ``top=O1`` /
+    ``top=circle(O1; r=1)``, and the points on the rims ``rim=A(0),B(180)`` / ``rim2=A1(0)``, each a ``Call`` whose
+    ``fn`` is the point name and whose one argument is its angle in degrees (counter-clockwise seen from above)."""
 
-    template: Literal["pyramid", "prism", "cube", "cuboid", "bipyramid"]
-    args: dict[str, Union[str, Call, list[str]]]
+    template: Literal["pyramid", "prism", "cube", "cuboid", "bipyramid", "cylinder", "cone", "frustum"]
+    args: dict[str, Union[str, Call, list[Union[str, Call]]]]
     line: int = Field(description="1-based source line, for diagnostics")
 
 
@@ -449,6 +451,15 @@ class NetDecl(Model):
                                    description='2D vertex names per face, filled by the compiler: [["E","B","C"], ["E","C","D\'"]]')
     coords: dict[str, tuple[str, str, str]] = Field(default_factory=dict,
                                                     description="exact 3D coordinates of the chain's vertices, filled by the compiler")
+    cut: list[str] = Field(default_factory=list, exclude_if=_absent,
+                           description='2026-12, lateral net of a round solid (net F side PA): the generatrix cut open, '
+                                       '[apex, rim point] or [base rim point, top rim point]; faces is then empty')
+    laps: int | None = Field(default=None, exclude_if=_absent,
+                             description="lateral net: how many copies of the lateral surface side by side (laps=2: a "
+                                         "string wound twice round a cylinder); absent = 1")
+    axis: list[str] = Field(default_factory=list, exclude_if=_absent,
+                            description="lateral net, filled by the compiler: [base centre, top centre or apex] and the "
+                                        "round solid's kind, e.g. [\"O\", \"P\", \"cone\"]")
     line: int
 
 

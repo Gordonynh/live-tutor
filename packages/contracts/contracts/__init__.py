@@ -126,6 +126,7 @@ from .lesson import (
     PlotSpan,
     PlotTick,
     PlotWindow,
+    RoundBody,
     Poll,
     PollKey,
     PollKind,

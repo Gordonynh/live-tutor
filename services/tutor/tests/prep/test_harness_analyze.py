@@ -174,7 +174,7 @@ def test_without_a_task_model_the_harness_sends_todays_fig_and_scheme_requests(t
     assert all("<problem_card>" not in m.text for c in chat.calls for m in c.messages)
     meta = _meta(run)
     assert "card" not in meta["harness"] and "analyze" not in meta["prompts"]
-    assert meta["prompts"]["fig"] == "fig@v5" and meta["prompts"]["scheme"] == "scheme@v7"
+    assert meta["prompts"]["fig"] == "fig@v6" and meta["prompts"]["scheme"] == "scheme@v8"
     assert not any(r["step"] == "analyze" for r in meta["calls"])
     assert not (run.folder / "card.json").exists()
 

@@ -182,15 +182,31 @@ class Camera(Model):
     pitch: float = Field(description="degrees, elevation of the viewer above the xy plane")
 
 
+class RoundBody(Model):
+    """A solid of revolution (2026-12: ``solid cylinder|cone|frustum``). The axis is vertical (the world z axis
+    direction): the base circle lies in the plane z = z(bottom) with centre ``bottom``, the top circle in
+    z = z(top) with centre ``top`` (a cone has an apex there instead, ``r2`` = 0). The page draws the two rims
+    (the hidden half dashed), the two silhouette generatrices and nothing else for ``body``; ``Fig.faces`` is empty."""
+
+    kind: Literal["cylinder", "cone", "frustum"]
+    bottom: str = Field(description="centre of the base circle, a point of Fig.pts")
+    top: str = Field(description="centre of the top circle (cylinder, frustum) or the apex (cone), a point of Fig.pts")
+    r: float = Field(description="radius of the base circle")
+    r2: float = Field(description="radius of the top circle: r for a cylinder, 0 for a cone")
+    pts: list[str] = Field(description="the points the solid line names (centres, apex, points on the rims), shown with body")
+
+
 class Fig(Model):
     """A solid figure (v0.1). The name is kept; the union of all figure kinds is ``AnyFig``."""
 
     kind: Literal["solid3d"]
     convex: bool
     pts: dict[str, Vec3] = Field(description="every named point, solid vertices and derived points")
-    faces: list[list[str]] = Field(description="faces of the solid, CCW seen from outside")
+    faces: list[list[str]] = Field(description="faces of the solid, CCW seen from outside (empty for a round body)")
     segs: dict[str, tuple[str, str]] = Field(description="auxiliary segments: name -> [point, point]")
     camera: Camera
+    round: RoundBody | None = Field(default=None, exclude_if=_absent,
+                                    description="2026-12: the cylinder / cone / frustum this figure is; absent = a polyhedron")
 
 
 MarkStyle = Literal["stress", "shade", "rule", "ring"]
@@ -508,7 +524,7 @@ class DiagramFig(Model):
 
 # ---- plane2d (v0.8): an exact plane construction. Points, curves and label sides come from the kernel (kernel/plane.py).
 
-PlaneItemKind = Literal["seg", "line", "poly", "circ", "curve", "angle"]
+PlaneItemKind = Literal["seg", "line", "poly", "circ", "curve", "angle", "sector"]
 
 
 class PlanePoint(Model):
@@ -533,6 +549,10 @@ class PlaneItem(Model):
       (first point repeated at the end); ``r`` = radius in board px
     * curve: ``pts`` empty; ``path`` = the polylines of the zero set inside the drawing
     * angle: ``pts`` = [P, V, Q]; ``path`` empty; ``right`` as declared
+    * sector (2026-12, the lateral net of a cone or frustum): ``pts`` = the corners in order (``[P, A, A']`` for a
+      sector, ``[A, A', A1', A1]`` for an annular sector); ``path`` = one closed polyline of the outline (first point
+      repeated at the end); ``arcs`` = the indices i whose boundary piece pts[i] → pts[i+1] is a circular arc, the
+      other pieces are straight (they count as segments, like polygon edges)
     """
 
     kind: PlaneItemKind
@@ -544,6 +564,8 @@ class PlaneItem(Model):
                                                 "runs, as a diagram label); null = none")
     at: Pair | None = Field(description="anchor of the label; null without label")
     side: LabelSide | None = Field(description="side of the label box relative to at, chosen by the kernel; null without label")
+    arcs: list[int] | None = Field(default=None, exclude_if=_absent,
+                                   description="sector: indices i of the arc pieces pts[i] -> pts[i+1]; absent for the other kinds")
 
 
 class PlaneFig(Model):

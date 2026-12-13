@@ -180,6 +180,11 @@ export function itemStrokes(fig: PlaneFig, item: PlaneItem, fr: PlaneFrame, seed
       const ends = item.path[0];
       return ends && ends.length >= 2 ? sketchLine([fr.map(ends[0]!), fr.map(ends[ends.length - 1]!)], seed, { roughness: 0.5, bowing: 0.3, width: 1.7 }) : null;
     }
+    case 'sector': {
+      // the lateral net of a cone / frustum (2026-12): the kernel's outline, straight pieces and arcs in one ring
+      const ring = item.path[0];
+      return ring && ring.length >= 3 ? sketchLine(ring.map((p) => fr.map(p)), seed, { roughness: ROUGH.curve, bowing: 0.2, width: 1.9 }) : null;
+    }
     case 'circ': {
       const ring = item.path[0];
       return ring && ring.length >= 3 ? sketchLine(ring.map((p) => fr.map(p)), seed, { roughness: ROUGH.curve, bowing: 0.2, width: 1.8 }) : null;
@@ -392,7 +397,7 @@ export function shownLines(fig: PlaneFig, fr: PlaneFrame, ents: Iterable<PlaneEn
       } else if (it.kind === 'poly') {
         const P = ptsOf(fig, fr, it.pts);
         P.forEach((p, i) => out.push([p, P[(i + 1) % P.length]!]));
-      } else if (it.kind === 'circ' || it.kind === 'curve') {
+      } else if (it.kind === 'circ' || it.kind === 'curve' || it.kind === 'sector') {
         for (const line of it.path) for (let i = 1; i < line.length; i++) out.push([fr.map(line[i - 1]!), fr.map(line[i]!)]);
       }
     }
@@ -439,8 +444,8 @@ export function plane2dSvg(fig: PlaneFig, ops: FigOps, box: { w: number; h: numb
   const st = planeState(fig, ops);
   const layer = { axes: '', flashes: [] as string[], shapes: [] as string[], points: [] as string[], labels: [] as string[], meas: [] as string[] };
   const P = (n: string): Pt => fr.map([fig.pts[n]!.x, fig.pts[n]!.y]);
-  const shownPolys = Object.entries(fig.items).filter(([name, it]) => it.kind === 'poly' && st.shown.has(`item:${name}`)).map(([, it]) => it.pts);
-  const isPolyEdge = (a: string, b: string): boolean => shownPolys.some((ps) => ps.some((x, i) => { const y = ps[(i + 1) % ps.length]!; return (x === a && y === b) || (x === b && y === a); }));
+  const shownPolys = Object.entries(fig.items).filter(([name, it]) => (it.kind === 'poly' || it.kind === 'sector') && st.shown.has(`item:${name}`)).map(([, it]) => it);
+  const isPolyEdge = (a: string, b: string): boolean => shownPolys.some(({ pts: ps, arcs }) => ps.some((x, i) => { const y = ps[(i + 1) % ps.length]!; return !arcs?.includes(i) && ((x === a && y === b) || (x === b && y === a)); }));
 
   // declaration order, whatever order the ops showed things in: axes, items, edges, points
   const axes = st.shown.get('axes');
