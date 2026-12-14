@@ -139,6 +139,6 @@ def test_split_quality(papers, acceptance_papers, split_score):
 
 - Chrome 打印的上标在 pdfium 的 `get_text_range` 里是单独一行（`x\r\n2`），下标直接接在后面（`an+1`）；要用 `get_charbox` 的基线还原（§3.3 第 1 步）。
 - pdfium 把**行末**的 ASCII 连字符报成 U+FFFE（它的断字记号），如 `OH^-` 在行末时读成 `OH￾`。
-- 题目文字带着印出的题号和分值（`7．（18分）如图，…`），所以它的 `problem_key` 与 `fixtures/problems/p01_*.md` **不相同**；去掉开头的 `^\d{1,3}[.．、](（\d+分）)?` 后才相同（`test_replay_questions_are_the_fixture_problems` 守着）。e2e 要样例重放，需要重放匹配或题库在送去备课前去掉题号。
+- 题目文字带着印出的题号和分值（`7．（18分）如图，…`）；`problem_key` 自己去掉开头的题号与分值（`modelport.replay._LABEL`），所以它与 `fixtures/problems/p01_*.md` 是同一道题，样例重放与题库的 `qkey` 都认得（`test_replay_questions_are_the_fixture_problems` 守着）。
 - 选项一行几个时，每个选项是单独定位的一段，文字层里选项之间可能没有空格。
 - 题图是位图（SVG 在页面里画成 PNG 再放进去），所以图里的字母不进文字层；`figures[].rect` 是墨迹框，`box` 是图片框。

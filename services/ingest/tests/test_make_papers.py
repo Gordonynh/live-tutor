@@ -150,10 +150,10 @@ def _problem_key():
     """``modelport.replay.problem_key`` without importing the tutor package (it lives in the other env)."""
     src = (ROOT / "services/tutor/tutor/modelport/replay.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
-    keep = {"_SUPER", "_DASHES", "_KEPT", "_BETWEEN_DIGITS", "_GAP", "problem_key", "_latin", "problem_body"}
+    keep = {"_SUPER", "_DASHES", "_KEPT", "_BETWEEN_DIGITS", "_GAP", "_LABEL", "problem_key", "_latin", "problem_body"}
     nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in keep)
              or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) in keep for t in n.targets))]
-    ns = {"unicodedata": unicodedata}
+    ns = {"unicodedata": unicodedata, "re": re}
     exec(compile(ast.Module(nodes, []), "replay", "exec"), ns)
     return ns["problem_key"], ns["problem_body"]
 
@@ -168,7 +168,7 @@ def test_replay_questions_are_the_fixture_problems(papers):
             md = next((ROOT / "fixtures/problems").glob(f"{r['fixture']}_*.md")).read_text(encoding="utf-8")
             stripped = LABEL.sub("", r["text"], count=1)
             assert key(stripped) == key(body(md)), (name, r["label"], r["fixture"])
-            assert key(r["text"]) != key(body(md))  # with its number it is not (see README)
+            assert key(r["text"]) == key(body(md))  # problem_key itself drops the printed label (V09 integration)
             seen.add(r["fixture"])
     assert seen >= {"p01", "p02", "p03", "p04", "p05", "p06"}
 

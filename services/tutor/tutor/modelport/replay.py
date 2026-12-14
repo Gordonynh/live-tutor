@@ -34,6 +34,12 @@ _DASHES = str.maketrans({c: "-" for c in "−–—‐‑‒﹣－"})
 _KEPT = set("-^/%[](){}<>|")  # besides letters, digits and math symbols (category Sm)
 _BETWEEN_DIGITS = set(".,:")  # a decimal point, the comma of [-2,2], a ratio; elsewhere punctuation
 _GAP = "\x00"
+# A printed question label in front of the problem: "7．", "17、", "第5题", each optionally followed by its score
+# "（18分）" / "(本小题满分12分)". It numbers the problem on one paper and is not part of it (the same problem on
+# another paper, typed into the chat or in a fixture has another number or none). Matched after NFKC; a number
+# followed by a digit ("3.5 kg", "1、2、3") is the problem itself and stays.
+_LABEL = re.compile(r"^\s*(?:\d{1,3}\s*[.、](?!\s*\d)|第\s*\d{1,3}\s*题[.、:]?)\s*"
+                    r"(?:\(\s*(?:本小?题)?(?:满分)?\s*\d{1,3}\s*分\s*\))?")
 
 
 def problem_key(s: str) -> str:
@@ -42,8 +48,10 @@ def problem_key(s: str) -> str:
     Tolerant of how a text was typed or read off a photo: full / half width forms (NFKC), spaces,
     line breaks and sentence punctuation. Strict about everything that carries meaning: letter
     case (``Aa`` is not ``aa``), every digit, plus and minus, exponents (``x³`` is ``x^3``, not ``x3``),
-    brackets, and the boundaries between formula tokens (``CH4、NH3`` is not ``CH4NH3``)."""
+    brackets, and the boundaries between formula tokens (``CH4、NH3`` is not ``CH4NH3``). A leading printed
+    question label and score (``7．（18分）``) are not part of the problem (``_LABEL``)."""
     s = unicodedata.normalize("NFKC", s.translate(_SUPER).translate(_DASHES))
+    s = _LABEL.sub("", s, count=1)
     marks = []
     for i, c in enumerate(s):
         if c.isalnum() or c in _KEPT or unicodedata.category(c) == "Sm":

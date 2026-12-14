@@ -8,6 +8,7 @@ from tutor.modelport import (
     Msg,
     ReplayModel,
     load_model,
+    problem_body,
     problem_key,
     same_problem,
     text_similarity,
@@ -83,6 +84,19 @@ def test_problem_key_is_strict_where_it_matters():
     for a, b in different:
         assert problem_key(a) != problem_key(b), (a, b)
     assert not same_problem("", "") and not same_problem("，。", "；")  # nothing to compare is not "the same"
+
+
+def test_a_printed_question_label_is_not_part_of_the_problem(replay, p01_text):
+    """V09: a question cut from a paper starts with its printed number and score (``7．（18分）``); it is still the
+    fixture problem (sample replay, the library's ``qkey``). Numbers that are the problem itself stay."""
+    body = "如图，在四棱锥 P-ABCD 中，PA=2。"
+    for label in ("7．（18分）", "7.", "17、", "3. ", "第5题 ", "18.(本小题满分12分)", "  12 ．（ 12 分 ）"):
+        assert problem_key(label + body) == problem_key(body), label
+    for a, b in [("3.5 kg 的物体", "5 kg 的物体"), ("1、2、3 三个数", "2、3 三个数"), ("1. 5 mol", "5 mol"),
+                 ("(1)求证", "求证"), ("12分", "")]:
+        assert problem_key(a) != problem_key(b), (a, b)
+    assert problem_key("7．（18分）（12分）" + body) != problem_key(body)  # only one label and one score
+    assert replay.match("7．（18分）" + problem_body(p01_text)) == "p01"
 
 
 def test_similarity_is_normalised():
