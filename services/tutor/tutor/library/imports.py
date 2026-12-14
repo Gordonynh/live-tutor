@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from contracts.library import (CropResult, ImportItem, ImportProgress, LayoutRequest, PageLayout, RasterRequest,
+from contracts.library import (CropResult, ProbeResult, ImportItem, ImportProgress, LayoutRequest, PageLayout, RasterRequest,
                                RasterResult, SplitPlan, SplitQuestion, SplitRequest)
 from pydantic import BaseModel, ValidationError
 
@@ -113,6 +113,28 @@ class IngestClient:
 
     async def crop(self, pid: str, q: SplitQuestion) -> CropResult:
         return await self._model(CropResult, "POST", f"/papers/{pid}/crop", q)
+
+    async def probe(self, data: bytes, redact: bool = True) -> ProbeResult:
+        """``POST /probe``: how one picture splits, without a paper (the bytes go over the wire; no paper directory)."""
+        try:
+            r = await self.client().post(f"{self.base_url}/probe", files={"file": ("probe", data)},
+                                         data={"redact": "true" if redact else "false"})
+        except httpx.HTTPError as e:
+            raise IngestError("ingest_unavailable") from e
+        if r.status_code >= 400:
+            reason = "ingest_error"
+            try:
+                detail = r.json().get("detail")
+                code = detail.get("reason") if isinstance(detail, dict) else None
+                if isinstance(code, str) and _REASON.fullmatch(code):
+                    reason = code
+            except (ValueError, AttributeError):
+                pass
+            raise IngestError(reason, r.status_code)
+        try:
+            return ProbeResult.model_validate_json(r.content)
+        except ValidationError as e:
+            raise IngestError("ingest_bad_answer", r.status_code) from e
 
     async def material_text(self, material_id: str) -> str | None:
         """``Material.text`` of an ingest material (the chat paper's photos); None when it cannot be read."""
@@ -504,14 +526,15 @@ class ImportRunner:
             if i in present:
                 continue
             self._check(bid)
-            material_id = None
+            material_id = fig_hash = None
             if crop and q.regions:
                 try:
-                    material_id = (await self.ingest.crop(pid, q)).material_id
+                    cropped = await self.ingest.crop(pid, q)
+                    material_id, fig_hash = cropped.material_id, cropped.fig_hash
                 except IngestError as e:
                     failed += 1
                     log.info("paper %s question %d: crop failed (%s)", pid, i, e.reason)
-            self.store.add_question(pid, i, q, material_id, plan.rev)
+            self.store.add_question(pid, i, q, material_id, plan.rev, fig_hash=fig_hash)
             present.add(i)
             for o in ords:
                 self.store.update_item(bid, o, questions=len(present))

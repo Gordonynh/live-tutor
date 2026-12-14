@@ -49,6 +49,15 @@ def set_figure(store, qid, gray):
         dedup.apply(conn, [qid])
 
 
+VECTOR_HASH = "d993b29292b6246d"  # the same constant as services/ingest/tests/test_fig_hash.py: both ends hash alike
+
+
+def test_dhash_matches_the_ingest_implementation_on_the_shared_vector():
+    ys, xs = np.mgrid[0:64, 0:90]
+    arr = (128 + 100 * np.sin(xs / 5.0 + (ys // 9) * 1.3) * np.cos(ys / 17.0)).astype(np.float64)
+    assert dedup.dhash_gray(arr) == VECTOR_HASH
+
+
 def pyramid(seed=0, noise=0.0, shift=0):
     """A figure: a bright triangle on a light page. ``noise`` adds scan noise, ``shift`` moves it a few pixels."""
     rng = np.random.default_rng(seed)

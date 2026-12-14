@@ -152,6 +152,8 @@ from .library import (
     Cost,
     CostUnit,
     CropResult,
+    ProbeQuestion,
+    ProbeResult,
     ImportBatch,
     ImportCreate,
     ImportItem,

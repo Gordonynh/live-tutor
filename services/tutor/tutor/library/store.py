@@ -336,15 +336,16 @@ class LibraryStore:
         return {r["ord"] for r in rows}
 
     def add_question(self, pid: str, ord_: int, q: SplitQuestion, material_id: str | None, split_rev: int,
-                     *, lesson_id: str | None = None, prep: str = "none", now: float | None = None) -> int:
+                     *, lesson_id: str | None = None, prep: str = "none", fig_hash: str | None = None,
+                     now: float | None = None) -> int:
         """One question of a split (or of the chat paper) with its parts, options and printed answer."""
         now = time.time() if now is None else now
         with self.db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO questions (paper_id, ord, label, section_ord, qtype, score, text, qkey, has_figure,"
-                " material_id, lesson_id, prep, answer_known, split_rev, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (pid, ord_, q.label, q.section, q.qtype, q.score, q.text, qkey_of(q.text), int(bool(q.figures)),
+                " fig_hash, material_id, lesson_id, prep, answer_known, split_rev, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pid, ord_, q.label, q.section, q.qtype, q.score, q.text, qkey_of(q.text), int(bool(q.figures)), fig_hash,
                  material_id, lesson_id, prep, int(q.answer is not None), split_rev, now, now))
             qid = int(cur.lastrowid)
             for i, part in enumerate(q.parts):
@@ -379,6 +380,10 @@ class LibraryStore:
         else:
             status = "ready"
         self.set_paper(pid, status=status)
+        # The paper is no longer ``importing``: subject guessing from question text (meta) waits for this.
+        with self.db.connect() as conn:
+            ids = [r["id"] for r in conn.execute("SELECT id FROM questions WHERE paper_id = ?", (pid,))]
+            indexing.after_questions_changed(conn, ids)
         return status
 
     def delete_paper(self, pid: str) -> list[int] | None:

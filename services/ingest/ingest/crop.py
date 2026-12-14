@@ -32,6 +32,34 @@ MAX_SIDE = 2400
 LINE_PAD = 2  # px around a foreign line painted white
 
 
+DHASH_DEAD_ZONE = 2.0  # gray levels: a smaller difference is noise (the same value as tutor's library/dedup.py)
+
+
+def dhash_gray(gray: np.ndarray) -> str:
+    """dHash of a 2-D gray array (0..255): area-average to 8 rows × 9 columns, bit = left cell brighter than its right
+    neighbour by more than ``DHASH_DEAD_ZONE``; 16 hex digits. Tutor's ``library.dedup.dhash_gray`` is the same
+    function (the tutor environment has no PIL, so the figure is hashed here); both are tested against the same
+    vector, so a change in one fails the other."""
+    arr = np.asarray(gray, dtype=np.float64)
+    if arr.ndim == 3:
+        arr = arr.mean(axis=2)
+    if arr.ndim != 2 or arr.size == 0:
+        raise ValueError("a figure needs a 2-D (or H×W×C) array")
+    if arr.max() <= 1.0:
+        arr = arr * 255.0
+    h, w = arr.shape
+    ys = np.linspace(0, h, 9).astype(int)
+    xs = np.linspace(0, w, 10).astype(int)
+    small = np.empty((8, 9), dtype=np.float64)
+    for i in range(8):
+        for j in range(9):
+            small[i, j] = arr[ys[i]:max(ys[i + 1], ys[i] + 1), xs[j]:max(xs[j + 1], xs[j] + 1)].mean()
+    value = 0
+    for b in ((small[:, :-1] - small[:, 1:]) > DHASH_DEAD_ZONE).flatten():
+        value = (value << 1) | int(b)
+    return f"{value:016x}"
+
+
 class CropError(ValueError):
     """The question cannot be cropped (no regions, unknown line or page)."""
 
@@ -55,6 +83,7 @@ class Cropped:
     text: str
     pieces: list[Placed]
     scale: float  # stitched pixels = (page pixels - piece origin + (0, oy)) * scale
+    fig_hash: str | None = None  # dHash of the question's largest figure (None: no figure)
 
 
 def _px(quad, w: int, h: int) -> np.ndarray:
@@ -74,6 +103,7 @@ def crop_question(q: SplitQuestion, layouts: dict[int, PageLayout], images: dict
     if not q.regions:
         raise CropError("question without regions")
     answer = set(q.answer_lines)
+    fig_best: tuple[float, str] | None = None  # (area, dHash) of the largest figure
     pieces = []  # (image, region x0, y0, lines, figures, page w, page h)
     for reg in q.regions:
         lay = layouts.get(reg.page)
@@ -106,6 +136,11 @@ def crop_question(q: SplitQuestion, layouts: dict[int, PageLayout], images: dict
         paint(page, foreign, LINE_PAD)
         masks = [(m.rect[0] * W, m.rect[1] * H, m.rect[2] * W, m.rect[3] * H) for m in q.masks if m.page == reg.page]
         paint_rects(page, masks)
+        for f in figs:
+            fx0, fy0, fx1, fy1 = (max(int(f.rect[0] * W), 0), max(int(f.rect[1] * H), 0),
+                                  min(int(np.ceil(f.rect[2] * W)), W), min(int(np.ceil(f.rect[3] * H)), H))
+            if fx1 > fx0 and fy1 > fy0 and (fig_best is None or (fx1 - fx0) * (fy1 - fy0) > fig_best[0]):
+                fig_best = ((fx1 - fx0) * (fy1 - fy0), dhash_gray(np.asarray(page.crop((fx0, fy0, fx1, fy1)).convert("L"))))
         pieces.append((page.crop((x0, y0, x1, y1)), x0, y0, own, figs, W, H, reg.page))
     if not pieces:
         raise CropError("nothing to crop")
@@ -158,7 +193,7 @@ def crop_question(q: SplitQuestion, layouts: dict[int, PageLayout], images: dict
     sha = hashlib.sha256(png).hexdigest()
     index = AnchorIndex(material=material_id_for(sha), sha256=sha, pages=[Page(n=0, w=cw, h=ch, img=page_img(0))],
                         blocks=[block, *fig_blocks])
-    return Cropped(png, index, "\n".join(ln.text for ln in lines), where, s)
+    return Cropped(png, index, "\n".join(ln.text for ln in lines), where, s, fig_best[1] if fig_best else None)
 
 
 def _rect_px(quad, W: int, H: int) -> tuple[float, float, float, float]:

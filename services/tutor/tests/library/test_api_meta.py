@@ -91,3 +91,38 @@ def test_similar_list(app):
         assert c.get("/api/library/questions/9999/similar").status_code == 404
         r = c.patch(f"/api/library/questions/{b}", json={"difficulty": 2})
         assert [n["id"] for n in r.json()["near"]] == [a]
+
+
+def test_get_question_fills_same_and_near(app):
+    text = "已知基因型为Aa的个体与基因型为Aa的个体杂交，求后代中基因型为aa的个体的概率是多少，并说明理由。"
+    with TestClient(app) as c:
+        (a,) = seed(app, [text], title="数学")
+        (b,) = seed(app, [text.replace("Aa", "aa", 1)], title="生物")
+        d = QuestionDetail.model_validate(c.get(f"/api/library/questions/{b}").json())
+        assert [n.id for n in d.near] == [a] and d.same == []
+
+
+def test_finish_paper_guesses_subject_from_question_text(app):
+    qs = ["已知函数f(x)=x^2-2x+3，求f(x)在区间[0,3]上的最大值与最小值，并求导数f'(x)的零点。",
+          "已知等差数列{a_n}的首项a_1=2，公差d=3，求通项公式并求前n项和S_n的最小值。",
+          "在三角形ABC中，sinA=3/5，求cosB的值，并用正弦定理求边长之比。"]
+    with TestClient(app) as c:
+        seed(app, qs, title="期中练习")
+        paper = c.get("/api/library/papers").json()["items"][0]
+        assert paper["meta"]["subject"] == "math"
+
+
+def test_probe_returns_the_questions_of_one_photo_and_stores_no_paper(app, make_photo, data_dir):
+    page = {"questions": [{"label": "1", "text": "1.已知集合A={1,2}，求A的子集个数"},
+                          {"label": "2", "text": "2.函数f(x)=x^2的最小值"}, {"label": "3", "text": "3.解方程"}]}
+    with TestClient(app) as c:
+        r = c.post("/api/library/probe", files={"file": ("a.png", make_photo(page), "image/png")})
+        assert r.status_code == 200, r.text
+        got = r.json()
+        assert [q["label"] for q in got["questions"]] == ["1", "2", "3"] and got["pages"] == 1
+        assert all(q["material_id"] and q["thumb"] == f"/api/materials/{q['material_id']}/pages/0.png"
+                   for q in got["questions"])
+        assert c.get("/api/library/papers").json()["items"] == []  # no paper, no batch
+        assert not list((data_dir / "papers").glob("*"))
+        assert c.post("/api/library/probe", files={"file": ("a.pdf", b"%PDF-1.7\n", "application/pdf")}).status_code == 422
+        assert c.post("/api/library/probe", files={"file": ("a.txt", b"plain words", "text/plain")}).status_code == 422

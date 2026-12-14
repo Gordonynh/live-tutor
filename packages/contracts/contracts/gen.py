@@ -67,6 +67,7 @@ ROOTS: dict[str, Any] = {
     "question-detail": c.QuestionDetail,
     "question-open": c.QuestionOpen,
     "question-state": c.QuestionState,
+    "probe-result": c.ProbeResult,
     # v0.9b search, topics and the prep queue (WP9-E0)
     "question-query": c.QuestionQuery,
     "question-patch": c.QuestionPatch,

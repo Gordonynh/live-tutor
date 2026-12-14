@@ -54,6 +54,7 @@ from contracts.library import (Cost, PrepEstimate, PrepQueued, PrepRequest, Queu
 
 from ..prep.runner import CANCELLED, JobEnd, PrepRunner
 from ..prep.store import LESSON_ID, lesson_id_for
+from . import cards, dedup, search
 from .spend import BATCH_CAP_FACTOR, Spend, day_start, local_day
 
 log = logging.getLogger("tutor.library")
@@ -359,7 +360,23 @@ class PrepQueue:
             lid = self._target(q)[0] if q is not None else None
             if lid:
                 out.append(lid)
+        try:  # WP9-F: the best twin that has a ready / running / queued lesson of its own (a lesson it adopted too)
+            with self.db.connect() as conn:
+                twin = dedup.same_lesson(conn, qid)
+        except sqlite3.OperationalError:
+            twin = None
+        if twin is not None and LESSON_ID.fullmatch(twin[0]) and twin[0] not in out:
+            out.append(twin[0])
         return out
+
+    def _twin_has(self, qid: int, lesson_id: str) -> bool:
+        """True when WP9-F's ``same_lesson`` says the twin's lesson ``lesson_id`` is ready, running or queued."""
+        try:
+            with self.db.connect() as conn:
+                twin = dedup.same_lesson(conn, qid)
+        except sqlite3.OperationalError:
+            return False
+        return twin is not None and twin[0] == lesson_id
 
     def _question_ids(self, req: PrepRequest) -> list[int] | None:
         if req.question_ids is not None:
@@ -397,7 +414,8 @@ class PrepQueue:
                 continue
             if not req.force:
                 same = next((s for s in self._same_lessons(qid)
-                             if s != lid and (s in self._live or s in plan.items or self._is_ready(s))), None)
+                             if s != lid and (s in self._live or s in plan.items or self._is_ready(s)
+                                              or self._twin_has(qid, s))), None)
                 if same is not None:
                     plan.reused += 1
                     plan.attach[qid] = same
@@ -682,6 +700,20 @@ class PrepQueue:
         cost = self.spend.job_cost(self.runner.store.dir / row["lesson_id"])
         self._set_state(row, "done", ended_at=now, cost_json=cost.model_dump_json(), reason=None)
         self.spend.add("job", str(row["id"]), cost, now)
+        self._harvest_cards(row["lesson_id"])
+
+    def _harvest_cards(self, lesson_id: str) -> None:
+        """The lesson is ready: its card's method names become topic tags of its questions (WP9-F ``cards``), then the
+        search rows are written again so the ``tags`` column carries them. Never lets a failure reach the queue."""
+        try:
+            ids = self._questions_of(lesson_id)
+            if not ids:
+                return
+            with self.db.connect() as conn:
+                if cards.apply(conn, ids, self.runner.store.dir):
+                    search.write_rows(conn, ids)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("queue card harvest failed (%s)", type(exc).__name__)
 
     def _failed(self, row: dict[str, Any], reason: str | None, now: float) -> None:
         reason = reason or "model_error"

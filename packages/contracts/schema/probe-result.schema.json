@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "ProbeQuestion": {
+      "additionalProperties": false,
+      "description": "One question found in a probed picture: its material (cropped, in the materials store, no paper).",
+      "properties": {
+        "confidence": {
+          "description": "0..1",
+          "title": "Confidence",
+          "type": "number"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "\"m…\" of the question's crop; null when it could not be cropped",
+          "title": "Material Id"
+        },
+        "text": {
+          "description": "the question's text as read (answers excluded); the picker shows it when there is no picture",
+          "title": "Text",
+          "type": "string"
+        },
+        "thumb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URL of the crop's picture; filled by tutor",
+          "title": "Thumb"
+        }
+      },
+      "required": [
+        "label",
+        "text",
+        "confidence"
+      ],
+      "title": "ProbeQuestion",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Answer of ingest ``POST /probe`` and tutor ``POST /api/library/probe``: how a picture splits, without a paper\nbeing stored (the page images and layout live in a temporary directory that is gone when the call returns; only the\nquestion crops are kept, as chat uploads are).",
+  "properties": {
+    "confidence": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the lowest page confidence of the split; null: nothing was read",
+      "title": "Confidence"
+    },
+    "pages": {
+      "description": "pages read",
+      "minimum": 0,
+      "title": "Pages",
+      "type": "integer"
+    },
+    "questions": {
+      "items": {
+        "$ref": "#/$defs/ProbeQuestion"
+      },
+      "title": "Questions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "questions",
+    "pages"
+  ],
+  "title": "ProbeResult",
+  "type": "object"
+}

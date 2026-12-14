@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import pytest
 from contracts import AnchorChar
-from contracts.library import (CropResult, LayoutLine, PageLayout, PageSplitInfo, RasterPage, RasterResult,
+from contracts.library import (CropResult, ProbeQuestion, ProbeResult, LayoutLine, PageLayout, PageSplitInfo, RasterPage, RasterResult,
                                SplitAnswer, SplitPlan, SplitQuestion, SplitRegion, SplitRequest)
 
 from tutor.library.db import LibraryDB
@@ -59,12 +59,15 @@ class FakeIngest:
         self.papers = Path(data_dir) / "papers"
         self.calls: Counter = Counter()
         self.kill: set[tuple[str, int | str]] = set()  # ("layout", n) / ("crop", label) / ("raster", k)
+        self.fig_hashes: dict[str, str] = {}  # question text -> the dHash the crop reports for its figure
 
     def _spec(self, pid: str, n: int) -> dict:
         return json.loads((self.papers / pid / "pages" / f"{n}.json").read_text(encoding="utf-8"))
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/probe" and request.method == "POST":
+            return self.probe(request.content)
         body = json.loads(request.content or b"{}") if request.method == "POST" else {}
         if m := re.fullmatch(r"/papers/(pp[0-9a-f]{12})/files/(\d+)/pages", path):
             return self.raster(m.group(1), int(m.group(2)), body.get("start", 0))
@@ -144,7 +147,21 @@ class FakeIngest:
         if "裁不了" in q.text:
             return httpx.Response(500, json={"detail": {"reason": "crop_failed", "message": "x"}})
         mid = "m" + hashlib.sha256(q.text.encode()).hexdigest()[:12]
-        return httpx.Response(200, content=CropResult(material_id=mid, text=q.text).model_dump_json())
+        fig = self.fig_hashes.get(q.text) if q.figures else None
+        return httpx.Response(200, content=CropResult(material_id=mid, text=q.text, fig_hash=fig).model_dump_json())
+
+    def probe(self, raw: bytes) -> httpx.Response:
+        """A photo (the fake photo format) split without a paper: nothing goes to disk."""
+        self.calls["probe"] += 1
+        start = raw.find(b"\x89PNG\r\n\x1a\n")
+        if start < 0:
+            return httpx.Response(422, json={"detail": {"reason": "unreadable", "message": "x"}})
+        spec = json.loads(raw[start + 8:raw.index(b"\r\n--", start)])
+        qs = [ProbeQuestion(label=q["label"], text=q["text"], confidence=0.95,
+                            material_id="m" + hashlib.sha256(q["text"].encode()).hexdigest()[:12])
+              for q in spec.get("questions", [])]
+        return httpx.Response(200, content=ProbeResult(questions=qs, pages=1, confidence=spec.get("conf", 0.95))
+                              .model_dump_json())
 
     def count(self, kind: str, pid: str | None = None) -> int:
         return sum(v for key, v in self.calls.items() if key[0] == kind and (pid is None or key[1] == pid))

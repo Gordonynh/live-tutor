@@ -61,6 +61,7 @@ class FakePrep:
         self.peak = 0
         self.probe = lambda lid: None
         self.spins = 0
+        self.card: dict | None = None  # written as card.json beside a good lesson
 
     def gate(self, lid: str) -> asyncio.Event:
         return self._gates.setdefault(lid, asyncio.Event())
@@ -91,6 +92,8 @@ class FakePrep:
             (folder / "lesson.json").write_text(body, encoding="utf-8")
             (folder / "meta.json").write_text(json.dumps({"model": "c1:m", "usage": {
                 "input_tokens": int(self.cost * 1_000_000)}}), encoding="utf-8")
+            if self.card is not None:
+                (folder / "card.json").write_text(json.dumps(self.card), encoding="utf-8")
             (folder / "state.json").unlink(missing_ok=True)
             state = LessonState(id=lesson_id, status="ready", lesson=Lesson.model_validate_json(body))
             on_state(state)
@@ -246,10 +249,12 @@ def test_sixty_batch_jobs_never_run_more_than_concurrency_and_chat_starts_at_onc
         assert "lchat000001" in env.fake.started
         chat = env.queue._live.get("lchat000001")
         assert chat is not None and chat[1] == 0
-        for _ in range(2000):
+        for _ in range(500_000):  # loop turns, not seconds: the fake prepare only yields, so this does not depend on the machine
             if env.queue.state().queued == 0 and not env.runner.jobs:
                 break
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0)
+        else:
+            raise AssertionError("the queue did not drain")
         state = env.queue.state()
         assert state.queued == 0 and state.running == 0
         assert env.batch_peak == 2  # at no time more than concurrency (2) batch jobs; it did reach 2
@@ -562,8 +567,10 @@ def test_the_daily_cap_counts_what_the_running_jobs_will_cost_and_a_new_day_lift
         env.queue.enqueue(prep(*ids))
         await env.sched()
         assert len(env.runner.jobs) == 2  # 0.3 + 0.3 fits; a third would not
+        job = env.runner.jobs[env.lid(ids[0])]
         env.fake.gate(env.lid(ids[0])).set()
-        await asyncio.sleep(0.01)
+        await asyncio.gather(job, return_exceptions=True)  # that job's end, not a guess of how long it takes
+        await asyncio.sleep(0)  # its end callback
         await env.sched()
         assert len(env.fake.started) == 2 and env.queue.paused  # 0.3 spent + 0.3 running + 0.3 > 0.6
         env.fake.gate(env.lid(ids[1])).set()
@@ -918,6 +925,45 @@ def test_the_same_question_in_another_paper_reuses_the_lesson(data):
     run(go())
 
 
+def test_a_ready_lesson_hands_its_card_methods_to_tags_and_the_index(data):
+    async def go():
+        env = Env(data)
+        env.fake.card = {"parts": [{"methods": ["构造辅助函数"]}]}
+        await env.start()
+        (q,) = env.paper(1)
+        env.queue.enqueue(prep(q))
+        await env.pump()
+        assert env.badge(q) == "ready"
+        with env.lib.db.connect() as conn:
+            got = [r["topic_id"] for r in conn.execute("SELECT topic_id FROM tags WHERE question_id = ? AND source = 'card'", (q,))]
+            indexed = conn.execute("SELECT 1 FROM qfts WHERE rowid = ? AND tags MATCH ?", (q, "构造 造辅 辅助 助函 函数")).fetchone()
+        assert got and indexed is not None
+        await env.stop()
+
+    run(go())
+
+
+def test_a_twin_whose_lesson_is_queued_or_ready_by_the_badge_is_reused(data):
+    async def go():
+        env = Env(data)
+        await env.start()
+        (a,) = env.paper(1)
+        (b,) = env.paper(1, pid="pp0000000000c3")
+        twin = lesson_id_for("elsewhere", None)  # a lesson of the twin that this process's store does not know
+        with env.lib.db.connect() as conn:
+            conn.execute("INSERT INTO similar (question_id, other_id, kind, score, diff) VALUES (?, ?, 'same', 1, '[]'),"
+                         " (?, ?, 'same', 1, '[]')", (a, b, b, a))
+            conn.execute("UPDATE questions SET lesson_id = ?, prep = 'queued' WHERE id = ?", (twin, a))
+        est = env.queue.estimate(prep(b))
+        assert (est.selected, est.reused, est.to_prep) == (1, 1, 0)
+        out = env.queue.enqueue(prep(b))
+        assert (out.queued, out.reused) == (0, 1)
+        assert env.lib.store.question_row(b)["lesson_id"] == twin and not env.fake.started
+        await env.stop()
+
+    run(go())
+
+
 def test_a_lesson_from_the_cache_is_done_without_running(data):
     async def go():
         env = Env(data)
@@ -1066,14 +1112,21 @@ def seed_paper(client, n: int) -> tuple[str, list[int]]:
     return "pp0000000000a1", ids
 
 
-def wait_idle(client, timeout: float = 10.0) -> QueueState:
-    end = time.time() + timeout
-    while time.time() < end:
+def wait_idle(client, stall: float = 30.0) -> QueueState:
+    """The queue's state once nothing is queued or running. The app runs on another thread, so this does poll real
+    time; but it gives up only when the queue has made no progress at all for ``stall`` seconds, not after a fixed
+    total (a loaded machine is slow, a stuck queue is not)."""
+    last, since = None, time.monotonic()
+    while True:
         s = QueueState.model_validate(client.get("/api/library/queue").json())
         if s.queued == 0 and s.running == 0:
             return s
+        progress = (s.queued, s.running, s.done_today)
+        if progress != last:
+            last, since = progress, time.monotonic()
+        elif time.monotonic() - since > stall:
+            raise AssertionError("the queue did not drain")
         time.sleep(0.02)
-    raise AssertionError("the queue did not drain")
 
 
 def test_rest_estimate_enqueue_state_patch_cancel(client):

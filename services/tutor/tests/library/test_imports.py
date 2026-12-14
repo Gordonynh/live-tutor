@@ -248,3 +248,26 @@ async def test_background_loop_picks_up_running_batches(parts, make_pdf):
     finally:
         await parts.runner.stop()
     assert parts.store.batch(batch.id).status == "done"
+
+
+async def test_the_figure_hash_of_the_crop_decides_same_or_near(parts, make_pdf):
+    """Same text, another figure → not the same question; the same figure (re-scanned, a few bits off) → the same."""
+    text = "5.如图，在三棱锥P-ABC中，PA⊥平面ABC，AB⊥BC，PA=AB=BC=2，点E为PC的中点，求直线AE与平面PBC所成角的正弦值"
+    parts.ingest.fig_hashes[text] = "d993b29292b6246d"
+
+    async def paper(title, hash_):
+        parts.ingest.fig_hashes[text] = hash_
+        b = parts.store.new_batch(ImportOptions())
+        parts.upload(b.id, "pdf", f"{title}.pdf", make_pdf({"title": title, "questions": [Q("5", text, figure=True)]}))
+        await run(parts, b.id)
+        with parts.store.db.connect() as conn:
+            return conn.execute("SELECT id, fig_hash FROM questions WHERE paper_id IN"
+                                " (SELECT id FROM papers WHERE title = ?)", (title,)).fetchone()
+
+    a = await paper("甲卷", "d993b29292b6246d")
+    b = await paper("乙卷", "26d99b4a4d4d9b92")  # the complement: every bit differs
+    c = await paper("丙卷", "d993b29292b6246f")  # one bit off
+    assert (a["fig_hash"], b["fig_hash"], c["fig_hash"]) == ("d993b29292b6246d", "26d99b4a4d4d9b92", "d993b29292b6246f")
+    with parts.store.db.connect() as conn:
+        kind = {(r["question_id"], r["other_id"]): r["kind"] for r in conn.execute("SELECT * FROM similar")}
+    assert kind[(a["id"], b["id"])] == "near" and kind[(a["id"], c["id"])] == "same"

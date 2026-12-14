@@ -15,6 +15,7 @@ WP9-B; contracts in ``contracts.library``, handoff docs/handoff/V09-0.md and V09
     GET    /questions?find&subject&year_from&year_to&exam&qtype&topic&prep&has_figure&answer_known&paper&sort&cursor
            &limit → QuestionPage (the whole QuestionQuery: filters, full-text ``find``, hl / mode / capped / pieces)
     GET    /questions/{id}?answer=1      → QuestionDetail (the printed answer only with answer=1)
+    POST   /probe                        multipart `file` (a photo) → ProbeResult (how it splits; no paper is stored)
     POST   /questions/{id}/open          → QuestionOpen (the question's chat session, made on first open)
     POST   /questions/{id}/link          QuestionLink → QuestionState (attach a lesson started with POST /api/lessons)
     GET    /events                       SSE: import / paper / question
@@ -38,7 +39,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from contracts.library import (PAPER_MAX_BYTES, ImportBatch, ImportCreate, ImportItem, ImportProgress, ImportText,
-                               PaperDetail, PaperList, PaperPatch, PaperSummary, QuestionDetail, QuestionLink,
+                               PaperDetail, PaperList, PaperPatch, PaperSummary, ProbeResult, QuestionDetail, QuestionLink,
                                QuestionOpen, QuestionPage, QuestionQuery, QuestionState)
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -48,11 +49,11 @@ from starlette.datastructures import UploadFile
 from ..api.routes import DRAIN_FACTOR, FORM_OVERHEAD_BYTES, MAX_UPLOAD_BYTES
 from ..prep.store import LESSON_ID, LessonStore
 from ..sessions.store import SessionStore
-from . import legacy, search
+from . import dedup, legacy, search
 from .db import DB_NAME, LibraryDB
 from .events import LibraryEvents, PrepWatcher
-from .imports import ImportRunner, IngestClient
-from .store import CHAT_PAPER_ID, LibraryStore, golden_page, prep_from_state
+from .imports import ImportRunner, IngestClient, IngestError
+from .store import CHAT_PAPER_ID, LibraryStore, golden_page, prep_from_state, thumb_of
 
 log = logging.getLogger("tutor.library")
 
@@ -269,6 +270,20 @@ def build_library_router(lib: LibraryService) -> APIRouter:
 
     # ---------------------------------------------------------------- imports
 
+    @router.post("/probe")
+    async def probe(request: Request) -> ProbeResult:
+        """How one picture splits, without a paper being stored (the chat's 「这张图里有几道题」, §7.6): each question
+        found comes back with its cropped material and picture; nothing else stays."""
+        _, content, _ = await read_paper_upload(request, PHOTO_MAX_BYTES)
+        if sniff(content) != "photo":
+            raise _err(422, "unsupported_type", "只能看照片")
+        try:
+            result = await lib.ingest.probe(content)
+        except IngestError as e:
+            raise _err(502 if e.status is None or e.status >= 500 else 422, e.reason, "读不出这张图") from None
+        return result.model_copy(update={"questions": [q.model_copy(update={"thumb": thumb_of(q.material_id)})
+                                                       for q in result.questions]})
+
     @router.post("/imports")
     async def create_import(body: ImportCreate | None = None) -> ImportBatch:
         return store.new_batch((body or ImportCreate()).options)
@@ -397,7 +412,8 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         detail = store.question_detail(qid, answer=bool(answer), session_id=session["id"] if session else None)
         if detail is None:
             raise _err(404, "no_question", "没有这道题")
-        return detail
+        with lib.db.connect() as conn:
+            return dedup.fill_detail(conn, detail)
 
     @router.post("/questions/{qid}/open")
     async def open_question(qid: int) -> QuestionOpen:

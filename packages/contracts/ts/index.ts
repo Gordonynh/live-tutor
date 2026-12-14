@@ -832,6 +832,8 @@ export interface CropResult {
   material_id: string;
   /** Material.text of the question material; equals SplitQuestion.text */
   text: string;
+  /** dHash (16 hex digits) of the question's largest figure, null when it has none; tutor stores it in questions.fig_hash for same-question tests */
+  fig_hash?: string | null;
 }
 
 /** ``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models). */
@@ -2710,6 +2712,32 @@ export interface Preset {
   voice_adapter?: string | null;
   /** a line shown under the form (Chinese) */
   hint?: string | null;
+}
+
+/** One question found in a probed picture: its material (cropped, in the materials store, no paper). */
+export interface ProbeQuestion {
+  label: string;
+  /** the question's text as read (answers excluded); the picker shows it when there is no picture */
+  text: string;
+  /** "m…" of the question's crop; null when it could not be cropped */
+  material_id?: string | null;
+  /** URL of the crop's picture; filled by tutor */
+  thumb?: string | null;
+  /** 0..1 */
+  confidence: number;
+}
+
+/**
+ * Answer of ingest ``POST /probe`` and tutor ``POST /api/library/probe``: how a picture splits, without a paper
+ * being stored (the page images and layout live in a temporary directory that is gone when the call returns; only the
+ * question crops are kept, as chat uploads are).
+ */
+export interface ProbeResult {
+  questions: ProbeQuestion[];
+  /** pages read */
+  pages: number;
+  /** the lowest page confidence of the split; null: nothing was read */
+  confidence?: number | null;
 }
 
 /**

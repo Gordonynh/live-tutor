@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 import threading
 import time
+import uuid
+from pathlib import Path
 from io import BytesIO
 
 import numpy as np
@@ -17,7 +20,7 @@ from PIL import Image
 
 from contracts import LayoutFigure, LayoutLine, PageLayout, RasterPage, RasterResult, SplitPlan, SplitQuestion
 from contracts.anchor import AnchorChar
-from contracts.library import CropResult
+from contracts.library import CropResult, ProbeQuestion, ProbeResult
 
 from . import classify, redact, render, textlayer
 from .columns import Box, deskew_box, estimate_skew, reading_order, reskew_box
@@ -289,4 +292,37 @@ def crop(ps: PaperStore, st: Store, pid: str, q: SplitQuestion) -> CropResult:
         if not (st.has(mid) and st.load(mid)[0].sha256 == cropped.index.sha256):
             st.save_png(cropped.index, cropped.png, {"kind": "photo", "paper": pid, "question": q.key})
     log.info("paper %s question %s cropped: %s", pid, q.key, mid)
-    return CropResult(material_id=mid, text=cropped.text)
+    return CropResult(material_id=mid, text=cropped.text, fig_hash=cropped.fig_hash)
+
+
+def probe(st: Store, data: bytes, redact_names: bool = True) -> ProbeResult:
+    """How one picture splits, without a paper: the page is rasterised, read and split in a temporary directory that
+    is removed on return (nothing of the paper stays), and each question found is cropped into the materials store, as
+    a chat upload would be. Only the first page is read."""
+    if not data:
+        raise PaperError(400, "empty_upload")
+    with tempfile.TemporaryDirectory(prefix="lt-probe-") as tmp:
+        ps = PaperStore(Path(tmp))
+        pid = "pp" + uuid.uuid4().hex[:12]
+        src = ps.sub(pid, "in")
+        write_atomic(src / "0", data)
+        res = raster(ps, pid, "0", 0, 1, redact_names)
+        pages = [p.n for p in res.pages if p.reason is None]
+        if not pages:
+            reason = next((p.reason for p in res.pages if p.reason), "unreadable")
+            raise PaperError(422, reason)
+        for n in pages:
+            layout(ps, pid, n, redact_names)
+        plan = split(ps, pid, pages, 1)
+        out: list[ProbeQuestion] = []
+        for q in plan.questions:
+            material_id = None
+            if q.regions:
+                try:
+                    material_id = crop(ps, st, pid, q).material_id
+                except PaperError:
+                    material_id = None
+            out.append(ProbeQuestion(label=q.label, text=q.text, material_id=material_id, confidence=q.confidence))
+    conf = min((p.confidence for p in plan.pages), default=None)
+    log.info("probe: %d page(s), %d question(s)", len(pages), len(out))
+    return ProbeResult(questions=out, pages=len(pages), confidence=conf)

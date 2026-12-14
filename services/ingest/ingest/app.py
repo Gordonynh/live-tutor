@@ -12,7 +12,8 @@ Whole-paper import (V09-ARCH §9.4; only the tutor calls these; files live in da
     POST /papers/{pid}/files/{k}/pages   RasterRequest{start, max_pages, redact} -> RasterResult  rasterise in/<k>
     POST /papers/{pid}/pages/{n}/layout  LayoutRequest{redact} -> PageLayout              text layer or OCR
     POST /papers/{pid}/split             SplitRequest{pages, rev} -> SplitPlan            deterministic split
-    POST /papers/{pid}/crop              SplitQuestion -> CropResult{material_id, text}   question material
+    POST /papers/{pid}/crop              SplitQuestion -> CropResult{material_id, text, fig_hash}   question material
+    POST /probe                          multipart `file` -> ProbeResult   how one picture splits; no paper is kept
 
 Errors carry ``detail = {reason, message}``; OCR holds its lock for one page at a time, so a chat upload waits for
 at most the page being read.
@@ -29,8 +30,8 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from contracts import (CropResult, LayoutRequest, MaterialCreated, MaterialDetail, PageLayout, RasterRequest,
-                       RasterResult, SplitPlan, SplitQuestion, SplitRequest)
+from contracts import (CropResult, LayoutRequest, MaterialCreated, MaterialDetail, PageLayout, ProbeResult,
+                       RasterRequest, RasterResult, SplitPlan, SplitQuestion, SplitRequest)
 
 from . import index as indexer
 from . import paper
@@ -165,3 +166,11 @@ def crop_question(pid: str, q: SplitQuestion) -> CropResult:
     if not valid_id(pid):
         raise HTTPException(404, {"reason": "paper_not_found", "message": "paper not found"})
     return _paper_call(paper.crop, papers(), store(), pid, q)
+
+
+@app.post("/probe")
+def probe_picture(file: UploadFile = File(...), redact: bool = Form(True)) -> ProbeResult:
+    data = file.file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, {"reason": "too_large", "message": "too large"})
+    return _paper_call(paper.probe, store(), data, redact)

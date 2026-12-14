@@ -240,6 +240,29 @@ class CropResult(Model):
     material_id: str = Field(description='"m…": from the stitched image, so cropping the same question again '
                                          "gives the same id")
     text: str = Field(description="Material.text of the question material; equals SplitQuestion.text")
+    fig_hash: str | None = Field(None, exclude_if=_unset, description="dHash (16 hex digits) of the question's largest "
+                                                                      "figure, null when it has none; tutor stores it "
+                                                                      "in questions.fig_hash for same-question tests")
+
+
+class ProbeQuestion(Model):
+    """One question found in a probed picture: its material (cropped, in the materials store, no paper)."""
+
+    label: str
+    text: str = Field(description="the question's text as read (answers excluded); the picker shows it when there is no picture")
+    material_id: str | None = Field(None, description='"m…" of the question\'s crop; null when it could not be cropped')
+    thumb: str | None = Field(None, exclude_if=_unset, description="URL of the crop's picture; filled by tutor")
+    confidence: float = Field(description="0..1")
+
+
+class ProbeResult(Model):
+    """Answer of ingest ``POST /probe`` and tutor ``POST /api/library/probe``: how a picture splits, without a paper
+    being stored (the page images and layout live in a temporary directory that is gone when the call returns; only the
+    question crops are kept, as chat uploads are)."""
+
+    questions: list[ProbeQuestion]
+    pages: int = Field(ge=0, description="pages read")
+    confidence: float | None = Field(None, description="the lowest page confidence of the split; null: nothing was read")
 
 
 # ---------------------------------------------------------------- split plan

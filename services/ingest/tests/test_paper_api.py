@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from contracts import CropResult, MaterialDetail, PageLayout, RasterResult, SplitPlan
+from contracts import CropResult, MaterialDetail, PageLayout, ProbeResult, RasterResult, SplitPlan
 from ingest import app as app_module
 
 GOLDEN = Path(__file__).resolve().parents[3] / "fixtures" / "golden"
@@ -110,6 +110,27 @@ def test_raster_layout_split_crop_shapes(client, data):
     assert png.status_code == 200 and png.headers["content-type"] == "image/png"
     hit = client.post(f"/materials/{crop.material_id}/resolve", json={"line": "q1.L1", "quote": "x^2-1"}).json()
     assert hit["coarse"] is False and hit["src"].startswith("q1.L1[")
+
+
+def test_probe_splits_one_picture_and_keeps_no_paper(client, data):
+    before = {p.name for p in (data / "papers").iterdir()} if (data / "papers").is_dir() else set()
+    d = _synth().Doc()
+    for line in ("1. 已知集合A={1,2,3}，B={2,3,4}，则A∩B=（ ）", "A. {2,3}   B. {1,4}   C. {2}   D. {3}",
+                 "2. 函数f(x)=x^2-1的零点是（ ）", "A. ±1   B. 1   C. -1   D. 0", "【答案】A"):
+        d.line(line)
+    r = client.post("/probe", files={"file": ("p.pdf", d.pdf(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    res = ProbeResult.model_validate(r.json())
+    assert res.pages == 1 and res.confidence is not None
+    assert client.post("/probe", files={"file": ("p.pdf", sample_pdf(), "application/pdf")}).status_code == 413  # 2 pages
+    assert [q.label for q in res.questions] == ["1", "2"]
+    assert all(q.material_id and q.confidence > 0 for q in res.questions)
+    after = {p.name for p in (data / "papers").iterdir()} if (data / "papers").is_dir() else set()
+    assert after == before  # no paper directory is left, nothing of the page images or layout
+    detail = MaterialDetail.model_validate(client.get(f"/materials/{res.questions[1].material_id}").json())
+    assert detail.material.text == res.questions[1].text and "答案" not in detail.material.text
+    assert client.post("/probe", files={"file": ("p.png", b"", "image/png")}).status_code == 400
+    assert client.post("/probe", files={"file": ("p.png", b"not an image", "image/png")}).status_code in (400, 422)
 
 
 def test_errors(client, data):
