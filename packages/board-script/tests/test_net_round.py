@@ -213,3 +213,53 @@ def test_side_names_and_outline_are_shared():
     assert nets.side_names(body, pts, ["P", "A"], 2) == ["P", "A", "M", "B", "A'", "M'", "B'", "A''", "M''"]
     assert nets.side_outline("cone", ["P", "A"]) == (["P", "A", "A'"], [1])
     assert nets.side_outline("cylinder", ["A", "A1"], 2) == (["A", "A''", "A1''", "A1"], [])
+
+
+# ------------------------------------------------------------------ §11 item 28: the chord of a cone net
+
+
+CONE4_PROBLEM = "已知圆锥的底面半径为1，母线长为4，A为底面圆周上一点。一只小虫从A出发，沿圆锥侧面绕一周回到A，求小虫爬行的最短路程。"
+CONE4 = """lesson t 圆锥侧面
+fig F solid3d
+  solid cone base=circle(O; r=1) apex=P slant=4 rim=A(0)
+  ask l = slant(body)
+fig N plane2d
+  net F side PA
+  seg AA'
+  angle t A P A'
+  ask apa = ang(A, P, A')
+  ask pa = len(P, A)
+  ask hu = val(apa*pa)
+  ask aa = len(A, A')
+  check aa == 4*sqrt(2)
+"""
+
+
+def _cone4(*eqs: str) -> str:
+    lines = "\n".join(f"@1 eq := {e}" for e in eqs)
+    return CONE4 + f"""stanza b1 连线
+brief 连 AA'
+> 弧长是{{=N.hu}}，圆心角是{{=N.apa}}，@1连接 A 和 A 撇，最短路程是{{=N.aa}}。
+@1 show N.PAA' N.AA'
+{lines}
+qa _fallback
+> 这个问题我们课后再看。
+"""
+
+
+def test_the_chord_of_a_cone_net_can_be_written_without_a_2_in_the_problem(real):
+    # le3c927b2a7: the text has only 1 and 4, so every b4 draft writing Pythagoras (AA'^2 = PA^2 + PA'^2) was refused
+    # by rule 2 for the exponent 2; the arc 2πr and the law of cosines have the same structural 2
+    src = _cone4(r"AA'^2=PA^2+PA'^2", r"AA'=\sqrt{({=F.l})^2+({=F.l})^2}={=N.aa}", r"C=2\pi r",
+                 r"\theta=\frac{2\pi r}{l}=\frac{{=N.hu}}{{=N.pa}}={=N.apa:rad}", r"\theta=\frac{2\pi\times1}{4}",
+                 r"AA'^{2}=PA^2+PA'^2-2\cdot PA\cdot PA'\cos\angle APA'",
+                 r"\cos\angle APA'=\dfrac{PA^2+PA'^2-AA'^2}{2\cdot PA\cdot PA'}")
+    out = compile_detailed(src, real, problem_text=CONE4_PROBLEM)
+    assert not [d for d in out.diags if d.rule == 2]
+
+
+@pytest.mark.parametrize("eq", [r"AA'=4\sqrt{2}", r"AA'^4=1024", r"y=2x", r"S=\frac{1}{2}ab", r"x=22\pi"])
+def test_computed_numbers_stay_rule2_errors(real, eq):
+    with pytest.raises(ScriptError) as e:
+        compile_detailed(_cone4(eq), real, problem_text=CONE4_PROBLEM)
+    assert "[规则2]" in str(e.value)

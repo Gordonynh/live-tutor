@@ -381,7 +381,7 @@ async def test_unsupported_after_a_repair(v05):
     assert model.count("fig") == 2 and model.count("fig", repair=True) == 1  # no further repair after it
     assert "[规则1]" in model.texts[1]  # the one repair carried the compiler's diagnostic
     assert final.tier == "general" and meta["fallback_from"] == "unsupported"
-    assert meta["prompts"]["fig"] == "fig@v6" and meta["prompts"]["repair"] == "repair@v2"
+    assert meta["prompts"]["fig"] == "fig@v7" and meta["prompts"]["repair"] == "repair@v2"
 
 
 async def test_template_failure_falls_back_to_general(v05):
@@ -408,7 +408,7 @@ async def test_a_calc_only_model_layer_is_the_general_tier_with_scheme_and_dual(
     steps = [s.progress.step for s in states if s.progress and s.status == "model"]
     assert steps == ["fig", "scheme", "vet", "script"]
     assert final.tier == "general" and final.dual == "agree" and meta["dual"] == "agree"
-    assert meta["prompts"] == {"fig": "fig@v6", "scheme": "scheme@v8", "dual": "dual@v1", "script": "script@v8"}
+    assert meta["prompts"] == {"fig": "fig@v7", "scheme": "scheme@v9", "dual": "dual@v1", "script": "script@v8"}
     dual_req = model.texts[2]
     assert "fig W calc" not in dual_req and "a10" not in dual_req  # never the first calc
     # FIX5 #12: the goal is one sentence about the answer ask itself, not the lesson's aim (two quantities)
@@ -716,7 +716,7 @@ def test_prompts_v05_load_and_carry_their_markers():
     # 展开图: fig@v3; 讲法 2026-12: scheme@v5 script@v6; 题目卡片 (harness phase 2): fig@v4 scheme@v6
     # 修复原因 2026-12-13: scheme@v7, script@v7; 2026-12-13 item 20: fig@v5 (an ask for every intermediate quantity)
     # 圆柱、圆锥 (2026-12): fig@v6, scheme@v8, script@v8
-    for name, version in (("fig", 6), ("scheme", 8), ("dual", 1), ("script", 8), ("repair", 2)):
+    for name, version in (("fig", 7), ("scheme", 9), ("dual", 1), ("script", 8), ("repair", 2)):
         p = prompt(name)
         assert p.id == f"{name}@v{version}" and p.role == "lesson_writer" and MARKERS[name] in p.body
         assert not [m for k, m in MARKERS.items() if k != name and m in p.body]

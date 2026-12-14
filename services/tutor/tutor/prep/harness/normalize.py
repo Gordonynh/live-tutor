@@ -18,6 +18,10 @@ cost no repair round. Nothing here changes what is said, a number, or what a blo
   general tier's ``{{mode}}`` tells the stanzas to hang an eq on the sentence that says a number, and the qa request
   followed it) is the same formula written the qa way, ``@n jot derive [#t] := $F$``. Not when ``F`` continues the
   line before (``= …``), already has ``$`` or holds a slot (``{=…}`` / ``{?…}``): those stay and go to the repair.
+* ``mark_pulse`` (§11 item 28): ``@n mark W.x [style]`` on a figure entity (``mark N.t ring`` for the angle of a net) is
+  not a mark: on a figure ``mark`` takes only a relation (``W.rt(…)`` / ``ang`` / ``eq`` / ``par``), and the draft
+  meant to stress that entity, which is ``pulse W.x``. Only for a figure of the lesson and a bare entity name (no
+  parentheses, no quote); a material anchor (``D1.q1.L1``) is left alone.
 
 Returns the text and the counts (``meta.json`` ``harness.normalized``); never logs any of the text.
 """
@@ -38,6 +42,7 @@ _TAG = re.compile(r"#([A-Za-z_][A-Za-z0-9_]*)")
 _SLOT = re.compile(r"\{([=?])([A-Za-z_]\w*)\.([A-Za-z_]\w*)")
 _POLL = re.compile(r"^poll\s")
 _QA = re.compile(r"^qa\s+(\S+)(.*)$")
+_MARK_ENTITY = re.compile(r"^\s*([A-Za-z_]\w*)\.([A-Za-z_][\w']*)(?:\s+[a-z]+)?\s*$")  # `` N.t`` / `` N.t ring``
 _DEFS = ("jot", "eq", "tab")
 _REFS = ("mark", "swap", "wipe")
 
@@ -101,6 +106,10 @@ class _Walk:
             if self.qa and verb == "eq" and (jot := _eq_as_jot(rest)) is not None:
                 line, verb, rest = f"{m.group(1)}jot{jot}", "jot", jot
                 self.n["qa_eq_jot"] += 1
+            if verb == "mark" and (me := _MARK_ENTITY.match(rest)) and me.group(1) in self.figs:
+                line, rest = f"{m.group(1)}pulse {me.group(1)}.{me.group(2)}", f" {me.group(1)}.{me.group(2)}"
+                verb = "pulse"
+                self.n["mark_pulse"] += 1
             if (tag := _def_tag(verb, rest)) is not None:
                 if tag in self.used:
                     taken = self.used | defined_later[i]

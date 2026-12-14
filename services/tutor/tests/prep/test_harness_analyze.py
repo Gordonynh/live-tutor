@@ -174,7 +174,7 @@ def test_without_a_task_model_the_harness_sends_todays_fig_and_scheme_requests(t
     assert all("<problem_card>" not in m.text for c in chat.calls for m in c.messages)
     meta = _meta(run)
     assert "card" not in meta["harness"] and "analyze" not in meta["prompts"]
-    assert meta["prompts"]["fig"] == "fig@v6" and meta["prompts"]["scheme"] == "scheme@v8"
+    assert meta["prompts"]["fig"] == "fig@v7" and meta["prompts"]["scheme"] == "scheme@v9"
     assert not any(r["step"] == "analyze" for r in meta["calls"])
     assert not (run.folder / "card.json").exists()
 
@@ -235,7 +235,8 @@ def test_an_invalid_card_gets_one_repair_then_the_prep_goes_on_without_it(tmp_pa
     reqs = _requests(chat)
     fix = reqs["analyze"][1].messages[-1].text
     assert "29" in fix and "不在题目原文里" in fix  # the finding goes back to the model …
-    assert "29" not in caplog.text and "第十项" not in caplog.text  # … never into the log
+    logged = "\n".join(caplog.messages)  # the messages, not the source line numbers caplog.text adds (analyze.py:291)
+    assert "29" not in logged and "第十项" not in logged  # … never into the log
     assert all("<problem_card>" not in m.text for c in reqs["fig"] + reqs["scheme"] for m in c.messages)
     meta = _meta(run)
     assert meta["harness"]["card"] == {"ok": False, "attempts": 2, "prompt": "analyze@v1", "why": "invalid",

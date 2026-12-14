@@ -68,6 +68,9 @@ QA_FIXES = 2  # repair rounds of the qa branches in the whole-lesson compile
 POLL_MAX = 4  # = boardscript.poll.POLL_MAX: a streamed lesson never pushes a fifth poll
 CLOSING = "后面的步骤我还没有核对好，这节课先讲到这里。"  # prep_tail: the fixed last sentence
 CLOSING_ID = "end"  # the stanza that carries it
+# prep_tail before the answer was said (§11 item 28): the closing sentence states the kernel's answer, so a lesson cut
+# short never ends without it
+CLOSING_ANSWER = "后面的步骤我还没有核对好，先告诉你结果：答案是{answer}。这节课先讲到这里。"
 POLL_DETAIL = "提问块（poll）没有通过检查"  # what a progress event says instead of a poll diagnostic
 _SECTION = re.compile(r"^(stanza|qa|poll)\s+(\S+)")
 _STANZA_ID = re.compile(r"^stanza\s+(\S+)", re.M)
@@ -278,6 +281,25 @@ class Outcome:
     harness: dict | None = None  # the prep harness's summary for meta.json (docs/PREP-HARNESS.md), None for legacy
     card: ProblemCard | None = None  # the prep harness's step A card (the lesson folder's card.json), None without one
     review: Any = None  # the prep harness's step F (``harness.review.Reviewer``): finished before meta.json, or None
+
+
+def closing(written: Written) -> tuple[str, str | None]:
+    """The closing sentence of a lesson cut short (prep_tail) and the answer slot it states (None: ``CLOSING`` as it
+    was). The answer is the scheme's ``answer`` or, without one, the ask of the model layer's last ``check`` (the
+    kernel's value, checked against the model's own); it is stated only when no pushed stanza has said its slot."""
+    results = written.compiled.kernel or {}
+    slot = answer_of(written.scheme, results) or answer_of(None, results) or generate.last_calc_ask(results)
+    if slot is None or re.search(r"\{=" + re.escape(slot) + r"[}:]", written.script):
+        return CLOSING, None
+    fig, _, name = slot.partition(".")
+    fact = results[fig].facts.get(name) if fig in results else None
+    if fact is None:
+        return CLOSING, None
+    from boardscript.nodes import slot_form  # an angle in degrees, as a slot would say it
+
+    form, _ = slot_form(fact, None)
+    spoken = getattr(form, "spoken", None)
+    return (CLOSING_ANSWER.format(answer=spoken), slot) if spoken else (CLOSING, None)
 
 
 # ---------------------------------------------------------------- the whole writing

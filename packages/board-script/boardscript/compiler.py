@@ -130,6 +130,20 @@ EXPR_NUM_RE = re.compile(r"(?<![A-Za-z_\d.])\d+(?:\.\d+)?")
 # a number written by hand on an `eq` line: as NUM_RE, and the index of a variable (x_1, x_{2}) is a name too
 EQ_NUM_RE = re.compile(r"(?<![A-Z])(?<![A-Za-z]_)(?<![A-Za-z]_\{)(?<![\d.])\d+(?:\.\d+)?")
 EQ_FREE = frozenset({"0", "1"})  # f'(x)=0, x^2+1: structure of a formula, not a computed value
+# Structural numbers of a formula, free like 0 and 1 (PREP-HARNESS §11 item 28): a square or cube written as a power
+# (AB^2, PA^{2}, r^3), the full turn 2\pi (C=2\pi r, \theta=\frac{2\pi r}{l}) and the 2 of the law of cosines (2ab\cos C,
+# \frac{b^2+c^2-a^2}{2bc} beside a \cos). Without them a problem whose text has no 2 could never write a^2+b^2=c^2, the
+# arc of a lateral net or the law of cosines; the numbers themselves still come from the problem or from slots.
+POWER_RE = re.compile(r"\^(?:[23](?![\d.])|\{[23]\})|(?<![\d.])2(?=\s*(?:\\pi(?![A-Za-z])|π))")
+_SIDES = r"\s*(?:\\cdot|\\times)?\s*[A-Za-z][A-Za-z'_\s]*(?:(?:\\cdot|\\times)\s*[A-Za-z][A-Za-z'_\s]*)*"
+COS_TWO_RE = re.compile(rf"(?<![\d.])2(?={_SIDES}\\cos)|(?<=\{{)2(?={_SIDES}\}})")
+
+
+def _no_powers(text: str) -> str:
+    """``text`` with the free structural numbers above taken out (a square / cube exponent, the 2 of 2 pi and of the
+    law of cosines)."""
+    out = POWER_RE.sub(lambda m: "^{}" if m.group().startswith("^") else "", text)
+    return COS_TWO_RE.sub("", out) if "\\cos" in out else out
 
 # ---- Chinese numerals in the narration (rule 2 at warning level, see ``_check_spoken``)
 _ZH_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -983,15 +997,16 @@ class _Compiler:
 
     def _check_numbers(self, text: str, line: int, where: str) -> None:
         # NFKC first (FIX4 #4): ⑦, fullwidth ７ and superscript ² are the digits they stand for
-        for num in sorted({m.group() for m in NUM_RE.finditer(_nfkc(text))} - self.numbers):
+        for num in sorted({m.group() for m in NUM_RE.finditer(_no_powers(_nfkc(text)))} - self.numbers):
             self.err(line, 2, f"{where}里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
     def _check_eq(self, act: Action) -> None:
         """Rule 2 on an ``eq`` line (and a formula cell of a ``tab``): a number outside a slot must be in the
-        problem text. 0 and 1 are free (``f'(x)=0``), and so is the index of a name (``x_1``, ``A_1``)."""
+        problem text. 0 and 1 are free (``f'(x)=0``), and so are the index of a name (``x_1``, ``A_1``) and the structural
+        numbers of ``_no_powers`` (a square or cube exponent, the 2 of 2 pi and of the law of cosines)."""
         for part in act.text:
             if isinstance(part, str):
-                for num in sorted({_nfkc(m.group()) for m in EQ_NUM_RE.finditer(part)} - self.numbers - EQ_FREE):
+                for num in sorted({_nfkc(m.group()) for m in EQ_NUM_RE.finditer(_no_powers(part))} - self.numbers - EQ_FREE):
                     self.err(act.line, 2, f"{act.verb} 里的数字 {num} 没有出现在题目原文里；算出来的值请用槽位 {{=F.x}}")
 
     def _known_numbers(self) -> set[str]:

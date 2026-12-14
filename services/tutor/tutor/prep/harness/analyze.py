@@ -160,7 +160,7 @@ def check_card(card: ProblemCard, problem: str, anchors: Mapping[str, str] | Non
             bad("card:size", f"{where}.name 要有内容、不超过 {MAX_NAME} 个字。")
         if not q.meaning.strip() or len(q.meaning) > MAX_MEANING:
             bad("card:size", f"{where}.meaning 要有内容、不超过 {MAX_MEANING} 个字。")
-        names.append(quantity_key(q.name))
+        names.append(_same_name(q.name))
     for n, k in Counter(names).items():
         if n and k > 1:
             bad("card:dup", f"quantities 里同一个量写了 {k} 次（{n}）：每个量一项。")
@@ -186,6 +186,13 @@ def check_card(card: ProblemCard, problem: str, anchors: Mapping[str, str] | Non
             bad("card:verdict", f"{where} 判断了选项或写了答案：卡片只写每一问问什么，不判断对错。")
     if diags:
         raise CardError(diags, causes)
+
+
+def _same_name(name: str) -> str:
+    """When two quantities are the same one (``card:dup``): ``AO`` and ``A_O``, ``BD'`` and ``BD``; case counts, since
+    textbooks name different quantities ``l`` and ``L`` (slant height and path length) or ``r`` and ``R`` (§11 item 28:
+    the cone card had both and was refused twice)."""
+    return re.sub(r"[\s_'′’]", "", unicodedata.normalize("NFKC", name))
 
 
 def quantity_key(name: str) -> str:

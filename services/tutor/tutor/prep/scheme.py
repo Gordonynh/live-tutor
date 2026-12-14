@@ -52,6 +52,9 @@ MAX_BRIEF = 80
 # Facts that list the things of a figure rather than answer an ``ask`` (chem species / elements, pedigree people).
 NOT_ASKED = frozenset({"species", "element", "individual"})
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+# the numbers of the problem text: ``\w`` above is Unicode, so 「半径为1」 (a CJK character right before the digit) gave no
+# number at all and every brief that repeats a given was refused (§11 item 28); only a Latin name (a1, S10) is skipped
+_GIVEN_NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?")
 _STANZA = re.compile(r"^stanza\s+(\S+)(?:\s+(.*))?$")
 _HEADER_KEYS = ("aim", "brief")
 _FENCE = re.compile(r"^\s*```")
@@ -224,7 +227,7 @@ def check_scheme(scheme: LessonScheme, results: Mapping[str, KernelResult], prob
     if missing:
         d.append(f"[课纲] 讲题课的这四类段都要有：缺 {' '.join(missing)}（read idea solve recap；"
                  "verify 只在有真正的检验时才写）")
-    allowed = set(_NUMBER.findall(problem))
+    allowed = set(_GIVEN_NUMBER.findall(problem))
     if tier == "general":  # 0 and 1 are free there, as in the compiler's brief / aim check (「化成 (tanα+1)/(tanα-1)」)
         allowed |= {"0", "1"}
 

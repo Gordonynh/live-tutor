@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v7" and meta["prompts"]["qa"] == "qa@v5"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v8" and meta["prompts"]["qa"] == "qa@v5"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -101,6 +101,8 @@ def test_a_stanza_that_cannot_be_fixed_gets_one_fresh_draft_then_the_lesson_stop
     assert (b4["status"], b4["calls"], b4["repairs"], b4["fresh"], b4["stop"]) == \
         ("failed", 1 + stream.UNIT_FIXES + 1, stream.UNIT_FIXES, True, "check")
     assert meta["stream"]["stopped"] == "b4" and meta["stream"]["stanzas"][-1] == stream.CLOSING_ID
+    assert meta["stream"]["closing_answer"]  # §11 item 28: the closing states the answer b4 would have given
+    assert run.final.lesson.stanzas[-1].utts[0].say == stream.CLOSING_ANSWER.format(answer="一百五十五")
     assert sc.calls["stanza"] == 3 + 1 + stream.UNIT_FIXES + 1  # b1–b3, then b4: draft, repairs, fresh draft
 
 
@@ -387,7 +389,8 @@ def test_the_task_gives_the_poll_id_the_later_answers_and_the_asks_left():
 
 def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert "qa_" in prompt("qa").body and "qa_" in prompt("stanza").body
-    assert prompt("stanza").id == "stanza@v7" and prompt("stanza", 6).id == "stanza@v6"  # the old files stay
+    assert prompt("stanza").id == "stanza@v8" and prompt("stanza", 7).id == "stanza@v7"  # the old files stay
+    assert prompt("stanza", 6).id == "stanza@v6"
     assert prompt("stanza", 5).id == "stanza@v5" and prompt("script", 7).id == "script@v7"
     assert prompt("stanza", 4).id == "stanza@v4" and prompt("script").id == "script@v8" and prompt("script", 6).id == "script@v6"
     assert prompt("stanza", 3).id == "stanza@v3" and prompt("scheme", 4).id == "scheme@v4"

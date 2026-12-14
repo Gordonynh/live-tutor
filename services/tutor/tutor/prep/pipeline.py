@@ -28,7 +28,8 @@ v0.6 (docs/V05-ARCH.md §3.2, §3.4, §3.5, §5.5):
   the reading stanza ``b0`` (``reading.py``) is compiled, voiced and pushed right after the material is
   resolved (``on_stanza(StanzaReady)``), while the model writes; ``script@v2`` is streamed and every stanza
   (with the polls written right after it) is pushed as soon as it passes compile and vet (``stream.py``). A stanza
-  that cannot be repaired stops the lesson there: a fixed closing stanza is pushed, the lesson is ``ready`` with
+  that cannot be repaired stops the lesson there: a fixed closing stanza is pushed (it states the kernel's answer when
+  no pushed stanza said it, ``stream.closing``), the lesson is ``ready`` with
   ``prep_tail`` in its warnings and ``on_notice(Notice{code: "prep_tail"})``. Pushed stanzas never change. Their
   audio goes straight into ``<folder>/audio/`` under names tagged with the run (``<tag>-<utt id>.mp3``), so an
   earlier package in the folder keeps its own files until the new ``lesson.json`` replaces it.
@@ -686,9 +687,10 @@ class _Publisher:
         """``stream.OnUnit``: a stanza (and its polls) passed; voice and push it after the ones before it."""
         self.enqueue(lambda: self._push(lesson, sid))
 
-    def closing(self) -> None:
-        """prep_tail: the fixed closing stanza (no model text in it, nothing to check)."""
-        utt = Utt(id=f"{stream.CLOSING_ID}.u1", say=stream.CLOSING, audio=None, dur=0, timing="interp", times=[], ops=[])
+    def closing(self, say: str = stream.CLOSING) -> None:
+        """prep_tail: the fixed closing stanza (no model text in it, nothing to check); ``say`` is ``stream.closing``'s
+        sentence (the kernel's answer when no pushed stanza said it)."""
+        utt = Utt(id=f"{stream.CLOSING_ID}.u1", say=say, audio=None, dur=0, timing="interp", times=[], ops=[])
         stanza = Stanza(id=stream.CLOSING_ID, title="收尾", utts=[utt])
         base = (self.base or Lesson(v=1, id=self.lesson_id, title="讲题", column_w=560, warnings=[], materials={},
                                     figs={}, stanzas=[], qas=[]))
@@ -823,8 +825,12 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
         if not outcome.streamed:  # written in one piece: push all its stanzas now (after b0)
             for st in final.stanzas:
                 await pub.unit(final, st.id)
+        closing_answer = None
         if outcome.stopped is not None:
-            pub.closing()
+            say, closing_answer = stream.closing(written)
+            pub.closing(say)
+            if closing_answer is not None:
+                pub.warnings.append(f"prep_tail: 收尾句说出了内核算出的答案（{closing_answer}）")
             on_notice(Notice(t="notice", code="prep_tail", text="这节课只备到这里：后面的步骤没能通过检查，先讲到这里"))
         emit("tts", PrepProgress(step="tts"), tier=written.tier)
         await pub.drain()
@@ -853,6 +859,8 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
             if vet is not None:  # the counts of the lesson as played
                 meta["vet"] = {**vet.model_dump(), "timeout": generate.vet_timeouts(Compiled(lesson))}
             meta["stream"] = {"stanzas": pub.pushed, "stopped": outcome.stopped, "polls_dropped": outcome.dropped}
+            if closing_answer is not None:
+                meta["stream"]["closing_answer"] = closing_answer
             meta["engine"] = engine  # docs/PREP-HARNESS.md §9 (legacy also when harness+fallback fell back)
             if outcome.harness is not None:
                 meta["harness"] = outcome.harness

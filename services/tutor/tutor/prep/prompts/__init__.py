@@ -100,6 +100,12 @@ a rectangle or an annular sector; the cut's points twice, A and A'), the scheme'
 generatrix it is cut and where the sector angle / the rectangle's length come from, and the stanza showing
 ``F.net(PA)`` (the surface unrolling in the 3D view) before the flat net. The cheat sheet gains the same. Same inputs and
 markers; the older files stay readable.
+
+圆锥的弧长 (2026-12-13, docs/PREP-HARNESS.md §11 item 28): ``fig@v7`` (a shortest path on a lateral surface asks no
+``lateral(body)``; a cone's sector also asks its radius and arc, ``val(apa*pa)``), ``scheme@v9`` (the sector angle from
+the arc, θ = 2πr / l, never from the lateral area) and ``stanza@v8`` (the board line for it; squares, ``2 pi`` and the 2 of
+the law of cosines may be written) are the files before plus one or two rules each. ``CARD_RULES["fig"]``: two card
+quantities named only by case (``l`` / ``L``) keep the capital one capital.
 """
 
 from __future__ import annotations
@@ -376,7 +382,7 @@ CARD_INTRO = ("user 消息里的 `<problem_card>` 是读题助手先整理好的
 CARD_RULES = {
     "fig": "\n\n## 题目卡片\n" + CARD_INTRO + """
 - 图：先按卡片的 figure 选写法（solid3d、plane2d、plot2d、chem、pedigree、mol3d 是模板图，calc、line1d 是算式，general 表示没有合适的模板）；题目有图时下面「一定要画图」的规则照旧。
-- 量：quantities 里的每个量都写一个自己的 `ask`，名字用这个量的名字改成小写、去掉下划线和撇（`AO` → `ask ao = len(A, O)`，`h_c` → `ask hc = …`，`S_10` → `ask s10 = …`）。两个量的值碰巧相等也各写一个（AO 和高 hc 都等于 √2 时写 `ask ao` 和 `ask hc` 两条）：讲稿说到哪个量就引用哪个量的事实，不能借用值相同的别的事实。
+- 量：quantities 里的每个量都写一个自己的 `ask`，名字用这个量的名字改成小写、去掉下划线和撇（`AO` → `ask ao = len(A, O)`，`h_c` → `ask hc = …`，`S_10` → `ask s10 = …`）。两个量的值碰巧相等也各写一个（AO 和高 hc 都等于 √2 时写 `ask ao` 和 `ask hc` 两条）：讲稿说到哪个量就引用哪个量的事实，不能借用值相同的别的事实。名字只差大小写的两个量（母线 `l` 和路程 `L`、半径 `r` 和 `R`）改成小写会重名，大写的那个保留大写（`ask L = …`）。
 - 每一问：parts 里的每一问（每个选项）在模型层里都要有对应的 `ask` 或 `prove`。methods 里有「展开图」的那一问按下面的规则再写展开图块；有「二面角」「线面角」「异面直线所成角」「点到平面距离」「体积」的，用 solid3d 的度量（dihedral、line_plane、line_line、dist、volume）直接问出来，不要自己写坐标去算。""",
     "scheme": """
 - 题目卡片：""" + CARD_INTRO + """

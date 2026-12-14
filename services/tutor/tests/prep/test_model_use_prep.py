@@ -89,7 +89,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # 2026-12-13 item 20: fig@v5 (an ask for every intermediate quantity the board writes); fig@v4 stays
     # prep harness phase 4 (item 23): review@v1 (step F, record-only remarks on each pushed stanza)
     # 圆柱、圆锥 (2026-12): fig@v6, scheme@v8, script@v8 (solids of revolution and their lateral nets); the old files stay
-    latest = {"fig": 6, "script": 8, "repair": 2, "scheme": 8, "dual": 1, "live": 2, "vision": 1, "analyze": 1,
+    # §11 item 28: fig@v7, scheme@v9, stanza@v8 (cone nets: the arc gives the central angle, no lateral area)
+    latest = {"fig": 7, "script": 8, "repair": 2, "scheme": 9, "dual": 1, "live": 2, "vision": 1, "analyze": 1,
               "review": 1}  # v0.6: live@v2
     for name, v in latest.items():
         p = prompt(name)
@@ -171,7 +172,7 @@ async def test_a_good_first_answer_needs_three_calls_and_reports_its_steps(deps,
     folder = deps.lessons_dir / "g1"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["model"] == "conn:m"
-    assert meta["prompts"] == {"fig": "fig@v6", "scheme": "scheme@v8", "script": "script@v8"}
+    assert meta["prompts"] == {"fig": "fig@v7", "scheme": "scheme@v9", "script": "script@v8"}
     assert json.loads((folder / "material.json").read_text(encoding="utf-8"))["material"]["kind"] == "text"
 
 

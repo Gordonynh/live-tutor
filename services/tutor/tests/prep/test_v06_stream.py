@@ -279,7 +279,8 @@ def test_a_stanza_that_cannot_be_repaired_stops_the_lesson_with_a_closing(tmp_pa
     assert run.final.status == "ready"
     assert run.ids == ["b0", "b1", "b2", "b3", stream.CLOSING_ID]
     closing = run.pushed(4).stanzas[-1]
-    assert [u.say for u in closing.utts] == [stream.CLOSING] and closing.utts[0].audio
+    # §11 item 28: b4 was where S_10 is worked out, so the closing states the kernel's answer instead of leaving it out
+    assert [u.say for u in closing.utts] == [stream.CLOSING_ANSWER.format(answer="一百五十五")] and closing.utts[0].audio
     for k in range(1, len(run.events)):  # the stanzas already pushed did not change
         assert run.pushed(k).model_dump(mode="json")["stanzas"][:k] == run.pushed(k - 1).model_dump(mode="json")["stanzas"]
     final = run.final.lesson
@@ -290,6 +291,8 @@ def test_a_stanza_that_cannot_be_repaired_stops_the_lesson_with_a_closing(tmp_pa
     assert not any("154" in json.dumps(e[2]) for e in run.events)  # the bad line never reached a page
     meta = json.loads((run.folder / "meta.json").read_text())
     assert meta["stream"]["stopped"] == "b4" and meta["stream"]["stanzas"][-1] == stream.CLOSING_ID
+    assert meta["stream"]["closing_answer"].endswith("s10")
+    assert any(w.startswith("prep_tail: 收尾句说出了") for w in final.warnings)
 
 
 def test_nothing_after_b0_passes_is_a_script_error(tmp_path, toolchain):
