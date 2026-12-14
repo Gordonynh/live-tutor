@@ -192,6 +192,7 @@ test('import 2 PDFs and a photo group → papers with the truth’s questions �
   // ---- open the question quoting p01: the panel plays the replayed sample
   const p01 = a.truth.replay!.find((r) => r.fixture === 'p01')!;
   await card(page, papers[0]!.pid).click();
+  await expect(page.getByTestId('paper-title')).not.toHaveText(/加载中/);
   const title = (await page.getByTestId('paper-title').textContent())!.trim();
   const row = page.locator(`[data-testid=question-row][data-label="${p01.label}"]`);
   const opened = page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/library\/questions\/\d+\/open$/.test(r.url()));
@@ -202,11 +203,14 @@ test('import 2 PDFs and a photo group → papers with the truth’s questions �
   await expect(panel).toBeVisible();
   await expect(page).toHaveURL(/[?&]q=\d+/);
   // a replay is ready at once and plays by itself; if the tutor was slower, 开始听课 starts it
+  // (the card shows while the replay is being prepared; ready within 15 s of the click, it switches to the lesson and plays
+  // without a button, so wait for either)
   await expect(panel).toHaveAttribute('data-phase', /lesson|card/, { timeout: 30_000 });
-  if ((await panel.getAttribute('data-phase')) === 'card') {
-    await expect(panel.getByTestId('start-lesson')).toBeVisible({ timeout: 60_000 });
-    await panel.getByTestId('start-lesson').click();
-  }
+  const startButton = panel.getByTestId('start-lesson');
+  await expect
+    .poll(async () => (await panel.getAttribute('data-phase')) === 'lesson' || (await startButton.isVisible()), { timeout: 90_000 })
+    .toBe(true);
+  if ((await panel.getAttribute('data-phase')) !== 'lesson') await startButton.click();
   await page.waitForFunction(() => (window as unknown as { __lt?: Hook }).__lt?.ready === true, null, { timeout: 60_000 });
   await page.waitForFunction(() => (window as unknown as { __lt: Hook }).__lt.player.state === 'playing');
   const t0 = await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.time);
