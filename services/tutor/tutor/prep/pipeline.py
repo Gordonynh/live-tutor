@@ -148,6 +148,33 @@ def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
     return pick(problem, hint) if callable(pick) else model
 
 
+def _lines(index) -> list[str]:
+    from ..modelport.replay import normalize_text
+
+    return [t for t in (normalize_text(ln.text) for b in index.blocks for ln in b.lines) if t]
+
+
+def sample_bundle(writer: ModelPort, materials: Any, bundle: MaterialBundle, problem: str, hint: str | None
+                  ) -> MaterialBundle:
+    """V09: a material that is the very problem of a sample fixture (``same_problem``, FIX3 §1) but not laid out as
+    the fixture's picture (a question cropped from a paper: other line breaks, its printed number) is replayed on the
+    fixture's golden material: the hand-written script quotes the fixture's lines one by one and would not compile on
+    the crop. A material whose lines are the fixture's (a photo of the sample itself) keeps its own."""
+    from ..modelport import ReplayModel
+
+    if not isinstance(writer, ReplayModel) or writer.match(problem, hint) is None:
+        return bundle
+    find = getattr(materials, "fixture_for_text", None)
+    golden = find(problem) if callable(find) else None
+    if golden is None or golden.material.id == bundle.material.id or _lines(golden.index) == _lines(bundle.index):
+        return bundle
+    log.info("material %s is the sample %s: replaying on the sample's material", bundle.material.id,
+             golden.material.id)
+    from .materials import summarize
+
+    return MaterialBundle(golden.material, golden.index, golden.summary or summarize(golden.material, golden.index))
+
+
 def label_of(model: ModelPort) -> str:
     """``LessonState.model``: "replay" or "<connection>:<model>"."""
     label = getattr(model, "label", None)
@@ -499,6 +526,8 @@ async def _prepare(
         problem = text if text and text.strip() else bundle.material.text
 
         writer = writer_of(deps.model, problem, hint)
+        if material_id:
+            bundle = sample_bundle(writer, deps.materials, bundle, problem, hint)
         who = label_of(writer)
         if deps.stream and getattr(writer, "two_step", False):
             publisher = _Publisher(lesson_id, deps, bundle, problem, folder, on_stanza, on_lesson)

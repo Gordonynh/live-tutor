@@ -98,3 +98,34 @@ async def test_a_script_quoting_what_the_material_does_not_say_fails(real, root)
     # the unchanged material still compiles without diagnostics
     good = MaterialBundle(detail.material, detail.index, detail.summary)
     assert not real.toolchain.compile(script, {"D1": good}).lesson.warnings
+
+
+async def test_a_paper_crop_of_a_sample_problem_replays_on_the_sample_material(real, make_materials):
+    """V09 integration: a question cropped from a paper (printed number and score, other line breaks) is the very
+    problem of p01; the replayed script quotes d1's lines, so the lesson is built on d1, not on the crop."""
+    import httpx
+    from contracts import MaterialDetail
+
+    from tutor.prep.materials import text_material
+
+    body = real.model.problems["p01"].replace("\n", "")
+    wrapped = "7．（18分）" + body[:20] + "\n" + body[20:47] + "\n" + body[47:]
+    crop = text_material(wrapped)
+    crop.material.id = crop.index.material = "mcrop0000001"
+    crop.material.kind = "photo"
+    detail = MaterialDetail(material=crop.material, index=crop.index, summary=crop.summary)
+
+    def ingest(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/materials/mcrop0000001":
+            return httpx.Response(200, content=detail.model_dump_json())
+        return httpx.Response(404, json={"detail": "no"})
+
+    real.materials = make_materials(ingest)
+    state = await prepare("c1", real, material_id="mcrop0000001")
+    assert state.status == "ready", state.message
+    assert state.lesson.materials["D1"].id == "d1"
+    # the sample's own material keeps itself
+    real.materials = make_materials()
+    state = await prepare("c2", real, material_id="d1")
+    assert state.status == "ready", state.message
+    assert state.lesson.materials["D1"].id == "d1"
