@@ -30,10 +30,11 @@ from typing import Any
 from contracts import AnchorIndex, LessonState
 from contracts.library import (REVIEW_BELOW, ImportBatch, ImportItem, ImportOptions, PageInfo, PaperDetail, PaperList,
                                PaperMeta, PaperPatch, PaperSummary, PrepCounts, QuestionAnswer, QuestionDetail,
-                               QuestionOption, QuestionPage, QuestionPart, QuestionState, QuestionSummary, RasterPage,
-                               SectionInfo, SplitPlan, SplitQuestion)
+                               QuestionOption, QuestionPage, QuestionPart, QuestionQuery, QuestionState, QuestionSummary,
+                               RasterPage, SectionInfo, SplitPlan, SplitQuestion, TopicTag)
 
 from ..modelport.replay import problem_key
+from . import indexing, search
 from .db import LibraryDB
 from .textsplit import excerpt
 
@@ -43,6 +44,7 @@ UNTITLED = "未命名试卷"
 EXCERPT_CHARS = 120
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
+INDEXED_PAPER_FIELDS = {"title", "subject", "year", "region", "exam", "grade"}
 TERMINAL_ITEM = ("done", "partial", "duplicate", "failed", "cancelled")
 RASTERED_STEPS = ("layout", "split", "crop", "store")
 
@@ -270,6 +272,9 @@ class LibraryStore:
         cols = ", ".join(f"{k} = ?" for k in fields)
         with self.db.connect() as conn:
             conn.execute(f"UPDATE papers SET {cols} WHERE id = ?", (*fields.values(), pid))
+            if fields.keys() & INDEXED_PAPER_FIELDS:  # the search index carries the paper's title, year, exam, subject
+                ids = [r[0] for r in conn.execute("SELECT id FROM questions WHERE paper_id = ?", (pid,))]
+                indexing.after_questions_changed(conn, ids)
 
     def source_files(self, pid: str) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
@@ -352,6 +357,7 @@ class LibraryStore:
                 conn.execute("INSERT INTO answers (question_id, text, source) VALUES (?, ?, ?)",
                              (qid, q.answer.text, q.answer.source))
             conn.execute("UPDATE papers SET updated_at = ? WHERE id = ?", (now, pid))
+            indexing.after_questions_changed(conn, [qid])
         return qid
 
     def finish_paper(self, pid: str, *, failed_items: bool = False) -> str:
@@ -383,6 +389,7 @@ class LibraryStore:
                 return None
             ids = [r["id"] for r in conn.execute("SELECT id FROM questions WHERE paper_id = ?", (pid,)).fetchall()]
             conn.execute("DELETE FROM papers WHERE id = ?", (pid,))
+            indexing.after_questions_changed(conn, ids)
         return ids
 
     # ================================================================== prep badges
@@ -550,7 +557,8 @@ class LibraryStore:
 
     # ================================================================== questions: views
 
-    def _question_summaries(self, conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[QuestionSummary]:
+    def _question_summaries(self, conn: sqlite3.Connection, rows: list[sqlite3.Row],
+                            *, paper_names: bool = False) -> list[QuestionSummary]:
         if not rows:
             return []
         badges = self._sync_prep(conn, rows)
@@ -560,7 +568,32 @@ class LibraryStore:
         for o in conn.execute(f"SELECT * FROM question_opts WHERE question_id IN ({marks}) ORDER BY question_id, label",
                               ids):
             options.setdefault(o["question_id"], []).append(QuestionOption(label=o["label"], text=o["text"]))
-        return [self._summary(r, badges[r["id"]], options.get(r["id"], [])) for r in rows]
+        similar = {r[0]: r[1] for r in conn.execute(
+            f"SELECT question_id, COUNT(*) FROM similar WHERE kind = 'near' AND question_id IN ({marks}) "
+            "GROUP BY question_id", ids)}
+        topics: dict[int, list[TopicTag]] = {}
+        for r in conn.execute(
+                f"SELECT t.question_id, t.topic_id, t.source FROM tags t WHERE t.question_id IN ({marks}) AND t.weight > 0 "
+                "AND NOT EXISTS (SELECT 1 FROM tags u WHERE u.question_id = t.question_id AND u.topic_id = t.topic_id "
+                "AND u.source = 'user' AND u.weight = 0) ORDER BY t.question_id, t.weight DESC, t.topic_id", ids):
+            lst = topics.setdefault(r[0], [])
+            if all(x.id != r[1] for x in lst):
+                lst.append(TopicTag(id=r[1], name=search.topic_name(r[1]), source=r[2]))
+        titles: dict[str, str] = {}
+        if paper_names:
+            pids = list({r["paper_id"] for r in rows})
+            titles = {r[0]: r[1] for r in conn.execute(
+                f"SELECT id, title FROM papers WHERE id IN ({','.join('?' * len(pids))})", pids)}
+        out = []
+        for r in rows:
+            set_ = r["difficulty_set"]
+            est = r["difficulty_est"]
+            out.append(self._summary(
+                r, badges[r["id"]], options.get(r["id"], []), similar=similar.get(r["id"], 0),
+                topics=topics.get(r["id"], []), difficulty=set_ if set_ is not None else est,
+                difficulty_set=set_ is not None,
+                **({"paper_name": titles.get(r["paper_id"]) or UNTITLED} if paper_names else {})))
+        return out
 
     def _summary(self, r: sqlite3.Row, badge: tuple[str, str | None], options: list[QuestionOption],
                  cls: type[QuestionSummary] = QuestionSummary, **extra: Any) -> Any:
@@ -572,32 +605,33 @@ class LibraryStore:
                    lesson_id=r["lesson_id"], prep=badge[0], prep_reason=badge[1], **extra)
 
     def list_questions(self, *, paper: str | None = None, prep: str | None = None, cursor: str | None = None,
-                       limit: int | None = None) -> QuestionPage:
-        """Paper order (``paper_id``, ``ord``), keyset cursor on it; ``total`` counts every match."""
-        n = clamp_limit(limit)
+                       limit: int | None = None, **filters: Any) -> QuestionPage:
+        """Paper order (``paper_id``, ``ord``), keyset cursor on it; ``total`` counts every match. The v0.9a call;
+        ``search_questions`` takes the whole ``QuestionQuery``."""
+        return self.search_questions(QuestionQuery(paper=paper, prep=prep, cursor=cursor, sort="paper",
+                                                   limit=clamp_limit(limit), **filters))
+
+    def search_questions(self, q: QuestionQuery) -> QuestionPage:
+        """``GET /questions`` (§4.5, §9.1): the filters, the full-text ``find`` and the paging of ``QuestionQuery``.
+        Raises ``ValueError`` on a bad cursor."""
         with self.db.connect() as conn:
-            if prep is not None:  # the filter reads the cached column: bring every linked one up to date first
+            if q.prep is not None:  # the filter reads the cached column: bring every linked one up to date first
                 self._sync_prep(conn, conn.execute(
                     "SELECT id, lesson_id, prep, prep_reason FROM questions WHERE lesson_id IS NOT NULL"
-                    + (" AND paper_id = ?" if paper else ""), (paper,) if paper else ()).fetchall())
-            where, params = [], []
-            if paper is not None:
-                where.append("paper_id = ?")
-                params.append(paper)
-            if prep is not None:
-                where.append("prep = ?")
-                params.append(prep)
-            total = conn.execute("SELECT COUNT(*) FROM questions" + (" WHERE " + " AND ".join(where) if where else ""),
-                                 params).fetchone()[0]
-            after = decode_cursor(cursor, 2)
-            if after is not None:
-                where.append("(paper_id > ? OR (paper_id = ? AND ord > ?))")
-                params += [after[0], after[0], after[1]]
-            rows = conn.execute("SELECT * FROM questions" + (" WHERE " + " AND ".join(where) if where else "")
-                                + " ORDER BY paper_id, ord LIMIT ?", (*params, n + 1)).fetchall()
-            items = self._question_summaries(conn, rows[:n])
-        nxt = encode_cursor([rows[n - 1]["paper_id"], rows[n - 1]["ord"]]) if len(rows) > n else None
-        return QuestionPage(items=items, next_cursor=nxt, total=total)
+                    + (" AND paper_id = ?" if q.paper else ""), (q.paper,) if q.paper else ()).fetchall())
+            found = search.run(conn, q)
+            rows = []
+            if found.ids:
+                got = {r["id"]: r for r in conn.execute(
+                    f"SELECT * FROM questions WHERE id IN ({','.join('?' * len(found.ids))})", found.ids)}
+                rows = [got[i] for i in found.ids if i in got]
+            items = self._question_summaries(conn, rows, paper_names=q.paper is None)
+            if found.pieces:
+                for r, item in zip(rows, items):
+                    item.excerpt, item.hl = search.excerpt_and_hl(r["text"] or "", found.pieces,
+                                                                  has_options=bool(item.options))
+        return QuestionPage(items=items, next_cursor=found.next_cursor, total=found.total, mode=found.mode,
+                            capped=found.capped, pieces=[p.text for p in found.pieces] if found.pieces else None)
 
     def question_row(self, qid: int) -> dict[str, Any] | None:
         with self.db.connect() as conn:
@@ -625,6 +659,7 @@ class LibraryStore:
         with self.db.connect() as conn:
             conn.execute("UPDATE questions SET text = ?, qkey = ?, updated_at = ? WHERE id = ?",
                          (text, qkey_of(text), time.time(), qid))
+            indexing.after_questions_changed(conn, [qid])
 
     def question_ids(self) -> set[int]:
         with self.db.connect() as conn:

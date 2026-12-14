@@ -12,7 +12,8 @@ WP9-B; contracts in ``contracts.library``, handoff docs/handoff/V09-0.md and V09
     PATCH  /papers/{pid}                 PaperPatch → PaperSummary
     DELETE /papers/{pid}                 → 204 (questions go; lessons stay for the TTL; sessions lose question_id)
     GET    /papers/{pid}/pages/{n}       → image/webp
-    GET    /questions?paper&prep&cursor&limit → QuestionPage
+    GET    /questions?find&subject&year_from&year_to&exam&qtype&topic&prep&has_figure&answer_known&paper&sort&cursor
+           &limit → QuestionPage (the whole QuestionQuery: filters, full-text ``find``, hl / mode / capped / pieces)
     GET    /questions/{id}?answer=1      → QuestionDetail (the printed answer only with answer=1)
     POST   /questions/{id}/open          → QuestionOpen (the question's chat session, made on first open)
     POST   /questions/{id}/link          QuestionLink → QuestionState (attach a lesson started with POST /api/lessons)
@@ -34,12 +35,12 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from contracts.library import (PAPER_MAX_BYTES, ImportBatch, ImportCreate, ImportItem, ImportProgress, ImportText,
                                PaperDetail, PaperList, PaperPatch, PaperSummary, QuestionDetail, QuestionLink,
-                               QuestionOpen, QuestionPage, QuestionState)
-from fastapi import APIRouter, HTTPException, Request, Response
+                               QuestionOpen, QuestionPage, QuestionQuery, QuestionState)
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 from starlette.datastructures import UploadFile
@@ -47,7 +48,7 @@ from starlette.datastructures import UploadFile
 from ..api.routes import DRAIN_FACTOR, FORM_OVERHEAD_BYTES, MAX_UPLOAD_BYTES
 from ..prep.store import LESSON_ID, LessonStore
 from ..sessions.store import SessionStore
-from . import legacy
+from . import legacy, search
 from .db import DB_NAME, LibraryDB
 from .events import LibraryEvents, PrepWatcher
 from .imports import ImportRunner, IngestClient
@@ -151,6 +152,14 @@ class LibraryService:
         self.runner = ImportRunner(self.store, ingest, self.events, self.data_dir / "papers")
         self._background: set[asyncio.Task] = set()
 
+    def ensure_search_index(self) -> bool:
+        """A v0.9a library has no full-text index yet: build it on first open (``search.ensure_index``)."""
+        with self.db.connect() as conn:
+            built = search.ensure_index(conn)
+        if built:
+            log.info("full-text index built for an existing library")
+        return built
+
     def prep_of(self, lesson_id: str) -> tuple[str, str | None]:
         if not LESSON_ID.fullmatch(lesson_id):
             return "none", None
@@ -201,6 +210,7 @@ class LibraryService:
 
     async def startup(self) -> None:
         await asyncio.to_thread(self.db.ensure)
+        await asyncio.to_thread(self.ensure_search_index)
         await asyncio.to_thread(legacy.import_sessions, self.store, self.sessions)
         for lesson_id in self.store.running_lessons():
             self.watcher.watch(lesson_id)
@@ -374,10 +384,9 @@ def build_library_router(lib: LibraryService) -> APIRouter:
     # ---------------------------------------------------------------- questions
 
     @router.get("/questions")
-    async def list_questions(paper: str | None = None, prep: str | None = None, cursor: str | None = None,
-                             limit: int | None = None) -> QuestionPage:
+    async def list_questions(query: Annotated[QuestionQuery, Query()]) -> QuestionPage:
         try:
-            return store.list_questions(paper=paper, prep=prep, cursor=cursor, limit=limit)
+            return await asyncio.to_thread(store.search_questions, query)
         except ValueError:
             raise _err(422, "bad_cursor", "翻页参数无效") from None
 
