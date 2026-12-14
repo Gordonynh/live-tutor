@@ -1,0 +1,31 @@
+{
+  "name": "s07-replay-math",
+  "covers": ["A4 双栏", "解答题 7、8、9 为 p01、p02、p03 原题原文（e2e 样例重放）", "四棱锥、三棱柱题图", "上标 x^3（p03）", "卷头姓名栏", "卷末参考答案"],
+  "subject": "math",
+  "page": {"size": "A4", "columns": 2, "font": 14, "lead": 1.85},
+  "title": "高二数学周测（立体几何与导数）",
+  "subtitle": "（时间：60分钟　满分：80分）",
+  "student": "姓名：张小明　　班级：高二(4)班　　考号：20240409",
+  "running": {"footer": "高二数学周测　第{n}页（共{N}页）"},
+  "answers": "key",
+  "sections": [
+    {"title": "一、选择题：本题共4小题，每小题5分，共20分。", "qtype": "choice", "score_each": 5,
+     "questions": [
+      {"stem": "已知直线l⊥平面α，直线m⊂平面β，下列命题正确的是（　　）", "options": ["若α∥β，则l⊥m", "若α⊥β，则l∥m", "若l∥m，则α∥β", "若l⊥m，则α∥β"], "answer": "A"},
+      {"stem": "正方体ABCD-A_1B_1C_1D_1中，异面直线AC与BC_1所成的角为（　　）", "options": ["30°", "45°", "60°", "90°"], "answer": "C"},
+      {"stem": "函数f(x)=x^3-12x的极小值点为（　　）", "options": ["-2", "2", "-16", "16"], "answer": "B"},
+      {"stem": "曲线y=x^2+ln x在点(1,1)处的切线方程为（　　）", "options": ["y=3x-2", "y=2x-1", "y=x", "y=3x+2"], "answer": "A"}
+     ]},
+    {"title": "二、填空题：本题共2小题，每小题5分，共10分。", "qtype": "blank", "score_each": 5,
+     "questions": [
+      {"stem": "已知球的体积为36π，则该球的表面积为＿＿＿＿．", "answer": "36π"},
+      {"stem": "函数f(x)=x-2sin x在区间[0,π]上的最小值为＿＿＿＿．", "answer": "π/3-√3"}
+     ]},
+    {"title": "三、解答题：本题共3小题，共50分。", "qtype": "answer",
+     "questions": [
+      {"score": 18, "fixture": "p01", "figure": {"kind": "pyramid", "w": 190, "h": 150}, "space": 120},
+      {"score": 16, "fixture": "p02", "figure": {"kind": "prism", "w": 190, "h": 150}, "space": 120},
+      {"score": 16, "fixture": "p03", "space": 100}
+     ]}
+  ]
+}

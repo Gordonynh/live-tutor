@@ -1,0 +1,12 @@
+{
+  "name": "s09-single-question",
+  "covers": ["只有一道题的卷（无卷名、无大题、无姓名栏）", "p05 原题原文", "系谱图题图", "单栏、一页"],
+  "subject": "bio",
+  "page": {"size": "A4", "columns": 1, "font": 16, "lead": 1.9, "margin": [90, 80, 80, 80]},
+  "answers": "none",
+  "sections": [
+    {"questions": [
+      {"fixture": "p05", "figure": {"kind": "pedigree", "w": 230, "h": 130, "at": "end"}, "qtype": "answer"}
+    ]}
+  ]
+}

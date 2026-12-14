@@ -1,0 +1,38 @@
+{
+  "name": "s05-restart-numbering",
+  "covers": ["A4 双栏", "每道大题从 1 起编号", "化学式下标 H_2O、离子 SO_4^{2-}、Fe^{3+}", "卷头姓名栏", "卷末答案按大题分组（答案区里也有「一、选择题」）", "选项一行两个与一个"],
+  "subject": "chem",
+  "page": {"size": "A4", "columns": 2, "font": 14, "lead": 1.85},
+  "title": "高一化学第一学期期末质量检测",
+  "subtitle": "可能用到的相对原子质量：H 1　C 12　O 16　Na 23　Cl 35.5",
+  "student": "姓名：张小明　　班级：高一(3)班　　学号：31",
+  "running": {"footer": "化学　第{n}页　共{N}页"},
+  "numbering": "restart",
+  "answers": "key",
+  "key": {"by_section": true, "span": false},
+  "sections": [
+    {"title": "一、选择题（本题共6小题，每小题3分，共18分。每小题只有一个选项符合题意）", "qtype": "choice", "score_each": 3,
+     "questions": [
+      {"stem": "下列物质属于电解质的是（　　）", "options": ["铜", "蔗糖", "NaCl", "CO_2"], "answer": "C"},
+      {"stem": "下列离子方程式书写正确的是（　　）", "options": ["铁与稀盐酸反应：2Fe+6H^+=2Fe^{3+}+3H_2↑", "碳酸钙与盐酸反应：CO_3^{2-}+2H^+=CO_2↑+H_2O", "氢氧化钡与稀硫酸反应：Ba^{2+}+SO_4^{2-}=BaSO_4↓", "钠与水反应：2Na+2H_2O=2Na^++2OH^-+H_2↑"], "answer": "D"},
+      {"stem": "设N_A为阿伏加德罗常数的值，下列说法正确的是（　　）", "options": ["1 mol H_2O中含有的原子数为N_A", "标准状况下，22.4 L水的分子数为N_A", "23 g Na与足量水反应转移的电子数为N_A", "1 mol/L NaCl溶液中含有的Na^+数为N_A"], "answer": "C"},
+      {"stem": "下列关于Na_2CO_3和NaHCO_3的说法中，不正确的是（　　）", "options": ["均易溶于水", "热稳定性：Na_2CO_3>NaHCO_3", "均能与盐酸反应放出CO_2", "相同条件下与盐酸反应的剧烈程度：Na_2CO_3>NaHCO_3"], "answer": "D"},
+      {"stem": "实验室配制100 mL 1.0 mol/L NaCl溶液，不需要用到的仪器是（　　）", "options": ["容量瓶", "烧杯", "玻璃棒", "分液漏斗"], "answer": "D"},
+      {"stem": "下列各组离子在溶液中能大量共存的是（　　）", "options": ["H^+、Na^+、CO_3^{2-}", "Ba^{2+}、Cl^-、SO_4^{2-}", "K^+、Na^+、NO_3^-", "Fe^{3+}、K^+、OH^-"], "answer": "C"}
+     ]},
+    {"title": "二、填空题（本题共2小题，共16分）", "qtype": "blank",
+     "questions": [
+      {"score": 8, "stem": "0.5 mol CO_2的质量为＿＿＿＿g，在标准状况下的体积为＿＿＿＿L，所含氧原子的物质的量为＿＿＿＿mol．", "answer": "22；11.2；1"},
+      {"score": 8, "stem": "在反应MnO_2+4HCl(浓)=MnCl_2+Cl_2↑+2H_2O中，氧化剂是＿＿＿＿，被氧化的HCl与参加反应的HCl的物质的量之比为＿＿＿＿．", "answer": "MnO_2；1∶2"}
+     ]},
+    {"title": "三、解答题（本题共3小题，共36分）", "qtype": "answer",
+     "questions": [
+      {"score": 12, "stem": "现有下列物质：①Na_2O_2　②Al(OH)_3　③FeCl_3溶液　④CO_2　⑤稀硫酸", "parts": ["写出①与④反应的化学方程式：＿＿＿＿；", "②既能与⑤反应又能与NaOH溶液反应，写出②与NaOH溶液反应的离子方程式：＿＿＿＿；", "向③中滴加KSCN溶液，现象是＿＿＿＿．"], "space": 50,
+       "answer": "(1)2Na_2O_2+2CO_2=2Na_2CO_3+O_2\n(2)Al(OH)_3+OH^-=AlO_2^-+2H_2O\n(3)溶液变为红色"},
+      {"score": 12, "stem": "某同学用下图装置制取并检验氯气的性质（夹持装置略）．", "parts": ["写出实验室用MnO_2与浓盐酸制取Cl_2的化学方程式；", "将Cl_2通入紫色石蕊溶液中，观察到的现象是＿＿＿＿；", "尾气用NaOH溶液吸收，写出反应的离子方程式．"], "space": 70,
+       "answer": "(1)MnO_2+4HCl(浓)=MnCl_2+Cl_2↑+2H_2O（加热）\n(2)先变红后褪色\n(3)Cl_2+2OH^-=Cl^-+ClO^-+H_2O"},
+      {"score": 12, "stem": "将10.6 g Na_2CO_3固体溶于水配成250 mL溶液．", "parts": ["求所得溶液中Na_2CO_3的物质的量浓度；", "取出50 mL该溶液，加入足量稀盐酸，求生成CO_2在标准状况下的体积．"], "space": 80,
+       "answer": "解：(1)n(Na_2CO_3)=10.6 g÷106 g/mol=0.1 mol，c=0.1 mol÷0.25 L=0.4 mol/L．\n(2)50 mL中n=0.02 mol，生成CO_2 0.02 mol，V=0.02 mol×22.4 L/mol=0.448 L．"}
+     ]}
+  ]
+}
