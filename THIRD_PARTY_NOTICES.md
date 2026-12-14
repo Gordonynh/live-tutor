@@ -2,7 +2,7 @@
 
 Source code from other projects that is copied or adapted into this repository. Libraries used as
 ordinary dependencies (installed by uv / pnpm, not copied) are listed with their licences in
-[`README.md`](README.md) §「许可与第三方」.
+[`README.md`](README.md) §「许可与第三方声明」.
 
 ## DeepTutor
 

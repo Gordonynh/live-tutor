@@ -171,7 +171,7 @@ Repo metadata is from `gh api` on 2026-12-07. "Tested" means I ran it on this M1
 
 - Test venv (1.1 GB): `/private/tmp/claude-501/-Users-gordonyoung-Desktop-Projects/421de46a-3466-4bf0-866a-4f1aec43e085/scratchpad/ocrtest/venv`
 - Test scripts and a rendered exam page are in the same `ocrtest` folder.
-- New model downloads in `/Users/gordonyoung/.paddlex/official_models`: `PP-DocLayout_plus-L` (130 MB) and `PP-FormulaNet_plus-M` (600 MB).
+- New model downloads in `~/.paddlex/official_models`: `PP-DocLayout_plus-L` (130 MB) and `PP-FormulaNet_plus-M` (600 MB).
 - Nothing was written to the project folder.
 
 ## survey:voice
