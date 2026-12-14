@@ -7,7 +7,7 @@
 // a session that becomes ready while it is not open gets the 可以听了 mark and counts in the tab title. Nothing plays by
 // itself: the lesson starts when the student clicks 「开始听课」.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatSession, ChatSessionDetail, ChatStatus } from '@lt/contracts';
+import type { ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, QuestionSummary } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
 import { LessonFailed } from '../lessonSource';
 import { Logo } from '../Logo';
@@ -15,10 +15,11 @@ import { readReadFirst, writeReadFirst } from '../lesson/prefs';
 import { sendProblem, sessionsApi } from './api';
 import { AskComposer, ProblemComposer } from './Composer';
 import { Sidebar } from './Sidebar';
-import { Thread } from './Thread';
+import { ImportCard, PhotoPicker, Thread } from './Thread';
+import { importFiles, importSummary, probePhoto } from './importFiles';
 import { GENERAL_HINT, SAMPLES } from './samples';
 import { LibraryView } from '../library/LibraryView';
-import { isLibraryPath, libraryApi, routeUrl } from '../library/api';
+import { errorText, isLibraryPath, libraryApi, openQuestion, routeUrl } from '../library/api';
 import './chat.css';
 import '../library/library.css';
 
@@ -58,6 +59,18 @@ interface Panel {
   key: number;
 }
 
+/** a photo that came out as several questions (§7.6) */
+interface PickerState {
+  paperId: string;
+  title: string;
+  questions: QuestionSummary[];
+  file: File;
+  /** the probe made the paper (and removes it again unless the photo is kept) */
+  created: boolean;
+}
+/** what a paper sent from the chat leaves on the home page */
+type Card = { kind: 'import'; batch: ImportBatch; skipped: string[] } | { kind: 'queued'; text: string };
+
 type View = 'chat' | 'library';
 const viewOf = (path: string): View => (isLibraryPath(path) ? 'library' : 'chat');
 
@@ -82,6 +95,11 @@ export function ChatApp() {
   const [threadSlot, setThreadSlot] = useState<HTMLDivElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLDivElement | null>(null);
   const [hosted, setHosted] = useState<string[]>([]);
+  const [card, setCard] = useState<Card | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [pickerError, setPickerError] = useState('');
   const statuses = useRef(new Map<string, ChatStatus>());
   const wasReady = useRef(new Set<string>());
 
@@ -237,21 +255,113 @@ export function ChatApp() {
   const onLibSessions = useCallback((): void => void refresh(), [refresh]);
 
   // ---------------------------------------------------------------- actions
+  const sendNow = async (input: { text?: string; file?: File }): Promise<void> => {
+    const s = await sendProblem(input);
+    statuses.current.set(s.id, s.status);
+    setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
+    go(s.id);
+    void refresh();
+  };
+  const sendError = (err: unknown): string => (err instanceof LessonFailed && err.message ? err.message : '连不上讲题服务。先运行 pnpm dev，或者直接看下面的样例。');
+
   const send = async (input: { text?: string; file?: File }): Promise<void> => {
     setError('');
+    setPicker(null);
     setSending(input.file ? input.file.name : (input.text ?? '').trim().slice(0, 20) || '新的题目');
     try {
-      const s = await sendProblem(input);
-      statuses.current.set(s.id, s.status);
-      setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
-      go(s.id);
-      void refresh();
+      // a photo may hold several questions (§7.6): the library splits it first; with only one the chat goes on as before
+      if (input.file && papers !== null && input.file.type.startsWith('image/')) {
+        setProbing(true);
+        const probe = await probePhoto(input.file).finally(() => setProbing(false));
+        if (probe.kind === 'multi') {
+          setPickerError('');
+          setPicker({ paperId: probe.paperId, title: probe.title, questions: probe.questions, file: input.file, created: probe.created });
+          return;
+        }
+      }
+      await sendNow(input);
     } catch (err) {
-      setError(err instanceof LessonFailed && err.message ? err.message : '连不上讲题服务。先运行 pnpm dev，或者直接看下面的样例。');
+      setError(sendError(err));
     } finally {
       setSending(null);
     }
   };
+
+  /** the probe paper goes again when the photo is not kept in the library */
+  const dropProbe = (p: PickerState): void => {
+    if (p.created) void libraryApi.removePaper(p.paperId).catch(() => {});
+  };
+  const pickQuestion = async (q: QuestionSummary): Promise<void> => {
+    setPickerBusy(true);
+    setPickerError('');
+    try {
+      const o = await openQuestion(q);
+      setPicker(null);
+      void refresh();
+      go(o.session_id);
+    } catch (err) {
+      setPickerError(errorText(err));
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+  const pickAll = async (): Promise<void> => {
+    if (!picker) return;
+    setPickerBusy(true);
+    setPickerError('');
+    try {
+      const q = await libraryApi.prep({ paper_id: picker.paperId, only_missing: true, force: false }).catch(() => null);
+      setCard({ kind: 'queued', text: q ? `已把这 ${picker.questions.length} 道题放进题库${q.queued ? `，${q.queued} 节课排队备课` : '，它们都已经有课了'}。` : `已把这 ${picker.questions.length} 道题放进题库。备课队列还没有开启，可以在题库里逐道打开。` });
+      setPicker(null);
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+  const pickWhole = async (): Promise<void> => {
+    if (!picker) return;
+    const p = picker;
+    setPickerBusy(true);
+    setPickerError('');
+    try {
+      dropProbe(p);
+      setPicker(null);
+      await sendNow({ file: p.file });
+    } catch (err) {
+      setPickerError(sendError(err));
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+  const cancelPicker = (): void => {
+    if (picker) dropProbe(picker);
+    setPicker(null);
+  };
+
+  // a paper (several files, a long PDF): into the library, with a card for its progress (§7.6)
+  const importPaper = async (files: File[]): Promise<void> => {
+    setError('');
+    setSending('导入试卷');
+    try {
+      const r = await importFiles(files);
+      setCard({ kind: 'import', batch: r.batch, skipped: r.rejected.map((x) => x.name) });
+    } catch (err) {
+      setError(err instanceof LessonFailed ? errorText(err) : err instanceof Error && err.message ? err.message : '导入没有开始。');
+    } finally {
+      setSending(null);
+    }
+  };
+  const importing = card?.kind === 'import' && importSummary(card.batch).running;
+  const importId = card?.kind === 'import' ? card.batch.id : null;
+  useEffect(() => {
+    if (!importing || !importId) return;
+    const timer = setInterval(() => {
+      libraryApi
+        .getImport(importId)
+        .then((b) => setCard((c) => (c?.kind === 'import' && c.batch.id === b.id ? { ...c, batch: b } : c)))
+        .catch(() => {});
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [importing, importId]);
 
   const session = useMemo(() => all?.find((s) => s.id === active) ?? detail?.session ?? null, [all, active, detail]);
   const lessonId = session?.lesson_id ?? null;
@@ -376,7 +486,36 @@ export function ChatApp() {
                 <Logo size={48} />
                 <h2>今天想弄懂哪道题？</h2>
                 <p className="welcome-sub">发来题目，老师在后台备课；备好了再听，不用干等。</p>
-                <ProblemComposer busy={!!sending} error={error} onSend={(i) => void send(i)} readFirst={readFirst} onReadFirst={onReadFirst} />
+                <ProblemComposer busy={!!sending} error={error} onSend={(i) => void send(i)} onImport={(f) => void importPaper(f)} readFirst={readFirst} onReadFirst={onReadFirst} />
+                {probing && (
+                  <p className="welcome-hint" role="status" data-testid="probing">
+                    正在看这张图里有几道题…
+                  </p>
+                )}
+                {picker && (
+                  <PhotoPicker
+                    questions={picker.questions.map((q) => ({ id: q.id, label: q.label, thumb: q.thumb, excerpt: q.excerpt }))}
+                    busy={pickerBusy}
+                    error={pickerError}
+                    onPick={(pq) => {
+                      const q = picker.questions.find((x) => x.id === pq.id);
+                      if (q) void pickQuestion(q);
+                    }}
+                    onAll={() => void pickAll()}
+                    onWhole={() => void pickWhole()}
+                    onCancel={cancelPicker}
+                  />
+                )}
+                {card?.kind === 'import' && (
+                  <ImportCard
+                    title={importSummary(card.batch).running ? '正在导入题库' : '导入完成'}
+                    text={`${importSummary(card.batch).text}${card.skipped.length ? `；没导入：${card.skipped.join('、')}` : ''}`}
+                    running={importSummary(card.batch).running}
+                    onOpen={openLibrary}
+                    onDismiss={() => setCard(null)}
+                  />
+                )}
+                {card?.kind === 'queued' && <ImportCard title="已放进题库" text={card.text} running={false} onOpen={openLibrary} onDismiss={() => setCard(null)} />}
                 <p className="welcome-hint" data-testid="general-hint">
                   {GENERAL_HINT}
                 </p>

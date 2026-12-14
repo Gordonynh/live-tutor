@@ -7,7 +7,7 @@
 .lib-head { gap: 8px; }
 .lib-title { color: var(--ink); font-size: 16px; }
 .lib-import-btn { margin-left: auto; padding: 7px 14px; font-size: 14px; }
-.lib-scroll { padding-top: 6px; }
+.lib-scroll { padding-top: 6px; padding-bottom: 96px; } /* room under the last row for the selection bar */
 .lib-papers, .lib-paper { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 
 /* buttons that read as links */
@@ -148,3 +148,122 @@
 .sb-lib.on { background: var(--accent-soft); font-weight: 600; }
 .sb-lib .spin { color: var(--accent); }
 .sb-lib-n { margin-left: auto; color: var(--muted); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* ======================= v0.9b: search, filters, results, selection, queue, drawer ======================= */
+
+/* ---------- search bar and filters ---------- */
+.lib-tools { flex: none; padding: 2px 20px 6px; display: flex; flex-direction: column; gap: 8px; max-width: 1000px; width: 100%; margin: 0 auto; }
+.lib-search { display: flex; flex-direction: column; gap: 4px; }
+.lib-search-box { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); padding: 0 12px; color: var(--muted); }
+.lib-search-box:focus-within { border-color: var(--accent); background: var(--field-on); }
+.lib-search-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 9px 0; font-size: 15px; color: var(--ink); }
+.lib-pieces { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.lib-filters { display: flex; flex-direction: column; gap: 6px; }
+.lib-filters-top { display: flex; align-items: center; gap: 10px; }
+.lib-filter-btn { display: none; }
+.lib-view-switch { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.lib-view-switch button { border: 0; background: var(--card); padding: 5px 14px; font-size: 13.5px; color: var(--muted); }
+.lib-view-switch button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); }
+.lib-filter-sheet { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; color: var(--muted); }
+.lib-filter-sheet label { display: inline-flex; align-items: center; gap: 5px; }
+.lib-filter-sheet select { border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); padding: 4px 6px; font-size: 13px; max-width: 150px; }
+.lib-check input { accent-color: var(--accent); margin: 0; }
+.lib-sheet-done { display: none; }
+mark { background: color-mix(in srgb, var(--warm) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.lib-notice { margin: 0; padding: 4px 20px; font-size: 13px; color: var(--ok-ink); max-width: 1000px; width: 100%; margin-inline: auto; }
+
+/* ---------- results ---------- */
+.lib-results { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.lib-results-n { margin: 0; }
+.q-paper { margin: 0; font-size: 12.5px; color: var(--muted); }
+.q-tag.topic { background: var(--accent-soft); color: var(--accent); }
+.q-check { flex: none; margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+.q-row.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 60%, var(--card)); }
+.q-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.q-detail { border: 0; background: transparent; color: var(--accent); font-size: 12.5px; padding: 2px 4px; border-radius: 6px; opacity: 0; }
+.q-row:hover .q-detail, .q-row:focus-visible .q-detail, .q-row:focus-within .q-detail, .q-detail:focus-visible { opacity: 1; }
+.q-detail:hover { background: var(--hover); }
+.lib-paper-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+/* ---------- selection bar ---------- */
+.lib-selbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-width: calc(100% - 24px); padding: 9px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); font-size: 14px; }
+.lib-sel-n { font-weight: 600; white-space: nowrap; }
+.lib-sel-est { font-weight: 400; font-size: 12.5px; margin-left: 6px; opacity: 0.85; }
+.lib-sel-warn { color: var(--bad); font-size: 12.5px; }
+.lib-selbar .lc-primary:disabled { opacity: 0.5; }
+
+/* ---------- the batch dialog ---------- */
+.modal.lib-prep { width: min(520px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+.lib-prep-dl { margin: 6px 0 12px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.lib-prep-dl > div { display: flex; gap: 12px; }
+.lib-prep-dl dt { flex: none; width: 5.5em; color: var(--muted); }
+.lib-prep-dl dd { margin: 0; flex: 1; min-width: 0; }
+.lib-prep-note { display: block; color: var(--muted); font-size: 12.5px; margin: 2px 0 0; }
+.modal p.lib-prep-note { margin: 0 0 12px; }
+.modal p.lib-prep-warn { color: var(--warm); margin: 0 0 12px; }
+.modal.lib-prep h2 { overflow-wrap: anywhere; }
+
+/* ---------- the queue bar ---------- */
+.lib-queue { flex: none; margin: 0 20px 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; max-width: 960px; align-self: center; width: calc(100% - 40px); }
+.lib-queue.paused { border-color: var(--warm-edge); background: var(--warm-soft); }
+.lib-queue-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lib-queue-grow { flex: 1; }
+.lib-queue-pause { color: var(--warm); font-weight: 600; }
+.lib-queue-spend { color: var(--muted); }
+.lib-queue .lc-secondary { padding: 3px 12px; font-size: 13px; }
+.lib-queue .settings-link { color: var(--accent); }
+.lib-queue-more { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.lib-queue-ctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lib-queue-ctl label { display: inline-flex; align-items: center; gap: 6px; }
+.lib-queue-ctl select, .lib-queue-ctl input { border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); padding: 3px 6px; font-size: 13px; }
+.lib-queue-ctl input { width: 5.5em; }
+.lib-queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 180px; overflow-y: auto; }
+.lib-queue-list li { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+
+/* ---------- the details drawer ---------- */
+.lib-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 60; width: min(440px, 100%); background: var(--card); border-left: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.qd-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.qd-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.qd-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 14px; }
+.qd-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qd-open { margin-left: auto; padding: 4px 12px; font-size: 13px; }
+.qd-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14.5px; }
+.qd-sec { display: flex; flex-direction: column; gap: 6px; }
+.qd-sec h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.qd-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.qd-tags .q-tag button { border: 0; background: transparent; color: inherit; margin-left: 4px; padding: 0 2px; font-size: 14px; line-height: 1; opacity: 0.7; }
+.qd-add { display: flex; gap: 8px; }
+.qd-add select { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); padding: 4px 6px; font-size: 13px; }
+.qd-diff-row { display: flex; align-items: center; gap: 8px; }
+.qd-diff-row .lc-secondary { padding: 4px 16px; }
+.qd-diff-row .lc-secondary[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.qd-sim { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qd-sim-row { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 8px 10px; color: var(--ink); }
+.qd-sim-row:hover { border-color: var(--accent); }
+.qd-sim-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.qd-sim-ex { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.qd-diff { font-size: 12.5px; color: var(--warm); overflow-wrap: anywhere; }
+
+/* with the lesson panel open the list is a narrow column: the bars follow it */
+.lib.with-panel .lib-queue { margin-inline: 12px; width: calc(100% - 24px); }
+.lib.with-panel .lib-tools { padding-inline: 12px; }
+.lib.with-panel .lib-selbar { left: 12px; transform: none; max-width: min(400px, 34%); }
+.lib.with-panel .lib-filter-sheet label:not(.lib-check) { flex: 1 1 45%; }
+
+/* ---------- narrow screens: filters in a bottom sheet, the selection bar at the bottom edge ---------- */
+@media (max-width: 760px) {
+  .lib-filter-btn { display: inline-flex; }
+  .lib-filter-sheet { display: none; }
+  .lib-filter-sheet.open { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: var(--shadow); max-height: 70vh; overflow-y: auto; }
+  .lib-filter-sheet.open label { flex: 1 1 44%; }
+  .lib-filter-sheet.open label.lib-check { flex: 0 0 auto; }
+  .lib-sheet-done { display: inline-flex; margin-left: auto; }
+  .lib-selbar { position: fixed; left: 8px; right: 8px; bottom: 8px; transform: none; max-width: none; justify-content: center; }
+  .lib-drawer { position: fixed; width: 100%; }
+  .lib-tools, .lib-notice { padding-inline: 12px; }
+  .lib-queue { margin-inline: 12px; width: calc(100% - 24px); }
+  .lib-queue-spend { flex-basis: 100%; }
+}
+@media (max-width: 900px) {
+  .lib.with-panel .lib-selbar, .lib.with-panel .lib-drawer { position: fixed; }
+}

@@ -1,9 +1,9 @@
 // One connection and its models (docs/V04-ARCH.md §6.2 blocks 1–2): key status, detect, the model
 // table with capability tags, test call per model, capability corrections, manual models, hiding.
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import type { Capability, ConnectionView, DetectResult, ModelInfo, ModelOverride, TrialResult } from '@lt/contracts';
 import { SettingsError, type SettingsApi } from './api';
-import { hiddenOf, keepAll, trialRole, withCaps, withHidden, withShown } from './form';
+import { hiddenOf, keepAll, parsePrice, priceDraft, priceOf, priceText, trialRole, withCaps, withHidden, withPrice, withShown, type PriceDraft } from './form';
 import { CapTags, DetectLine, TrialLine } from './shared';
 import { CAPS, CAP_TEXT, KIND_TEXT, ROLE_TEXT, errorText, timeText } from './text';
 
@@ -27,6 +27,7 @@ export function ConnectionCard({
   const [trials, setTrials] = useState<Record<string, TrialResult>>({});
   const [editCaps, setEditCaps] = useState<{ id: string; caps: Capability[] } | null>(null);
   const [adding, setAdding] = useState<{ id: string; caps: Capability[] } | null>(null);
+  const [editPrice, setEditPrice] = useState<{ id: string; draft: PriceDraft; error: string } | null>(null);
   const [filter, setFilter] = useState('');
   const readOnly = conn.origin === 'env';
   const models = conn.models ?? [];
@@ -49,6 +50,7 @@ export function ConnectionCard({
       await api.update(conn.id, keepAll(conn, models));
       setEditCaps(null);
       setAdding(null);
+      setEditPrice(null);
       await onChanged();
     });
 
@@ -134,6 +136,7 @@ export function ConnectionCard({
               <tr>
                 <th>模型</th>
                 <th>能力</th>
+                <th title="元 / 百万 token；没填的模型按加权 token 记账">单价</th>
                 <th aria-label="操作" />
               </tr>
             </thead>
@@ -154,6 +157,34 @@ export function ConnectionCard({
                         <CapPicker caps={editCaps.caps} onChange={(caps) => setEditCaps({ id: m.id, caps })} />
                       ) : (
                         <CapTags caps={m.caps} evidence={m.evidence} />
+                      )}
+                    </td>
+                    <td className="st-price" data-testid="price-cell">
+                      {editPrice?.id === m.id ? (
+                        <PriceEditor
+                          draft={editPrice.draft}
+                          tts={!!m.caps?.includes('tts')}
+                          error={editPrice.error}
+                          busy={!!busy}
+                          onChange={(draft) => setEditPrice({ ...editPrice, draft, error: '' })}
+                          onSave={() => {
+                            const r = parsePrice(editPrice.draft);
+                            if ('error' in r) return setEditPrice({ ...editPrice, error: r.error });
+                            void saveModels(withPrice(conn, m.id, r.price));
+                          }}
+                          onClear={() => void saveModels(withPrice(conn, m.id, null))}
+                          onCancel={() => setEditPrice(null)}
+                          hasPrice={!!priceOf(conn, m.id)}
+                        />
+                      ) : (
+                        <>
+                          {priceOf(conn, m.id) ? <span data-testid="price-text">{priceText(priceOf(conn, m.id))}</span> : <span className="st-muted">未填</span>}
+                          {!readOnly && (
+                            <button className="st-link" onClick={() => setEditPrice({ id: m.id, draft: priceDraft(priceOf(conn, m.id)), error: '' })} disabled={!!busy} data-testid="price-edit">
+                              {priceOf(conn, m.id) ? '改单价' : '填单价'}
+                            </button>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="st-row-actions">
@@ -232,6 +263,68 @@ export function ConnectionCard({
           </button>
         ))}
     </article>
+  );
+}
+
+function PriceEditor({
+  draft,
+  tts,
+  error,
+  busy,
+  hasPrice,
+  onChange,
+  onSave,
+  onClear,
+  onCancel,
+}: {
+  draft: PriceDraft;
+  tts: boolean;
+  error: string;
+  busy: boolean;
+  hasPrice: boolean;
+  onChange: (d: PriceDraft) => void;
+  onSave: () => void;
+  onClear: () => void;
+  onCancel: () => void;
+}) {
+  const field = (key: keyof PriceDraft, label: string, placeholder = ''): ReactElement => (
+    <label>
+      {label}
+      <input
+        inputMode="decimal"
+        value={draft[key]}
+        placeholder={placeholder}
+        aria-label={label}
+        onChange={(e) => onChange({ ...draft, [key]: e.target.value })}
+        onKeyDown={(e) => e.key === 'Enter' && onSave()}
+      />
+    </label>
+  );
+  return (
+    <div className="st-price-edit">
+      <p className="st-hint">元 / 百万 token。不内置价格表，请按服务商的价目填。</p>
+      {field('input', '输入')}
+      {field('output', '输出')}
+      {field('cache_read', '缓存读', '缺省 0.1×输入')}
+      {field('cache_write', '缓存写', '缺省 1.25×输入')}
+      {tts && field('tts_chars', '语音（元/百万字）')}
+      {error && (
+        <p className="st-result bad" role="alert">
+          {error}
+        </p>
+      )}
+      <span className="st-row-actions">
+        <button onClick={onSave} disabled={busy} data-testid="price-save">
+          保存
+        </button>
+        {hasPrice && (
+          <button onClick={onClear} disabled={busy} data-testid="price-clear">
+            清除单价
+          </button>
+        )}
+        <button onClick={onCancel}>取消</button>
+      </span>
+    </div>
   );
 }
 

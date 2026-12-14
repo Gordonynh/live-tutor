@@ -1,11 +1,14 @@
 // One question in the paper view (docs/V09-ARCH.md §7.3): number, type, score, the start of its text (choice options
 // inline), the figure thumbnail (the question material image, loaded lazily) and the prep badge. A row is an option of
-// the paper's listbox: click or Enter opens it in the lesson panel; there is no button inside (Space is the lesson's
-// interrupt key and must not press anything here).
+// the paper's listbox: click or Enter opens it in the lesson panel; there is no button that Space could press (Space is
+// the lesson's interrupt key): the checkbox and 「详情」 are out of the tab order, the keys are X (select) and I (details).
+// v0.9b adds, all optional: the selection checkbox, the highlighted search excerpt, the paper name (a result list mixes
+// papers), topic tags, difficulty and 「相似 n」.
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { QuestionPrep, QuestionSummary } from '@lt/contracts';
 import { failureText } from '../lessonSource';
 import { PREP_TEXT, QTYPE_TEXT } from './api';
+import { hlSegments } from './search';
 
 const MARK: Record<QuestionPrep, string> = { none: 'none', queued: 'queued', paused: 'queued', running: 'prep', ready: 'ready', failed: 'bad' };
 
@@ -29,9 +32,18 @@ export interface QuestionRowProps {
   onOpen: (q: QuestionSummary) => void;
   onFocusRow: (q: QuestionSummary) => void;
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+  /** with it the row has a checkbox; `shift` = extend the selection to here */
+  onToggle?: (q: QuestionSummary, shift: boolean) => void;
+  selected?: boolean;
+  /** open the details drawer */
+  onDetail?: (q: QuestionSummary) => void;
+  /** write the paper name (results of a search) */
+  showPaper?: boolean;
 }
 
-export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown }: QuestionRowProps) {
+const DIFF_TEXT = ['', '易', '中', '难'];
+
+export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown, onToggle, selected, onDetail, showPaper }: QuestionRowProps) {
   const choice = (q.qtype === 'choice' || q.qtype === 'multi') && !!q.options?.length;
   // a thumbnail that does not load is left out (the row still has its text or 「图片题目」)
   const [broken, setBroken] = useState<string | null>(null);
@@ -40,8 +52,9 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown }: 
     <div
       role="option"
       id={`lib-q-${q.id}`}
-      className={`q-row${open ? ' open' : ''}`}
+      className={`q-row${open ? ' open' : ''}${selected ? ' picked' : ''}`}
       aria-selected={open}
+      aria-checked={onToggle ? !!selected : undefined}
       tabIndex={active ? 0 : -1}
       data-question={q.id}
       data-label={q.label}
@@ -54,6 +67,21 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown }: 
       onFocus={() => onFocusRow(q)}
       onKeyDown={onKeyDown}
     >
+      {onToggle && (
+        <input
+          type="checkbox"
+          className="q-check"
+          checked={!!selected}
+          tabIndex={-1}
+          aria-label={`选中第 ${q.label} 题`}
+          data-testid="q-check"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(q, e.shiftKey);
+          }}
+          onChange={() => {}}
+        />
+      )}
       <span className="q-label" aria-label={`第 ${q.label} 题`}>
         {q.label}
       </span>
@@ -63,8 +91,31 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown }: 
           {q.score != null && <span className="q-tag soft">{q.score} 分</span>}
           {q.answer_known && <span className="q-tag soft">有答案</span>}
           {!q.material_id && <span className="q-tag soft">文字</span>}
+          {q.difficulty != null && DIFF_TEXT[q.difficulty] && (
+            <span className="q-tag soft" data-testid="q-diff">
+              {DIFF_TEXT[q.difficulty]}
+              {q.difficulty_set === false ? '（估计）' : ''}
+            </span>
+          )}
+          {q.topics?.slice(0, 3).map((t) => (
+            <span key={t.id} className="q-tag topic" data-testid="q-topic">
+              {t.name}
+            </span>
+          ))}
+          {!!q.similar && <span className="q-tag soft" data-testid="q-similar">相似 {q.similar}</span>}
         </div>
-        {q.excerpt.trim() ? <p className="q-excerpt">{q.excerpt}</p> : !thumb && <p className="q-excerpt muted">图片题目</p>}
+        {showPaper && q.paper_name && (
+          <p className="q-paper" data-testid="q-paper">
+            {q.paper_name} · 第 {q.label} 题
+          </p>
+        )}
+        {q.excerpt.trim() ? (
+          <p className="q-excerpt">
+            {hlSegments(q.excerpt, q.hl).map((s, i) => (s.mark ? <mark key={i}>{s.text}</mark> : s.text))}
+          </p>
+        ) : (
+          !thumb && <p className="q-excerpt muted">图片题目</p>
+        )}
         {choice && (
           <ul className="q-opts">
             {q.options!.map((o) => (
@@ -78,7 +129,24 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown }: 
       {(q.has_figure || !q.excerpt.trim()) && thumb && (
         <img className="q-thumb" src={thumb} alt={`第 ${q.label} 题的题图`} loading="lazy" decoding="async" onError={() => setBroken(thumb)} />
       )}
-      <PrepBadge prep={q.prep} reason={q.prep_reason} />
+      <div className="q-side">
+        <PrepBadge prep={q.prep} reason={q.prep_reason} />
+        {onDetail && (
+          <button
+            type="button"
+            className="q-detail"
+            tabIndex={-1}
+            aria-label={`第 ${q.label} 题的详情`}
+            data-testid="q-detail"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDetail(q);
+            }}
+          >
+            详情
+          </button>
+        )}
+      </div>
     </div>
   );
 }

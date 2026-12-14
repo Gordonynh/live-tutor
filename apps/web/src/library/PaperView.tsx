@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { PaperDetail, QuestionSummary, SectionInfo } from '@lt/contracts';
 import { metaText } from './PaperList';
+import { handleListKey } from './listKeys';
 import { QuestionRow } from './QuestionRow';
 
 export interface SectionGroup {
@@ -38,9 +39,18 @@ export interface PaperViewProps {
   onBack: () => void;
   onRename: (title: string) => void;
   onDelete: () => void;
+  /** v0.9b, all optional: multi-select (§7.3), the details drawer, batch prep */
+  selected?: ReadonlySet<number>;
+  onToggle?: (id: number, shift: boolean, order: readonly number[]) => void;
+  onSelectAll?: (ids: readonly number[]) => void;
+  onDetail?: (q: QuestionSummary) => void;
+  /** B on a row */
+  onPrep?: (q: QuestionSummary) => void;
+  /** 「全部未备的题备课」 */
+  onPrepPaper?: (paper: { id: string; title: string }) => void;
 }
 
-export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename, onDelete }: PaperViewProps) {
+export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename, onDelete, selected, onToggle, onSelectAll, onDetail, onPrep, onPrepPaper }: PaperViewProps) {
   const [focused, setFocused] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -75,24 +85,17 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
     listRef.current?.querySelectorAll<HTMLElement>('[role=option]')[i]?.focus();
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if (e.altKey || e.metaKey || e.ctrlKey) return;
-    const i = ids.indexOf(Number((e.currentTarget as HTMLElement).dataset.question));
-    if (e.key === 'ArrowDown' || e.key === 'j') {
-      e.preventDefault();
-      focusAt(Math.min(i + 1, ids.length - 1));
-    } else if (e.key === 'ArrowUp' || e.key === 'k') {
-      e.preventDefault();
-      focusAt(Math.max(i - 1, 0));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      focusAt(0);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      focusAt(ids.length - 1);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (flat[i]) onOpen(flat[i]!);
-    }
+    const at = ids.indexOf(Number((e.currentTarget as HTMLElement).dataset.question));
+    handleListKey(e, {
+      items: flat,
+      at,
+      focusAt,
+      onOpen,
+      onToggle: onToggle && ((q, shift) => onToggle(q.id, shift, ids)),
+      onSelectAll: onSelectAll && (() => onSelectAll(ids)),
+      onPrep,
+      onDetail,
+    });
   };
 
   const commit = (): void => {
@@ -174,6 +177,13 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
               .join(' · ')}
           </p>
         )}
+        {paper && onPrepPaper && flat.length > 0 && (
+          <div className="lib-paper-actions">
+            <button type="button" className="lc-secondary" onClick={() => onPrepPaper({ id: paper.id, title: paper.title })} data-testid="prep-paper">
+              全部未备的题备课
+            </button>
+          </div>
+        )}
         {failedPages.length > 0 && (
           <p className="lib-remark" data-testid="failed-pages">
             {failedPages.map((p) => `第 ${p.n + 1} 页`).join('、')}没有读出来，这几页上的题不在下面。
@@ -198,7 +208,18 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
                 </h3>
               )}
               {g.questions.map((q) => (
-                <QuestionRow key={q.id} q={q} active={q.id === active} open={q.id === openId} onOpen={onOpen} onFocusRow={(x) => setFocused(x.id)} onKeyDown={onKey} />
+                <QuestionRow
+                  key={q.id}
+                  q={q}
+                  active={q.id === active}
+                  open={q.id === openId}
+                  onOpen={onOpen}
+                  onFocusRow={(x) => setFocused(x.id)}
+                  onKeyDown={onKey}
+                  selected={selected?.has(q.id)}
+                  onToggle={onToggle && ((x, shift) => onToggle(x.id, shift, ids))}
+                  onDetail={onDetail}
+                />
               ))}
             </div>
           ))}

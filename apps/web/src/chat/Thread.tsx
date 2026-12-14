@@ -153,3 +153,105 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef }: Th
     </div>
   );
 }
+
+export interface ImportCardProps {
+  /** 「正在导入…」 / 「导入完成」 */
+  title: string;
+  /** progress or result, in words */
+  text: string;
+  running: boolean;
+  /** 「去题库看」 */
+  onOpen: () => void;
+  onDismiss: () => void;
+}
+
+/** The card a paper sent from the chat leaves behind (§7.6): its import progress and the way to the library. */
+export function ImportCard({ title, text, running, onOpen, onDismiss }: ImportCardProps) {
+  return (
+    <div className="bubble tutor lesson-card import-card" data-testid="import-card" data-running={running ? '1' : '0'} role="status">
+      <div className="lc-head">
+        <span className="lc-avatar" aria-hidden="true">
+          <Logo size={14} />
+        </span>
+        <strong>{title}</strong>
+      </div>
+      <p className="lc-remark">
+        {running && <i className="spin" aria-hidden="true" />} {text}
+      </p>
+      <div className="lc-actions">
+        <button type="button" className="lc-primary" onClick={onOpen} data-testid="import-open-library">
+          去题库看
+        </button>
+        <button type="button" className="lc-secondary" onClick={onDismiss}>
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export interface PhotoPickerProps {
+  /** the photo came out as these questions */
+  questions: readonly PickerQuestion[];
+  busy: boolean;
+  error: string;
+  onPick: (q: PickerQuestion) => void;
+  /** 「都要」: keep all in the library and queue them */
+  onAll: () => void;
+  /** 「当作一道题」: the whole picture as one problem, as before */
+  onWhole: () => void;
+  onCancel: () => void;
+}
+
+export interface PickerQuestion {
+  id: number;
+  label: string;
+  thumb?: string | null;
+  excerpt: string;
+}
+
+/** 「这张图里有 3 道题，讲哪一道？」 (§7.6): the questions of one photo, each with its picture; a click explains that one. */
+export function PhotoPicker({ questions, busy, error, onPick, onAll, onWhole, onCancel }: PhotoPickerProps) {
+  const qs = questions;
+  return (
+    <div className="bubble tutor lesson-card photo-picker" data-testid="photo-picker" role="group" aria-label="选一道题">
+      <div className="lc-head">
+        <span className="lc-avatar" aria-hidden="true">
+          <Logo size={14} />
+        </span>
+        <strong>这张图里有 {qs.length} 道题，讲哪一道？</strong>
+      </div>
+      <ul className="pp-list">
+        {qs.map((q) => (
+          <li key={q.id}>
+            <button type="button" className="pp-q" disabled={busy} onClick={() => onPick(q)} data-testid="picker-q" data-question={q.id} data-label={q.label} aria-label={`讲第 ${q.label} 题`}>
+              {q.thumb ? <img src={q.thumb} alt={`第 ${q.label} 题的题图`} loading="lazy" /> : <span className="pp-text">{q.excerpt || '图片题目'}</span>}
+              <span className="pp-n">第 {q.label} 题</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p className="cp-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="lc-actions">
+        <button type="button" className="lc-secondary" disabled={busy} onClick={onAll} data-testid="picker-all">
+          都要（导入题库并排队）
+        </button>
+        <button type="button" className="lc-secondary" disabled={busy} onClick={onWhole} data-testid="picker-whole">
+          当作一道题
+        </button>
+        <button type="button" className="lib-link" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+      </div>
+      {busy && (
+        <p className="lc-remark" role="status">
+          <i className="spin" aria-hidden="true" /> 处理中…
+        </p>
+      )}
+    </div>
+  );
+}

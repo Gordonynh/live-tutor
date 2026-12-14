@@ -4,7 +4,7 @@
 // Masking (contracts.settings, DeepTutor's mask-and-restore rule): the page never sees a stored key.
 // On save, `api_key` absent keeps the stored key, "" clears it, anything else replaces it; a header
 // value "***" keeps the stored value.
-import type { Capability, ConnKind, ConnectionIn, ConnectionView, ModelInfo, ModelOverride, Preset, ProviderSettings, Role, RoleBinding } from '@lt/contracts';
+import type { Capability, ConnKind, ConnectionIn, ConnectionView, ModelInfo, ModelOverride, ModelPrice, Preset, ProviderSettings, Role, RoleBinding } from '@lt/contracts';
 import { ROLE_CAP } from './text';
 
 export const MASK = '***';
@@ -150,8 +150,67 @@ export function keepAll(v: ConnectionView, models: ModelOverride[]): ConnectionI
 }
 
 export function withCaps(v: ConnectionView, id: string, caps: Capability[]): ModelOverride[] {
-  const rest = overridesOf(v).filter((o) => o.id !== id);
-  return [...rest, { id, caps }];
+  const all = overridesOf(v);
+  const prev = all.find((o) => o.id === id);
+  // the model's price (and hidden flag) stay when its capabilities are corrected
+  return [...all.filter((o) => o.id !== id), { ...(prev?.price ? { price: prev.price } : {}), ...(prev?.hidden ? { hidden: true } : {}), id, caps }];
+}
+
+/** The price the user set for a model, if any (the merged `models` list does not carry it; the overrides do). */
+export function priceOf(v: ConnectionView, id: string): ModelPrice | null {
+  return overridesOf(v).find((o) => o.id === id)?.price ?? null;
+}
+
+/** Sets (or, with null, clears) a model's price; an override that carried nothing else is dropped. */
+export function withPrice(v: ConnectionView, id: string, price: ModelPrice | null): ModelOverride[] {
+  const all = overridesOf(v);
+  const prev = all.find((o) => o.id === id);
+  const rest = all.filter((o) => o.id !== id);
+  const { price: _old, ...keep } = prev ?? { id };
+  void _old;
+  const next: ModelOverride = { ...keep, id, ...(price ? { price } : {}) };
+  return next.caps == null && !next.hidden && !next.price ? rest : [...rest, next];
+}
+
+/** What the price boxes hold while editing (strings, so a half-typed number is not lost). */
+export interface PriceDraft {
+  input: string;
+  output: string;
+  cache_read: string;
+  cache_write: string;
+  tts_chars: string;
+}
+
+export const priceDraft = (p: ModelPrice | null | undefined): PriceDraft => ({
+  input: p ? String(p.input) : '',
+  output: p ? String(p.output) : '',
+  cache_read: p?.cache_read != null ? String(p.cache_read) : '',
+  cache_write: p?.cache_write != null ? String(p.cache_write) : '',
+  tts_chars: p?.tts_chars != null ? String(p.tts_chars) : '',
+});
+
+const num = (t: string): number | null => (t.trim() === '' ? null : Number(t));
+
+/** The `ModelPrice` of the boxes, or what is wrong with them (Chinese). Input and output are required. */
+export function parsePrice(d: PriceDraft): { price: ModelPrice } | { error: string } {
+  const bad = (t: string): boolean => {
+    const n = num(t);
+    return n !== null && (!Number.isFinite(n) || n < 0);
+  };
+  if (num(d.input) === null || num(d.output) === null) return { error: '输入和输出的单价都要填（元 / 百万 token）' };
+  if ([d.input, d.output, d.cache_read, d.cache_write, d.tts_chars].some(bad)) return { error: '单价要是不小于 0 的数字' };
+  const price: ModelPrice = { input: Number(d.input), output: Number(d.output) };
+  for (const k of ['cache_read', 'cache_write', 'tts_chars'] as const) {
+    const n = num(d[k]);
+    if (n !== null) price[k] = n;
+  }
+  return { price };
+}
+
+/** 「输入 ¥2 · 输出 ¥8」 (yuan per million tokens), for the table. */
+export function priceText(p: ModelPrice | null | undefined): string {
+  if (!p) return '';
+  return `输入 ¥${p.input} · 输出 ¥${p.output}${p.tts_chars != null ? ` · 语音 ¥${p.tts_chars}/百万字` : ''}`;
 }
 
 export function withHidden(v: ConnectionView, id: string): ModelOverride[] {
@@ -163,7 +222,7 @@ export function withHidden(v: ConnectionView, id: string): ModelOverride[] {
 export function withShown(v: ConnectionView, id: string): ModelOverride[] {
   return overridesOf(v).flatMap((o) => {
     if (o.id !== id) return [o];
-    return o.caps == null ? [] : [{ ...o, hidden: false }];
+    return o.caps == null && !o.price ? [] : [{ ...o, hidden: false }];
   });
 }
 

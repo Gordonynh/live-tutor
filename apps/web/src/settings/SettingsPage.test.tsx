@@ -229,6 +229,34 @@ describe('settings page', () => {
     expect(options($<HTMLSelectElement>('select', roleRow('tts')))).toEqual(['cosyvoice-v2']);
   });
 
+  it('a model price goes out in the overrides, shows in the table and keeps through a capability fix', async () => {
+    await mount();
+    await addMockConnection();
+    const row = (): HTMLElement => $('tr[data-model="deepseek-chat"]');
+    expect(row().querySelector('[data-testid=price-text]')).toBeNull();
+    await click(byText('填单价', 'button', row()));
+    await click(byText('保存', 'button', row())); // nothing typed: refused in Chinese, nothing sent
+    expect(row().textContent).toContain('输入和输出的单价都要填');
+    await type(field('输入', row()), '2');
+    await type(field('输出', row()), '8');
+    await type(field('缓存读', row()), '0.2');
+    await click(byText('保存', 'button', row()));
+    const put = state.log.filter((r) => r.method === 'PUT').at(-1)!;
+    expect(put.body).toMatchObject({ models: [{ id: 'deepseek-chat', price: { input: 2, output: 8, cache_read: 0.2 } }] });
+    expect((put.body as { models: { caps?: unknown }[] }).models[0]).not.toHaveProperty('caps');
+    expect(put.body).not.toHaveProperty('api_key');
+    expect(row().querySelector('[data-testid=price-text]')!.textContent).toBe('输入 ¥2 · 输出 ¥8');
+    // fixing the capabilities keeps the price
+    await click(byText('改能力', 'button', row()));
+    await click(byText('保存', 'button', row()));
+    expect((state.log.filter((r) => r.method === 'PUT').at(-1)!.body as { models: { price?: unknown }[] }).models[0]!.price).toMatchObject({ input: 2, output: 8 });
+    // clearing it drops the override that carried nothing else
+    await click(byText('改单价', 'button', row()));
+    await click(byText('清除单价', 'button', row()));
+    expect((state.log.filter((r) => r.method === 'PUT').at(-1)!.body as { models: unknown[] }).models.some((m) => (m as { id: string }).id === 'deepseek-chat' && (m as { price?: unknown }).price)).toBe(false);
+    expect(row().querySelector('[data-testid=price-text]')).toBeNull();
+  });
+
   it('shows a Chinese banner when the settings API is not there yet', async () => {
     state.forceStatus = 501;
     await mount();

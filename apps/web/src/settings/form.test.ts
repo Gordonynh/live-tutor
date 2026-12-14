@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionView, ProviderSettings } from '@lt/contracts';
 import { errorMessage, settingsApi, SettingsError } from './api';
-import { candidatesFor, draftFromPreset, draftFromView, keepAll, parseHeaders, toConnectionIn, trialRole, validate, withCaps, withHidden, withShown, hiddenOf } from './form';
+import { candidatesFor, draftFromPreset, draftFromView, keepAll, parseHeaders, toConnectionIn, trialRole, validate, withCaps, withHidden, withShown, hiddenOf, parsePrice, priceDraft, priceOf, priceText, withPrice } from './form';
 import { prepText } from './prepProgress';
 import { ERROR_TEXT, errorText } from './text';
 
@@ -101,6 +101,32 @@ describe('roles', () => {
     expect(trialRole(['stt', 'stt_words'])).toBe('align');
     expect(trialRole(['stt'])).toBe('stt');
     expect(trialRole(['embedding'])).toBeNull();
+  });
+});
+
+describe('model prices (v0.9b)', () => {
+  const priced: ConnectionView = { ...stored, overrides: [{ id: 'deepseek-chat', price: { input: 2, output: 8 } }, { id: 'my-tts', caps: ['tts'] }] };
+  it('reads, sets and clears a price; an override that carried nothing else is dropped', () => {
+    expect(priceOf(priced, 'deepseek-chat')).toEqual({ input: 2, output: 8 });
+    expect(priceOf(priced, 'my-tts')).toBeNull();
+    expect(withPrice(stored, 'deepseek-chat', { input: 1, output: 2 }).find((o) => o.id === 'deepseek-chat')).toEqual({ id: 'deepseek-chat', price: { input: 1, output: 2 } });
+    expect(withPrice(priced, 'deepseek-chat', null).some((o) => o.id === 'deepseek-chat')).toBe(false);
+    // a manual model keeps its capabilities when only the price changes
+    expect(withPrice(priced, 'my-tts', { input: 0, output: 0, tts_chars: 1 }).find((o) => o.id === 'my-tts')).toEqual({ id: 'my-tts', caps: ['tts'], price: { input: 0, output: 0, tts_chars: 1 } });
+  });
+  it('a capability fix or hiding keeps the price', () => {
+    expect(withCaps(priced, 'deepseek-chat', ['chat', 'vision']).find((o) => o.id === 'deepseek-chat')).toEqual({ id: 'deepseek-chat', caps: ['chat', 'vision'], price: { input: 2, output: 8 } });
+    expect(withHidden(priced, 'deepseek-chat').find((o) => o.id === 'deepseek-chat')).toMatchObject({ hidden: true, price: { input: 2, output: 8 } });
+    expect(withShown({ ...priced, overrides: withHidden(priced, 'deepseek-chat') }, 'deepseek-chat').find((o) => o.id === 'deepseek-chat')).toMatchObject({ hidden: false, price: { input: 2, output: 8 } });
+  });
+  it('the boxes parse to a ModelPrice or say what is wrong', () => {
+    expect(parsePrice({ ...priceDraft(null), input: '2', output: '8' })).toEqual({ price: { input: 2, output: 8 } });
+    expect(parsePrice({ input: '2', output: '8', cache_read: '0.2', cache_write: '', tts_chars: '' })).toEqual({ price: { input: 2, output: 8, cache_read: 0.2 } });
+    expect(parsePrice(priceDraft(null))).toHaveProperty('error');
+    expect(parsePrice({ ...priceDraft(null), input: '-1', output: '1' })).toEqual({ error: '单价要是不小于 0 的数字' });
+    expect(parsePrice({ ...priceDraft(null), input: 'abc', output: '1' })).toHaveProperty('error');
+    expect(priceDraft({ input: 2, output: 8, cache_read: 0.2 })).toEqual({ input: '2', output: '8', cache_read: '0.2', cache_write: '', tts_chars: '' });
+    expect(priceText({ input: 2, output: 8 })).toBe('输入 ¥2 · 输出 ¥8');
   });
 });
 

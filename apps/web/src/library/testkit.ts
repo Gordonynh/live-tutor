@@ -1,6 +1,6 @@
 // Test helpers of the library views (not shipped: only *.test.tsx import it): a routed fetch mock, a fake EventSource
 // and sample contract objects.
-import type { ImportBatch, PaperDetail, PaperSummary, QuestionSummary } from '@lt/contracts';
+import type { ImportBatch, PaperDetail, PaperSummary, PrepEstimate, QuestionSummary, QueueState } from '@lt/contracts';
 import { act } from 'react';
 import { vi } from 'vitest';
 
@@ -120,5 +120,55 @@ export const batch = (over: Partial<ImportBatch> = {}): ImportBatch => ({
   items: [],
   created_at: 1,
   updated_at: 1,
+  ...over,
+});
+
+// ---------------------------------------------------------------- v0.9b
+
+/** Types into an input / select / textarea the way React hears it. */
+export function setValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string): void {
+  const proto = Object.getPrototypeOf(el) as object;
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+}
+export const click = (el: Element): void => act(() => void (el as HTMLElement).click());
+export const press = (el: Element, key: string, init: KeyboardEventInit = {}): void =>
+  act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })));
+export const byTid = <T extends HTMLElement = HTMLElement>(host: ParentNode, id: string): T => {
+  const el = host.querySelector<T>(`[data-testid="${id}"]`);
+  if (!el) throw new Error(`no [data-testid=${id}]`);
+  return el;
+};
+
+export const estimate = (over: Partial<PrepEstimate> = {}): PrepEstimate => ({
+  selected: 5,
+  skipped: 1,
+  reused: 1,
+  to_prep: 3,
+  per_lesson: { amount: 0.3, unit: 'cny' },
+  history: 0,
+  total: { amount: 0.9, unit: 'cny' },
+  cap: { amount: 1.35, unit: 'cny' },
+  today: { amount: 2.1, unit: 'cny' },
+  daily_cap: { amount: 30, unit: 'cny' },
+  over_daily: false,
+  priced: true,
+  ...over,
+});
+
+export const queueState = (over: Partial<QueueState> = {}): QueueState => ({
+  paused: false,
+  concurrency: 2,
+  running: 1,
+  queued: 12,
+  done_today: 20,
+  failed_today: 1,
+  today: { amount: 6.2, unit: 'cny' },
+  daily_cap: { amount: 30, unit: 'cny' },
+  priced: true,
+  jobs: [{ id: 41, question_id: 7, lesson_id: 'l41', state: 'running', priority: 2, batch_id: 'pb0123456789ab', attempts: 0, label: '2025 新课标Ⅰ卷 · 第 17 题' }],
+  batches: [{ id: 'pb0123456789ab', total: 13, done: 1, failed: 0, cancelled: 0, cap: { amount: 4.5, unit: 'cny' }, spent: { amount: 0.4, unit: 'cny' }, created_at: 1765700000 }],
   ...over,
 });

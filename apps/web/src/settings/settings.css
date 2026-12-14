@@ -101,3 +101,10 @@
   .st-page { padding: 20px 14px 60px; }
   .st-row-actions { white-space: normal; }
 }
+
+/* the price column of the model table (v0.9b) */
+.st-price { min-width: 9em; font-size: 12.5px; }
+.st-price .st-link { margin-left: 6px; }
+.st-price-edit { display: flex; flex-direction: column; gap: 4px; min-width: 14em; }
+.st-price-edit label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.st-price-edit input { width: 8em; }

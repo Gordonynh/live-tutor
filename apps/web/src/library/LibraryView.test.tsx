@@ -9,7 +9,7 @@ import type { LessonEmbed } from '../LessonPage';
 import type { PaperList as PaperListT } from '@lt/contracts';
 import { Sidebar } from '../chat/Sidebar';
 import { LibraryView, pendingItems, questionTitle } from './LibraryView';
-import { FakeES, batch, detail, flush, mockFetch, paper, type Call } from './testkit';
+import { FakeES, batch, byTid, click, detail, estimate, flush, mockFetch, paper, press, question, queueState, setValue, type Call } from './testkit';
 
 vi.mock('../LessonPage', () => ({
   LessonPage: ({ id, embed }: { id: string; embed?: LessonEmbed }) => (
@@ -222,6 +222,153 @@ describe('the paper view', () => {
     await flush();
     await flush();
     expect(host.querySelector('[data-testid=library-panel]')!.getAttribute('data-question')).toBe('2');
+  });
+});
+
+describe('search, selection, queue (v0.9b)', () => {
+  const HITS = {
+    items: [1, 2, 3, 4, 5].map((n) =>
+      question(n, { paper_name: '2025 期中数学', excerpt: '…求二面角 A-BC-D 的大小', hl: [[2, 5]], label: String(n + 16), prep: n === 2 ? 'ready' : 'none', lesson_id: n === 2 ? 'l0000000002' : null }),
+    ),
+    next_cursor: null,
+    total: 5,
+    mode: 'fts',
+    pieces: ['二面角'],
+  };
+  function api2(over: { queue?: () => unknown } = {}): Call[] {
+    return mockFetch([
+      ['GET', /\/api\/library\/papers\?/, () => ({ json: LIST })],
+      ['GET', new RegExp(`/api/library/papers/${PID}$`), () => ({ json: detail() })],
+      ['GET', /\/api\/library\/questions\?/, () => ({ json: HITS })],
+      ['GET', /\/api\/library\/topics/, () => ({ json: [{ id: 'math.solid', name: '立体几何', children: [{ id: 'math.solid.dihedral', name: '二面角' }] }] })],
+      ['GET', /\/api\/library\/queue$/, () => ({ json: over.queue ? over.queue() : queueState({ running: 0, queued: 0, today: { amount: 0, unit: 'cny' }, failed_today: 0 }) })],
+      ['POST', /prep\/estimate$/, () => ({ json: estimate() })],
+      ['POST', /\/library\/prep$/, () => ({ json: { batch_id: 'pb0123456789ab', queued: 3, reused: 1, skipped: 1, cap: { amount: 1.35, unit: 'cny' } } })],
+      ['PATCH', /\/library\/queue$/, (b) => ({ json: queueState({ paused: (b as { paused: boolean }).paused, pause_reason: 'user' }) })],
+      ['GET', /\/api\/library\/questions\/\d+$/, (_b, url) => ({ json: { ...HITS.items[Number(url.split('/').pop()) - 1], paper_title: '2025 期中数学', text: '求二面角 A-BC-D 的大小', topics: [], same: [], near: [] } })],
+      ['POST', /\/api\/lessons$/, () => ({ json: { lesson_id: 'l0000000001' } })],
+      ['POST', /\/api\/library\/questions\/\d+\/link$/, () => ({ json: { id: 1, prep: 'running' } })],
+      ['POST', /\/api\/library\/questions\/\d+\/open$/, () => ({ json: { session_id: 's000000000001', lesson_id: 'l0000000002' } })],
+      ['GET', /\/api\/lessons\/(l\w+)$/, (_b, url) => ({ json: { id: url.split('/').pop(), status: 'ready' } })],
+    ]);
+  }
+  const rows = (): HTMLElement[] => [...host.querySelectorAll<HTMLElement>('[data-testid=question-row]')];
+
+  it('?find= lists the matching questions instead of the papers, marked, with the search box and filters filled', async () => {
+    const calls = api2();
+    await mount('/library?find=二面角&subject=math&has_figure=1&mic=0');
+    expect(host.querySelector('[data-testid=paper-list]')).toBeNull();
+    expect(rows()).toHaveLength(5);
+    expect(rows()[0]!.querySelector('mark')!.textContent).toBe('二面角');
+    expect(byTid<HTMLInputElement>(host, 'search-input').value).toBe('二面角');
+    expect(byTid<HTMLSelectElement>(host, 'f-subject').value).toBe('math');
+    expect((byTid(host, 'f-figure') as HTMLInputElement).checked).toBe(true);
+    expect(byTid(host, 'search-pieces').textContent).toBe('已搜：二面角');
+    expect(calls.find((c) => c.url.startsWith('/api/library/questions?'))!.url).toBe('/api/library/questions?limit=50&find=%E4%BA%8C%E9%9D%A2%E8%A7%92&subject=math&has_figure=true');
+    expect(calls.some((c) => c.url.startsWith('/api/library/topics?subject=math'))).toBe(true);
+    // the paper view of the same page still works without the search
+    expect(byTid(host, 'view-questions').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('typing writes the search into the address (replacing while searching), a filter too; 按卷 clears it', async () => {
+    {
+      const calls = api2();
+      await mount('/library?mic=0');
+      expect(host.querySelector('[data-testid=paper-list]')).not.toBeNull();
+      expect(calls.some((c) => c.url.startsWith('/api/library/questions'))).toBe(false);
+      setValue(byTid<HTMLInputElement>(host, 'search-input'), '二面角');
+      await flush(400);
+      expect(location.search).toBe('?mic=0&find=%E4%BA%8C%E9%9D%A2%E8%A7%92');
+      expect(rows()).toHaveLength(5);
+      setValue(byTid<HTMLSelectElement>(host, 'f-qtype'), 'answer');
+      await flush();
+      expect(location.search).toBe('?mic=0&find=%E4%BA%8C%E9%9D%A2%E8%A7%92&qtype=answer');
+      expect(calls.filter((c) => c.url.startsWith('/api/library/questions?')).at(-1)!.url).toContain('qtype=answer');
+      click(byTid(host, 'view-papers'));
+      await flush();
+      expect(location.search).toBe('?mic=0');
+      expect(host.querySelector('[data-testid=paper-list]')).not.toBeNull();
+    }
+  });
+
+  it('opening a result keeps the search in the address and closing the panel brings the list back', async () => {
+    api2();
+    await mount('/library?find=二面角');
+    act(() => rows()[1]!.click());
+    await flush();
+    await flush();
+    expect(location.search).toBe('?q=2&find=%E4%BA%8C%E9%9D%A2%E8%A7%92');
+    expect(host.querySelector('[data-testid=lesson-stub]')).not.toBeNull();
+    expect(rows()).toHaveLength(5);
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'stub-close')!.click());
+    expect(location.search).toBe('?find=%E4%BA%8C%E9%9D%A2%E8%A7%92');
+  });
+
+  it('select → bar with the estimate → B → the dialog → confirm → a note, the bar goes, the queue bar shows', async () => {
+    {
+      const calls = api2();
+      await mount('/library?find=二面角');
+      for (const i of [0, 2, 3]) click(byTid(rows()[i]!, 'q-check'));
+      await flush(320);
+      expect(byTid(host, 'sel-count').textContent).toBe('已选 3 题');
+      expect(byTid(host, 'sel-prep').textContent).toContain('备课 3 道（预计 ¥0.90，其中 1 道直接复用）');
+      press(rows()[0]!, 'b'); // B on a row prepares the selection, not the row
+      await flush();
+      expect(byTid(host, 'prep-dialog')).toBeTruthy();
+      click(byTid(host, 'prep-confirm'));
+      await flush();
+      const prep = calls.find((c) => c.method === 'POST' && c.url === '/api/library/prep')!;
+      expect(prep.body).toEqual({ question_ids: [1, 3, 4], only_missing: true, force: false, cap: { amount: 1.35, unit: 'cny' } });
+      expect(host.querySelector('[data-testid=prep-dialog]')).toBeNull();
+      expect(host.querySelector('[data-testid=selection-bar]')).toBeNull();
+      expect(byTid(host, 'lib-notice').textContent).toBe('已加入队列：新备 3 节，复用 1 道，跳过 1 道。');
+      // the queue event brings the bar
+      act(() => FakeES.emit('/api/library/events', 'queue', queueState()));
+      expect(byTid(host, 'queue-counts').textContent).toBe('备课中 1 · 排队 12');
+      click(byTid(host, 'queue-toggle'));
+      await flush();
+      expect(byTid(host, 'queue-bar').dataset.paused).toBe('1');
+      // the badge of a question follows the question event
+      act(() => FakeES.emit('/api/library/events', 'question', { id: 1, prep: 'queued' }));
+      expect(rows()[0]!.querySelector('.sb-mark')!.textContent).toBe('排队中');
+    }
+  });
+
+  it('Esc clears the selection; 详情 opens the drawer (Esc closes that first); / focuses the search', async () => {
+    api2();
+    await mount('/library?find=二面角');
+    click(byTid(rows()[0]!, 'q-check'));
+    expect(host.querySelector('[data-testid=selection-bar]')).not.toBeNull();
+    click(byTid(rows()[1]!, 'q-detail'));
+    await flush();
+    expect(byTid(host, 'question-drawer').dataset.question).toBe('2');
+    press(document.body, 'Escape');
+    expect(host.querySelector('[data-testid=question-drawer]')).toBeNull();
+    expect(host.querySelector('[data-testid=selection-bar]')).not.toBeNull();
+    press(document.body, 'Escape');
+    expect(host.querySelector('[data-testid=selection-bar]')).toBeNull();
+    press(document.body, '/');
+    expect(document.activeElement).toBe(byTid(host, 'search-input'));
+  });
+
+  it('the paper view has the checkboxes and 「全部未备的题备课」, which asks about the whole paper', async () => {
+    const calls = api2();
+    await mount(`/library/${PID}`);
+    expect(host.querySelectorAll('[data-testid=q-check]')).toHaveLength(3);
+    click(byTid(host, 'prep-paper'));
+    await flush();
+    expect(calls.find((c) => c.url.endsWith('/prep/estimate'))!.body).toEqual({ paper_id: PID, only_missing: true, force: false });
+    expect(host.querySelector('h2')!.textContent).toContain('2025 期中数学');
+    // the search box belongs to the home
+    expect(host.querySelector('[data-testid=search-input]')).toBeNull();
+  });
+
+  it('without the queue or search API the library still lists its papers', async () => {
+    mockFetch([['GET', /\/api\/library\/papers\?/, () => ({ json: LIST })]]);
+    await mount('/library');
+    expect(host.querySelectorAll('[data-testid=paper-card]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid=queue-bar]')).toBeNull();
+    expect(host.querySelector('[data-testid=search-input]')).not.toBeNull();
   });
 });
 

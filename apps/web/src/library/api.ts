@@ -16,16 +16,28 @@ import type {
   PaperList,
   PaperPatch,
   PaperSummary,
+  PrepEstimate,
+  PrepQueued,
+  PrepRequest,
   QType,
   QuestionDetail,
   QuestionOpen,
+  QuestionPage,
+  QuestionPatch,
   QuestionPrep,
+  QuestionQuery,
   QuestionState,
   QuestionSummary,
+  QueueCancel,
+  QueuePatch,
+  QueueState,
+  SimilarQuestion,
   Subject,
+  TopicNode,
 } from '@lt/contracts';
 import { PAPER_MAX_BYTES } from '@lt/contracts';
 import { LessonFailed } from '../lessonSource';
+import { readFind, queryString, writeFind, type FindState } from './search';
 
 const BASE = '/api/library';
 
@@ -64,6 +76,22 @@ export const libraryApi = {
   removePaper: (pid: string): Promise<void> => call<void>(paperAt(pid), { method: 'DELETE' }),
   question: (id: number): Promise<QuestionDetail> => call<QuestionDetail>(questionAt(id)),
   open: (id: number): Promise<QuestionOpen> => call<QuestionOpen>(`${questionAt(id)}/open`, { method: 'POST' }),
+  /** v0.9b: search and filters (`find`, …), one page (WP9-E). */
+  questions: (q: QuestionQuery): Promise<QuestionPage> => call<QuestionPage>(`${BASE}/questions?${queryString(q)}`),
+  /** v0.9b: the topic tree of a subject, the roots (WP9-F). */
+  topics: (subject?: Subject | null): Promise<TopicNode[]> => call<TopicNode[]>(`${BASE}/topics${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`),
+  patchQuestion: (id: number, body: QuestionPatch): Promise<QuestionDetail> => call<QuestionDetail>(questionAt(id), json('PATCH', body)),
+  answer: (id: number): Promise<QuestionDetail> => call<QuestionDetail>(`${questionAt(id)}?answer=1`),
+  /** v0.9b: same and near questions (WP9-F); the answer's shape is read leniently (see `similarOf`). */
+  similar: async (id: number): Promise<{ same: SimilarQuestion[]; near: SimilarQuestion[] }> => similarOf(await call<unknown>(`${questionAt(id)}/similar`)),
+
+  /** v0.9b: what a batch would cost (WP9-G). */
+  estimate: (req: PrepRequest): Promise<PrepEstimate> => call<PrepEstimate>(`${BASE}/prep/estimate`, json('POST', req)),
+  prep: (req: PrepRequest): Promise<PrepQueued> => call<PrepQueued>(`${BASE}/prep`, json('POST', req)),
+  queue: (): Promise<QueueState> => call<QueueState>(`${BASE}/queue`),
+  patchQueue: (body: QueuePatch): Promise<QueueState> => call<QueueState>(`${BASE}/queue`, json('PATCH', body)),
+  cancelQueue: (body: QueueCancel): Promise<QueueState> => call<QueueState>(`${BASE}/queue/cancel`, json('POST', body)),
+
   link: (id: number, lessonId: string): Promise<QuestionState> => call<QuestionState>(`${questionAt(id)}/link`, json('POST', { lesson_id: lessonId })),
 
   createImport: (options: ImportOptions): Promise<ImportBatch> => call<ImportBatch>(`${BASE}/imports`, json('POST', { options })),
@@ -79,6 +107,17 @@ export const libraryApi = {
   getImport: (bid: string): Promise<ImportBatch> => call<ImportBatch>(importAt(bid)),
   cancelImport: (bid: string): Promise<ImportBatch> => call<ImportBatch>(`${importAt(bid)}/cancel`, { method: 'POST' }),
 };
+
+/**
+ * `GET …/questions/{id}/similar` (WP9-F) is not in the contracts: its answer is taken as `{same, near}` (the
+ * `QuestionDetail` fields), `{items}` (split by `kind`) or a bare array of `SimilarQuestion`.
+ */
+export function similarOf(raw: unknown): { same: SimilarQuestion[]; near: SimilarQuestion[] } {
+  const r = raw as { same?: SimilarQuestion[] | null; near?: SimilarQuestion[] | null; items?: SimilarQuestion[] } | SimilarQuestion[] | null;
+  const all = Array.isArray(r) ? r : (r?.items ?? null);
+  if (all) return { same: all.filter((x) => x.kind === 'same'), near: all.filter((x) => x.kind !== 'same') };
+  return { same: (r as { same?: SimilarQuestion[] | null } | null)?.same ?? [], near: (r as { near?: SimilarQuestion[] | null } | null)?.near ?? [] };
+}
 
 /** `GET /api/lessons/{id}` without the polling of `loadLesson`: one look at the status. */
 export async function lessonStatus(id: string): Promise<LessonState | null> {
@@ -118,6 +157,15 @@ export async function openQuestion(q: Pick<QuestionSummary, 'id' | 'material_id'
   const opened = await libraryApi.open(q.id);
   const id = opened.lesson_id ?? lessonId;
   return { session_id: opened.session_id, lesson_id: id, lesson: await lessonStatus(id) };
+}
+
+export function errorText(e: unknown): string {
+  if (e instanceof LessonFailed) {
+    if (e.reason === 'not_found') return '这个讲题服务还没有题库功能（/api/library）。';
+    if (e.reason === 'service_unavailable') return e.message;
+    return e.message || '出错了。';
+  }
+  return '出错了。';
 }
 
 // ---------------------------------------------------------------- labels shared by the views
@@ -182,12 +230,16 @@ export interface LibraryRoute {
   paper: string | null;
   /** `?q=<question id>`: the question open in the lesson panel */
   question: number | null;
+  /** `?find=…&subject=…` (§7.1): the search and filters of the home; absent = none */
+  find?: FindState;
 }
 
 export function readRoute(loc: Pick<Location, 'pathname' | 'search'> = location): LibraryRoute {
   const m = /^\/library\/([\w-]+)\/?$/.exec(loc.pathname);
   const q = Number(new URLSearchParams(loc.search).get('q'));
-  return { paper: m ? decodeURIComponent(m[1]!) : null, question: Number.isInteger(q) && q > 0 ? q : null };
+  const find = m ? null : readFind(loc.search);
+  const searching = find && (find.find || Object.keys(find).length > 1);
+  return { paper: m ? decodeURIComponent(m[1]!) : null, question: Number.isInteger(q) && q > 0 ? q : null, ...(searching ? { find } : {}) };
 }
 
 /** The URL of a library route; the page's other query parameters (mic=0, voice=local, …) are kept. */
@@ -197,6 +249,7 @@ export function routeUrl(r: LibraryRoute, search: string = location.search): str
   p.delete('lesson');
   if (r.question) p.set('q', String(r.question));
   else p.delete('q');
+  writeFind(p, r.paper ? undefined : r.find);
   const q = p.toString();
   return `/library${r.paper ? `/${encodeURIComponent(r.paper)}` : ''}${q ? `?${q}` : ''}`;
 }

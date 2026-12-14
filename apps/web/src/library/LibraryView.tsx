@@ -11,36 +11,43 @@
 // One SSE stream (`/api/library/events`) keeps the import progress, paper counts and badges fresh; while something is
 // imported the lists are also polled (slowly when the stream is up), so the page works without the stream too.
 //
-// Keyboard (§7.5): in the lists ↓ ↑ / J K, Home / End, Enter; Esc closes the dialog, then the panel. No Space shortcut.
+// v0.9b: the home has a search bar and filters (`?find=…&subject=…`, §7.2): with a search or a filter it lists questions
+// (按题: ResultList) instead of papers; rows have checkboxes (also in the paper view) and a bar at the bottom prepares
+// the selection after a confirmation (PrepDialog); QueueBar shows the prep queue (events `queue`); QuestionDrawer
+// edits a question's topics and difficulty and lists the similar ones.
+//
+// Keyboard (§7.5): in the lists ↓ ↑ / J K, Home / End, Enter, X select, B prepare, I details; `/` searches; Esc closes
+// the drawer or dialog, then the panel, then clears the selection. No Space shortcut.
 // Narrow screens (§7.6): under 900 px the panel covers the list and has a 「← 题目」 back button.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import type { ChatMessage, ChatSession, ChatStatus, ImportBatch, ImportItem, ImportProgress, PaperDetail, PaperSummary, QuestionSummary } from '@lt/contracts';
+import type { ChatMessage, ChatSession, ChatStatus, ImportBatch, ImportItem, ImportProgress, PaperDetail, PaperSummary, PrepRequest, QuestionSummary, QueueState, TopicNode } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
 import { LessonFailed } from '../lessonSource';
 import { sessionsApi } from '../chat/api';
 import { LessonCard, ProblemMessage } from '../chat/Thread';
-import { isLibraryPath, lessonStatus, libraryApi, openQuestion, prepOf, readRoute, routeUrl, type LibraryRoute } from './api';
+import { errorText, isLibraryPath, lessonStatus, libraryApi, openQuestion, prepOf, readRoute, routeUrl, type LibraryRoute } from './api';
 import { useLibraryEvents } from './events';
+import { Filters } from './Filters';
 import { ImportDialog } from './ImportDialog';
 import { PaperList } from './PaperList';
 import { PaperView } from './PaperView';
+import { PrepDialog } from './PrepDialog';
+import { QuestionDrawer } from './QuestionDrawer';
+import { QueueBar, queueVisible } from './QueueBar';
+import { ResultList, useQuestionResults } from './ResultList';
+import { SearchBar } from './SearchBar';
+import { EMPTY_FIND, byQuestion, hasQuery, sameFind, type FindState } from './search';
+import { SelectionBar, useSelection } from './SelectionBar';
 import '../chat/chat.css';
 import './library.css';
+
+export { errorText };
 
 /** A lesson that becomes ready this soon after the click that opened it starts playing by itself. */
 export const AUTOPLAY_WINDOW_MS = 15_000;
 const POLL_LIVE_MS = 5000;
 const POLL_DOWN_MS = 2000;
 const LESSON_POLL_MS = 1500;
-
-export function errorText(e: unknown): string {
-  if (e instanceof LessonFailed) {
-    if (e.reason === 'not_found') return '这个讲题服务还没有题库功能（/api/library）。';
-    if (e.reason === 'service_unavailable') return e.message;
-    return e.message || '出错了。';
-  }
-  return '出错了。';
-}
 
 /** 「卷名 · 第 17 题」, the title of a question's session (§4.2). */
 export const questionTitle = (paperTitle: string | null | undefined, label: string): string => (paperTitle ? `${paperTitle} · 第 ${label} 题` : `第 ${label} 题`);
@@ -105,6 +112,13 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   const [progress, setProgress] = useState<Map<string, ImportProgress>>(() => new Map());
   const [dialog, setDialog] = useState<{ files?: File[] } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const [topics, setTopics] = useState<TopicNode[] | null>(null);
+  const [prepAsk, setPrepAsk] = useState<{ request: PrepRequest; title: string } | null>(null);
+  const [drawer, setDrawer] = useState<number | null>(null);
+  const [notice, setNotice] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selection = useSelection();
   const [panel, setPanel] = useState<Panel | null>(null);
   const panelRef = useRef(panel);
   panelRef.current = panel;
@@ -117,6 +131,12 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   onPanelRef.current = onPanel;
   const onSessionsRef = useRef(onSessions);
   onSessionsRef.current = onSessions;
+
+  const find: FindState = route.find ?? EMPTY_FIND;
+  const questionView = !route.paper && byQuestion(route.find);
+  const results = useQuestionResults(find, questionView);
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
 
   // ---------------------------------------------------------------- loading
   const loadPapers = useCallback(async (): Promise<void> => {
@@ -182,6 +202,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
 
   // ---------------------------------------------------------------- the event stream
   const patchQuestion = useCallback((id: number, patch: Partial<QuestionSummary>): void => {
+    resultsRef.current.patch(id, patch);
     setDetail((d) => (d && d.questions.some((q) => q.id === id) ? { ...d, questions: d.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)) } : d));
   }, []);
 
@@ -199,6 +220,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
       if (!papers?.some((p) => p.id === c.id)) soonPapers();
       if (c.id === routeRef.current.paper) soonDetail();
     },
+    onQueue: (s) => setQueue(s),
     onQuestion: (s) => {
       patchQuestion(s.id, { prep: s.prep, lesson_id: s.lesson_id ?? null, prep_reason: s.reason ?? null });
       const pn = panelRef.current;
@@ -226,7 +248,10 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   }, [importing, live, loadPapers, loadDetail]);
 
   // ---------------------------------------------------------------- routing
-  const navigate = useCallback((r: LibraryRoute, replace = false): void => {
+  const navigate = useCallback((input: LibraryRoute, replace = false): void => {
+    // the home keeps its search while a question opens and closes; a paper view has none
+    const cur = routeRef.current;
+    const r: LibraryRoute = input.find === undefined && !input.paper && !cur.paper && cur.find ? { ...input, find: cur.find } : input;
     const url = routeUrl(r);
     if (url !== location.pathname + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', url);
     routeRef.current = r;
@@ -264,7 +289,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     return () => clearInterval(timer);
   }, [preparing, checkLesson]);
 
-  const paperTitleOf = (q: QuestionSummary): string | null => (detail?.paper.id === q.paper_id ? detail.paper.title : (papers?.find((p) => p.id === q.paper_id)?.title ?? null));
+  const paperTitleOf = (q: QuestionSummary): string | null => (detail?.paper.id === q.paper_id ? detail.paper.title : (papers?.find((p) => p.id === q.paper_id)?.title ?? q.paper_name ?? null));
 
   const openQ = useCallback(
     async (q: QuestionSummary, opts: { gesture: boolean; retry?: boolean; paperTitle?: string | null }): Promise<void> => {
@@ -348,18 +373,95 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     [],
   );
 
-  // ---------------------------------------------------------------- keys: Esc closes the panel (not from inside it)
+  // ---------------------------------------------------------------- keys: Esc closes the panel, then clears the selection; `/` searches
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || dialog || !panelRef.current) return;
       const t = e.target as HTMLElement | null;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (dialog || prepAsk || routeRef.current.paper || t?.closest?.('input, textarea, select, [contenteditable=true], .lesson-panel, .modal-scrim')) return;
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (e.key !== 'Escape' || dialog || prepAsk || drawer != null) return;
       if (t?.closest?.('.lesson-panel, .modal-scrim, .sb')) return;
-      e.preventDefault();
-      closePanel();
+      if (panelRef.current) {
+        e.preventDefault();
+        closePanel();
+      } else if (selection.ids.size) {
+        e.preventDefault();
+        selection.clear();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, closePanel]);
+  }, [dialog, prepAsk, drawer, closePanel, selection]);
+
+  // ---------------------------------------------------------------- search, queue, prep (v0.9b)
+  const setFind = useCallback(
+    (next: FindState): void => {
+      const cur = routeRef.current;
+      if (cur.paper || sameFind(cur.find, next)) return;
+      navigate({ paper: null, question: cur.question, find: next }, byQuestion(cur.find) && byQuestion(next));
+    },
+    [navigate],
+  );
+
+  useEffect(() => {
+    let dead = false;
+    libraryApi
+      .queue()
+      .then((s) => !dead && setQueue(s))
+      .catch(() => !dead && setQueue(null));
+    return () => {
+      dead = true;
+    };
+  }, []);
+  // topics for the 考点 filter (of the chosen subject)
+  const subject = find.subject ?? null;
+  const filtersShown = !route.paper;
+  useEffect(() => {
+    if (!filtersShown) return;
+    let dead = false;
+    libraryApi
+      .topics(subject)
+      .then((t) => !dead && setTopics(t))
+      .catch(() => !dead && setTopics(null));
+    return () => {
+      dead = true;
+    };
+  }, [subject, filtersShown]);
+  const exams = useMemo(() => [...new Set((papers ?? []).map((p) => p.meta?.exam).filter((x): x is string => !!x))], [papers]);
+
+  const askPrep = (ids: readonly number[], force: boolean): void => {
+    if (!ids.length) return;
+    setNotice('');
+    setPrepAsk({ request: { question_ids: [...ids], only_missing: !force, force }, title: `${ids.length} 道题` });
+  };
+  const askPrepRow = (q: QuestionSummary): void => askPrep(selection.ids.size ? [...selection.ids] : [q.id], false);
+  const onQueued = (queued: { queued: number; reused: number; skipped: number }): void => {
+    setPrepAsk(null);
+    selection.clear();
+    setNotice(`已加入队列：新备 ${queued.queued} 节${queued.reused ? `，复用 ${queued.reused} 道` : ''}${queued.skipped ? `，跳过 ${queued.skipped} 道` : ''}。`);
+    void libraryApi.queue().then(setQueue, () => {});
+    soonDetail();
+    resultsRef.current.reload();
+  };
+  const removeFromQueue = (): void => {
+    void libraryApi
+      .cancelQueue({ question_ids: [...selection.ids] })
+      .then((s) => {
+        setQueue(s);
+        setNotice('已把选中的题移出队列。');
+        soonDetail();
+        resultsRef.current.reload();
+      })
+      .catch((e) => setNotice(errorText(e)));
+  };
+  const openFromDrawer = (id: number): void => {
+    setDrawer(null);
+    navigate({ paper: routeRef.current.paper, question: id });
+  };
 
   // ---------------------------------------------------------------- imports
   const onStarted = (batch: ImportBatch, items: ImportItem[]): void => {
@@ -442,6 +544,25 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
             导入试卷
           </button>
         </header>
+        {!route.paper && (
+          <div className="lib-tools">
+            <SearchBar value={find.find} onSearch={(t) => setFind({ ...(routeRef.current.find ?? EMPTY_FIND), find: t })} pieces={results.pieces} mode={results.mode} inputRef={searchRef} />
+            <Filters
+              state={find}
+              onChange={setFind}
+              topics={topics}
+              exams={exams}
+              questionView={questionView}
+              onView={(q) => setFind(q ? { ...find, by: 'question' } : EMPTY_FIND)}
+            />
+          </div>
+        )}
+        {queueVisible(queue) && <QueueBar state={queue} onState={setQueue} />}
+        {notice && (
+          <p className="lib-notice" role="status" data-testid="lib-notice">
+            {notice}
+          </p>
+        )}
         <div className="tc-scroll lib-scroll">
           {route.paper ? (
             <PaperView
@@ -456,6 +577,24 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
               }}
               onRename={rename}
               onDelete={remove}
+              selected={selection.ids}
+              onToggle={selection.toggle}
+              onSelectAll={selection.selectAll}
+              onDetail={(q) => setDrawer(q.id)}
+              onPrep={askPrepRow}
+              onPrepPaper={(p) => setPrepAsk({ request: { paper_id: p.id, only_missing: true, force: false }, title: p.title })}
+            />
+          ) : questionView ? (
+            <ResultList
+              results={results}
+              find={find.find}
+              openId={panel?.q.id ?? null}
+              onOpen={open}
+              onDetail={(q) => setDrawer(q.id)}
+              selected={selection.ids}
+              onToggle={selection.toggle}
+              onSelectAll={selection.selectAll}
+              onPrep={askPrepRow}
             />
           ) : (
             <PaperList
@@ -540,6 +679,9 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
         </section>
       )}
 
+      <SelectionBar ids={[...selection.ids]} onPrep={(force) => askPrep([...selection.ids], force)} onCancel={removeFromQueue} onClear={selection.clear} />
+      {drawer != null && <QuestionDrawer id={drawer} topics={topics} onClose={() => setDrawer(null)} onOpenQuestion={openFromDrawer} onChanged={patchQuestion} />}
+      {prepAsk && <PrepDialog request={prepAsk.request} title={prepAsk.title} onClose={() => setPrepAsk(null)} onQueued={onQueued} />}
       {dialog && <ImportDialog initialFiles={dialog.files} onClose={() => setDialog(null)} onStarted={onStarted} />}
       {dragging && !dialog && (
         <div className="lib-dropmask" aria-hidden="true">
