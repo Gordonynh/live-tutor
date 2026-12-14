@@ -13,11 +13,15 @@ from fastapi import FastAPI
 from .api import build_router
 from .guard import LocalOnly
 from .library.api import LibraryService, build_library_router
+from .library.api_prep import build_prep_router
 from .library.imports import IngestClient
+from .library.queue import PrepQueue
+from .library.spend import Spend
 from .live.chain import brain_factory
 from .prep.config import Settings, load_settings
 from .prep.pictures import build_pic_router, prefs_path
 from .prep.pipeline import PrepDeps
+from .prep.runner import PrepRunner
 from .prep.store import LessonStore
 from .prep.tts import load_tts
 from .prep.wiring import default_deps
@@ -57,10 +61,23 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
                              golden_dir=settings.golden_dir)
     sessions.on_create = library.chat_hook
     app.state.library = library
-    app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids()))
+    runner = PrepRunner(store, get_deps)  # v0.9b (WP9-G): the chat's prep jobs and the batch queue's share it
+    app.state.runner = runner
+    app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids(),
+                                    runner=runner))
     app.include_router(build_session_router(sessions, store))
     app.include_router(build_library_router(library))  # /api/library (v0.9a)
-    # WP9-G mounts its queue routes here, built from app.state.library (library/api_prep.py)
+    # v0.9b (WP9-G): the batch prep queue, /api/library/{prep,queue}*. Included after the routers above: its lifespan
+    # starts once the runner has resumed the jobs of the last process (and the library is open).
+    def price_of(label: str | None):
+        conn_id, _, model = (label or "").partition(":")
+        return hub.model_price(conn_id, model) if model else None
+
+    queue = PrepQueue(library, runner, Spend(library.db, current_price=hub.writer_price, price_of=price_of))
+    queue.attach()
+    library.queue = queue
+    app.state.queue = queue
+    app.include_router(build_prep_router(library, queue))
     tts_name = "none" if settings.tts in ("silent", "none") else f"edge-tts:{settings.tts_voice}"
     engine: list = []  # v0.3 engine for live answers when no tts role is set; built from these settings on first use
 

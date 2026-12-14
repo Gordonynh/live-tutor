@@ -32,15 +32,12 @@ v0.6 (docs/V05-ARCH.md §3.4, §3.5, §5.5, §7.3):
 from __future__ import annotations
 
 import asyncio
-import dataclasses
-import json
 import logging
 import mimetypes
 from contextlib import asynccontextmanager
 from typing import Callable
 
-from contracts import (Lesson, LessonCreate, LessonCreated, LessonState, MaterialCreated, MaterialDetail, Notice,
-                       StanzaReady)
+from contracts import Lesson, LessonCreate, LessonCreated, LessonState, MaterialCreated, MaterialDetail
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
@@ -48,9 +45,9 @@ from starlette.datastructures import UploadFile
 
 from ..prep.config import load_settings
 from ..prep.materials import SAFE_NAME, MaterialError
-from ..prep.pipeline import (LESSON_CACHE_FILE, PrepDeps, forget_lesson, lesson_key, prepare, remember_lesson,
-                             reusable_lesson, speed_file)
-from ..prep.store import JOB_FILE, LESSON_ID, LessonStore, lesson_id_for
+from ..prep.pipeline import PrepDeps, speed_file
+from ..prep.runner import MAX_JOB_RUNS, PrepFeed, PrepRunner, page_lesson  # noqa: F401 - re-exported (tests, tools)
+from ..prep.store import LessonStore, lesson_id_for
 from ..prep.tts import EXTRA_SPEEDS
 from ..voice.session import closed_polls
 
@@ -60,7 +57,6 @@ HTTP_STATUS = {"material_not_found": 404, "ingest_unavailable": 502, "ingest_err
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024  # the same cap as ingest (ingest.app.MAX_BYTES)
 FORM_OVERHEAD_BYTES = 64 * 1024  # multipart boundaries and part headers around the file
 DRAIN_FACTOR = 4  # a refused upload is read (and dropped) up to this many times the cap, then cut off
-MAX_JOB_RUNS = 3  # runs of one job that may end with the process dying (crash, kill -9) before it is given up
 
 
 class _TooLarge(Exception):
@@ -117,17 +113,6 @@ async def read_upload(request: Request, cap: int | None = None) -> tuple[str, by
         raise await refuse() from None
 
 
-def page_lesson(lesson: Lesson, closed: frozenset[str] | set[str] | tuple[str, ...] = ()) -> Lesson:
-    """The lesson a page may see (v0.6, docs/V05-ARCH.md §3.4 revision 10): every poll without its answer and
-    without its right / reveal sentences. FIX6 #4: figure labels, other polls' options and qa sentences that state
-    the answer of a poll not in ``closed`` are trimmed too (``boardscript.poll.trim_answers``)."""
-    if not lesson.polls:
-        return lesson
-    from boardscript.poll import trim_answers
-
-    return trim_answers(lesson, closed)
-
-
 def public_state(state: LessonState) -> LessonState:
     """What ``GET /api/lessons/{id}`` and the SSE stream return (v0.5, docs/V05-ARCH.md §7.3): a ready state
     always names its tier (the lesson's own when the state does not), so the page knows whether to show the vet
@@ -140,47 +125,6 @@ def public_state(state: LessonState) -> LessonState:
     return state
 
 
-class PrepFeed:
-    """The ``stanza.ready`` and ``notice`` events of the prep jobs of this process, per lesson, for the SSE stream.
-    Only the latest ``stanza.ready`` is kept (it carries everything playable so far); both are dropped when the job
-    ends."""
-
-    def __init__(self) -> None:
-        self._last: dict[str, StanzaReady] = {}
-        self._notices: dict[str, list[Notice]] = {}
-        self._subs: dict[str, set[asyncio.Queue]] = {}
-
-    def begin(self, lesson_id: str) -> None:
-        self._last.pop(lesson_id, None)
-        self._notices.pop(lesson_id, None)
-
-    end = begin
-
-    def stanza(self, lesson_id: str, ready: StanzaReady) -> None:
-        ready = ready.model_copy(update={"lesson": page_lesson(ready.lesson)})  # the pipeline trims; trim again
-        self._last[lesson_id] = ready
-        self._put(lesson_id, ("stanza.ready", ready))
-
-    def notice(self, lesson_id: str, notice: Notice) -> None:
-        self._notices.setdefault(lesson_id, []).append(notice)
-        self._put(lesson_id, ("notice", notice))
-
-    def _put(self, lesson_id: str, item: tuple) -> None:
-        for q in self._subs.get(lesson_id, ()):
-            q.put_nowait(item)
-
-    def subscribe(self, lesson_id: str) -> tuple[asyncio.Queue, list[tuple]]:
-        q: asyncio.Queue = asyncio.Queue()
-        self._subs.setdefault(lesson_id, set()).add(q)
-        backlog: list[tuple] = [("notice", n) for n in self._notices.get(lesson_id, ())]
-        if lesson_id in self._last:
-            backlog.insert(0, ("stanza.ready", self._last[lesson_id]))
-        return q, backlog
-
-    def unsubscribe(self, lesson_id: str, q: asyncio.Queue) -> None:
-        self._subs.get(lesson_id, set()).discard(q)
-
-
 def sse_event(kind: str, item) -> dict:
     if kind == "state":
         return {"data": public_state(item).model_dump_json()}
@@ -189,85 +133,18 @@ def sse_event(kind: str, item) -> dict:
 
 def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson_ttl_days: float | None = None,
                  stream: bool = True, speeds: tuple[float, ...] = EXTRA_SPEEDS,
-                 keep: Callable[[], set[str]] | None = None) -> APIRouter:
+                 keep: Callable[[], set[str]] | None = None, runner: PrepRunner | None = None) -> APIRouter:
     """``get_deps`` is called on first use, so importing the app does not load the kernel.
     ``lesson_ttl_days``: None reads ``LT_LESSON_TTL_DAYS`` (see ``prep.config``). v0.6: ``stream`` (prepare a
     model-written lesson while it plays) and ``speeds`` (playback speeds to voice besides 1) for the jobs started
-    here. ``keep``: lessons the TTL must not delete (the chat sessions' lessons, docs/handoff/CHAT.md)."""
-    jobs: dict[str, asyncio.Task] = {}
-    feed = PrepFeed()
-
-    def job_deps() -> PrepDeps:
-        deps = get_deps()
-        if dataclasses.is_dataclass(deps) and hasattr(deps, "stream"):
-            deps = dataclasses.replace(deps, stream=stream, speeds=tuple(speeds))
-        return deps
+    here. ``keep``: lessons the TTL must not delete (the chat sessions' lessons, docs/handoff/CHAT.md).
+    v0.9b (WP9-G): ``runner`` is the app's ``PrepRunner`` (the batch queue shares it); None makes one from the other
+    arguments."""
+    runner = runner or PrepRunner(store, get_deps, stream=stream, speeds=speeds)
+    jobs, feed = runner.jobs, runner.feed
 
     def http_error(e: MaterialError) -> HTTPException:
         return HTTPException(HTTP_STATUS.get(e.reason, 500), detail={"reason": e.reason, "message": str(e)})
-
-    # ---------------------------------------------------------------- prep jobs
-
-    def start(lesson_id: str, material_id: str | None, text: str | None, run: int = 1, key: str | None = None) -> None:
-        """``run``: how many runs of this job did not end cleanly, counting this one until it does. ``key``: the
-        lesson-cache key (``pipeline.lesson_key``), recorded when the run ends with a complete ready lesson."""
-        folder = store.dir / lesson_id
-
-        def remember(run: int) -> None:
-            request = {"material_id": material_id, "text": text, "run": run, "key": key}
-            (folder / JOB_FILE).write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
-
-        folder.mkdir(parents=True, exist_ok=True)
-        forget_lesson(folder)  # until this run ends well, the folder holds no reusable lesson
-        remember(run)
-        feed.begin(lesson_id)
-        store.publish(LessonState(id=lesson_id, status="ocr"))
-        job = asyncio.create_task(
-            prepare(lesson_id, job_deps(), text=text, material_id=material_id, on_state=store.publish,
-                    on_stanza=lambda r: feed.stanza(lesson_id, r), on_notice=lambda n: feed.notice(lesson_id, n),
-                    on_lesson=lambda lesson: store.partial(lesson_id, lesson))
-        )
-        jobs[lesson_id] = job
-
-        def done(task: asyncio.Task) -> None:
-            if jobs.get(lesson_id) is task:
-                del jobs[lesson_id]
-                feed.end(lesson_id)
-                store.partial(lesson_id, None)
-            try:
-                if task.cancelled():  # a clean shutdown (see lifespan): leave the request to the next process
-                    remember(run - 1)  # ... and do not hold this run against the job
-                else:
-                    (folder / JOB_FILE).unlink(missing_ok=True)
-                    if key is not None and task.exception() is None:
-                        remember_lesson(folder, task.result(), key)
-            except OSError:  # the folder was swapped under us by a finishing write_package
-                pass
-
-        job.add_done_callback(done)
-
-    def resume_jobs() -> None:
-        """Pick up the jobs a previous process (reloaded by ``pnpm dev``, or killed) left unfinished."""
-        for marker in sorted(store.dir.glob(f"*/{JOB_FILE}")):
-            lesson_id = marker.parent.name
-            try:
-                request = json.loads(marker.read_text(encoding="utf-8"))
-                material_id, text, run = request.get("material_id"), request.get("text"), int(request.get("run", 1))
-                key = request.get("key") if isinstance(request.get("key"), str) else None
-            except (OSError, ValueError, TypeError, AttributeError):
-                marker.unlink(missing_ok=True)
-                continue
-            if not LESSON_ID.fullmatch(lesson_id) or lesson_id in jobs:
-                continue
-            if run >= MAX_JOB_RUNS:  # it keeps dying with the process: stop, and say so
-                marker.unlink(missing_ok=True)
-                if not (marker.parent / "lesson.json").is_file():  # else: the earlier good package stays
-                    state = LessonState(id=lesson_id, status="failed", reason="internal_error",
-                                        message=f"备课任务被中断了 {run} 次，已放弃；请重新上传")
-                    (marker.parent / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
-                continue
-            log.info("resuming prep job %s (run %d)", lesson_id, run + 1)
-            start(lesson_id, material_id, text, run + 1, key)
 
     def prune(keep: set[str]) -> None:
         ttl = load_settings().lesson_ttl_days if lesson_ttl_days is None else lesson_ttl_days
@@ -278,14 +155,9 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
 
     @asynccontextmanager
     async def lifespan(_app):
-        resume_jobs()
+        runner.resume_jobs()
         yield
-        # A clean shutdown. uvicorn kills the process right after this (it re-raises SIGTERM), so
-        # the jobs are cancelled here, where their ``done`` callbacks still get to run.
-        running = list(jobs.values())
-        for job in running:
-            job.cancel()
-        await asyncio.gather(*running, return_exceptions=True)
+        await runner.shutdown()
 
     router = APIRouter(prefix="/api", lifespan=lifespan)
 
@@ -324,40 +196,10 @@ def build_router(get_deps: Callable[[], PrepDeps], store: LessonStore, *, lesson
         lesson_id = lesson_id_for(body.material_id, body.text)
         if lesson_id in jobs:  # the same request is being prepared: join it
             return LessonCreated(lesson_id=lesson_id)
-        key = await cache_key(body.material_id, body.text)
-        if not body.force and key is not None and cached(lesson_id, key):
-            log.info("lesson %s: ready from the lesson cache", lesson_id)
-            return LessonCreated(lesson_id=lesson_id)
-        start(lesson_id, body.material_id, body.text, key=key)
-        await asyncio.to_thread(prune, set(jobs) | (keep() if keep is not None else set()))
+        outcome = await runner.request(lesson_id, body.material_id, body.text, force=body.force)
+        if outcome == "started":
+            await asyncio.to_thread(prune, set(jobs) | (keep() if keep is not None else set()))
         return LessonCreated(lesson_id=lesson_id)
-
-    async def cache_key(material_id: str | None, text: str | None) -> str | None:
-        """``pipeline.lesson_key`` of a request; None (no lesson cache this time) when the material cannot be read
-        now (the prep reports that) or the model wiring has no name."""
-        deps = get_deps()
-        sha: str | None = None
-        if material_id:
-            try:
-                sha = (await deps.materials.get(material_id)).index.sha256
-            except Exception:  # noqa: BLE001 - MaterialError and the like: no lesson cache this time
-                return None
-        try:
-            return lesson_key(deps.model, text=text, material_sha=sha, engine=getattr(deps, "engine", "legacy"))
-        except Exception:  # noqa: BLE001 - the cache is an optimization; the prep itself still runs
-            log.exception("lesson cache key failed")
-            return None
-
-    def cached(lesson_id: str, key: str) -> bool:
-        folder = store.dir / lesson_id
-        state = store.get(lesson_id)
-        if state is None or state.status != "ready" or not reusable_lesson(folder, key):
-            return False
-        try:  # a hit counts as use for the TTL prune
-            (folder / LESSON_CACHE_FILE).touch()
-        except OSError:
-            pass
-        return True
 
     @router.get("/lessons")
     async def list_lessons() -> list[str]:

@@ -122,7 +122,8 @@ def test_import_browse_open_link_delete(client, make_pdf, golden_lesson, lib_set
     # open: the first time makes the session, the second time returns it
     o1 = QuestionOpen.model_validate(client.post(f"/api/library/questions/{qid}/open").json())
     o2 = QuestionOpen.model_validate(client.post(f"/api/library/questions/{qid}/open").json())
-    assert o1.session_id == o2.session_id and o1.lesson_id is None
+    # v0.9b (WP9-G): opening a question without a lesson starts its prep first in line, so there is a lesson to follow
+    assert o1.session_id == o2.session_id and o1.lesson_id is not None and o1.lesson_id == o2.lesson_id
     session = client.get(f"/api/sessions/{o1.session_id}").json()
     assert session["session"]["title"] == "2025 期中数学测试卷 · 第 1 题"
     problem = session["messages"][0]

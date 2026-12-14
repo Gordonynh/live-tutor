@@ -1,0 +1,198 @@
+"""Cost accounting of the prep queue (docs/V09-ARCH.md §6.4; WP9-G).
+
+A finished lesson's ``meta.json`` has ``usage`` (the model token totals of its prep, counts only) and ``model`` (who
+wrote it, ``<connection>:<model>``). Its cost is
+
+- **yuan**, when the user entered a price for that model (``ModelOverride.price``, per million tokens: input, output,
+  cache read (default 0.1 × input), cache write (default 1.25 × input)), else
+- **weighted tokens** (``wtok``): ``input + 5 × output + 0.1 × cache read + 1.25 × cache write`` (the weights of
+  ``PrepBudget``'s own accounting). Costs of the two units are never added: a day can hold both when a price was
+  entered midway.
+
+The ledger is ``spend`` (migration 0003: one row per day, scope and ref, ``amount`` added to). A job's cost is also in
+``prep_jobs.cost_json``. The estimate for a batch is the median of the last ``HISTORY`` finished jobs of the current
+unit that called a model (a job answered from the lesson cache costs nothing and is left out), 0.3 yuan or 100000 wtok
+when there is no history. Nothing here logs question text.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import statistics
+import time
+from pathlib import Path
+from typing import Callable, Mapping
+
+from contracts.library import Cost
+from contracts.settings import ModelPrice
+
+from .db import LibraryDB
+
+log = logging.getLogger("tutor.library")
+
+HISTORY = 20  # finished jobs the per-lesson estimate is the median of
+DEFAULT_PER_LESSON = {"cny": 0.3, "wtok": 100_000.0}
+DEFAULT_DAILY_CAP = {"cny": 30.0, "wtok": 5_000_000.0}
+BATCH_CAP_FACTOR = 1.5  # a batch may spend 1.5 × its estimate
+OUT_WEIGHT, CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT = 5.0, 0.1, 1.25
+SCOPES = ("job", "split", "tag", "vision")
+
+UsageT = Mapping[str, int | float]
+
+
+def weighted_tokens(usage: UsageT) -> float:
+    """``input + 5 × output + 0.1 × cache read + 1.25 × cache write``."""
+    return (float(usage.get("input_tokens", 0)) + OUT_WEIGHT * float(usage.get("output_tokens", 0))
+            + CACHE_READ_WEIGHT * float(usage.get("cache_read_tokens", 0))
+            + CACHE_WRITE_WEIGHT * float(usage.get("cache_write_tokens", 0)))
+
+
+def yuan(usage: UsageT, price: ModelPrice) -> float:
+    """The cost of ``usage`` in yuan at ``price`` (yuan per million tokens)."""
+    cache_read = price.cache_read if price.cache_read is not None else CACHE_READ_WEIGHT * price.input
+    cache_write = price.cache_write if price.cache_write is not None else CACHE_WRITE_WEIGHT * price.input
+    total = (float(usage.get("input_tokens", 0)) * price.input + float(usage.get("output_tokens", 0)) * price.output
+             + float(usage.get("cache_read_tokens", 0)) * cache_read
+             + float(usage.get("cache_write_tokens", 0)) * cache_write)
+    return total / 1_000_000
+
+
+def cost_of(usage: UsageT, price: ModelPrice | None) -> Cost:
+    """Yuan when ``price`` is known, else weighted tokens."""
+    if price is not None:
+        return Cost(amount=yuan(usage, price), unit="cny")
+    return Cost(amount=weighted_tokens(usage), unit="wtok")
+
+
+def local_day(ts: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def day_start(ts: float) -> float:
+    """Local midnight at or before ``ts``."""
+    lt = time.localtime(ts)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def read_usage(folder: Path) -> tuple[dict[str, int], str | None]:
+    """``(usage, model label)`` of a prepared lesson's ``meta.json`` (empty when there is none: a hand-written
+    lesson, a lesson answered from the cache)."""
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, None
+    if not isinstance(meta, dict):
+        return {}, None
+    usage = meta.get("usage")
+    clean: dict[str, int] = {}
+    if isinstance(usage, dict):
+        for k, v in usage.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                clean[k] = int(v)
+    model = meta.get("model")
+    return clean, model if isinstance(model, str) else None
+
+
+class Spend:
+    """The ledger and the estimate. ``current_price``: the price of the model that writes lessons now (None: none
+    entered, so wtok); ``price_of(label)``: the price of the model a finished lesson says wrote it."""
+
+    def __init__(self, db: LibraryDB, *, current_price: Callable[[], ModelPrice | None] = lambda: None,
+                 price_of: Callable[[str | None], ModelPrice | None] = lambda label: None,
+                 clock: Callable[[], float] = time.time) -> None:
+        self.db = db
+        self.current_price = current_price
+        self.price_of = price_of
+        self.clock = clock
+
+    # ---------------------------------------------------------------- units and caps
+
+    @property
+    def unit(self) -> str:
+        return "cny" if self.current_price() is not None else "wtok"
+
+    @property
+    def priced(self) -> bool:
+        return self.unit == "cny"
+
+    def daily_cap(self) -> Cost:
+        """The daily cap in the current unit: the one the user set when it is in that unit, else the default."""
+        unit = self.unit
+        stored_unit = self.db.meta_get("daily_cap_unit")
+        raw = self.db.meta_get("daily_cap_amount")
+        if raw is not None and stored_unit == unit:
+            try:
+                return Cost(amount=float(raw), unit=unit)  # type: ignore[arg-type]
+            except ValueError:
+                pass
+        return Cost(amount=DEFAULT_DAILY_CAP[unit], unit=unit)  # type: ignore[arg-type]
+
+    def set_daily_cap(self, amount: float) -> Cost:
+        unit = self.unit
+        self.db.meta_set("daily_cap_amount", repr(float(amount)))
+        self.db.meta_set("daily_cap_unit", unit)
+        return Cost(amount=float(amount), unit=unit)  # type: ignore[arg-type]
+
+    # ---------------------------------------------------------------- ledger
+
+    def job_cost(self, folder: Path) -> Cost:
+        """The cost of the lesson in ``folder`` as its ``meta.json`` says (zero without usage)."""
+        usage, label = read_usage(folder)
+        if not usage:
+            return Cost(amount=0.0, unit=self.unit)  # type: ignore[arg-type]
+        return cost_of(usage, self.price_of(label))
+
+    def add(self, scope: str, ref: str, cost: Cost, now: float | None = None) -> None:
+        """Add ``cost`` to the ledger row of today (UPSERT)."""
+        if cost.amount <= 0:
+            return
+        day = local_day(self.clock() if now is None else now)
+        with self.db.connect() as conn:
+            conn.execute("INSERT INTO spend (day, scope, ref, amount, unit) VALUES (?, ?, ?, ?, ?) "
+                         "ON CONFLICT(day, scope, ref, unit) DO UPDATE SET amount = amount + excluded.amount",
+                         (day, scope, str(ref), cost.amount, cost.unit))
+
+    def day_total(self, unit: str | None = None, now: float | None = None) -> float:
+        """Everything spent today (every scope) in ``unit`` (the current one)."""
+        day = local_day(self.clock() if now is None else now)
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM spend WHERE day = ? AND unit = ?",
+                               (day, unit or self.unit)).fetchone()
+        return float(row["s"])
+
+    def today(self, now: float | None = None) -> Cost:
+        unit = self.unit
+        return Cost(amount=self.day_total(unit, now), unit=unit)  # type: ignore[arg-type]
+
+    def batch_spent(self, batch_id: str, unit: str | None = None) -> float:
+        """What the jobs of a batch have cost so far (their ``job`` ledger rows)."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(s.amount), 0) AS t FROM spend s JOIN prep_jobs j ON s.scope = 'job' "
+                "AND s.ref = CAST(j.id AS TEXT) WHERE j.batch_id = ? AND s.unit = ?",
+                (batch_id, unit or self.unit)).fetchone()
+        return float(row["t"])
+
+    # ---------------------------------------------------------------- estimate
+
+    def per_lesson(self) -> tuple[Cost, int]:
+        """``(estimate, history)``: the median cost of the last ``HISTORY`` finished jobs that called a model, in the
+        current unit; the default (history 0) without any."""
+        unit = self.unit
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT cost_json FROM prep_jobs WHERE state = 'done' AND cost_json IS NOT NULL "
+                                "ORDER BY ended_at DESC, id DESC LIMIT 400").fetchall()
+        amounts: list[float] = []
+        for r in rows:
+            try:
+                c = json.loads(r["cost_json"])
+            except ValueError:
+                continue
+            if isinstance(c, dict) and c.get("unit") == unit and float(c.get("amount", 0)) > 0:
+                amounts.append(float(c["amount"]))
+                if len(amounts) == HISTORY:
+                    break
+        if not amounts:
+            return Cost(amount=DEFAULT_PER_LESSON[unit], unit=unit), 0  # type: ignore[arg-type]
+        return Cost(amount=statistics.median(amounts), unit=unit), len(amounts)  # type: ignore[arg-type]

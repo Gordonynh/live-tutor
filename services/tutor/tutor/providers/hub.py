@@ -42,6 +42,7 @@ from .prefs import Candidate, best_chat, first_with, task_model
 from .presets import PRESETS
 
 if TYPE_CHECKING:
+    from contracts.settings import ModelPrice
     from ..prep.config import Settings
 
 log = logging.getLogger("tutor.providers")
@@ -122,6 +123,24 @@ class ProviderHub:
         if rec is None:
             return None
         return next((m for m in self._models(rec) if m.id == model), None)
+
+    def model_price(self, conn_id: str, model: str) -> "ModelPrice | None":
+        """The user's price for a model (``ModelOverride.price``, v0.9b); None when none was entered."""
+        from contracts.settings import ModelPrice
+
+        rec = self._record(conn_id)
+        for m in (rec.get("models") or []) if rec else []:
+            if isinstance(m, dict) and m.get("id") == model and isinstance(m.get("price"), dict):
+                try:
+                    return ModelPrice.model_validate(m["price"])
+                except ValueError:
+                    return None
+        return None
+
+    def writer_price(self) -> "ModelPrice | None":
+        """The price of the model bound to ``lesson_writer`` right now (None: no model or no price)."""
+        role = self.resolve("lesson_writer")
+        return None if role is None else self.model_price(role.connection.id, role.binding.model)
 
     def connection(self, conn_id: str) -> ResolvedConnection | None:
         rec = self._record(conn_id)

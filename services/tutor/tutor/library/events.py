@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from contracts.library import PaperChanged, QuestionState
 from pydantic import BaseModel
@@ -31,10 +31,18 @@ class LibraryEvents:
     def __init__(self) -> None:
         self._subs: set[asyncio.Queue] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
+        # WP9-G: ``() -> [(event name, data)]``; a late subscriber's queue starts with these (the current ``queue``)
+        self.snapshots: list[Callable[[], list[tuple[str, BaseModel]]]] = []
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue()
         self._loop = asyncio.get_running_loop()
+        for snap in self.snapshots:
+            try:
+                for item in snap():
+                    q.put_nowait(item)
+            except Exception:  # noqa: BLE001 - a snapshot must not refuse a subscriber
+                log.exception("event snapshot failed")
         self._subs.add(q)
         return q
 

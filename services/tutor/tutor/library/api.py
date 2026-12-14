@@ -394,6 +394,9 @@ def build_library_router(lib: LibraryService) -> APIRouter:
     async def open_question(qid: int) -> QuestionOpen:
         q = question_or_404(qid)
         lesson_id = q["lesson_id"]
+        queue = getattr(lib, "queue", None)  # WP9-G (api_prep.py): no lesson yet → queued first in line (priority 0)
+        if queue is not None:
+            lesson_id = await queue.open_question(qid) or lesson_id
         session = lib.sessions.by_question(qid)
         if session is not None:
             if lesson_id and session["lesson_id"] != lesson_id:
