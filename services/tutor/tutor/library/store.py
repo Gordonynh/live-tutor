@@ -18,13 +18,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from contracts import LessonState
+from contracts import AnchorIndex, LessonState
 from contracts.library import (REVIEW_BELOW, ImportBatch, ImportItem, ImportOptions, PageInfo, PaperDetail, PaperList,
                                PaperMeta, PaperPatch, PaperSummary, PrepCounts, QuestionAnswer, QuestionDetail,
                                QuestionOption, QuestionPage, QuestionPart, QuestionState, QuestionSummary, RasterPage,
@@ -93,14 +96,43 @@ def clamp_limit(limit: int | None) -> int:
     return max(1, min(int(limit), MAX_LIMIT))
 
 
-def thumb_of(material_id: str | None) -> str | None:
-    return f"/api/materials/{material_id}/pages/0.png" if material_id else None
+GOLDEN_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
+
+
+def golden_page(golden_dir: Path | None, material_id: str) -> tuple[str, str] | None:
+    """``(first page image name, text)`` of a golden fixture material (``d1`` … of the sample lessons, which a chat
+    session opened from a sample points at): its page image is ``d1.png``, not ingest's ``pages/0.png``."""
+    if golden_dir is None or not GOLDEN_ID.fullmatch(material_id):
+        return None
+    path = Path(golden_dir) / f"{material_id}.index.json"
+    try:
+        index = AnchorIndex.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not index.pages:
+        return None
+    return index.pages[0].img, "\n".join(ln.text for b in index.blocks for ln in b.lines)
+
+
+@lru_cache(maxsize=256)
+def _thumb(material_id: str | None, golden_dir: Path | None) -> str | None:
+    return thumb_of(material_id, golden_dir)
+
+
+def thumb_of(material_id: str | None, golden_dir: Path | None = None) -> str | None:
+    if not material_id:
+        return None
+    golden = golden_page(golden_dir, material_id)
+    if golden is not None:
+        return f"/api/materials/{material_id}/{golden[0]}"
+    return f"/api/materials/{material_id}/pages/0.png"
 
 
 class LibraryStore:
-    def __init__(self, db: LibraryDB, prep_of: PrepOf | None = None) -> None:
+    def __init__(self, db: LibraryDB, prep_of: PrepOf | None = None, golden_dir: Path | None = None) -> None:
         self.db = db
         self.prep_of = prep_of
+        self.golden_dir = golden_dir  # fixtures/golden: the sample materials' page names (``thumb``)
 
     # ================================================================== import batches and items
 
@@ -529,13 +561,12 @@ class LibraryStore:
             options.setdefault(o["question_id"], []).append(QuestionOption(label=o["label"], text=o["text"]))
         return [self._summary(r, badges[r["id"]], options.get(r["id"], [])) for r in rows]
 
-    @staticmethod
-    def _summary(r: sqlite3.Row, badge: tuple[str, str | None], options: list[QuestionOption],
+    def _summary(self, r: sqlite3.Row, badge: tuple[str, str | None], options: list[QuestionOption],
                  cls: type[QuestionSummary] = QuestionSummary, **extra: Any) -> Any:
         return cls(id=r["id"], paper_id=r["paper_id"], ord=r["ord"], label=r["label"], section_ord=r["section_ord"],
                    qtype=r["qtype"], score=r["score"], excerpt=(r["text"] or "")[:EXCERPT_CHARS], options=options,
                    has_figure=bool(r["has_figure"]), answer_known=bool(r["answer_known"]),
-                   material_id=r["material_id"], thumb=thumb_of(r["material_id"]), lesson_id=r["lesson_id"],
+                   material_id=r["material_id"], thumb=_thumb(r["material_id"], self.golden_dir), lesson_id=r["lesson_id"],
                    prep=badge[0], prep_reason=badge[1], **extra)
 
     def list_questions(self, *, paper: str | None = None, prep: str | None = None, cursor: str | None = None,

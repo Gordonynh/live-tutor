@@ -51,7 +51,7 @@ from . import legacy
 from .db import DB_NAME, LibraryDB
 from .events import LibraryEvents, PrepWatcher
 from .imports import ImportRunner, IngestClient
-from .store import CHAT_PAPER_ID, LibraryStore, prep_from_state
+from .store import CHAT_PAPER_ID, LibraryStore, golden_page, prep_from_state
 
 log = logging.getLogger("tutor.library")
 
@@ -139,11 +139,13 @@ class LibraryService:
     """The library of one tutor process: ``data/library.db``, ``data/papers/``, the import runner, the event hub
     and the prep watcher."""
 
-    def __init__(self, data_dir: Path, lessons: LessonStore, sessions: SessionStore, ingest: IngestClient) -> None:
+    def __init__(self, data_dir: Path, lessons: LessonStore, sessions: SessionStore, ingest: IngestClient,
+                 golden_dir: Path | None = None) -> None:
         self.data_dir = Path(data_dir)
         self.lessons, self.sessions, self.ingest = lessons, sessions, ingest
+        self.golden_dir = golden_dir
         self.db = LibraryDB(self.data_dir / DB_NAME)
-        self.store = LibraryStore(self.db, prep_of=self.prep_of)
+        self.store = LibraryStore(self.db, prep_of=self.prep_of, golden_dir=golden_dir)
         self.events = LibraryEvents()
         self.watcher = PrepWatcher(self.store, lessons, self.events)
         self.runner = ImportRunner(self.store, ingest, self.events, self.data_dir / "papers")
@@ -173,10 +175,18 @@ class LibraryService:
 
     async def _fill_texts(self) -> None:
         try:
-            if await legacy.fill_texts(self.store, self.ingest.material_text):
+            if await legacy.fill_texts(self.store, self._material_text):
                 self.events.paper(self.store, CHAT_PAPER_ID)
         except Exception:  # noqa: BLE001 - best effort
             log.exception("filling chat question texts failed")
+
+    async def _material_text(self, material_id: str) -> str | None:
+        """Ingest's text of a material; a sample (golden fixture) material, which ingest does not have, from its
+        index."""
+        golden = golden_page(self.golden_dir, material_id)
+        if golden is not None:
+            return golden[1]
+        return await self.ingest.material_text(material_id)
 
     def _spawn(self, coro) -> None:
         try:

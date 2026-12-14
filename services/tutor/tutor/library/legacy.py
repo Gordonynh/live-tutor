@@ -7,8 +7,8 @@ can be found in one place:
   ``imported_lessons``), the sessions that existed before the library are added, oldest first. A session whose
   ``question_id`` points at no question (a library file that was deleted) is added again.
 * ``chat_hook``: ``SessionStore.on_create`` for the sessions made after that.
-* ``fill_texts``: a photo problem's question has the material's recognised text filled in from ingest, best effort
-  (the question stays without text when ingest is down or the material is a golden fixture).
+* ``fill_texts``: a photo problem's question has the material's recognised text filled in, best effort: from ingest,
+  or from the golden fixture's index for a sample material (the question stays without text when ingest is down).
 
 Logs carry counts only.
 """

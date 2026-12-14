@@ -53,7 +53,8 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     app.state.sessions = sessions
     # v0.9 question library (docs/V09-ARCH.md §4, WP9-B): data/library.db, data/papers/; the chat's problems go into
     # its paper 「零散题目」 (sessions.on_create); the lessons it links are kept by the TTL prune too (§4.2 清理)
-    library = LibraryService(settings.data_dir, store, sessions, ingest or IngestClient(settings.ingest_url))
+    library = LibraryService(settings.data_dir, store, sessions, ingest or IngestClient(settings.ingest_url),
+                             golden_dir=settings.golden_dir)
     sessions.on_create = library.chat_hook
     app.state.library = library
     app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids()))

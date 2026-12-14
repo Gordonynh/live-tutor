@@ -213,6 +213,26 @@ def test_earlier_sessions_are_imported_once(app_with, lib_settings, golden_lesso
             assert store.get(old_photo["id"])["question_id"] == detail["questions"][1]["id"]
 
 
+def test_a_sample_photo_question_has_a_working_thumb_and_its_text(app_with, lib_settings, golden_lesson):
+    """Integration fix: a chat session on a sample material (``d1``, a golden fixture ingest does not have) shows the
+    fixture's page as its thumb (``d1.png``, not ``pages/0.png``) and its text as the excerpt."""
+    import time
+
+    sessions = SessionStore(lib_settings.data_dir / "sessions.db", lib_settings.lessons_dir)
+    sessions.open()
+    golden_lesson(lib_settings.lessons_dir, "l00000000d1")
+    sessions.create("l00000000d1", material_id="d1")
+    with TestClient(app_with()) as c:
+        for _ in range(50):
+            q = c.get(f"/api/library/papers/{CHAT_PAPER_ID}").json()["questions"][0]
+            if q["excerpt"]:
+                break
+            time.sleep(0.05)
+        assert q["material_id"] == "d1" and q["thumb"] == "/api/materials/d1/d1.png"
+        assert q["excerpt"] and "四棱锥" in q["excerpt"]
+        assert c.get(q["thumb"]).status_code == 200
+
+
 def test_errors(client, make_pdf):
     assert client.get("/api/library/papers/ppnothere").status_code == 404
     assert client.get("/api/library/papers/pp0123456789ab").status_code == 404
