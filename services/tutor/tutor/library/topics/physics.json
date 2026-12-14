@@ -1,0 +1,162 @@
+{
+  "subject": "physics",
+  "name": "物理",
+  "topics": [
+    {
+      "id": "physics.kin", "name": "运动的描述与直线运动",
+      "children": [
+        {"id": "physics.kin.notion", "name": "质点、位移与速度", "aliases": ["参考系", "平均速度"], "rules": ["质点|参考系|位移|平均速度|瞬时速度|平均速率"]},
+        {"id": "physics.kin.uniform", "name": "匀变速直线运动", "aliases": ["匀加速", "匀减速"], "rules": ["匀变速|匀加速直线|匀减速直线|刹车|加速度.{0,10}(大小|为)|v\\^2-v_?0\\^2=2ax|x=v_?0t"]},
+        {"id": "physics.kin.free", "name": "自由落体与竖直上抛", "aliases": ["自由落体", "竖直上抛"], "rules": ["自由落体|竖直上抛|竖直下抛|从.{0,8}(楼顶|高处|塔顶|井口).{0,8}(落下|释放|下落)|g取10"]},
+        {"id": "physics.kin.graph", "name": "运动图像", "aliases": ["x-t图像", "v-t图像"], "rules": ["v-t|x-t|a-t|图像.{0,12}(速度|位移|加速度)|图线.{0,10}(斜率|面积)"]},
+        {"id": "physics.kin.chase", "name": "追及与相遇", "aliases": ["追及问题"], "rules": ["追上|追及|相遇|同时同地|恰好不相撞|避免相撞|安全距离"]},
+        {"id": "physics.kin.projectile", "name": "平抛运动", "aliases": ["斜抛运动"], "rules": ["平抛|抛出.{0,8}水平|斜抛|水平抛出|落地.{0,8}水平(位移|距离)"]},
+        {"id": "physics.kin.circular", "name": "圆周运动的描述", "aliases": ["角速度", "线速度", "向心加速度"], "rules": ["角速度|线速度|向心加速度|周期.{0,6}转速|皮带.{0,10}(轮|传动)|同轴转动"]},
+        {"id": "physics.kin.relative", "name": "运动的合成与分解", "aliases": ["小船渡河"], "rules": ["小船.{0,12}(渡河|过河)|河水.{0,8}速度|合运动|分运动|关联速度"]}
+      ]
+    },
+    {
+      "id": "physics.force", "name": "相互作用与平衡",
+      "children": [
+        {"id": "physics.force.types", "name": "重力、弹力与摩擦力", "aliases": ["弹力", "胡克定律"], "rules": ["胡克定律|弹簧.{0,12}(伸长|压缩|劲度)|劲度系数|弹力的方向|重心"]},
+        {"id": "physics.force.friction", "name": "摩擦力", "aliases": ["静摩擦", "滑动摩擦"], "rules": ["静摩擦|滑动摩擦|最大静摩擦|动摩擦因数|摩擦力"]},
+        {"id": "physics.force.compose", "name": "力的合成与分解", "aliases": ["平行四边形定则"], "rules": ["力的合成|力的分解|合力|分力|平行四边形|正交分解"]},
+        {"id": "physics.force.equilibrium", "name": "共点力平衡", "aliases": ["受力分析", "三力平衡"], "rules": ["共点力|受力分析|处于平衡|保持静止.{0,12}(拉力|绳|支持力)|匀速.{0,8}(拉力|支持力)|三力平衡|平衡状态"]},
+        {"id": "physics.force.dynamic", "name": "动态平衡", "aliases": ["动态变化"], "rules": ["缓慢(移动|转动|拉|增大|减小)|动态平衡|如何变化.{0,20}(拉力|支持力|张力)|(拉力|支持力|张力).{0,10}(变大|变小|先)"]}
+      ]
+    },
+    {
+      "id": "physics.newton", "name": "牛顿运动定律",
+      "children": [
+        {"id": "physics.newton.second", "name": "牛顿第二定律", "aliases": ["加速度与力"], "rules": ["牛顿第二定律|f=ma|合外力.{0,8}加速度|加速度.{0,10}(大小|方向).{0,10}(合外力|拉力)"]},
+        {"id": "physics.newton.conn", "name": "连接体问题", "aliases": ["整体法与隔离法"], "rules": ["连接体|整体法|隔离法|用轻绳.{0,10}(连接|相连)|轻绳.{0,6}连接"]},
+        {"id": "physics.newton.incline", "name": "斜面上的运动", "aliases": ["斜面", "倾角"], "rules": ["斜面.{0,16}(下滑|上滑|加速度|摩擦)|倾角为.{0,6}的(光滑)?斜面|sinθ|cosθ"]},
+        {"id": "physics.newton.belt", "name": "传送带模型", "aliases": ["传送带"], "rules": ["传送带|传送.{0,3}带|皮带.{0,10}(物块|小物体|煤块)|煤块"]},
+        {"id": "physics.newton.board", "name": "板块模型", "aliases": ["滑块与木板"], "rules": ["木板|长木板|滑块.{0,12}木板|小物块.{0,12}(木板|平板车)|平板车|相对滑动"]},
+        {"id": "physics.newton.weight", "name": "超重与失重", "aliases": ["失重", "超重"], "rules": ["超重|失重|电梯.{0,16}(示数|加速|支持力)|完全失重"]},
+        {"id": "physics.newton.third", "name": "牛顿第一、第三定律", "aliases": ["惯性", "作用力与反作用力"], "rules": ["惯性|牛顿第一定律|牛顿第三定律|作用力与反作用力|一对相互作用力"]}
+      ]
+    },
+    {
+      "id": "physics.circ", "name": "圆周运动与万有引力",
+      "children": [
+        {"id": "physics.circ.vertical", "name": "竖直面内的圆周运动", "aliases": ["绳模型", "杆模型", "最高点"], "rules": ["最高点.{0,16}(速度|压力|拉力|弹力)|竖直(平面|面)内.{0,10}圆周|细绳.{0,10}最低点|过山车|恰好通过.{0,8}最高点"]},
+        {"id": "physics.circ.horizontal", "name": "水平面内的圆周运动", "aliases": ["圆锥摆", "转盘", "转弯"], "rules": ["转盘|圆锥摆|转弯|(汽车|火车).{0,8}(弯道|转弯)|水平圆盘|向心力.{0,10}(摩擦|提供)"]},
+        {"id": "physics.circ.law", "name": "万有引力定律", "aliases": ["万有引力"], "rules": ["万有引力|gmm/r\\^2|引力常量|重力加速度.{0,10}(星球|行星|地球表面)|黄金代换|开普勒"]},
+        {"id": "physics.circ.satellite", "name": "人造卫星与宇宙速度", "aliases": ["第一宇宙速度", "同步卫星"], "rules": ["卫星|宇宙速度|同步轨道|地球同步|近地|绕地球|空间站|飞船"]},
+        {"id": "physics.circ.orbit", "name": "天体运动综合", "aliases": ["双星", "变轨"], "rules": ["双星|变轨|椭圆轨道|近地点|远地点|行星.{0,10}(轨道|公转)|天体"]}
+      ]
+    },
+    {
+      "id": "physics.energy", "name": "功和能",
+      "children": [
+        {"id": "physics.energy.work", "name": "功与功率", "aliases": ["做功", "功率"], "rules": ["做(的)?功|功率|机车|恒定功率|额定功率|牵引力.{0,10}(速度|功率)"]},
+        {"id": "physics.energy.kinetic", "name": "动能与动能定理", "aliases": ["动能定理"], "rules": ["动能定理|动能.{0,6}(变化|增加|减少|为)|合外力.{0,6}做(的)?功"]},
+        {"id": "physics.energy.mech", "name": "机械能守恒定律", "aliases": ["机械能守恒"], "rules": ["机械能守恒|机械能.{0,6}(守恒|损失|减少)|重力势能|弹性势能|只有重力做功"]},
+        {"id": "physics.energy.conserve", "name": "能量守恒与摩擦生热", "aliases": ["能量守恒", "热量"], "rules": ["能量守恒|摩擦产生的热|产生的热量|内能.{0,6}增加|摩擦生热|系统.{0,6}能量"]},
+        {"id": "physics.energy.spring", "name": "弹簧与功能关系", "aliases": ["弹性势能"], "rules": ["弹簧.{0,16}(势能|最大压缩|最大伸长|压缩量)|弹性势能|轻弹簧.{0,16}(物块|小球)"]}
+      ]
+    },
+    {
+      "id": "physics.mom", "name": "动量",
+      "children": [
+        {"id": "physics.mom.impulse", "name": "冲量与动量定理", "aliases": ["动量定理"], "rules": ["冲量|动量定理|动量的变化|撞击.{0,10}平均(作用)?力|平均冲力"]},
+        {"id": "physics.mom.conserve", "name": "动量守恒定律", "aliases": ["动量守恒"], "rules": ["动量守恒|系统.{0,6}动量|总动量|反冲|爆炸"]},
+        {"id": "physics.mom.collision", "name": "碰撞", "aliases": ["弹性碰撞", "完全非弹性碰撞"], "rules": ["碰撞|弹性碰撞|非弹性|粘在一起|碰后|碰前"]},
+        {"id": "physics.mom.model", "name": "动量中的典型模型", "aliases": ["人船模型", "子弹打木块"], "rules": ["子弹.{0,10}(木块|射入|击中)|人船|滑块.{0,10}(木板|弧形|斜面体)|弧形槽"]}
+      ]
+    },
+    {
+      "id": "physics.vib", "name": "机械振动与机械波",
+      "children": [
+        {"id": "physics.vib.shm", "name": "简谐运动", "aliases": ["弹簧振子"], "rules": ["简谐运动|弹簧振子|振幅|回复力|平衡位置.{0,10}(振动|运动)|振动图像"]},
+        {"id": "physics.vib.pendulum", "name": "单摆", "aliases": ["摆长", "周期"], "rules": ["单摆|摆长|摆球|t=2π√\\(?l/g"]},
+        {"id": "physics.vib.wave", "name": "机械波的传播", "aliases": ["波速", "波长", "波动图像"], "rules": ["波长|波速|波动图像|横波|纵波|沿x轴(正|负)方向传播|传播方向|波源"]},
+        {"id": "physics.vib.interf", "name": "波的干涉、衍射与多普勒效应", "aliases": ["多普勒"], "rules": ["干涉|衍射|多普勒|驻波|叠加.{0,6}波|加强点|减弱点"]}
+      ]
+    },
+    {
+      "id": "physics.elec", "name": "静电场",
+      "children": [
+        {"id": "physics.elec.coulomb", "name": "库仑定律", "aliases": ["点电荷"], "rules": ["库仑|点电荷|静电力|带电小球.{0,10}(悬挂|用.{0,4}丝线)|电荷量.{0,6}q"]},
+        {"id": "physics.elec.field", "name": "电场强度", "aliases": ["电场线", "场强"], "rules": ["电场强度|场强|电场线|匀强电场|e=kq/r\\^2|检验电荷"]},
+        {"id": "physics.elec.potential", "name": "电势与电势能", "aliases": ["电势差", "等势面"], "rules": ["电势|电势能|电势差|等势面|φ_?[ab]|u_?ab|电场力做(的)?功"]},
+        {"id": "physics.elec.cap", "name": "电容器", "aliases": ["电容"], "rules": ["电容器|平行板电容器|电容c|极板.{0,10}(距离|间距|正对面积)|充电.{0,6}(后|断开)"]},
+        {"id": "physics.elec.motion", "name": "带电粒子在电场中的运动", "aliases": ["偏转", "加速"], "rules": ["带电粒子.{0,16}(偏转|加速|电场)|示波管|(粒子|电子|质子).{0,10}(经|在).{0,8}电场.{0,10}(加速|偏转)|偏转电场"]}
+      ]
+    },
+    {
+      "id": "physics.dc", "name": "恒定电流",
+      "children": [
+        {"id": "physics.dc.ohm", "name": "欧姆定律与电阻定律", "aliases": ["电阻率"], "rules": ["欧姆定律|电阻定律|电阻率|导体的电阻|r=ρl/s|伏安特性"]},
+        {"id": "physics.dc.circuit", "name": "串并联电路与动态分析", "aliases": ["滑动变阻器"], "rules": ["串联|并联|滑动变阻器.{0,16}(滑片|向)|滑片.{0,12}(移动|向.{0,3}滑)|电流表.{0,6}示数.{0,10}(变大|变小|如何)"]},
+        {"id": "physics.dc.emf", "name": "闭合电路欧姆定律", "aliases": ["电动势", "内阻"], "rules": ["闭合电路|电动势|内阻|路端电压|电源.{0,6}输出功率|e=u\\+ir"]},
+        {"id": "physics.dc.power", "name": "电功与电功率", "aliases": ["焦耳定律"], "rules": ["电功率|焦耳定律|电热|额定功率|电动机.{0,12}(输出|热功率)|消耗的电能"]},
+        {"id": "physics.dc.exp", "name": "电学实验", "aliases": ["伏安法", "多用电表"], "rules": ["伏安法|多用电表|欧姆表|测量.{0,10}电阻|测(定)?电源.{0,6}电动势|电流表.{0,6}内接|外接法|描绘.{0,10}伏安特性"]}
+      ]
+    },
+    {
+      "id": "physics.mag", "name": "磁场",
+      "children": [
+        {"id": "physics.mag.field", "name": "磁场与磁感线", "aliases": ["磁感应强度"], "rules": ["磁感应强度|磁感线|磁通量|安培定则|右手螺旋|通电直导线.{0,10}磁场"]},
+        {"id": "physics.mag.ampere", "name": "安培力", "aliases": ["通电导线在磁场中受力"], "rules": ["安培力|通电(直)?导线.{0,12}(受|磁场)|导体棒.{0,12}(安培力|磁场)|左手定则"]},
+        {"id": "physics.mag.lorentz", "name": "洛伦兹力与带电粒子在磁场中的运动", "aliases": ["洛伦兹力"], "rules": ["洛伦兹力|粒子.{0,16}(磁场).{0,16}(圆周|轨迹|半径)|匀强磁场.{0,20}(粒子|电子|质子)|r=mv/qb|圆心角"]},
+        {"id": "physics.mag.compound", "name": "复合场与现代科技", "aliases": ["回旋加速器", "质谱仪"], "rules": ["回旋加速器|质谱仪|速度选择器|霍尔|磁流体|电磁场.{0,6}(中)?的运动|复合场|正交的(匀强)?(电场|磁场)"]}
+      ]
+    },
+    {
+      "id": "physics.induct", "name": "电磁感应",
+      "children": [
+        {"id": "physics.induct.faraday", "name": "法拉第电磁感应定律", "aliases": ["感应电动势"], "rules": ["感应电动势|法拉第|磁通量.{0,8}变化|线圈.{0,12}(磁通量|磁感应强度).{0,10}(变化|均匀)|e=n△φ"]},
+        {"id": "physics.induct.lenz", "name": "楞次定律", "aliases": ["感应电流方向"], "rules": ["楞次定律|感应电流.{0,8}方向|阻碍.{0,6}(变化|运动)|右手定则"]},
+        {"id": "physics.induct.motional", "name": "导体棒切割磁感线", "aliases": ["导轨", "金属棒"], "rules": ["切割磁感线|金属棒.{0,16}(导轨|磁场)|导体棒.{0,16}(导轨|匀强磁场)|平行(金属|光滑)?导轨|e=blv|ab棒|cd棒"]},
+        {"id": "physics.induct.circuit", "name": "电磁感应中的电路与能量", "aliases": ["焦耳热"], "rules": ["回路.{0,12}(电流|电阻|热)|产生的焦耳热|电磁感应.{0,10}(电路|能量)"]},
+        {"id": "physics.induct.self", "name": "自感与涡流", "aliases": ["自感现象"], "rules": ["自感|涡流|电磁阻尼|电磁驱动|日光灯|线圈l.{0,12}(灯|断开)"]}
+      ]
+    },
+    {
+      "id": "physics.ac", "name": "交变电流",
+      "children": [
+        {"id": "physics.ac.basic", "name": "交变电流的产生与描述", "aliases": ["有效值", "瞬时值"], "rules": ["交变电流|交流电|有效值|瞬时值|e=e_?msinωt|线圈.{0,10}匀速转动.{0,12}(磁场|电动势)"]},
+        {"id": "physics.ac.transformer", "name": "变压器", "aliases": ["原线圈", "副线圈"], "rules": ["变压器|原线圈|副线圈|匝数比|理想变压器"]},
+        {"id": "physics.ac.transmission", "name": "电能的输送", "aliases": ["远距离输电"], "rules": ["远距离输电|输电线|升压变压器|降压变压器|输电.{0,6}损耗"]}
+      ]
+    },
+    {
+      "id": "physics.opt", "name": "光学",
+      "children": [
+        {"id": "physics.opt.refraction", "name": "光的折射", "aliases": ["折射率"], "rules": ["折射率|折射|入射角|折射角|玻璃砖|三棱镜|n=sin"]},
+        {"id": "physics.opt.total", "name": "全反射", "aliases": ["临界角", "光导纤维"], "rules": ["全反射|临界角|光导纤维|sinc=1/n"]},
+        {"id": "physics.opt.wave", "name": "光的干涉与衍射", "aliases": ["双缝干涉", "偏振"], "rules": ["双缝干涉|条纹间距|干涉条纹|单缝衍射|偏振|薄膜干涉|δx=lλ/d|牛顿环"]}
+      ]
+    },
+    {
+      "id": "physics.mod", "name": "近代物理",
+      "children": [
+        {"id": "physics.mod.photo", "name": "光电效应", "aliases": ["光子", "逸出功"], "rules": ["光电效应|光电子|逸出功|截止频率|遏止电压|光子|hν"]},
+        {"id": "physics.mod.atom", "name": "原子结构与能级", "aliases": ["玻尔模型", "能级跃迁"], "rules": ["能级|跃迁|玻尔|氢原子|巴耳末|基态|激发态|α粒子散射"]},
+        {"id": "physics.mod.nuclear", "name": "原子核与核反应", "aliases": ["衰变", "半衰期"], "rules": ["衰变|半衰期|核反应|核裂变|核聚变|质量亏损|结合能|β射线|γ射线|α射线|放射性"]}
+      ]
+    },
+    {
+      "id": "physics.therm", "name": "热学",
+      "children": [
+        {"id": "physics.therm.molecular", "name": "分子动理论", "aliases": ["布朗运动", "分子力"], "rules": ["分子动理论|布朗运动|分子力|分子势能|阿伏伽德罗|油膜法|分子直径"]},
+        {"id": "physics.therm.gas", "name": "气体实验定律", "aliases": ["理想气体状态方程"], "rules": ["理想气体|气体.{0,10}(压强|体积|温度)|玻意耳|查理|盖[-—]?吕萨克|活塞.{0,12}(气体|气缸)|气缸|水银柱|pv/t"]},
+        {"id": "physics.therm.law1", "name": "热力学第一定律", "aliases": ["内能", "做功与传热"], "rules": ["热力学第一定律|△u=q\\+w|内能.{0,6}(增加|减少|变化)|吸收.{0,6}热量.{0,10}(对外|外界)做"]},
+        {"id": "physics.therm.law2", "name": "热力学第二定律与熵", "aliases": ["熵"], "rules": ["热力学第二定律|熵|不可逆|热机效率|永动机"]},
+        {"id": "physics.therm.phase", "name": "固体、液体与物态变化", "aliases": ["晶体", "表面张力"], "rules": ["晶体|非晶体|表面张力|浸润|毛细|饱和汽|相对湿度|液晶"]}
+      ]
+    },
+    {
+      "id": "physics.exp", "name": "力学与基础实验",
+      "children": [
+        {"id": "physics.exp.measure", "name": "长度测量与读数", "aliases": ["游标卡尺", "螺旋测微器"], "rules": ["游标卡尺|螺旋测微器|千分尺|读数为|精确度|主尺|游标尺"]},
+        {"id": "physics.exp.tape", "name": "纸带与打点计时器", "aliases": ["打点计时器"], "rules": ["打点计时器|纸带|计数点|相邻计数点|电火花计时器|频率为50hz"]},
+        {"id": "physics.exp.hooke", "name": "探究弹力与弹簧伸长量的关系", "aliases": ["胡克定律实验"], "rules": ["探究.{0,6}弹力|弹簧.{0,10}(伸长量|实验)|钩码.{0,10}弹簧"]},
+        {"id": "physics.exp.newton2", "name": "探究加速度与力、质量的关系", "aliases": ["牛二实验"], "rules": ["探究加速度|平衡摩擦力|砂桶|槽码|小车.{0,12}(质量|加速度)|m远小于m"]},
+        {"id": "physics.exp.energy", "name": "验证机械能守恒与动量守恒", "aliases": ["验证实验"], "rules": ["验证机械能守恒|验证动量守恒|重物.{0,8}下落.{0,10}纸带|入射小球|被碰小球"]}
+      ]
+    }
+  ]
+}

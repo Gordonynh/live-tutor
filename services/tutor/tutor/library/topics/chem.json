@@ -1,0 +1,90 @@
+{
+  "subject": "chem",
+  "name": "化学",
+  "topics": [
+    {
+      "id": "chem.basic", "name": "物质及其变化与化学计量",
+      "children": [
+        {"id": "chem.basic.classify", "name": "物质的分类与胶体", "aliases": ["胶体", "电解质"], "rules": ["胶体|丁达尔|电解质|非电解质|分散系|酸性氧化物|碱性氧化物|混合物|纯净物"]},
+        {"id": "chem.basic.ion", "name": "离子反应", "aliases": ["离子方程式", "离子共存"], "rules": ["离子方程式|离子共存|能大量共存|离子反应|书写.{0,6}离子|下列.{0,10}离子方程式"]},
+        {"id": "chem.basic.redox", "name": "氧化还原反应", "aliases": ["氧化剂", "还原剂", "电子转移"], "rules": ["氧化剂|还原剂|氧化还原|电子转移|得电子|失电子|化合价.{0,6}(升高|降低)|被氧化|被还原"]},
+        {"id": "chem.basic.mole", "name": "物质的量与阿伏加德罗常数", "aliases": ["物质的量", "na"], "rules": ["物质的量|阿伏加德罗|n_?a|摩尔质量|气体摩尔体积|标准状况|mol"]},
+        {"id": "chem.basic.conc", "name": "物质的量浓度与溶液配制", "aliases": ["容量瓶", "配制"], "rules": ["物质的量浓度|容量瓶|配制.{0,10}溶液|mol/l|定容|溶质的质量分数"]}
+      ]
+    },
+    {
+      "id": "chem.inorg", "name": "元素化合物",
+      "children": [
+        {"id": "chem.inorg.alkali", "name": "钠及其化合物", "aliases": ["钠", "过氧化钠", "碳酸钠"], "rules": ["钠|na2o2|na2co3|nahco3|naoh|过氧化钠|碳酸氢钠"]},
+        {"id": "chem.inorg.al", "name": "镁、铝及其化合物", "aliases": ["铝", "氢氧化铝"], "rules": ["铝|al\\(oh\\)3|al2o3|alcl3|镁|mg\\(oh\\)2|偏铝酸"]},
+        {"id": "chem.inorg.fe", "name": "铁、铜及其化合物", "aliases": ["铁", "亚铁", "铜"], "rules": ["铁|fe2\\+|fe3\\+|fecl3|fe\\(oh\\)|fe2o3|fe3o4|亚铁|铜|cu2\\+|cuo"]},
+        {"id": "chem.inorg.cl", "name": "氯及其化合物", "aliases": ["氯气", "卤素"], "rules": ["氯气|cl2|次氯酸|漂白粉|84消毒液|卤素|溴|碘|hclo|naclo"]},
+        {"id": "chem.inorg.s", "name": "硫及其化合物", "aliases": ["二氧化硫", "硫酸"], "rules": ["二氧化硫|so2|硫酸|h2so4|浓硫酸|so4\\^2-|硫化氢|h2s|亚硫酸"]},
+        {"id": "chem.inorg.n", "name": "氮及其化合物", "aliases": ["氨气", "硝酸", "氮氧化物"], "rules": ["氨气|nh3|硝酸|hno3|氮氧化物|no2|nh4\\+|铵盐|一氧化氮"]},
+        {"id": "chem.inorg.csi", "name": "碳、硅及无机非金属材料", "aliases": ["二氧化硅", "硅"], "rules": ["二氧化硅|sio2|硅酸|晶体硅|陶瓷|玻璃|水泥|碳酸钙|co2"]},
+        {"id": "chem.inorg.infer", "name": "无机推断", "aliases": ["框图推断"], "rules": ["推断|气体.{0,4}(a|b|c|x|y)|焰色|白色沉淀|红褐色|红棕色气体|转化关系"]},
+        {"id": "chem.inorg.flow", "name": "化工流程题", "aliases": ["工艺流程", "滤渣", "滤液"], "rules": ["工艺流程|流程|滤渣|滤液|浸出|焙烧|酸浸|萃取|结晶|操作[ⅠⅡ123]"]}
+      ]
+    },
+    {
+      "id": "chem.struct", "name": "物质结构与性质",
+      "children": [
+        {"id": "chem.struct.atom", "name": "原子结构与核外电子排布", "aliases": ["电子排布式", "轨道"], "rules": ["电子排布|核外电子|基态原子|能级|轨道.{0,4}(表示式|排布)|未成对电子|价电子|1s\\^2|3d"]},
+        {"id": "chem.struct.periodic", "name": "元素周期表与周期律", "aliases": ["元素周期律", "原子半径"], "rules": ["周期表|周期律|原子半径|同主族|同周期|最高价氧化物|非金属性|金属性|短周期元素|主族元素"]},
+        {"id": "chem.struct.bond", "name": "化学键与分子间作用力", "aliases": ["离子键", "共价键", "氢键"], "rules": ["离子键|共价键|氢键|极性键|非极性键|配位键|分子间作用力|σ键|π键|范德华"]},
+        {"id": "chem.struct.shape", "name": "分子构型与杂化", "aliases": ["杂化", "价层电子对"], "rules": ["杂化|价层电子对|sp3|sp2|空间(构型|结构)|vsepr|键角|极性分子|三角锥"]},
+        {"id": "chem.struct.crystal", "name": "晶体结构与晶胞", "aliases": ["晶胞", "晶体类型"], "rules": ["晶胞|晶体|晶格能|配位数|离子晶体|分子晶体|原子晶体|金属晶体|晶胞参数|阿伏加德罗常数.{0,10}晶胞"]},
+        {"id": "chem.struct.ionize", "name": "电离能与电负性", "aliases": ["电负性"], "rules": ["电离能|电负性|第一电离能"]}
+      ]
+    },
+    {
+      "id": "chem.react", "name": "化学反应原理",
+      "children": [
+        {"id": "chem.react.energy", "name": "反应热与热化学方程式", "aliases": ["焓变", "热化学方程式"], "rules": ["焓变|△h|热化学方程式|反应热|燃烧热|中和热|吸热反应|放热反应|盖斯定律"]},
+        {"id": "chem.react.rate", "name": "化学反应速率", "aliases": ["反应速率"], "rules": ["反应速率|v\\(.{1,5}\\)=|mol/\\(l·min\\)|mol·l\\^-1·min\\^-1|活化能|催化剂.{0,10}速率"]},
+        {"id": "chem.react.equil", "name": "化学平衡状态与移动", "aliases": ["勒夏特列", "平衡移动"], "rules": ["化学平衡|平衡移动|勒夏特列|达到平衡|平衡状态|转化率|平衡时|逆反应|可逆反应"]},
+        {"id": "chem.react.kconst", "name": "化学平衡常数", "aliases": ["平衡常数", "k值"], "rules": ["平衡常数|k=c|kp|kc|浓度商|三段式"]},
+        {"id": "chem.react.ionic", "name": "弱电解质的电离平衡", "aliases": ["电离平衡", "电离常数"], "rules": ["电离平衡|电离常数|弱电解质|弱酸|弱碱|k_?a|k_?b|醋酸|ch3cooh"]},
+        {"id": "chem.react.ph", "name": "水的电离与溶液的pH", "aliases": ["ph计算"], "rules": ["ph|水的电离|离子积|kw|c\\(h\\+\\)|c\\(oh-\\)|酸碱混合|溶液的酸碱性"]},
+        {"id": "chem.react.hydrolysis", "name": "盐类的水解", "aliases": ["水解"], "rules": ["水解|盐类|强酸弱碱盐|强碱弱酸盐|水解平衡|水解常数"]},
+        {"id": "chem.react.ionconc", "name": "溶液中离子浓度的比较", "aliases": ["离子浓度大小", "守恒关系"], "rules": ["离子浓度|电荷守恒|物料守恒|质子守恒|c\\(.{1,6}\\)>c\\(.{1,6}\\)"]},
+        {"id": "chem.react.ksp", "name": "沉淀溶解平衡", "aliases": ["溶度积"], "rules": ["溶度积|ksp|沉淀溶解平衡|沉淀转化|难溶电解质"]},
+        {"id": "chem.react.titration", "name": "酸碱中和滴定", "aliases": ["滴定"], "rules": ["滴定|中和滴定|滴定管|指示剂|滴定终点|氧化还原滴定|酚酞|甲基橙"]},
+        {"id": "chem.react.galvanic", "name": "原电池", "aliases": ["化学电源", "电极反应"], "rules": ["原电池|正极|负极|化学电源|燃料电池|锂离子电池|铅蓄电池|盐桥|电极反应式"]},
+        {"id": "chem.react.electrolysis", "name": "电解池", "aliases": ["电解", "电镀"], "rules": ["电解池|电解|阳极|阴极|电镀|精炼|离子交换膜|惰性电极|电解质溶液.{0,10}通电"]},
+        {"id": "chem.react.corrosion", "name": "金属的腐蚀与防护", "aliases": ["吸氧腐蚀", "析氢腐蚀"], "rules": ["腐蚀|吸氧腐蚀|析氢腐蚀|防护|牺牲阳极|外加电流"]}
+      ]
+    },
+    {
+      "id": "chem.org", "name": "有机化学",
+      "children": [
+        {"id": "chem.org.hydrocarbon", "name": "烃：烷烃、烯烃、炔烃", "aliases": ["烷烃", "烯烃", "炔烃"], "rules": ["烷烃|烯烃|炔烃|甲烷|乙烯|乙炔|加成反应|取代反应|加聚|卤代烃"]},
+        {"id": "chem.org.arene", "name": "芳香烃", "aliases": ["苯", "苯的同系物"], "rules": ["苯环|苯的同系物|甲苯|芳香烃|硝化|溴苯|苯乙烯"]},
+        {"id": "chem.org.alcohol", "name": "醇与酚", "aliases": ["乙醇", "苯酚"], "rules": ["乙醇|醇|苯酚|酚|羟基|消去反应|催化氧化|钠.{0,6}反应.{0,6}氢气"]},
+        {"id": "chem.org.carbonyl", "name": "醛与酮", "aliases": ["醛基", "银镜反应"], "rules": ["醛|酮|银镜|新制氢氧化铜|醛基|cho|羰基"]},
+        {"id": "chem.org.acid", "name": "羧酸与酯", "aliases": ["乙酸", "酯化反应"], "rules": ["羧酸|羧基|乙酸|酯化|酯|水解反应|皂化|cooh|coo"]},
+        {"id": "chem.org.isomer", "name": "同分异构体", "aliases": ["同分异构"], "rules": ["同分异构|同分异构体|种(结构)?|核磁共振氢谱|峰面积|符合.{0,10}条件的"]},
+        {"id": "chem.org.synth", "name": "有机合成与推断", "aliases": ["合成路线", "官能团转化"], "rules": ["合成路线|有机推断|已知.{0,10}信息|a→b|官能团|反应类型|结构简式|写出.{0,12}反应的(化学)?方程式"]},
+        {"id": "chem.org.polymer", "name": "高分子化合物", "aliases": ["聚合物", "单体"], "rules": ["高分子|聚合|单体|链节|加聚反应|缩聚反应|塑料|橡胶|纤维"]},
+        {"id": "chem.org.biomol", "name": "糖类、油脂与蛋白质", "aliases": ["葡萄糖", "蛋白质", "氨基酸"], "rules": ["葡萄糖|淀粉|纤维素|油脂|蛋白质|氨基酸|蔗糖|变性|盐析"]},
+        {"id": "chem.org.nomen", "name": "有机物的命名与结构", "aliases": ["系统命名"], "rules": ["命名|系统命名|名称为|碳原子.{0,6}(杂化|共面|共线)|手性碳"]}
+      ]
+    },
+    {
+      "id": "chem.exp", "name": "化学实验",
+      "children": [
+        {"id": "chem.exp.basic", "name": "化学实验基本操作", "aliases": ["仪器", "试剂保存"], "rules": ["仪器|玻璃棒|烧杯|蒸发皿|坩埚|分液漏斗|试剂瓶|洗气|气密性|量筒|胶头滴管"]},
+        {"id": "chem.exp.gas", "name": "气体的制备与收集", "aliases": ["制取", "收集"], "rules": ["制取|制备.{0,6}气体|收集.{0,6}(气体|方法)|向上排空气|排水法|发生装置|尾气处理"]},
+        {"id": "chem.exp.sep", "name": "物质的分离与提纯", "aliases": ["分离提纯"], "rules": ["分离|提纯|蒸馏|萃取|分液|过滤|重结晶|洗涤|干燥|除杂"]},
+        {"id": "chem.exp.inquiry", "name": "实验探究与方案设计", "aliases": ["探究实验"], "rules": ["实验方案|探究|猜想|假设|设计.{0,6}实验|对照实验|实验现象|取少量.{0,10}(溶液|样品)"]},
+        {"id": "chem.exp.quant", "name": "定量实验与数据处理", "aliases": ["含量测定"], "rules": ["含量|纯度|质量分数的测定|称取|样品.{0,10}(质量|含量)|测定.{0,10}(含量|纯度)|滴定.{0,6}(消耗|用去)"]}
+      ]
+    },
+    {
+      "id": "chem.calc", "name": "化学计算",
+      "children": [
+        {"id": "chem.calc.stoich", "name": "化学方程式与守恒计算", "aliases": ["守恒法", "差量法"], "rules": ["守恒|差量|关系式|产率|转化.{0,6}(质量|物质的量)|消耗.{0,6}(mol|g)|最多.{0,6}(生成|得到)"]}
+      ]
+    }
+  ]
+}

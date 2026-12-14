@@ -1,0 +1,179 @@
+{
+  "subject": "math",
+  "name": "数学",
+  "topics": [
+    {
+      "id": "math.set", "name": "集合与常用逻辑用语",
+      "children": [
+        {"id": "math.set.ops", "name": "集合的运算", "aliases": ["子集", "交集", "并集", "补集"], "rules": ["集合|子集|交集|并集|补集|∩|∪|∁|韦恩"]},
+        {"id": "math.set.cond", "name": "充分条件与必要条件", "aliases": ["充分不必要", "必要不充分", "充要条件"], "rules": ["充分|必要|充要"]},
+        {"id": "math.set.quant", "name": "全称量词与存在量词", "aliases": ["全称命题", "特称命题", "命题的否定"], "rules": ["全称量词|存在量词|全称命题|存在性命题|特称命题|命题的否定|¬p|∀|∃"]},
+        {"id": "math.set.prop", "name": "命题与逻辑联结词", "aliases": ["逆否命题", "真命题"], "rules": ["真命题|假命题|p∨q|p∧q|逆命题|否命题|逆否命题|p且q|p或q"]}
+      ]
+    },
+    {
+      "id": "math.ineq", "name": "不等式",
+      "children": [
+        {"id": "math.ineq.quad", "name": "一元二次不等式", "aliases": ["二次不等式"], "rules": ["一元二次不等式|二次不等式|解不等式|不等式.{0,10}解集|x\\^2.{0,12}[<>≤≥]0"]},
+        {"id": "math.ineq.basic", "name": "基本不等式", "aliases": ["均值不等式"], "rules": ["基本不等式|均值不等式|当且仅当|取等号|等号成立|a\\+b≥2|ab≤|√ab"]},
+        {"id": "math.ineq.prop", "name": "不等式的性质", "aliases": ["比较大小"], "rules": ["不等式的性质|比较.{0,4}大小|作差|若a>b|a>b>0"]},
+        {"id": "math.ineq.abs", "name": "绝对值不等式", "rules": ["绝对值不等式|\\|x[-+]?\\w*\\|[<>≤≥]|\\|.{1,12}\\|[<>≤≥]\\d"]},
+        {"id": "math.ineq.linprog", "name": "线性规划", "aliases": ["可行域"], "rules": ["线性规划|约束条件|可行域|目标函数"]}
+      ]
+    },
+    {
+      "id": "math.func", "name": "函数",
+      "children": [
+        {"id": "math.func.domain", "name": "函数的定义域", "rules": ["定义域|函数.{0,6}有意义|自变量的取值范围"]},
+        {"id": "math.func.mono", "name": "函数的单调性", "aliases": ["增函数", "减函数", "单调区间"], "rules": ["单调(递增|递减|增|减|性|区间)|增函数|减函数|递增区间|递减区间"]},
+        {"id": "math.func.parity", "name": "函数的奇偶性", "aliases": ["奇函数", "偶函数"], "rules": ["奇函数|偶函数|奇偶性|f\\(-x\\)=-?f\\(x\\)"]},
+        {"id": "math.func.period", "name": "函数的周期性与对称性", "aliases": ["周期函数"], "rules": ["周期函数|f\\(x\\+\\w+\\)=-?f\\(x\\)|f\\(\\d*-x\\)=f\\(x\\)|f\\(x\\+\\d+\\)=|函数.{0,4}图象关于.{0,8}对称"]},
+        {"id": "math.func.range", "name": "函数的值域与最值", "aliases": ["值域"], "rules": ["值域|函数.{0,8}(最大值|最小值|最值)|在.{0,14}上的(最大|最小)值"]},
+        {"id": "math.func.power", "name": "幂函数", "rules": ["幂函数|y=x\\^(α|a|\\d/\\d|-)|f\\(x\\)=x\\^(α|a)"]},
+        {"id": "math.func.exp", "name": "指数函数与指数运算", "aliases": ["指数"], "rules": ["指数函数|指数幂|分数指数幂|(\\d|a|\\(1/\\d\\))\\^x|根式"]},
+        {"id": "math.func.log", "name": "对数函数与对数运算", "aliases": ["对数"], "rules": ["对数函数|对数运算|对数式|换底公式|log_?[\\da-z(]|lg\\d?"]},
+        {"id": "math.func.zero", "name": "函数的零点", "aliases": ["零点", "方程的根"], "rules": ["零点|方程.{0,8}(实数)?根|有.{0,3}个(不同的)?(实数)?根|二分法"]},
+        {"id": "math.func.piece", "name": "分段函数", "rules": ["分段函数|f\\(x\\)=\\{|\\{.{0,40}x[≤<≥>]"]},
+        {"id": "math.func.compose", "name": "复合函数与抽象函数", "aliases": ["抽象函数", "复合函数"], "rules": ["复合函数|抽象函数|f\\(g\\(x\\)\\)|f\\(f\\(|f\\(x\\+y\\)=|f\\(xy\\)="]},
+        {"id": "math.func.graph", "name": "函数图象与变换", "aliases": ["图象变换", "函数图象"], "rules": ["函数.{0,4}图[象像]|图[象像].{0,10}(平移|伸缩|变换|对称)|大致图[象像]|的图[象像]大致"]},
+        {"id": "math.func.model", "name": "函数的实际应用", "aliases": ["函数模型", "应用题"], "rules": ["函数模型|(利润|成本|销量|产量|售价|租金).{0,30}(函数|最大)|某(商品|公司|工厂|商店|企业).{0,60}(元|件)"]},
+        {"id": "math.func.ineq", "name": "函数不等式", "aliases": ["解函数不等式"], "rules": ["不等式f\\(.{1,10}\\)[<>≤≥]|f\\(.{1,8}\\)[<>]f\\(.{1,8}\\)"]}
+      ]
+    },
+    {
+      "id": "math.deriv", "name": "导数及其应用",
+      "children": [
+        {"id": "math.deriv.calc", "name": "导数的运算", "aliases": ["求导", "导函数"], "rules": ["导函数|求导|f'\\(x\\)=|y'=|导数的运算|的导数|求.{0,6}导数"]},
+        {"id": "math.deriv.notion", "name": "导数的概念", "aliases": ["瞬时变化率", "平均变化率"], "rules": ["瞬时变化率|平均变化率|导数的定义|δx→0|lim"]},
+        {"id": "math.deriv.tangent", "name": "导数的几何意义（切线）", "aliases": ["切线", "切点"], "rules": ["切线|切点|在点.{0,14}处的切线"]},
+        {"id": "math.deriv.mono", "name": "导数与函数的单调性", "rules": ["利用导数.{0,8}单调|f'\\(x\\)[>≥<≤]0|讨论.{0,6}单调性|单调.{0,8}区间.{0,20}导|导.{0,20}单调"]},
+        {"id": "math.deriv.extremum", "name": "极值与最值", "aliases": ["极大值", "极小值", "极值点"], "rules": ["极值|极大值|极小值|极值点"]},
+        {"id": "math.deriv.ineq", "name": "导数与不等式恒成立", "aliases": ["恒成立", "证明不等式"], "rules": ["恒成立|证明.{0,6}不等式|对任意.{0,14}f\\(x\\)[≥≤<>]|存在.{0,10}使得"]},
+        {"id": "math.deriv.zero", "name": "导数与函数零点", "aliases": ["零点个数"], "rules": ["零点个数|有两个零点|恰有.{0,3}个零点|f\\(x\\)有.{0,8}零点"]},
+        {"id": "math.deriv.param", "name": "含参函数的讨论", "aliases": ["分类讨论"], "rules": ["讨论.{0,6}(单调|零点|极值)|含参|a的取值范围.{0,20}f'"]}
+      ]
+    },
+    {
+      "id": "math.trig", "name": "三角函数",
+      "children": [
+        {"id": "math.trig.angle", "name": "任意角与弧度制", "aliases": ["弧度", "扇形"], "rules": ["弧度|角的终边|终边|象限角|扇形.{0,10}(弧长|面积)|弧长"]},
+        {"id": "math.trig.def", "name": "三角函数的定义与诱导公式", "aliases": ["诱导公式"], "rules": ["诱导公式|角α的终边|sin\\(π[-+±]|cos\\(π/2|sin\\(\\d+π|tan\\(π"]},
+        {"id": "math.trig.identity", "name": "同角三角函数关系", "aliases": ["同角关系"], "rules": ["同角三角函数|sin\\^2\\w\\+cos\\^2\\w|sinα[+-]cosα|tanα=|已知.{0,3}tan.{0,12}(求|则)"]},
+        {"id": "math.trig.sumdiff", "name": "三角恒等变换", "aliases": ["和差公式", "二倍角", "辅助角"], "rules": ["二倍角|两角和|两角差|辅助角|cos\\(α[-+]β\\)|sin\\(α[-+]β\\)|tan\\(α[-+]β\\)|化简.{0,6}(sin|cos)|sin2|cos2"]},
+        {"id": "math.trig.graph", "name": "正弦型函数的图象", "aliases": ["y=Asin(ωx+φ)", "图象变换"], "rules": ["asin\\(ωx|y=sin\\(ωx|ωx\\+φ|y=asin|(sin|cos)\\(.{0,6}x[+-].{0,6}\\).{0,20}图[象像]|向(左|右)平移.{0,12}个单位"]},
+        {"id": "math.trig.prop", "name": "三角函数的性质", "aliases": ["周期", "对称轴", "最值"], "rules": ["最小正周期|(sin|cos|tan).{0,24}(周期|对称|单调|值域|最值)|f\\(x\\)=.{0,24}(sin|cos).{0,30}(周期|对称|单调|最)"]}
+      ]
+    },
+    {
+      "id": "math.tri", "name": "解三角形",
+      "children": [
+        {"id": "math.tri.sine", "name": "正弦定理", "rules": ["正弦定理|a/sina|sina/a|外接圆半径"]},
+        {"id": "math.tri.cosine", "name": "余弦定理", "rules": ["余弦定理|a\\^2=b\\^2\\+c\\^2-2bc|b\\^2\\+c\\^2-a\\^2"]},
+        {"id": "math.tri.area", "name": "三角形面积", "rules": ["△abc的面积|s△abc|三角形.{0,4}面积|abc的面积|面积.{0,4}(最大|最小)"]},
+        {"id": "math.tri.solve", "name": "解三角形（综合）", "aliases": ["在△ABC中"], "rules": ["△abc中|在三角形abc中|内角a,b,c的对边|a,b,c所对的边|锐角三角形|钝角三角形|对边分别为"]},
+        {"id": "math.tri.apply", "name": "测量与实际应用", "aliases": ["仰角", "俯角", "方位角"], "rules": ["仰角|俯角|方位角|测量|海里|灯塔"]}
+      ]
+    },
+    {
+      "id": "math.vec", "name": "平面向量",
+      "children": [
+        {"id": "math.vec.notion", "name": "向量的概念与线性运算", "aliases": ["共线向量", "单位向量"], "rules": ["共线向量|单位向量|零向量|相反向量|相等向量|平面向量基本定理|线性表示|overrightarrow|→"]},
+        {"id": "math.vec.dot", "name": "向量的数量积", "aliases": ["夹角", "投影"], "rules": ["数量积|a·b|a⋅b|·|夹角|投影向量|a⊥b|向量.{0,10}垂直"]},
+        {"id": "math.vec.coord", "name": "向量的坐标运算", "rules": ["坐标运算|向量.{0,4}=\\(|[a-z]=\\(-?\\d+,-?\\d+\\)"]},
+        {"id": "math.vec.apply", "name": "向量的应用", "aliases": ["向量最值"], "rules": ["向量.{0,20}(最值|范围|取值)|动点.{0,20}向量|\\|→.{0,6}\\|"]}
+      ]
+    },
+    {
+      "id": "math.seq", "name": "数列",
+      "children": [
+        {"id": "math.seq.arith", "name": "等差数列", "rules": ["等差数列|公差|等差中项|a_?n\\+1-a_?n=d"]},
+        {"id": "math.seq.geom", "name": "等比数列", "rules": ["等比数列|公比|等比中项"]},
+        {"id": "math.seq.general", "name": "通项公式与前n项和", "aliases": ["an与Sn"], "rules": ["通项公式|前n项和|s_?n=|a_?n=s_?n-s_?n-1|数列\\{"]},
+        {"id": "math.seq.sum", "name": "数列求和", "aliases": ["裂项相消", "错位相减"], "rules": ["裂项|错位相减|分组求和|倒序相加|t_?n=|求数列.{0,12}的前n项和"]},
+        {"id": "math.seq.recur", "name": "递推数列", "aliases": ["构造新数列"], "rules": ["递推|a_?n\\+1=|a_?\\{n\\+1\\}=|a_?n\\+1=.{0,6}a_?n"]},
+        {"id": "math.seq.ineq", "name": "数列不等式与最值", "aliases": ["数列的最值"], "rules": ["数列.{0,20}(最大|最小|恒成立)|证明.{0,10}<|n∈n\\*.{0,20}恒成立"]},
+        {"id": "math.seq.induct", "name": "数学归纳法", "rules": ["数学归纳法|归纳假设|n=k\\+1"]}
+      ]
+    },
+    {
+      "id": "math.solid", "name": "立体几何",
+      "children": [
+        {"id": "math.solid.axiom", "name": "点线面的位置关系", "aliases": ["公理", "共面"], "rules": ["公理|共面|异面直线(?!所成)|三点共线|点线面"]},
+        {"id": "math.solid.view", "name": "三视图与直观图", "aliases": ["三视图", "斜二测"], "rules": ["三视图|直观图|斜二测|正视图|俯视图|侧视图"]},
+        {"id": "math.solid.surface", "name": "表面积与体积", "aliases": ["圆柱", "圆锥", "棱锥", "棱柱"], "rules": ["表面积|体积|侧面积|圆柱|圆锥|圆台|母线"]},
+        {"id": "math.solid.paral", "name": "平行的判定与性质", "aliases": ["线面平行", "面面平行"], "kinds": ["solid3d"], "rules": ["线面平行|面面平行|平行于平面|∥平面|平面.{0,6}∥平面|证明.{0,12}平行"]},
+        {"id": "math.solid.perp", "name": "垂直的判定与性质", "aliases": ["线面垂直", "面面垂直"], "kinds": ["solid3d"], "rules": ["线面垂直|面面垂直|⊥平面|平面.{0,6}⊥平面|证明.{0,12}垂直"]},
+        {"id": "math.solid.angle_lines", "name": "异面直线所成的角", "aliases": ["异面直线夹角"], "kinds": ["solid3d"], "rules": ["异面直线.{0,6}所成|异面直线.{0,4}夹角"]},
+        {"id": "math.solid.line_plane", "name": "直线与平面所成的角", "aliases": ["线面角"], "kinds": ["solid3d"], "rules": ["直线.{0,12}与平面.{0,12}所成(的)?角|线面角|与平面.{0,10}所成角"]},
+        {"id": "math.solid.dihedral", "name": "二面角", "aliases": ["二面角的大小"], "kinds": ["solid3d"], "rules": ["二面角|平面.{0,10}与平面.{0,10}所成(的)?(锐)?二面角"]},
+        {"id": "math.solid.dist", "name": "空间距离", "aliases": ["点到平面的距离"], "kinds": ["solid3d"], "rules": ["点.{0,6}到平面.{0,6}的距离|点到平面|线面距离|面面距离|等体积"]},
+        {"id": "math.solid.vec", "name": "空间向量", "aliases": ["法向量", "空间直角坐标系"], "kinds": ["solid3d"], "rules": ["空间向量|法向量|空间直角坐标系|建立.{0,10}坐标系|平面的一个法向量"]},
+        {"id": "math.solid.sphere", "name": "外接球与内切球", "aliases": ["球"], "rules": ["外接球|内切球|球的表面积|球的体积|球心|球o"]},
+        {"id": "math.solid.unfold", "name": "展开图与折叠问题", "aliases": ["翻折", "最短路径"], "kinds": ["solid3d"], "rules": ["展开图|折叠|翻折|沿.{0,10}折起|最短(路径|距离)"]},
+        {"id": "math.solid.locus", "name": "立体几何中的动点与最值", "aliases": ["动点"], "kinds": ["solid3d"], "rules": ["动点.{0,30}(平面|棱|体)|点p在.{0,12}(棱|面|线段).{0,10}上.{0,20}(最|范围)"]}
+      ]
+    },
+    {
+      "id": "math.geo", "name": "解析几何",
+      "children": [
+        {"id": "math.geo.line", "name": "直线的方程", "aliases": ["斜率", "倾斜角", "截距"], "rules": ["斜率|倾斜角|截距|直线.{0,6}方程|直线l\\d?.{0,16}(平行|垂直)|两条直线.{0,6}(平行|垂直)|点到直线的距离"]},
+        {"id": "math.geo.circle", "name": "圆的方程", "aliases": ["标准方程", "一般方程"], "kinds": ["plane2d"], "rules": ["圆的方程|x\\^2\\+y\\^2[-+=]|\\(x-\\w+\\)\\^2\\+\\(y-\\w+\\)\\^2|圆心|半径"]},
+        {"id": "math.geo.linecircle", "name": "直线与圆的位置关系", "aliases": ["切线", "弦长"], "kinds": ["plane2d"], "rules": ["直线.{0,6}与圆.{0,8}(相切|相交|相离)|圆的切线|圆.{0,8}弦长|相切"]},
+        {"id": "math.geo.cc", "name": "圆与圆的位置关系", "aliases": ["公共弦"], "kinds": ["plane2d"], "rules": ["圆.{0,6}与圆|两圆|公共弦|外切|内切"]},
+        {"id": "math.geo.ellipse", "name": "椭圆", "aliases": ["离心率"], "kinds": ["plane2d"], "rules": ["椭圆|x\\^2/a\\^2\\+y\\^2/b\\^2=1|焦点在x轴上的椭圆"]},
+        {"id": "math.geo.hyperbola", "name": "双曲线", "aliases": ["渐近线"], "kinds": ["plane2d"], "rules": ["双曲线|渐近线|x\\^2/a\\^2-y\\^2/b\\^2=1|实轴|虚轴"]},
+        {"id": "math.geo.parabola", "name": "抛物线", "aliases": ["焦点", "准线"], "kinds": ["plane2d"], "rules": ["抛物线|准线|y\\^2=2px|x\\^2=2py|y\\^2=\\d+x"]},
+        {"id": "math.geo.chord", "name": "弦长与中点弦", "aliases": ["韦达定理"], "kinds": ["plane2d"], "rules": ["弦长|中点弦|线段ab的中点|点差法|韦达|联立.{0,12}(得|消去)"]},
+        {"id": "math.geo.fixed", "name": "定点与定值问题", "aliases": ["定点", "定值"], "rules": ["过定点|定值|恒过.{0,4}点|证明.{0,12}(为定值|过定点)"]},
+        {"id": "math.geo.locus", "name": "轨迹方程", "aliases": ["动点的轨迹"], "rules": ["轨迹|动点.{0,10}轨迹方程|求.{0,8}点.{0,10}的轨迹"]},
+        {"id": "math.geo.range", "name": "解析几何的最值与范围", "aliases": ["面积最值"], "rules": ["△.{0,6}面积.{0,6}(最大|最小|范围)|(斜率|离心率).{0,8}(取值)?范围|k的取值范围"]}
+      ]
+    },
+    {
+      "id": "math.prob", "name": "概率与统计",
+      "children": [
+        {"id": "math.prob.classical", "name": "古典概型", "aliases": ["等可能事件"], "rules": ["古典概型|随机(抽取|取出|选取|摸出)|从.{0,12}中(任取|随机)|概率为|掷.{0,4}(骰子|硬币)|抽到"]},
+        {"id": "math.prob.cond", "name": "条件概率与全概率公式", "aliases": ["条件概率"], "rules": ["条件概率|p\\(b\\|a\\)|全概率|贝叶斯|已知.{0,10}发生.{0,10}的条件下"]},
+        {"id": "math.prob.indep", "name": "事件的独立性与互斥", "aliases": ["相互独立", "互斥事件"], "rules": ["相互独立|互斥|对立事件|独立事件|至少.{0,6}(一|1)次|命中率"]},
+        {"id": "math.prob.dist", "name": "离散型随机变量及其分布列", "aliases": ["分布列", "数学期望", "方差"], "rules": ["分布列|数学期望|离散型随机变量|e\\(x\\)|d\\(x\\)|随机变量ξ|随机变量x"]},
+        {"id": "math.prob.binom", "name": "二项分布与超几何分布", "aliases": ["超几何分布"], "rules": ["二项分布|超几何分布|x~b\\(|独立重复试验|n次独立"]},
+        {"id": "math.prob.normal", "name": "正态分布", "rules": ["正态分布|n\\(μ|σ\\^2|3σ"]},
+        {"id": "math.prob.sample", "name": "抽样方法", "aliases": ["分层抽样", "系统抽样"], "rules": ["分层抽样|系统抽样|简单随机抽样|随机数表|样本容量"]},
+        {"id": "math.prob.hist", "name": "频率分布直方图", "aliases": ["频率分布表", "茎叶图"], "rules": ["频率分布直方图|频率分布|茎叶图|小矩形|众数|中位数|百分位数"]},
+        {"id": "math.prob.mean", "name": "平均数、方差与标准差", "aliases": ["样本方差"], "rules": ["平均数|标准差|样本方差|方差为|极差"]},
+        {"id": "math.prob.regress", "name": "回归分析", "aliases": ["线性回归", "相关系数"], "rules": ["回归直线|线性回归|回归方程|相关系数|散点图|b\\^=|y\\^="]},
+        {"id": "math.prob.chi", "name": "独立性检验", "aliases": ["列联表"], "rules": ["独立性检验|列联表|χ\\^2|k\\^2|2×2"]}
+      ]
+    },
+    {
+      "id": "math.comb", "name": "计数原理",
+      "children": [
+        {"id": "math.comb.principle", "name": "分类加法与分步乘法计数原理", "aliases": ["分类", "分步"], "rules": ["分类加法|分步乘法|不同的(选法|方法|种数|走法)|共有.{0,6}种(不同)?(方法|选法)"]},
+        {"id": "math.comb.perm", "name": "排列与组合", "aliases": ["排列数", "组合数"], "rules": ["排列|组合|c_?\\d+\\^\\d+|a_?\\d+\\^\\d+|不同的排法|不同的分配|站成一排|相邻|不相邻"]},
+        {"id": "math.comb.binom", "name": "二项式定理", "aliases": ["展开式", "通项"], "rules": ["二项式|展开式|二项式系数|常数项.{0,10}展开|x\\^\\d+的系数|\\(.{1,10}\\)\\^\\d+.{0,6}展开"]}
+      ]
+    },
+    {
+      "id": "math.cplx", "name": "复数",
+      "children": [
+        {"id": "math.cplx.notion", "name": "复数的概念", "aliases": ["虚数单位", "共轭复数"], "rules": ["复数|虚数|共轭|实部|虚部|i\\^2=-1|纯虚数"]},
+        {"id": "math.cplx.op", "name": "复数的四则运算", "rules": ["\\(\\d?[+-]?\\d?i\\)\\(.{0,10}i\\)|z=.{0,12}i|1[+-]i|\\d[+-]\\d?i"]},
+        {"id": "math.cplx.geom", "name": "复数的几何意义", "aliases": ["复平面", "复数的模"], "rules": ["复平面|复数的模|\\|z\\||对应的点(位于|在)第.{0,3}象限"]}
+      ]
+    },
+    {
+      "id": "math.coord", "name": "坐标系与参数方程",
+      "children": [
+        {"id": "math.coord.polar", "name": "极坐标", "aliases": ["极坐标方程"], "rules": ["极坐标|ρ=|ρcosθ|ρsinθ|极轴|极点"]},
+        {"id": "math.coord.param", "name": "参数方程", "rules": ["参数方程|x=.{0,16}cos(θ|t|α).{0,6}y=|为参数|普通方程|参数t"]}
+      ]
+    },
+    {
+      "id": "math.misc", "name": "其他",
+      "children": [
+        {"id": "math.misc.newdef", "name": "新定义问题", "rules": ["定义.{0,12}(若|对于|称).{0,30}(则称|为.{0,6}集|为.{0,6}数列)|新定义"]},
+        {"id": "math.misc.proof", "name": "不等式与证明", "aliases": ["综合法", "分析法", "反证法"], "rules": ["综合法|分析法|反证法|比较法"]}
+      ]
+    }
+  ]
+}

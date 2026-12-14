@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from .api import build_router
 from .guard import LocalOnly
 from .library.api import LibraryService, build_library_router
+from .library.api_meta import build_meta_router
 from .library.api_prep import build_prep_router
 from .library.imports import IngestClient
 from .library.queue import PrepQueue
@@ -67,6 +68,7 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
                                     runner=runner))
     app.include_router(build_session_router(sessions, store))
     app.include_router(build_library_router(library))  # /api/library (v0.9a)
+    app.include_router(build_meta_router(library))  # v0.9b (WP9-F): /topics, PATCH /questions/{id}, /questions/{id}/similar
     # v0.9b (WP9-G): the batch prep queue, /api/library/{prep,queue}*. Included after the routers above: its lifespan
     # starts once the runner has resumed the jobs of the last process (and the library is open).
     def price_of(label: str | None):

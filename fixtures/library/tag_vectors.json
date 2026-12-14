@@ -1,0 +1,1733 @@
+{
+ "_about": "Synthetic questions with hand-assigned topic ids for the rule tagger (WP9-F). Written by hand from general curriculum knowledge; no real exam text. A hit = at least one assigned topic among the top 3 rule tags. The same author wrote the rules, so the rate is a baseline, not a held-out number.",
+ "questions": [
+  {
+   "id": "t001",
+   "subject": "math",
+   "topics": [
+    "math.set.ops"
+   ],
+   "text": "已知集合A={x|x^2-3x+2<0}，B={x|1<x<3}，则A∩B=（　）"
+  },
+  {
+   "id": "t002",
+   "subject": "math",
+   "topics": [
+    "math.set.ops"
+   ],
+   "text": "设全集U=R，集合A={x|x≥1}，则∁_U A=（　）"
+  },
+  {
+   "id": "t003",
+   "subject": "math",
+   "topics": [
+    "math.set.cond"
+   ],
+   "text": "“x>2”是“x^2>4”的（　）条件。A.充分不必要 B.必要不充分 C.充要 D.既不充分也不必要"
+  },
+  {
+   "id": "t004",
+   "subject": "math",
+   "topics": [
+    "math.set.quant"
+   ],
+   "text": "命题“∀x∈R，x^2+1>0”的否定是（　）"
+  },
+  {
+   "id": "t005",
+   "subject": "math",
+   "topics": [
+    "math.ineq.quad"
+   ],
+   "text": "不等式x²-5x+6>0的解集为（　）"
+  },
+  {
+   "id": "t006",
+   "subject": "math",
+   "topics": [
+    "math.ineq.quad"
+   ],
+   "text": "若关于x的不等式ax²+2ax+1>0的解集为R，求实数a的取值范围。"
+  },
+  {
+   "id": "t007",
+   "subject": "math",
+   "topics": [
+    "math.ineq.basic"
+   ],
+   "text": "已知x>0，y>0，且x+2y=1，求1/x+1/y的最小值，并指出取等号的条件。"
+  },
+  {
+   "id": "t008",
+   "subject": "math",
+   "topics": [
+    "math.ineq.basic"
+   ],
+   "text": "若a>0,b>0，且a+b=4，则ab的最大值为（　），当且仅当a=b=2时取到。"
+  },
+  {
+   "id": "t009",
+   "subject": "math",
+   "topics": [
+    "math.ineq.linprog"
+   ],
+   "text": "已知实数x，y满足约束条件{x+y≤4, x≥1, y≥0}，则目标函数z=2x+y的最大值为（　）"
+  },
+  {
+   "id": "t010",
+   "subject": "math",
+   "topics": [
+    "math.ineq.abs"
+   ],
+   "text": "解不等式|x-1|+|x+2|≥5。"
+  },
+  {
+   "id": "t011",
+   "subject": "math",
+   "topics": [
+    "math.func.domain"
+   ],
+   "text": "函数f(x)=√(x-1)/(x-2)的定义域是（　）"
+  },
+  {
+   "id": "t012",
+   "subject": "math",
+   "topics": [
+    "math.func.parity"
+   ],
+   "text": "设f(x)是定义在R上的奇函数，当x>0时，f(x)=x²+x，则f(-1)=（　）"
+  },
+  {
+   "id": "t013",
+   "subject": "math",
+   "topics": [
+    "math.func.mono"
+   ],
+   "text": "已知函数f(x)=x²-2ax+3在区间[1,+∞)上是增函数，求实数a的取值范围。"
+  },
+  {
+   "id": "t014",
+   "subject": "math",
+   "topics": [
+    "math.func.mono"
+   ],
+   "text": "试判断函数f(x)=x+1/x在(0,1)上的单调性，并用定义证明。"
+  },
+  {
+   "id": "t015",
+   "subject": "math",
+   "topics": [
+    "math.func.log"
+   ],
+   "text": "计算：log_2 8 + lg 100 - ln e。"
+  },
+  {
+   "id": "t016",
+   "subject": "math",
+   "topics": [
+    "math.func.exp"
+   ],
+   "text": "已知2^x=3，求4^x的值，并化简分数指数幂 8^(2/3)。"
+  },
+  {
+   "id": "t017",
+   "subject": "math",
+   "topics": [
+    "math.func.zero"
+   ],
+   "text": "函数f(x)=ln x+2x-6的零点所在的区间是（　）"
+  },
+  {
+   "id": "t018",
+   "subject": "math",
+   "topics": [
+    "math.func.piece"
+   ],
+   "text": "已知分段函数f(x)={2^x, x≤0; log_2 x, x>0}，则f(f(1/2))=（　）"
+  },
+  {
+   "id": "t019",
+   "subject": "math",
+   "topics": [
+    "math.func.range"
+   ],
+   "text": "求函数y=x²-4x+5在区间[1,4]上的值域。"
+  },
+  {
+   "id": "t020",
+   "subject": "math",
+   "topics": [
+    "math.func.period"
+   ],
+   "text": "已知f(x)是R上的偶函数，且f(x+2)=-f(x)，则f(x)的周期为（　）"
+  },
+  {
+   "id": "t021",
+   "subject": "math",
+   "topics": [
+    "math.func.power"
+   ],
+   "text": "已知幂函数y=f(x)的图象过点(2,√2)，则f(4)=（　）"
+  },
+  {
+   "id": "t022",
+   "subject": "math",
+   "topics": [
+    "math.func.model"
+   ],
+   "text": "某商品进价每件40元，售价每件60元时每月可卖300件，售价每涨1元销量减少10件，问定价多少时利润最大？"
+  },
+  {
+   "id": "t023",
+   "subject": "math",
+   "topics": [
+    "math.deriv.tangent"
+   ],
+   "text": "求曲线y=x³-2x+1在点(1,0)处的切线方程。"
+  },
+  {
+   "id": "t024",
+   "subject": "math",
+   "topics": [
+    "math.deriv.mono"
+   ],
+   "text": "已知函数f(x)=x³-3ax，讨论f(x)的单调性。"
+  },
+  {
+   "id": "t025",
+   "subject": "math",
+   "topics": [
+    "math.deriv.extremum"
+   ],
+   "text": "已知函数f(x)=x³-3x²-9x+1，求f(x)的极值。"
+  },
+  {
+   "id": "t026",
+   "subject": "math",
+   "topics": [
+    "math.deriv.ineq"
+   ],
+   "text": "已知f(x)=e^x-ax-1，若f(x)≥0对任意x∈R恒成立，求a的值。"
+  },
+  {
+   "id": "t027",
+   "subject": "math",
+   "topics": [
+    "math.deriv.zero"
+   ],
+   "text": "已知函数f(x)=x-ln x-a，若f(x)有两个零点，求a的取值范围。"
+  },
+  {
+   "id": "t028",
+   "subject": "math",
+   "topics": [
+    "math.deriv.calc"
+   ],
+   "text": "求下列函数的导数：（1）y=x·sin x；（2）y=ln x/x。"
+  },
+  {
+   "id": "t029",
+   "subject": "math",
+   "topics": [
+    "math.deriv.notion"
+   ],
+   "text": "一物体的运动方程为s=t²+3，求该物体在t=2时的瞬时变化率。"
+  },
+  {
+   "id": "t030",
+   "subject": "math",
+   "topics": [
+    "math.trig.angle"
+   ],
+   "text": "已知扇形的圆心角为2弧度，弧长为4，则该扇形的面积为（　）"
+  },
+  {
+   "id": "t031",
+   "subject": "math",
+   "topics": [
+    "math.trig.identity"
+   ],
+   "text": "已知sinα+cosα=1/5，α∈(0,π)，求tanα的值。"
+  },
+  {
+   "id": "t032",
+   "subject": "math",
+   "topics": [
+    "math.trig.sumdiff"
+   ],
+   "text": "化简：sin 75°cos 15°+cos 75°sin 15°，并求cos 2α。"
+  },
+  {
+   "id": "t033",
+   "subject": "math",
+   "topics": [
+    "math.trig.graph"
+   ],
+   "text": "将函数y=sin 2x的图象向左平移π/6个单位，得到的函数解析式为（　）"
+  },
+  {
+   "id": "t034",
+   "subject": "math",
+   "topics": [
+    "math.trig.prop"
+   ],
+   "text": "函数f(x)=2sin(2x+π/6)的最小正周期是（　），单调递增区间是（　）"
+  },
+  {
+   "id": "t035",
+   "subject": "math",
+   "topics": [
+    "math.trig.def"
+   ],
+   "text": "已知角α的终边经过点P(3,-4)，则sinα=（　）；再用诱导公式求sin(π+α)。"
+  },
+  {
+   "id": "t036",
+   "subject": "math",
+   "topics": [
+    "math.tri.sine"
+   ],
+   "text": "在△ABC中，a=√3，b=1，A=60°，由正弦定理求角B。"
+  },
+  {
+   "id": "t037",
+   "subject": "math",
+   "topics": [
+    "math.tri.cosine"
+   ],
+   "text": "在△ABC中，内角A,B,C的对边分别为a,b,c，若a²=b²+c²-bc，则A=（　），用余弦定理求解。"
+  },
+  {
+   "id": "t038",
+   "subject": "math",
+   "topics": [
+    "math.tri.area"
+   ],
+   "text": "△ABC中，b=2，c=3，A=60°，则△ABC的面积为（　）"
+  },
+  {
+   "id": "t039",
+   "subject": "math",
+   "topics": [
+    "math.tri.apply"
+   ],
+   "text": "某船向正东航行，在A处测得灯塔C在北偏东60°方向，航行10海里后到B处，测得灯塔在北偏东30°，求灯塔与B的距离。"
+  },
+  {
+   "id": "t040",
+   "subject": "math",
+   "topics": [
+    "math.vec.dot"
+   ],
+   "text": "已知向量a=(1,2)，b=(x,1)，若a⊥b，则x=（　）；若夹角为45°呢？求数量积a·b。"
+  },
+  {
+   "id": "t041",
+   "subject": "math",
+   "topics": [
+    "math.vec.notion"
+   ],
+   "text": "已知向量a与b共线，且|a|=2，单位向量e与a同向，则a=（　）e。"
+  },
+  {
+   "id": "t042",
+   "subject": "math",
+   "topics": [
+    "math.vec.coord"
+   ],
+   "text": "已知向量a=(2,-1)，b=(-3,4)，求2a-b的坐标。"
+  },
+  {
+   "id": "t043",
+   "subject": "math",
+   "topics": [
+    "math.seq.arith"
+   ],
+   "text": "已知等差数列{a_n}中，a_1=2，公差d=3，则a_10=（　）"
+  },
+  {
+   "id": "t044",
+   "subject": "math",
+   "topics": [
+    "math.seq.geom"
+   ],
+   "text": "在等比数列{a_n}中，a_2=2，a_5=16，则公比q=（　）"
+  },
+  {
+   "id": "t045",
+   "subject": "math",
+   "topics": [
+    "math.seq.sum"
+   ],
+   "text": "已知数列{a_n}的通项a_n=1/(n(n+1))，求前n项和S_n（裂项相消）。"
+  },
+  {
+   "id": "t046",
+   "subject": "math",
+   "topics": [
+    "math.seq.sum"
+   ],
+   "text": "设b_n=n·2^n，求数列{b_n}的前n项和T_n（错位相减法）。"
+  },
+  {
+   "id": "t047",
+   "subject": "math",
+   "topics": [
+    "math.seq.general"
+   ],
+   "text": "已知数列{a_n}的前n项和S_n=n²+n，求通项公式a_n。"
+  },
+  {
+   "id": "t048",
+   "subject": "math",
+   "topics": [
+    "math.seq.recur"
+   ],
+   "text": "数列{a_n}满足a_1=1，a_{n+1}=2a_n+1，求a_n。"
+  },
+  {
+   "id": "t049",
+   "subject": "math",
+   "topics": [
+    "math.solid.dihedral"
+   ],
+   "text": "如图，在四棱锥P-ABCD中，PA⊥底面ABCD，ABCD为正方形，PA=AB，求二面角A-PB-C的大小。"
+  },
+  {
+   "id": "t050",
+   "subject": "math",
+   "topics": [
+    "math.solid.dihedral"
+   ],
+   "text": "在直三棱柱ABC-A₁B₁C₁中，AB⊥AC，求平面A₁BC与平面ABC所成二面角的余弦值。"
+  },
+  {
+   "id": "t051",
+   "subject": "math",
+   "topics": [
+    "math.solid.line_plane"
+   ],
+   "text": "在正方体ABCD-A₁B₁C₁D₁中，求直线BD₁与平面ABCD所成角的正弦值。"
+  },
+  {
+   "id": "t052",
+   "subject": "math",
+   "topics": [
+    "math.solid.angle_lines"
+   ],
+   "text": "在正四面体ABCD中，E为BC中点，求异面直线AE与BD所成角的余弦值。"
+  },
+  {
+   "id": "t053",
+   "subject": "math",
+   "topics": [
+    "math.solid.paral"
+   ],
+   "text": "如图，E，F分别是PC，PD的中点，求证：EF∥平面PAB。"
+  },
+  {
+   "id": "t054",
+   "subject": "math",
+   "topics": [
+    "math.solid.perp"
+   ],
+   "text": "在三棱锥P-ABC中，PA⊥平面ABC，AB⊥BC，求证：平面PAB⊥平面PBC。"
+  },
+  {
+   "id": "t055",
+   "subject": "math",
+   "topics": [
+    "math.solid.view"
+   ],
+   "text": "一个几何体的三视图如图所示，则该几何体的体积为（　）"
+  },
+  {
+   "id": "t056",
+   "subject": "math",
+   "topics": [
+    "math.solid.surface"
+   ],
+   "text": "圆锥的底面半径为3，母线长为5，则它的表面积为（　）"
+  },
+  {
+   "id": "t057",
+   "subject": "math",
+   "topics": [
+    "math.solid.sphere"
+   ],
+   "text": "已知三棱锥P-ABC的四个顶点都在球O的球面上，PA⊥平面ABC，求球O的表面积。"
+  },
+  {
+   "id": "t058",
+   "subject": "math",
+   "topics": [
+    "math.solid.dist"
+   ],
+   "text": "在棱长为2的正方体中，求点A到平面A₁BD的距离。"
+  },
+  {
+   "id": "t059",
+   "subject": "math",
+   "topics": [
+    "math.geo.ellipse"
+   ],
+   "text": "已知椭圆C：x²/a²+y²/b²=1(a>b>0)的离心率为√3/2，且过点(2,1)，求椭圆C的方程。"
+  },
+  {
+   "id": "t060",
+   "subject": "math",
+   "topics": [
+    "math.geo.hyperbola"
+   ],
+   "text": "已知双曲线x²/4-y²/b²=1的一条渐近线方程为y=√3x/2，求b及离心率。"
+  },
+  {
+   "id": "t061",
+   "subject": "math",
+   "topics": [
+    "math.geo.parabola"
+   ],
+   "text": "设抛物线y²=2px(p>0)的焦点为F，准线为l，过F的直线交抛物线于A，B两点，求证1/|AF|+1/|BF|为定值。"
+  },
+  {
+   "id": "t062",
+   "subject": "math",
+   "topics": [
+    "math.geo.circle"
+   ],
+   "text": "求经过点A(1,2)，B(3,4)，且圆心在x轴上的圆的方程。"
+  },
+  {
+   "id": "t063",
+   "subject": "math",
+   "topics": [
+    "math.geo.linecircle"
+   ],
+   "text": "已知直线l：kx-y+1=0与圆C：x²+y²=4相交于A，B两点，求弦长|AB|的最小值。"
+  },
+  {
+   "id": "t064",
+   "subject": "math",
+   "topics": [
+    "math.geo.line"
+   ],
+   "text": "已知直线l1：ax+2y+1=0与l2：x+(a-1)y-2=0平行，求a的值，以及两直线间的距离。"
+  },
+  {
+   "id": "t065",
+   "subject": "math",
+   "topics": [
+    "math.geo.fixed"
+   ],
+   "text": "已知椭圆C上两点，直线l与椭圆交于A，B，且OA⊥OB，证明直线l恒过定点。"
+  },
+  {
+   "id": "t066",
+   "subject": "math",
+   "topics": [
+    "math.geo.locus"
+   ],
+   "text": "已知点P到点F(1,0)的距离与它到直线x=-1的距离相等，求动点P的轨迹方程。"
+  },
+  {
+   "id": "t067",
+   "subject": "math",
+   "topics": [
+    "math.prob.classical"
+   ],
+   "text": "从1，2，3，4，5中任取两个不同的数，求其和为偶数的概率。"
+  },
+  {
+   "id": "t068",
+   "subject": "math",
+   "topics": [
+    "math.prob.cond"
+   ],
+   "text": "已知P(A)=0.5，P(AB)=0.3，求条件概率P(B|A)。"
+  },
+  {
+   "id": "t069",
+   "subject": "math",
+   "topics": [
+    "math.prob.dist"
+   ],
+   "text": "盒中有3个红球2个白球，从中任取3个，设取到红球的个数为X，求X的分布列和数学期望E(X)。"
+  },
+  {
+   "id": "t070",
+   "subject": "math",
+   "topics": [
+    "math.prob.binom"
+   ],
+   "text": "某射手每次射击命中率为0.8，独立重复射击5次，设命中次数为X，则X服从二项分布，求P(X≥4)。"
+  },
+  {
+   "id": "t071",
+   "subject": "math",
+   "topics": [
+    "math.prob.normal"
+   ],
+   "text": "已知随机变量X服从正态分布N(100，σ²)，P(X<90)=0.2，求P(90<X<110)。"
+  },
+  {
+   "id": "t072",
+   "subject": "math",
+   "topics": [
+    "math.prob.regress"
+   ],
+   "text": "某地区近5年的收入x与支出y的数据如下表，用最小二乘法求线性回归方程y^=bx+a，并预测。"
+  },
+  {
+   "id": "t073",
+   "subject": "math",
+   "topics": [
+    "math.prob.chi"
+   ],
+   "text": "为研究是否喜欢某运动与性别是否有关，随机调查100人，得2×2列联表，计算K²并判断是否有99%的把握。"
+  },
+  {
+   "id": "t074",
+   "subject": "math",
+   "topics": [
+    "math.prob.hist"
+   ],
+   "text": "某校随机抽取100名学生的成绩，得到频率分布直方图如图，估计这批学生成绩的中位数和平均数。"
+  },
+  {
+   "id": "t075",
+   "subject": "math",
+   "topics": [
+    "math.comb.binom"
+   ],
+   "text": "求(x-2/x)^6的展开式中常数项。"
+  },
+  {
+   "id": "t076",
+   "subject": "math",
+   "topics": [
+    "math.comb.perm"
+   ],
+   "text": "将5名学生分配到3个班，每班至少1人，共有多少种不同的分配方法？"
+  },
+  {
+   "id": "t077",
+   "subject": "math",
+   "topics": [
+    "math.cplx.notion"
+   ],
+   "text": "已知复数z=(1+i)/(1-i)，则z的共轭复数对应的虚部为（　）"
+  },
+  {
+   "id": "t078",
+   "subject": "math",
+   "topics": [
+    "math.cplx.geom"
+   ],
+   "text": "复数z=1+2i在复平面内对应的点位于第几象限？并求复数的模|z|。"
+  },
+  {
+   "id": "t079",
+   "subject": "math",
+   "topics": [
+    "math.coord.polar"
+   ],
+   "text": "在极坐标系中，已知曲线C的极坐标方程为ρ=4cosθ，化为直角坐标方程，并求极点到直线ρsinθ=2的距离。"
+  },
+  {
+   "id": "t080",
+   "subject": "math",
+   "topics": [
+    "math.coord.param"
+   ],
+   "text": "已知直线l的参数方程为x=1+t, y=2t（t为参数），曲线C的普通方程为y²=4x，求交点坐标。"
+  },
+  {
+   "id": "t081",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.uniform"
+   ],
+   "text": "一辆汽车以20 m/s的速度行驶，刹车后做匀减速直线运动，加速度大小为5 m/s²，求刹车后6 s内的位移。"
+  },
+  {
+   "id": "t082",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.free"
+   ],
+   "text": "从离地80 m高处自由下落一小球，g取10 m/s²，求小球落地时间和落地速度。"
+  },
+  {
+   "id": "t083",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.graph"
+   ],
+   "text": "如图所示是某物体做直线运动的v-t图像，求0~4 s内的位移和加速度。"
+  },
+  {
+   "id": "t084",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.chase"
+   ],
+   "text": "甲车以10 m/s的速度匀速行驶，乙车在其后由静止开始以2 m/s²加速追赶，经多长时间追上甲车？两车何时相距最远？"
+  },
+  {
+   "id": "t085",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.projectile"
+   ],
+   "text": "将一小球以10 m/s的初速度水平抛出，抛出点离地面高5 m，求落地点离抛出点的水平距离。"
+  },
+  {
+   "id": "t086",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.circular"
+   ],
+   "text": "如图，皮带传动装置中A、B两轮半径之比为2:1，求两轮边缘质点的角速度之比和线速度之比。"
+  },
+  {
+   "id": "t087",
+   "subject": "physics",
+   "topics": [
+    "physics.kin.relative"
+   ],
+   "text": "小船在静水中的速度为4 m/s，河宽120 m，水流速度为3 m/s，求小船渡河的最短时间。"
+  },
+  {
+   "id": "t088",
+   "subject": "physics",
+   "topics": [
+    "physics.force.equilibrium"
+   ],
+   "text": "如图，重为G的小球用轻绳悬挂并靠在光滑墙上处于静止状态，绳与墙夹角为θ，求绳的拉力和墙的支持力，对小球做受力分析。"
+  },
+  {
+   "id": "t089",
+   "subject": "physics",
+   "topics": [
+    "physics.force.dynamic"
+   ],
+   "text": "如图所示，用一轻绳将小球缓慢向上拉起的过程中，绳的拉力和斜面对球的支持力如何变化？"
+  },
+  {
+   "id": "t090",
+   "subject": "physics",
+   "topics": [
+    "physics.force.friction"
+   ],
+   "text": "质量为m的物体放在粗糙水平面上，动摩擦因数为μ，用水平力拉它刚好匀速运动，求滑动摩擦力大小，并说明最大静摩擦力。"
+  },
+  {
+   "id": "t091",
+   "subject": "physics",
+   "topics": [
+    "physics.force.types"
+   ],
+   "text": "一根轻弹簧原长10 cm，挂上0.5 kg物体后长度变为15 cm，求弹簧的劲度系数。"
+  },
+  {
+   "id": "t092",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.second"
+   ],
+   "text": "质量为2 kg的物体在水平拉力F=10 N作用下运动，所受阻力为4 N，求物体的加速度。"
+  },
+  {
+   "id": "t093",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.belt"
+   ],
+   "text": "如图，水平传送带以v=2 m/s匀速运行，将一小物块轻放在传送带左端，物块与传送带间动摩擦因数为0.2，求物块加速到与传送带共速所用时间。"
+  },
+  {
+   "id": "t094",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.board"
+   ],
+   "text": "质量为M的长木板静止在光滑水平面上，质量为m的小滑块以初速度v0滑上木板，二者间动摩擦因数为μ，求滑块不滑离木板的最小木板长度。"
+  },
+  {
+   "id": "t095",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.weight"
+   ],
+   "text": "某同学站在电梯里的体重计上，电梯加速上升时，体重计的示数大于其重力，这是超重现象，求加速度。"
+  },
+  {
+   "id": "t096",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.conn"
+   ],
+   "text": "如图，质量分别为m1、m2的两物块用轻绳连接放在光滑水平面上，用水平力F拉m1，用整体法和隔离法求绳中张力。"
+  },
+  {
+   "id": "t097",
+   "subject": "physics",
+   "topics": [
+    "physics.newton.incline"
+   ],
+   "text": "倾角为θ=30°的光滑斜面上，质量为m的物体由静止下滑，求下滑的加速度和经时间t的速度。"
+  },
+  {
+   "id": "t098",
+   "subject": "physics",
+   "topics": [
+    "physics.circ.vertical"
+   ],
+   "text": "轻绳拴着小球在竖直平面内做圆周运动，小球恰好通过最高点，求最高点速度和最低点绳的拉力。"
+  },
+  {
+   "id": "t099",
+   "subject": "physics",
+   "topics": [
+    "physics.circ.horizontal"
+   ],
+   "text": "质量为m的物块放在水平转盘上，距转轴r，最大静摩擦力为重力的0.5倍，求转盘转动的最大角速度。"
+  },
+  {
+   "id": "t100",
+   "subject": "physics",
+   "topics": [
+    "physics.circ.satellite"
+   ],
+   "text": "已知地球半径为R，表面重力加速度为g，求近地卫星的运行速度（第一宇宙速度）和同步卫星的周期关系。"
+  },
+  {
+   "id": "t101",
+   "subject": "physics",
+   "topics": [
+    "physics.circ.law"
+   ],
+   "text": "设某行星质量为M，半径为R，引力常量为G，求该行星表面的重力加速度，用万有引力定律和黄金代换。"
+  },
+  {
+   "id": "t102",
+   "subject": "physics",
+   "topics": [
+    "physics.energy.kinetic"
+   ],
+   "text": "质量为2 kg的物体从高5 m、倾角37°的斜面顶端由静止下滑，滑到底端时速度4 m/s，用动能定理求摩擦力做的功。"
+  },
+  {
+   "id": "t103",
+   "subject": "physics",
+   "topics": [
+    "physics.energy.mech"
+   ],
+   "text": "如图，小球从光滑圆弧轨道的A点由静止释放，只有重力做功，由机械能守恒求小球到最低点的速度。"
+  },
+  {
+   "id": "t104",
+   "subject": "physics",
+   "topics": [
+    "physics.energy.work"
+   ],
+   "text": "质量为1000 kg的汽车以额定功率60 kW在水平路面上行驶，阻力为2000 N，求汽车能达到的最大速度。"
+  },
+  {
+   "id": "t105",
+   "subject": "physics",
+   "topics": [
+    "physics.energy.spring"
+   ],
+   "text": "如图，轻弹簧一端固定，另一端连接物块，物块压缩弹簧后释放，求弹簧的弹性势能和物块的最大速度。"
+  },
+  {
+   "id": "t106",
+   "subject": "physics",
+   "topics": [
+    "physics.mom.collision"
+   ],
+   "text": "质量为m的小球A以速度v0与静止的质量为2m的小球B发生弹性碰撞，求碰后两球的速度。"
+  },
+  {
+   "id": "t107",
+   "subject": "physics",
+   "topics": [
+    "physics.mom.conserve"
+   ],
+   "text": "一枚炮弹在最高点爆炸成两块，一块沿原方向飞出，由动量守恒定律求另一块的速度。"
+  },
+  {
+   "id": "t108",
+   "subject": "physics",
+   "topics": [
+    "physics.mom.impulse"
+   ],
+   "text": "质量为0.2 kg的小球以6 m/s的速度撞墙后以4 m/s反弹，作用时间0.01 s，求墙对小球的冲量和平均作用力。"
+  },
+  {
+   "id": "t109",
+   "subject": "physics",
+   "topics": [
+    "physics.vib.shm"
+   ],
+   "text": "一弹簧振子做简谐运动，振幅为5 cm，周期为2 s，写出其振动方程，并求t=0.5 s时的回复力方向。"
+  },
+  {
+   "id": "t110",
+   "subject": "physics",
+   "topics": [
+    "physics.vib.wave"
+   ],
+   "text": "一列简谐横波沿x轴正方向传播，波速为4 m/s，波长为8 m，如图是t=0时的波动图像，求质点P的振动周期。"
+  },
+  {
+   "id": "t111",
+   "subject": "physics",
+   "topics": [
+    "physics.elec.coulomb"
+   ],
+   "text": "真空中两个相距为r的点电荷，电荷量分别为q和2q，求它们之间库仑力的大小，若距离变为2r呢？"
+  },
+  {
+   "id": "t112",
+   "subject": "physics",
+   "topics": [
+    "physics.elec.potential"
+   ],
+   "text": "如图，匀强电场中A、B两点的电势差U_AB=100 V，将电荷量为2×10^-6 C的正电荷从A移到B，求电场力做的功和电势能变化。"
+  },
+  {
+   "id": "t113",
+   "subject": "physics",
+   "topics": [
+    "physics.elec.motion"
+   ],
+   "text": "质量为m、电荷量为q的带电粒子由静止经加速电压U1加速后，垂直射入偏转电场，求粒子的偏转位移。"
+  },
+  {
+   "id": "t114",
+   "subject": "physics",
+   "topics": [
+    "physics.elec.cap"
+   ],
+   "text": "平行板电容器充电后与电源断开，将两极板间距离增大，则电容、电压、板间场强如何变化？"
+  },
+  {
+   "id": "t115",
+   "subject": "physics",
+   "topics": [
+    "physics.dc.emf"
+   ],
+   "text": "如图，电源电动势E=6 V，内阻r=1 Ω，外电阻R=5 Ω，求闭合电路中的电流和路端电压。"
+  },
+  {
+   "id": "t116",
+   "subject": "physics",
+   "topics": [
+    "physics.dc.circuit"
+   ],
+   "text": "如图所示电路中，闭合开关后将滑动变阻器的滑片向右移动，电流表和电压表的示数如何变化？"
+  },
+  {
+   "id": "t117",
+   "subject": "physics",
+   "topics": [
+    "physics.dc.exp"
+   ],
+   "text": "在测定一节干电池的电动势和内阻的实验中，用伏安法，画出U-I图线，求电动势和内阻。"
+  },
+  {
+   "id": "t118",
+   "subject": "physics",
+   "topics": [
+    "physics.mag.lorentz"
+   ],
+   "text": "质量为m、电荷量为q的粒子以速度v垂直射入匀强磁场B，做匀速圆周运动，求轨道半径和周期，并画出轨迹圆心。"
+  },
+  {
+   "id": "t119",
+   "subject": "physics",
+   "topics": [
+    "physics.mag.ampere"
+   ],
+   "text": "如图，质量为m的金属棒放在倾斜导轨上，通入电流I，加垂直导轨平面的匀强磁场，棒恰好静止，求安培力的大小。"
+  },
+  {
+   "id": "t120",
+   "subject": "physics",
+   "topics": [
+    "physics.mag.compound"
+   ],
+   "text": "回旋加速器中，粒子在磁场中做圆周运动，在电场中加速，求粒子最终获得的最大动能。"
+  },
+  {
+   "id": "t121",
+   "subject": "physics",
+   "topics": [
+    "physics.induct.motional"
+   ],
+   "text": "如图，间距为L的平行光滑金属导轨处在匀强磁场B中，导体棒ab以速度v切割磁感线，求感应电动势和ab棒受到的安培力。"
+  },
+  {
+   "id": "t122",
+   "subject": "physics",
+   "topics": [
+    "physics.induct.lenz"
+   ],
+   "text": "条形磁铁向下插入闭合线圈的过程中，由楞次定律判断线圈中感应电流的方向。"
+  },
+  {
+   "id": "t123",
+   "subject": "physics",
+   "topics": [
+    "physics.induct.faraday"
+   ],
+   "text": "如图，面积为S的线圈放在匀强磁场中，磁感应强度B随时间均匀变化，求线圈中感应电动势的大小。"
+  },
+  {
+   "id": "t124",
+   "subject": "physics",
+   "topics": [
+    "physics.ac.transformer"
+   ],
+   "text": "理想变压器原线圈匝数n1=1100，副线圈匝数n2=110，原线圈电压220 V，求副线圈的电压和电流之比。"
+  },
+  {
+   "id": "t125",
+   "subject": "physics",
+   "topics": [
+    "physics.opt.refraction"
+   ],
+   "text": "一束光从空气射入某种玻璃砖，入射角为60°，折射角为30°，求玻璃的折射率。"
+  },
+  {
+   "id": "t126",
+   "subject": "physics",
+   "topics": [
+    "physics.opt.wave"
+   ],
+   "text": "在双缝干涉实验中，双缝间距为d，双缝到屏的距离为L，测得条纹间距，求光波波长。"
+  },
+  {
+   "id": "t127",
+   "subject": "physics",
+   "topics": [
+    "physics.mod.photo"
+   ],
+   "text": "用频率为ν的光照射某金属，发生光电效应，逸出功为W0，求光电子的最大初动能和遏止电压。"
+  },
+  {
+   "id": "t128",
+   "subject": "physics",
+   "topics": [
+    "physics.mod.nuclear"
+   ],
+   "text": "某放射性元素的半衰期为5天，经过15天，剩余质量为原来的几分之几？写出α衰变方程。"
+  },
+  {
+   "id": "t129",
+   "subject": "physics",
+   "topics": [
+    "physics.mod.atom"
+   ],
+   "text": "氢原子从n=3能级跃迁到n=2能级辐射光子，求光子能量，一群氢原子处于n=4能级最多能辐射几种频率的光？"
+  },
+  {
+   "id": "t130",
+   "subject": "physics",
+   "topics": [
+    "physics.therm.gas"
+   ],
+   "text": "如图，导热气缸内用活塞封闭一定质量的理想气体，缓慢加热，由理想气体状态方程求气体末状态的体积。"
+  },
+  {
+   "id": "t131",
+   "subject": "physics",
+   "topics": [
+    "physics.therm.law1"
+   ],
+   "text": "一定质量的理想气体吸收热量200 J，同时对外界做功120 J，由热力学第一定律求内能的变化。"
+  },
+  {
+   "id": "t132",
+   "subject": "physics",
+   "topics": [
+    "physics.therm.molecular"
+   ],
+   "text": "在油膜法估测分子直径的实验中，一滴油酸酒精溶液含纯油酸的体积为V，形成的单分子油膜面积为S，求分子直径。"
+  },
+  {
+   "id": "t133",
+   "subject": "physics",
+   "topics": [
+    "physics.exp.measure"
+   ],
+   "text": "用游标卡尺测量某工件的长度，游标尺为20分度，读数为多少？再用螺旋测微器测直径。"
+  },
+  {
+   "id": "t134",
+   "subject": "physics",
+   "topics": [
+    "physics.exp.tape"
+   ],
+   "text": "在“探究小车速度随时间变化的规律”实验中，打点计时器所用交流电频率为50 Hz，纸带上相邻计数点间还有4个点，求计数点2的瞬时速度。"
+  },
+  {
+   "id": "t135",
+   "subject": "physics",
+   "topics": [
+    "physics.exp.newton2"
+   ],
+   "text": "在探究加速度与力、质量的关系实验中，为什么要平衡摩擦力？并要求砂桶质量远小于小车质量。"
+  },
+  {
+   "id": "t136",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.ion"
+   ],
+   "text": "下列离子方程式书写正确的是（　）A.铁与稀硫酸反应 B.碳酸钙与盐酸反应 C.…。"
+  },
+  {
+   "id": "t137",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.ion"
+   ],
+   "text": "在强酸性溶液中能大量共存的离子组是（　）"
+  },
+  {
+   "id": "t138",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.redox"
+   ],
+   "text": "反应3Cu+8HNO3=3Cu(NO3)2+2NO↑+4H2O中，氧化剂是（　），还原剂是（　），转移电子的物质的量为（　）"
+  },
+  {
+   "id": "t139",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.mole"
+   ],
+   "text": "设N_A为阿伏加德罗常数的值，下列说法正确的是（　）：标准状况下22.4 L CO2含有的分子数为N_A。"
+  },
+  {
+   "id": "t140",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.conc"
+   ],
+   "text": "配制250 mL 0.1 mol/L的NaCl溶液，需要用容量瓶定容，称量NaCl的质量为多少？"
+  },
+  {
+   "id": "t141",
+   "subject": "chem",
+   "topics": [
+    "chem.basic.classify"
+   ],
+   "text": "下列分散系中，能产生丁达尔效应的是（　）A.胶体 B.溶液 C.浊液"
+  },
+  {
+   "id": "t142",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.alkali"
+   ],
+   "text": "将Na2O2投入水中，反应的化学方程式为（　），并说明碳酸钠与碳酸氢钠的鉴别方法。"
+  },
+  {
+   "id": "t143",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.al"
+   ],
+   "text": "向AlCl3溶液中逐滴加入NaOH溶液至过量，现象是先产生白色沉淀Al(OH)3后沉淀溶解，写出离子方程式。"
+  },
+  {
+   "id": "t144",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.fe"
+   ],
+   "text": "检验Fe2+溶液中是否含有Fe3+，可滴入KSCN溶液；写出FeCl3溶液与铜反应的化学方程式。"
+  },
+  {
+   "id": "t145",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.cl"
+   ],
+   "text": "实验室用MnO2与浓盐酸反应制取氯气，Cl2与NaOH溶液反应可制得84消毒液，写出有关方程式。"
+  },
+  {
+   "id": "t146",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.s"
+   ],
+   "text": "浓硫酸与铜加热反应生成SO2，SO2使品红褪色体现了什么性质？并检验SO4^2-。"
+  },
+  {
+   "id": "t147",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.n"
+   ],
+   "text": "氨气的实验室制法：2NH4Cl+Ca(OH)2=△=CaCl2+2NH3↑+2H2O，说明收集方法和尾气处理，以及NH3的催化氧化。"
+  },
+  {
+   "id": "t148",
+   "subject": "chem",
+   "topics": [
+    "chem.inorg.flow"
+   ],
+   "text": "某工厂以废催化剂为原料回收金属，工艺流程如下：酸浸→过滤得滤渣和滤液→萃取→结晶。回答：滤渣的主要成分是什么？"
+  },
+  {
+   "id": "t149",
+   "subject": "chem",
+   "topics": [
+    "chem.struct.atom"
+   ],
+   "text": "写出基态Fe原子的核外电子排布式，并指出其价电子排布和未成对电子数。"
+  },
+  {
+   "id": "t150",
+   "subject": "chem",
+   "topics": [
+    "chem.struct.periodic"
+   ],
+   "text": "X、Y、Z、W为短周期主族元素，原子序数依次增大，同周期元素原子半径逐渐减小，比较它们的非金属性强弱。"
+  },
+  {
+   "id": "t151",
+   "subject": "chem",
+   "topics": [
+    "chem.struct.shape"
+   ],
+   "text": "用价层电子对互斥理论判断NH3分子的空间构型，中心原子的杂化方式是sp3，键角约为107°。"
+  },
+  {
+   "id": "t152",
+   "subject": "chem",
+   "topics": [
+    "chem.struct.crystal"
+   ],
+   "text": "某晶体的晶胞结构如图，求晶胞中含有的原子数和该晶体的配位数，若晶胞参数为a pm，计算晶体密度。"
+  },
+  {
+   "id": "t153",
+   "subject": "chem",
+   "topics": [
+    "chem.struct.bond"
+   ],
+   "text": "比较H2O和H2S沸点高低，从氢键和分子间作用力角度解释；CO2中含有几个σ键和π键？"
+  },
+  {
+   "id": "t154",
+   "subject": "chem",
+   "topics": [
+    "chem.react.energy"
+   ],
+   "text": "已知反应N2(g)+3H2(g)⇌2NH3(g) ΔH=-92 kJ/mol，写出热化学方程式并利用盖斯定律计算另一反应的焓变。"
+  },
+  {
+   "id": "t155",
+   "subject": "chem",
+   "topics": [
+    "chem.react.rate"
+   ],
+   "text": "在2 L密闭容器中，反应2A(g)+B(g)=3C(g)，开始时A为4 mol，2 min后为2 mol，求v(A)，单位mol/(L·min)。"
+  },
+  {
+   "id": "t156",
+   "subject": "chem",
+   "topics": [
+    "chem.react.equil"
+   ],
+   "text": "对于可逆反应N2+3H2⇌2NH3，一定条件下达到平衡状态的标志是（　），升高温度平衡如何移动，勒夏特列原理。"
+  },
+  {
+   "id": "t157",
+   "subject": "chem",
+   "topics": [
+    "chem.react.kconst"
+   ],
+   "text": "某温度下，反应CO(g)+H2O(g)⇌CO2(g)+H2(g)的平衡常数K=1，起始浓度均为1 mol/L，用三段式求平衡时CO的转化率。"
+  },
+  {
+   "id": "t158",
+   "subject": "chem",
+   "topics": [
+    "chem.react.ph"
+   ],
+   "text": "常温下，将pH=2的盐酸与pH=12的NaOH溶液等体积混合，求混合后溶液的pH，已知Kw=1×10^-14。"
+  },
+  {
+   "id": "t159",
+   "subject": "chem",
+   "topics": [
+    "chem.react.ionic"
+   ],
+   "text": "0.1 mol/L的醋酸溶液中存在电离平衡，加水稀释，电离常数Ka不变，c(H+)如何变化？"
+  },
+  {
+   "id": "t160",
+   "subject": "chem",
+   "topics": [
+    "chem.react.hydrolysis"
+   ],
+   "text": "Na2CO3溶液呈碱性的原因，用离子方程式表示其水解，并说明加热对水解平衡的影响。"
+  },
+  {
+   "id": "t161",
+   "subject": "chem",
+   "topics": [
+    "chem.react.ionconc"
+   ],
+   "text": "0.1 mol/L的NH4Cl溶液中各离子浓度由大到小的顺序为（　），并写出电荷守恒和物料守恒式。"
+  },
+  {
+   "id": "t162",
+   "subject": "chem",
+   "topics": [
+    "chem.react.ksp"
+   ],
+   "text": "已知Ksp(AgCl)=1.8×10^-10，Ksp(AgI)=8.5×10^-17，向AgCl沉淀中加入KI溶液会发生什么？属于沉淀转化。"
+  },
+  {
+   "id": "t163",
+   "subject": "chem",
+   "topics": [
+    "chem.react.titration"
+   ],
+   "text": "用0.1000 mol/L的NaOH标准溶液滴定未知浓度的盐酸，选用酚酞作指示剂，滴定终点的现象是什么？"
+  },
+  {
+   "id": "t164",
+   "subject": "chem",
+   "topics": [
+    "chem.react.galvanic"
+   ],
+   "text": "如图是一种锂离子电池，放电时正极反应式为LiCoO2+…，写出负极的电极反应式，并指出电子的流向。"
+  },
+  {
+   "id": "t165",
+   "subject": "chem",
+   "topics": [
+    "chem.react.electrolysis"
+   ],
+   "text": "用惰性电极电解饱和食盐水，阳极和阴极分别发生什么反应？写出总的电解化学方程式。"
+  },
+  {
+   "id": "t166",
+   "subject": "chem",
+   "topics": [
+    "chem.react.corrosion"
+   ],
+   "text": "钢铁在潮湿的空气中发生吸氧腐蚀，写出正极反应式，并说明牺牲阳极的阴极保护法的原理。"
+  },
+  {
+   "id": "t167",
+   "subject": "chem",
+   "topics": [
+    "chem.org.hydrocarbon"
+   ],
+   "text": "乙烯与溴的四氯化碳溶液发生加成反应的方程式为（　），甲烷与氯气在光照下的取代反应有哪几种产物？"
+  },
+  {
+   "id": "t168",
+   "subject": "chem",
+   "topics": [
+    "chem.org.alcohol"
+   ],
+   "text": "乙醇在铜催化下被氧化为乙醛的化学方程式，乙醇与钠反应放出氢气，并写出苯酚与溴水的反应。"
+  },
+  {
+   "id": "t169",
+   "subject": "chem",
+   "topics": [
+    "chem.org.acid"
+   ],
+   "text": "乙酸与乙醇在浓硫酸加热下发生酯化反应，写出方程式，并说明饱和碳酸钠溶液的作用。"
+  },
+  {
+   "id": "t170",
+   "subject": "chem",
+   "topics": [
+    "chem.org.isomer"
+   ],
+   "text": "分子式为C4H8O2的有机物属于酯的同分异构体有几种？核磁共振氢谱有两组峰的是哪个结构简式？"
+  },
+  {
+   "id": "t171",
+   "subject": "chem",
+   "topics": [
+    "chem.org.synth"
+   ],
+   "text": "有机推断：A的分子式为C2H4，A→B→C，已知信息，写出C的结构简式、反应类型，并设计由A合成乙酸乙酯的合成路线。"
+  },
+  {
+   "id": "t172",
+   "subject": "chem",
+   "topics": [
+    "chem.org.biomol"
+   ],
+   "text": "淀粉水解的最终产物是葡萄糖，写出验证淀粉水解程度的实验，并说明蛋白质的盐析和变性的区别。"
+  },
+  {
+   "id": "t173",
+   "subject": "chem",
+   "topics": [
+    "chem.exp.gas"
+   ],
+   "text": "如图是实验室制取并收集氯气的装置，写出发生装置中的反应、收集方法和尾气处理。"
+  },
+  {
+   "id": "t174",
+   "subject": "chem",
+   "topics": [
+    "chem.exp.sep"
+   ],
+   "text": "某混合物含少量杂质，要分离提纯，可采用的方法是（　）A.蒸馏 B.萃取分液 C.过滤 D.重结晶"
+  },
+  {
+   "id": "t175",
+   "subject": "chem",
+   "topics": [
+    "chem.exp.quant"
+   ],
+   "text": "为测定某样品中碳酸钠的质量分数，称取a g样品，加入过量盐酸，测定生成CO2的体积，计算样品纯度。"
+  },
+  {
+   "id": "t176",
+   "subject": "chem",
+   "topics": [
+    "chem.calc.stoich"
+   ],
+   "text": "将一定量的Fe和Cu的混合物与足量稀硝酸反应，用电子守恒（守恒法）求Fe的物质的量，产率按关系式计算。"
+  },
+  {
+   "id": "t177",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.molecule"
+   ],
+   "text": "下列关于蛋白质和核酸的叙述，正确的是（　）：氨基酸通过肽键脱水缩合形成蛋白质，核苷酸是核酸的基本单位。"
+  },
+  {
+   "id": "t178",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.structure"
+   ],
+   "text": "下列关于线粒体、叶绿体和核糖体的叙述中，错误的是（　）。"
+  },
+  {
+   "id": "t179",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.transport"
+   ],
+   "text": "将洋葱表皮细胞置于0.3 g/mL蔗糖溶液中发生质壁分离，说明细胞通过渗透作用失水；比较自由扩散与主动运输。"
+  },
+  {
+   "id": "t180",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.enzyme"
+   ],
+   "text": "如图表示酶活性与温度和pH的关系，据图分析酶的最适温度，并说明酶与无机催化剂相比的特性，ATP的结构简式。"
+  },
+  {
+   "id": "t181",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.resp"
+   ],
+   "text": "酵母菌在有氧和无氧条件下均可进行细胞呼吸，比较两种条件下O2的消耗量与CO2的释放量，写出无氧呼吸产生酒精的反应。"
+  },
+  {
+   "id": "t182",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.photo"
+   ],
+   "text": "如图表示光照强度对某植物净光合速率的影响，解释光补偿点和光饱和点，光反应产生的[H]和ATP用于暗反应中C3的还原。"
+  },
+  {
+   "id": "t183",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.cycle"
+   ],
+   "text": "如图为某动物细胞有丝分裂过程中染色体数目变化曲线，判断细胞周期各时期，间期的主要变化是什么？"
+  },
+  {
+   "id": "t184",
+   "subject": "bio",
+   "topics": [
+    "bio.cell.diff"
+   ],
+   "text": "下列关于细胞分化、衰老、凋亡和癌变的叙述，正确的是（　）：癌细胞的原癌基因发生突变。"
+  },
+  {
+   "id": "t185",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.meiosis"
+   ],
+   "text": "如图为某雄性动物减数分裂不同时期的细胞，判断初级精母细胞和次级精母细胞，同源染色体联会形成四分体。"
+  },
+  {
+   "id": "t186",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.mendel1"
+   ],
+   "text": "豌豆的高茎（D）对矮茎（d）为显性，杂合高茎自交，F1中高茎与矮茎的比例是多少？用分离定律并通过测交验证。"
+  },
+  {
+   "id": "t187",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.mendel2"
+   ],
+   "text": "黄色圆粒豌豆YyRr自交，两对相对性状的遗传遵循自由组合定律，F2的表现型比例为9:3:3:1，求双杂合子的比例。"
+  },
+  {
+   "id": "t188",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.sex"
+   ],
+   "text": "红绿色盲是伴X染色体隐性遗传病，一对表现正常的夫妇生下一个色盲儿子，求再生一个色盲女孩的概率。"
+  },
+  {
+   "id": "t189",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.pedigree"
+   ],
+   "text": "如图是某家族甲病的系谱图，Ⅰ-1与Ⅰ-2正常，生下患病女儿Ⅱ-1，判断遗传方式，求Ⅱ-2与Aa女性结婚生患病孩子的概率。"
+  },
+  {
+   "id": "t190",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.dna"
+   ],
+   "text": "已知DNA分子中一条链的A+T占该链碱基的40%，根据碱基互补配对求整个DNA中G的比例；DNA复制是半保留复制。"
+  },
+  {
+   "id": "t191",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.express"
+   ],
+   "text": "如图表示遗传信息的转录和翻译过程，mRNA上的密码子与tRNA上的反密码子配对，写出中心法则。"
+  },
+  {
+   "id": "t192",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.evidence"
+   ],
+   "text": "赫尔希和蔡斯用35S和32P标记噬菌体侵染大肠杆菌，证明DNA是遗传物质，分析上清液和沉淀物的放射性。"
+  },
+  {
+   "id": "t193",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.mutation"
+   ],
+   "text": "基因突变是指DNA分子中发生碱基对的替换、增添或缺失，而基因重组发生在减数分裂过程中的交叉互换。"
+  },
+  {
+   "id": "t194",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.chrom"
+   ],
+   "text": "用秋水仙素处理二倍体西瓜幼苗得到四倍体，再与二倍体杂交得到三倍体无子西瓜，属于什么变异？"
+  },
+  {
+   "id": "t195",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.population"
+   ],
+   "text": "某种群中基因型AA占30%，Aa占60%，aa占10%，求A的基因频率，若随机交配（哈代-温伯格），下一代aa的频率。"
+  },
+  {
+   "id": "t196",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.evolution"
+   ],
+   "text": "关于现代生物进化理论，下列叙述正确的是（　）：自然选择决定进化方向，隔离是物种形成的必要条件。"
+  },
+  {
+   "id": "t197",
+   "subject": "bio",
+   "topics": [
+    "bio.genetic.breeding"
+   ],
+   "text": "欲获得纯合的优良品种，可用单倍体育种或杂交育种，比较两种育种方法的原理和优缺点。"
+  },
+  {
+   "id": "t198",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.neuro"
+   ],
+   "text": "如图为突触结构示意图，兴奋在突触处只能单向传递的原因是神经递质只能由突触前膜释放，作用于后膜。"
+  },
+  {
+   "id": "t199",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.hormone"
+   ],
+   "text": "血糖浓度升高时，胰岛B细胞分泌胰岛素增加，而胰高血糖素的作用相反，说明血糖调节是什么调节？"
+  },
+  {
+   "id": "t200",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.immune"
+   ],
+   "text": "机体再次接触相同抗原时，记忆细胞迅速增殖分化为浆细胞，产生大量抗体，属于体液免疫还是细胞免疫？"
+  },
+  {
+   "id": "t201",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.plant"
+   ],
+   "text": "将植物幼苗水平放置，根向地生长而茎背地生长，说明生长素的作用具有两重性，并分析顶端优势。"
+  },
+  {
+   "id": "t202",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.internal"
+   ],
+   "text": "人体内环境包括血浆、组织液和淋巴，下列物质属于内环境成分的是（　），内环境稳态的意义是什么？"
+  },
+  {
+   "id": "t203",
+   "subject": "bio",
+   "topics": [
+    "bio.homeo.thermo"
+   ],
+   "text": "寒冷环境中，人体通过下丘脑体温调节中枢使产热增加、散热减少；大量饮水后抗利尿激素分泌减少，维持水盐平衡。"
+  },
+  {
+   "id": "t204",
+   "subject": "bio",
+   "topics": [
+    "bio.eco.population"
+   ],
+   "text": "某种群的数量增长曲线呈S型，当种群数量达到K/2时增长速率最大；用标记重捕法调查种群密度，计算数量。"
+  },
+  {
+   "id": "t205",
+   "subject": "bio",
+   "topics": [
+    "bio.eco.energy"
+   ],
+   "text": "如图为某生态系统能量流动示意图，若第一营养级同化量为1000 J，传递效率为10%~20%，求第三营养级获得的能量范围。"
+  },
+  {
+   "id": "t206",
+   "subject": "bio",
+   "topics": [
+    "bio.eco.structure"
+   ],
+   "text": "某生态系统的食物网如下，写出最长的一条食物链，指出生产者、初级消费者，若蛇的数量减少，鹰的数量如何变化？"
+  },
+  {
+   "id": "t207",
+   "subject": "bio",
+   "topics": [
+    "bio.eco.community"
+   ],
+   "text": "在一块弃耕农田上发生的演替属于次生演替，比较群落的垂直结构和水平结构，以及竞争、捕食等种间关系。"
+  },
+  {
+   "id": "t208",
+   "subject": "bio",
+   "topics": [
+    "bio.eco.cycle"
+   ],
+   "text": "碳循环中，碳在生物群落与无机环境之间以CO2形式循环，大气中CO2增多引起温室效应，说明碳中和的意义。"
+  },
+  {
+   "id": "t209",
+   "subject": "bio",
+   "topics": [
+    "bio.biotech.gene"
+   ],
+   "text": "基因工程的操作中，用限制酶切割目的基因和质粒，用DNA连接酶连接形成重组DNA，再导入大肠杆菌；PCR扩增需要引物。"
+  },
+  {
+   "id": "t210",
+   "subject": "bio",
+   "topics": [
+    "bio.biotech.culture"
+   ],
+   "text": "微生物培养基的灭菌用高压蒸汽灭菌，用稀释涂布平板法接种，统计菌落数时为什么要选取30~300个菌落的平板？"
+  },
+  {
+   "id": "t211",
+   "subject": "bio",
+   "topics": [
+    "bio.biotech.plant"
+   ],
+   "text": "植物组织培养时，外植体经脱分化形成愈伤组织，再分化形成幼苗，说明植物细胞具有全能性。"
+  },
+  {
+   "id": "t212",
+   "subject": "bio",
+   "topics": [
+    "bio.biotech.animal"
+   ],
+   "text": "制备单克隆抗体时，将B淋巴细胞与骨髓瘤细胞融合形成杂交瘤细胞，并进行动物细胞培养。"
+  },
+  {
+   "id": "t213",
+   "subject": "bio",
+   "topics": [
+    "bio.biotech.ferment"
+   ],
+   "text": "制作果酒、果醋和泡菜利用的微生物分别是酵母菌、醋酸杆菌和乳酸菌，说明发酵条件的差异。"
+  },
+  {
+   "id": "t214",
+   "subject": "bio",
+   "topics": [
+    "bio.exp.pigment"
+   ],
+   "text": "在绿叶中色素的提取和分离实验中，用无水乙醇提取色素，纸层析后滤纸条上从上到下第三条色素带是什么颜色？"
+  },
+  {
+   "id": "t215",
+   "subject": "bio",
+   "topics": [
+    "bio.exp.detect"
+   ],
+   "text": "检测生物组织中的还原糖用斐林试剂水浴加热出现砖红色沉淀，检测蛋白质用双缩脲试剂呈紫色。"
+  },
+  {
+   "id": "t216",
+   "subject": "bio",
+   "topics": [
+    "bio.exp.design"
+   ],
+   "text": "为探究某种植物激素对种子萌发的影响，请写出实验思路，指出自变量、因变量和无关变量，并设置对照组。"
+  }
+ ]
+}
