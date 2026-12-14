@@ -193,6 +193,9 @@ def test_compact_options_and_stem_excerpts():
     assert excerpt(q1.text, 120, has_options=True) == "1. 已知集合A={x|x^2<4}，则A∩N=（  ）"
     assert excerpt(q2.text, 5, has_options=True) == "2. 复数"
     assert excerpt(q2.text, 120) == q2.text  # without options nothing is cut
+    ocr = "1．已知直线l⊥平面α，下列命题正确的是（）\nA．若α∥β，则l⊥mB．若α⊥β，则l∥m\nC．若l∥m，则α∥βD．若l⊥m"
+    assert options_start(ocr) is None  # B and D are glued to the text before them: no clean run
+    assert excerpt(ocr, 120, has_options=True) == "1．已知直线l⊥平面α，下列命题正确的是（）"  # ingest found the options
     assert options_start("1. 求 x 的值") is None
     assert options_start("A.1 B.2") == 0 and excerpt("A.1 B.2", 120, has_options=True) == "A.1 B.2"  # no stem: keep
 

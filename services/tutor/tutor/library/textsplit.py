@@ -134,6 +134,14 @@ def _option_run(text: str) -> list[tuple[str, int, int]]:
     return run if len(run) >= 2 else []
 
 
+def _offsets(text: str) -> list[tuple[int, str]]:
+    out, pos = [], 0
+    for line in text.split("\n"):
+        out.append((pos, line))
+        pos += len(line) + 1
+    return out
+
+
 def options_start(text: str) -> int | None:
     """Where the options of a choice question begin in its text (None without options): the excerpt of a question
     is its stem, the options are shown on their own."""
@@ -143,8 +151,11 @@ def options_start(text: str) -> int | None:
 
 def excerpt(text: str, limit: int, *, has_options: bool = False) -> str:
     """The first ``limit`` characters of a question's text, without its options when it has some."""
-    if has_options:
+    if has_options:  # the options are known (ingest's split): an 「A.」 marker is enough when the run is not clean
         cut = options_start(text)
+        if cut is None:
+            cut = next((pos + m.start(1) for pos, line in _offsets(text) for m in OPTION.finditer(fold(line))
+                        if m.group(1) == "A"), None)
         if cut is not None:
             stem = text[:cut].rstrip()
             if stem:
