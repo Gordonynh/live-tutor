@@ -46,7 +46,7 @@ def _meta(run: Run) -> dict:
 def _requests(chat: FakeChat) -> dict[str, list]:
     out: dict[str, list] = {}
     for c in chat.calls:
-        out.setdefault(v05.classify(c.system), []).append(c)
+        out.setdefault(v05.classify(c.system, c.messages), []).append(c)
     return out
 
 

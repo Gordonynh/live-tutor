@@ -243,7 +243,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段；2026-12-13 首段提前后的整套复测，第 31 条；2026-12-13 首段关键路径，第 30 条；2026-12-13 整套 12 题真实复测，第 29 条；2026-12-13 圆锥停课、规则 2 结构数、收尾句说答案，第 28 条；2026-12-13 第 5 阶段，第 24 条；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
+## 11 落地状态（2026-12-12，第 0、1 阶段；2026-12-14 qa 读 stanza 的前缀缓存，第 32 条；2026-12-13 首段提前后的整套复测，第 31 条；2026-12-13 首段关键路径，第 30 条；2026-12-13 整套 12 题真实复测，第 29 条；2026-12-13 圆锥停课、规则 2 结构数、收尾句说答案，第 28 条；2026-12-13 第 5 阶段，第 24 条；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -259,7 +259,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 1. **`task` 角色提前到第 0 阶段**（用户决定）。自动选择：Anthropic 兼容连接上的小模型（`haiku`、`-flash`、`-mini`、`-lite`、`-air`、`-turbo`）→ 百炼上不带日期的 `qwen*-flash` / `qwen*-turbo`（版本高的优先）→ `lesson_writer` 的模型。`ModelRequest.role` 加了 `analyze`、`review` 映射到 `task`；hub 不认识 `task` 时 `ProviderModel` 也退回 `lesson_writer`。第 1 阶段还没有调用走 `task`（A / F 在第 2、4 阶段）。
 2. **stanza 严格一段过了再写下一段**，不做「草稿一到就发下一段」（§4.3、§10 第 3 条选了更省的那种）。检查只要几十毫秒、配音在发布链里并行，代价很小。
 3. **课纲被丢掉（`scheme_dropped`）时不按默认分段**，整课走旧的流式请求：没有课纲就没有可以逐段校验的 id 和 brief，默认分段会多出大量 id 不符的修复。`meta.json` 的 `harness.legacy_script` 标出这种情况。
-4. **qa 请求和 stanza 请求共用第一条 user 的文字，但 system 不同**（`qa@v1` 和 `stanza@v1`），厂商的前缀缓存连 system 一起算，所以 qa 读不到 stanza 写进去的缓存；qa 一节课只有一次，多付约一次前缀写入。§4.2 里「D / E 共享前缀」的说法按这个理解。
+4. **qa 请求和 stanza 请求共用第一条 user 的文字，但 system 不同**（`qa@v1` 和 `stanza@v1`），厂商的前缀缓存连 system 一起算，所以 qa 读不到 stanza 写进去的缓存；qa 一节课只有一次，多付约一次前缀写入。§4.2 里「D / E 共享前缀」的说法按这个理解。（第 32 条起 qa 用 stanza 的 system，读得到了。）
 5. **预算默认值放宽**：墙钟 12 分钟（设计 8 分钟；按段串行写、每段有思考，没测过之前不想让 `--real` 对比因为墙钟被截成 `prep_tail`）；单次超时 fig / scheme 300 s、stanza / qa 180 s（设计 180 / 120 s：今天一次 fig 回答约 1.5 万输出 token，60 token/s 要 250 s）。调用数 24、输出 12 万、输入 40 万照设计。都能用 `LT_PREP_BUDGET="calls=… output=… input=… wall=…"` 改。
 6. **输出上限** stanza 8K、qa 10K（设计 6K / 8K）：思考算在上限里，截断要多付一次重写。
 7. **重写（fresh）只检查一次、不再修**（宽松检查，等于最后一次尝试）。所以一段最多 1 + 2 + 1 = 4 次调用。
@@ -346,7 +346,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - **先看已有的两层缓存够不够**：课程缓存（`cache.json`）只管整课命中。回答缓存（`data/cache/model/<sha>.txt`）逐字节重放发过的请求：A / B / C（analyze、fig、scheme）的请求和修复轮只取决于它们的输入，输入没变就全部命中，**这三步不另做步骤缓存**。D / E 不一样：stanza 请求的第一条 user 带**整份课纲**（qa 请求也是），课纲改一段，所有 stanza 请求都变，回答缓存连改动之前的段也全部落空——缺的只是这一块，所以只做 D / E。
     - **键**（`HarnessRun._unit_key`）：stanza 提示词 id、写稿模型、effort / 输出上限、渲染后的 system、**课纲截到本段为止**的共享前缀、本段第一次草稿会收到的 `stanza_task`（本段课纲条目、上一段正文、板上已有、poll id、后面各段提问的答案、还没引用的所求）。改了第 K 段：K 的条目变、K 之后各段的截断课纲和「上一段」变，K 之前的键不变。qa 的键是整份共享前缀（qa 可能引用任何一段）。存的是通过检查的文字（规范化、修复之后），`<data>/cache/prep/<step>/<sha256>.json`，`wiring.default_deps` 打开（`PrepDeps.step_cache`），超过 `lesson_ttl_days` 的文件在打开时删掉；eval 和测试默认不用（量的是冷备课）。
     - **检查不进键，命中照样检查**：命中的 stanza 按模型首稿的严格检查（编译、内核、核验、P、`[讲法]`、缺 poll）过一遍，不修；不过就当没命中（记 `stale`），照没有缓存时的路子写。所以和设计不同，**工具链版本不进键**：换了检查规则，旧产物还过得了就直接用，过不了就重写；命中一次 0 次调用，检查的措辞变了也不花修复的钱（回答缓存会重放首稿、再为措辞变了的修复请求付钱）。qa 命中后照旧进整课编译，要修照修；整课编译严格或末轮通过、没有落到兜底分支的 qa 才存。
-    - **前缀布局**：stanza 的 system 一样、第一条 user 逐字节相同、修复只往后追加，第 1 阶段起就是这样（`test_the_shared_prefix_is_byte_identical_and_marked_for_caching` 一直在查），`stanza.py` / `qa.py` 不用改。qa 和 stanza 的第一条 user 相同但 system 不同（第 11 节偏差 4），且 qa 和 b1 同时发出，谁也读不到谁的缓存写入；把 qa 的说明挪到第二条 user、等 b1 回来再发 qa 能省一次前缀写入（约 $0.02 / 课），要改提示词和并行方式，这次没做。
+    - **前缀布局**：stanza 的 system 一样、第一条 user 逐字节相同、修复只往后追加，第 1 阶段起就是这样（`test_the_shared_prefix_is_byte_identical_and_marked_for_caching` 一直在查），`stanza.py` / `qa.py` 不用改。qa 和 stanza 的第一条 user 相同但 system 不同（第 11 节偏差 4），且 qa 和 b1 同时发出，谁也读不到谁的缓存写入；把 qa 的说明挪到第二条 user、等 b1 回来再发 qa 能省一次前缀写入（约 $0.02 / 课），要改提示词和并行方式，这次没做（第 32 条做了）。
     - **记账**：`meta.json` 的 `harness.cache` = `{stanza: {hit, miss, stale}, qa: {hit, miss}}`，`harness.units[].cached`；`eval_run` 每个引擎多 `prompt_cache_hit`（cache read / 全部输入 = 未缓存 + 读 + 写）和 `prompt_cache_hit_by_step`，表格多一行 `prompt cache hit … by step: …`。
     - **复测**（一次五课 `--real` $0.85，`.results/eval-2026-12-13-7.json`；第 21、22 条一起）：ready 5/5、answer hit 5/5、**passed 5/5**（4/5）、$0.170/课（$0.179）、修复 1.6 次/课（2.0）、未核验 10%（10%）、首段 p50 22 s（21 s）、**`g2_unflagged` 0**（1）、**`核验:solutions` 0**（4；g04 这次的讲稿没有按情况分行写，b3 修了一次 `placement` / `5`，所以这次复测不能单独证明第 21 条的核验改动，靠离线复现和测试）；**提示词缓存命中 80%**（基线 eval-2026-12-13-6 按 token 合计算是 79.7%，那时没有分步），分步：stanza 85%、analyze 73%、dual 66%、fig 61%、scheme 60%、qa 57%。原因 `2:number_unsourced×4 scheme:number×2 1:tag_unknown×1 2:said_early×1 4:anchor×1 5×1 placement×1 syntax×1 讲法:照读×1`。eval 不开步骤缓存，所以第 3 阶段本身的效果不在这张表里，见下面的测试。
     - 测试：`test_harness.py` 的 `test_a_changed_scheme_part_reprepares_only_that_stanza_and_the_ones_after`（第一次 6 段 + qa 全问、全存；同一课再备 0 次 stanza / qa 请求、脚本相同、`units[].cached`；只改 b4 的 brief：只问 b4、b5、b6 和 qa）、`test_a_cached_stanza_that_no_longer_passes_is_written_again`（存的 b2 被改成过不了检查：`stale` 1、只重写 b2、首稿就过）、`test_no_step_cache_means_phase_two_unchanged`。
@@ -513,4 +513,34 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 
     第 5 阶段的花费（≤ 旧管道）、首段（≤60%）两条这轮都达标。review 记了 24 条（repeat 14、unclear 6、off_brief 3、skip 1），仍只记录。
 
-还没做：qa 读 stanza 的前缀缓存（第 22 条）；用户试听 3 节课。
+32. **qa 读 stanza 的前缀缓存**（2026-12-14，第 22 条剩下的一件；`.results/eval-2026-12-14.json`，`--real --engine harness --no-live`，提示词全程一个版本：analyze@v1、dual@v1、fig@v7、scheme@v9、stanza@v8、**qa@v6**、repair@v2）。
+    - **改动**：qa 请求的 system 换成 stanza 的系统提示（`stanza@v8` 渲染后，和 stanza 请求逐字节相同），第一条 user 照旧是共享前缀，`cache_prefix=1` 照旧标在这两样上；qa 自己的说明挪到第二条 user：新提示词 `qa@v6`（没有占位，渲染后整条就是第二条 user）= `qa@v5` 的输出格式、讲法原样 + 开头一段「系统提示里只写一段讲稿、输出格式、提问（poll）、改写 / 擦除 / 换页、`<this_part>` / `<on_board>` 是写讲稿用的，这一次不适用」+ 原来的任务句。`qa@v5` 文件留着。发送时机：qa 等这节课**第一个 stanza 请求回来**（回答、出错或取消都算，`HarnessRun._prefix_back`）再发，不再和 b1 同时飞；b1 的请求和发出时间不变（课纲通过就发，和 dual 并行）；所有段都从步骤缓存来、没有 stanza 请求时直接发；qa 命中步骤缓存时不等。步骤缓存的 qa 键换成（qa 提示词 id、模型、effort / 上限、stanza 系统提示、共享前缀、`qa@v6` 渲染文本），输入变了键照样变（第 22 条的测试照过）。开关 `LT_PREP_QA_SHARED`，默认开，`off` 回到 `qa@v5` 的布局和「和 b1 一起发」（课程缓存键按最新的 qa 文件算，切开关不会让已缓存的课失效）。
+    - **为什么等 b1 整个回来，不等首字**：Anthropic 的缓存条目在第一个回答开始后才可用。等首字要把 b1 改成流式请求、在第一个增量处发信号，而且 Sonnet 先静默思考、首字离回答结束不远。第 31 条的 timeline 里，把 qa 挪到 b1 回来之后再算一遍：qa 结束仍比最后一段 stanza 结束早 7.0–17.6 s，整课编译不等它，所以选了简单的做法。这次实测也一样（下表）。
+    - **对比第 31 条的 harness 一列**（同样 12 题，各一次；按 Sonnet 单价，review 实际走 Haiku）：
+
+      | | 第 31 条（qa@v5） | 这次（qa@v6） |
+      |---|---|---|
+      | ready / 答案命中 / passed | 12/12、12/12、12/12 | 12/12、12/12、12/12 |
+      | 每题花费 | $0.183 | $0.210 |
+      | 其中 stanza / review / qa | $0.086 / $0.026 / $0.031 | $0.102 / $0.031 / $0.036 |
+      | 修复 / 题（段修复合计） | 1.83（12） | 2.42（17） |
+      | 提示词缓存命中 | 84% | 85% |
+      | qa 的缓存命中 | 74% | 84% |
+      | qa 的缓存写入（12 题合计） | 27 534 token | **0** |
+      | qa 第一次请求的未缓存输入 | 60 token / 题 | 1 494 token / 题 |
+      | qa 修复次数 | 4 | 7 |
+      | 首段 p50 / p95 | 18.9 / 24.2 s | 19.9 / 27.4 s |
+      | 首段减 analyze + fig + scheme（≈ b1 请求 + 检查）p50 | 4.3 s | 4.2 s |
+      | 整课 p50 / p95 | 39.2 / 48.0 s | 43.3 / 62.1 s |
+      | qa 发出 − b1 回来 p50 | −1.5 s（和 b1 同时在飞） | 0 s（12/12 都在 b1 回来之后） |
+      | 最后一段结束 − qa 结束 p50 / 最小 | 12.0 / 8.2 s | 13.3 / 7.4 s |
+
+    - **前缀确实读到了**：12 题的 qa 第一次请求都是缓存写入 0、读入约 12.2–13.0 K token（stanza 系统提示 + 共享前缀）。以前每题 qa 写入约 0.9–1.2 K（共享前缀；g01、g04 连自己的系统提示也要写，8.3–8.8 K）。
+    - **省了多少，要分情况说**：qa 第一次请求（没有修复的题）这次 $0.019–0.022，以前 qa 自己的系统提示还在缓存里时 $0.017–0.020，不在时（g01、g04）$0.042–0.044。eval 是 12 题接连跑，前一题 qa 写下的系统提示 5 分钟内还在，所以**这一轮里大多数题没省、反而每题多约 $0.002**：换掉的前缀写入只有约 1 K token，而 qa 的说明（约 1.5 K token）现在在前缀之后、每次按全价算，qa 读入的 stanza 系统提示也比 qa@v5 的长约 4 K（按读价算）。老师一次只备一节课、qa 的系统提示已经过期时，每课省约 $0.022（第 22 条估的 $0.02）。qa 修复也贵一点：修复请求带着第二条 user，多约 1.5 K 未缓存输入（约 $0.004 / 次）。
+    - **整体花费和整课时间涨了，主要不是这次的改动**：每题多的 $0.027 里 stanza 占 $0.016、review $0.005，这两步的请求和第 31 条逐字节相同（stanza@v8、review@v1、同一份前缀），涨是因为这次段修复 17 次（12 次），修复原因以 `核验:solutions`×12（g05 一题 7 次、g04 5 次）为主，模型这一轮的稿子差一些；qa 占 $0.006（4 次 → 7 次修复，加上上面说的说明按全价）。整课 p50 +4.1 s 也跟着修复走（g05 62 s 有 5 次段修复），qa 在 12 题里都比最后一段早结束 7.4 s 以上，没有挡整课编译。首段 p50 +1.0 s 来自 fig / scheme（首段减这三步，b1 那一截 4.3 → 4.2 s）。一次 12 题的差别在噪声以内，不能说 qa@v6 让修复变多，也不能说没有；qa 修复 7 次只有一次 run 的数。
+    - **qa@v6 的写法站得住**：系统提示里写着「只写一段讲稿」「不要输出 qa」，第二条 user 让它只写问答分支，12 题都写出了问答分支，没有 `qa_temp`（没写成、只剩兜底回答）的警告。
+    - **取舍**：默认开着。eval 这种接连备很多课的情况下大致持平（每题 ±$0.002，修复多时略亏），单独备一节课时省约 $0.02；另外 qa 不再和 b1 抢同一个连接。修复贵的那一点可以给 qa 多标一个缓存断点（第二条 user，`cache_prefix=2`）：第一次多付 0.25 倍写入约 $0.001，每次修复省约 $0.004，按这次 0.6 次修复 / 题只省约 $0.001，没做。要回去设 `LT_PREP_QA_SHARED=off`。
+    - **评测和测试工具**：qa 的 system 和 stanza 一样了，scripted mock 改从 user 消息认出 qa（`scenarios_v05.classify(system, messages)`：任一条 user 带 qa 的固定短语就是 qa；只给 system 时 qa 会被认成 stanza）；`eval_run` 按步计时、`test_harness*.py` 分类请求时都把 messages 传进去。`eval_run --mock --engine harness --no-live`：12/12 ready、passed，每题 17 次调用（g12 15 次），和改前一样。
+    - 测试：`test_harness.py` 的 `test_qa_sends_the_stanza_system_and_prefix_byte_for_byte_and_its_task_after_them`（qa 的 system、第一条 user 和每个 stanza 请求逐字节相同，`cache_prefix=1`；第二条 user 就是 `qa@v6` 渲染文本、带 qa 短语；按 Anthropic 的块转出来，qa 和 b1 第一块相同、断点在第一块上、第二块没有断点；meta 记 `qa@v6`）、`test_qa_switched_off_is_the_qa_v5_layout`（`off` 时是 qa@v5 的 system 和 `QA_TASK`，课和开着时逐字相同）；`test_harness_latency.py` 的 `test_qa_is_asked_once_the_first_stanza_is_back_and_b1_is_not_slower`（`LT_PREP_EARLY_STANZA` 开、关各一遍：qa 在 b1 回来之后才发；b1 的发出时间和关掉 qa 开关时一样，scheme 之后 0.15 s 内；首段不晚；qa 在最后一段发出之前回来；调用数、`script.bs` 相同）。`test_the_shared_prefix_is_byte_identical_and_marked_for_caching` 照旧通过（只把分类改成带 messages）。真实复测 $2.52（按 Sonnet 单价），没有重跑。
+
+还没做：用户试听 3 节课。（qa 读 stanza 的前缀缓存见第 32 条。）

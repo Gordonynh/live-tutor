@@ -106,6 +106,13 @@ markers; the older files stay readable.
 the arc, θ = 2πr / l, never from the lateral area) and ``stanza@v8`` (the board line for it; squares, ``2 pi`` and the 2 of
 the law of cosines may be written) are the files before plus one or two rules each. ``CARD_RULES["fig"]``: two card
 quantities named only by case (``l`` / ``L``) keep the capital one capital.
+
+qa reads the stanzas' cached prefix (2026-12-14, docs/PREP-HARNESS.md §11 item 32): ``qa@v6`` is no system prompt. The
+qa request sends the **stanza** system prompt and the shared prefix (both byte for byte a stanza request's, so the
+provider cache entry the first stanza wrote is read), then ``qa@v6`` rendered as the second user message: the qa rules
+of ``qa@v5`` (output format, 讲法) word for word, a first paragraph saying which sections of the system prompt are for
+the stanzas and do not apply this time, and the task line last (``QA_TASK``). No inputs; it carries the qa marker.
+``LT_PREP_QA_SHARED=off`` sends the ``qa@v5`` layout again.
 """
 
 from __future__ import annotations

@@ -3,11 +3,11 @@
 Order, stable first, so provider prompt caching (``ChatRequest.cache_prefix = 1``: system and the first user message are
 marked) hits across the calls of one lesson:
 
-1. ``system``: ``stanza@v2`` / ``qa@v2`` rendered (rules, cheat sheet, example): the same for every lesson of a tier and
-   kind;
+1. ``system``: ``stanza@v8`` rendered (rules, cheat sheet, example): the same for every lesson of a tier and kind; the
+   qa call (``qa@v6``, §11 item 32) sends it too;
 2. first user message, ``shared_prefix``: problem block, model layer, kernel facts, entities, scheme. Built once per
-   lesson by one function, no counters or times in it, so every stanza call (first drafts, repairs, fresh drafts) sends
-   it byte for byte; the qa call sends the same text after its own system prompt;
+   lesson by one function, no counters or times in it, so every stanza call (first drafts, repairs, fresh drafts) and
+   the qa call send it byte for byte (qa's own instructions are its second user message);
 3. second user message (``stanza_task``): what this call is for (this part of the scheme, the stanza before it, what is
    on the board and which tag names are taken, the poll to write and its id, the answers of the later polls, the asks
    not yet written); a repair adds the draft and the diagnostics after it.

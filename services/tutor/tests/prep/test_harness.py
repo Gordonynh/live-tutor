@@ -51,7 +51,7 @@ def test_stanzas_come_one_request_each_with_their_polls(tmp_path, toolchain):
     assert dict(sc.calls) == {"fig": 1, "scheme": 1, "dual": 1, "stanza": 6, "qa": 1}  # no whole-lesson request
     assert [q.id for q in run.final.lesson.qas] == ["q1", "_fallback", "_filler"]
     meta = _meta(run)
-    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v8" and meta["prompts"]["qa"] == "qa@v5"
+    assert meta["engine"] == "harness" and meta["prompts"]["stanza"] == "stanza@v8" and meta["prompts"]["qa"] == "qa@v6"
     assert [(r["step"], r["unit"]) for r in meta["calls"] if r["step"] == "stanza"] == \
         [("stanza", f"b{i}") for i in range(1, 7)]
     assert all(u["status"] == "done" and u["calls"] == 1 for u in meta["harness"]["units"])
@@ -63,7 +63,7 @@ def test_the_shared_prefix_is_byte_identical_and_marked_for_caching(tmp_path, to
     chat = FakeChat(sc.chat)
     run = Run(tmp_path, sc, toolchain, chat=chat, **H)
     assert run.final.status == "ready"
-    kinds = [(v05.classify(c.system), v05.is_repair([(m.role, m.text) for m in c.messages]), c) for c in chat.calls]
+    kinds = [(v05.classify(c.system, c.messages), v05.is_repair([(m.role, m.text) for m in c.messages]), c) for c in chat.calls]
     stanzas = [c for k, _, c in kinds if k == "stanza"]
     qa = next(c for k, _, c in kinds if k == "qa")
     assert len({c.system for c in stanzas}) == 1 and all(c.cache_prefix == 1 for c in stanzas + [qa])
@@ -76,7 +76,54 @@ def test_the_shared_prefix_is_byte_identical_and_marked_for_caching(tmp_path, to
     assert [p.id for p in run.pushed(run.ids.index("b2")).polls] == ["k1"]
 
 
-@pytest.mark.parametrize("name", ["choice_poll", "poll_late_then_fix", "poll_dual_differ", "rewrites"])
+def test_qa_sends_the_stanza_system_and_prefix_byte_for_byte_and_its_task_after_them(tmp_path, toolchain, monkeypatch):
+    """§11 item 32: qa@v6 reads the cache entry the stanza requests write. Its system prompt and first user message are
+    the stanza request's, byte for byte, with the cache breakpoints on them; its own instructions come after. On the
+    wire (Anthropic blocks) the cached part of the qa request is the cached part of a stanza request."""
+    from tutor.prep.harness import qa as qa_mod
+    from tutor.prep.prompts import MARKERS
+    from tutor.providers.anthropic import EPHEMERAL, convert_messages
+
+    monkeypatch.delenv("LT_PREP_QA_SHARED", raising=False)
+    sc = v06.scenario("series_poll")
+    chat = FakeChat(sc.chat)
+    run = Run(tmp_path, sc, toolchain, chat=chat, **H)
+    assert run.final.status == "ready" and sc.calls["qa"] == 1 and sc.calls["stanza"] == 6
+    kinds = [(v05.classify(c.system, c.messages), c) for c in chat.calls]
+    stanzas = [c for k, c in kinds if k == "stanza"]
+    (qa,) = [c for k, c in kinds if k == "qa"]
+    assert v05.classify(qa.system) == "stanza"  # the system prompt alone no longer tells qa apart
+    assert all(qa.system == c.system for c in stanzas) and qa.cache_prefix == 1
+    assert all(qa.messages[0].text == c.messages[0].text for c in stanzas)
+    assert len(qa.messages) == 2 and qa.messages[1].text == qa_mod.qa_task() == prompt("qa").render()
+    assert MARKERS["qa"] in qa.messages[1].text and MARKERS["qa"] not in qa.system
+    assert "qa _fallback" in qa.messages[1].text and qa.messages[1].text.rstrip().endswith("不要写 stanza 和 poll。")
+    wire_qa, wire_b1 = convert_messages(qa.messages, qa.cache_prefix), convert_messages(stanzas[0].messages, 1)
+    assert wire_qa[0]["content"][0] == wire_b1[0]["content"][0]  # the first block with its breakpoint
+    assert wire_qa[0]["content"][0]["cache_control"] == EPHEMERAL and "cache_control" not in wire_qa[0]["content"][1]
+    meta = _meta(run)
+    assert meta["prompts"]["qa"] == "qa@v6" and [r["prompt"] for r in meta["calls"] if r["step"] == "qa"] == ["qa@v6"]
+
+
+def test_qa_switched_off_is_the_qa_v5_layout(tmp_path, toolchain, monkeypatch):
+    """``LT_PREP_QA_SHARED=off``: qa@v5 as the system prompt, the shared prefix, ``QA_TASK``; the lesson is the same."""
+    from tutor.prep.harness import qa as qa_mod
+
+    monkeypatch.setenv("LT_PREP_QA_SHARED", "off")
+    sc = v06.scenario("series_poll")
+    chat = FakeChat(sc.chat)
+    off = Run(tmp_path / "off", sc, toolchain, chat=chat, **H)
+    (qa,) = [c for c in chat.calls if v05.classify(c.system, c.messages) == "qa"]
+    stanza = next(c for c in chat.calls if v05.classify(c.system, c.messages) == "stanza")
+    assert qa.system != stanza.system and v05.classify(qa.system) == "qa" and qa.messages[1].text == qa_mod.QA_TASK
+    assert qa.messages[0].text == stanza.messages[0].text and _meta(off)["prompts"]["qa"] == "qa@v5"
+    monkeypatch.delenv("LT_PREP_QA_SHARED")
+    on = Run(tmp_path / "on", v06.scenario("series_poll"), toolchain, **H)
+    assert (on.folder / "script.bs").read_text() == (off.folder / "script.bs").read_text()
+    assert qa_mod.shared({}) and not any(qa_mod.shared({"LT_PREP_QA_SHARED": v}) for v in ("off", "0", " No "))
+
+
+@pytest.mark.parametrize("name",["choice_poll", "poll_late_then_fix", "poll_dual_differ", "rewrites"])
 def test_the_poll_scenarios_end_as_with_the_legacy_writer(tmp_path, toolchain, name):
     legacy = Run(tmp_path / "legacy", v06.scenario(name), toolchain)
     sc = v06.scenario(name)
@@ -396,7 +443,7 @@ def test_the_qa_prompt_keeps_its_tags_apart_from_the_stanzas():
     assert prompt("stanza", 3).id == "stanza@v3" and prompt("scheme", 4).id == "scheme@v4"
     assert prompt("script", 5).id == "script@v5"
     assert prompt("stanza", 2).id == "stanza@v2"
-    assert prompt("qa").id == "qa@v5" and prompt("qa", 4).id == "qa@v4"
+    assert prompt("qa").id == "qa@v6" and prompt("qa", 5).id == "qa@v5" and prompt("qa", 4).id == "qa@v4"
     assert prompt("qa", 3).id == "qa@v3" and prompt("qa", 2).id == "qa@v2"
 
 

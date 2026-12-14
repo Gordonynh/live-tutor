@@ -53,7 +53,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -95,10 +95,25 @@ def fixed_phrases() -> dict[str, str]:
     return {k: v for k, v in MARKERS.items() if k in STEPS + HARNESS_STEPS + TASK_STEPS}
 
 
-def classify(system: str) -> str:
+def _user_texts(messages: Iterable[Any]) -> list[str]:
+    """The user turns of ``messages``: (role, text) pairs, ``ChatMsg`` (``.text``) or ``Msg`` (``.content``)."""
+    out: list[str] = []
+    for m in messages:
+        role, text = m if isinstance(m, tuple) else (getattr(m, "role", ""), getattr(m, "text", None) or
+                                                     getattr(m, "content", "") or "")
+        if role == "user":
+            out.append(text)
+    return out
+
+
+def classify(system: str, messages: Iterable[Any] = ()) -> str:
     """The step of a request, from its system prompt: fig | scheme | dual | script | live (| stanza | qa, the prep
-    harness's per-stanza and qa requests, told by their fixed phrases first)."""
+    harness's per-stanza and qa requests, told by their fixed phrases first). The qa request of ``qa@v6``
+    (docs/PREP-HARNESS.md §11 item 32) sends the stanza system prompt: it is told by the qa phrase in a user turn of
+    ``messages`` (its second one), so pass them to tell it from a stanza."""
     phrases = fixed_phrases()
+    if "qa" in phrases and any(phrases["qa"] in text for text in _user_texts(messages)):
+        return "qa"
     for step in TASK_STEPS + HARNESS_STEPS:
         if step in phrases and phrases[step] in system:
             return step
@@ -211,7 +226,7 @@ class Scenario:
             self.reset()
         if problem is not None:
             self._problem = problem
-        step = classify(system)
+        step = classify(system, messages)
         repair = is_repair(messages)
         n = self.calls[step]
         self.calls[step] += 1

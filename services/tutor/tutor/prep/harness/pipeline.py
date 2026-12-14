@@ -6,12 +6,17 @@
 
     [analyze (task model) ─▶ ProblemCard] ─▶ fig ─▶ scheme ─▶ [dual] ─┬─ stanza b1 ─▶ check ─▶ repair ≤ 2 ─▶ on_unit
                                                                     ├─ stanza b2 ─▶ …   (one call per stanza, in order)
-                                                                    └─ qa (one call, in parallel) ─▶ whole-lesson compile
+                                                                    └─ qa (one call, once b1's request is back) ─▶ whole-lesson compile
 
 The general tier's second reading (dual) runs beside the first stanza's request, not before it (§11 item 30,
 ``HarnessRun.head_start``; ``LT_PREP_EARLY_STANZA=off`` restores the order): b1's request needs the model layer, the facts
 and the scheme, the dual mark only b1's check, which waits for it. A second reading that repaired the model layer drops
 that draft and b1 is asked again. The path to the first push is analyze → fig → scheme → b1.
+
+The qa request (§11 item 32, ``qa.py``; ``LT_PREP_QA_SHARED=off`` restores qa@v5) sends the stanza system prompt and the
+shared prefix byte for byte, its own instructions after them, and goes out when the lesson's first stanza request is back
+(answered or failed), so it reads the provider cache entry that request wrote instead of writing its own. It is off the
+path to the first push and, with six stanzas after it, off the path to the whole-lesson compile too.
 
 Step A (``analyze.py``, phase 2) runs only with a task model of its own (``LT_PREP_ANALYZE``); its card is a reading
 aid for fig@v4 and scheme@v6. Without a card (no task model, or A failed) everything below is phase 1 unchanged.
@@ -109,6 +114,8 @@ class HarnessRun(stream._Run):
         self._early: tuple[str, asyncio.Task[str]] | None = None  # the first stanza's draft, sent early (head_start)
         self._reqs: dict[str, ModelRequest] = {}  # the last draft request of each stanza (repairs extend it)
         self._qa_req: ModelRequest | None = None
+        self.qa_shared = qa_mod.shared()  # §11 item 32: qa reads the stanzas' cached prefix (LT_PREP_QA_SHARED)
+        self._prefix_back = asyncio.Event()  # the lesson's first stanza request is back: its prefix is in the cache
         self.asks: list[str] = []  # the model layer's asks rule 6 needs a slot for (stanza@v2 lists the ones left)
         self.calls = {"stanza": 0, "qa": 0}
         self.normalized: Counter[str] = Counter()  # deterministic fixes made before checks (normalize.py)
@@ -130,16 +137,18 @@ class HarnessRun(stream._Run):
         job = self.job
         rules = writer_rules(RULES_GENERAL if self.tier == "general" else RULES, job.toolchain)  # FIX8 #6
         values = dict(mode=SCRIPT_MODE[self.tier], cheatsheet=cheatsheet("all"), rules=rules, example=self.ex)
-        sp, qp = prompt("stanza"), prompt("qa")
+        sp, qp = prompt("stanza"), qa_mod.qa_prompt(self.qa_shared)
         self.stanza_system = sp.render(**values)
-        self.qa_system = qp.render(**values)
+        # qa@v6: the stanza system prompt, byte for byte (its own instructions go after the shared prefix)
+        self.qa_system = self.stanza_system if self.qa_shared else qp.render(**values)
         self.prefix = st.shared_prefix(job.head, self.fig_src, self.tier, self.results, self.scheme, self.extra)
         self.asks = st.asks_of(self.fig_src)
         job.prompts["stanza"], job.prompts["qa"] = sp.id, qp.id
-        self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"))
+        self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"),
+                                         on=self.qa_shared)
         if self.cache is not None:
             self._qa_key = self.cache.key("qa", qp.id, self._label(), f"{st.EFFORT}/{qa_mod.QA_MAX_TOKENS}",
-                                          self.qa_system, self.prefix, qa_mod.QA_TASK)
+                                          self.qa_system, self.prefix, qa_mod.qa_task(self.qa_shared))
         return self._qa_req
 
     # ------------------------------------------------------------ step cache (phase 3, cache.py)
@@ -216,7 +225,10 @@ class HarnessRun(stream._Run):
         self.calls["stanza"] += 1
         self.session.asked(part.id, fresh=fresh)
         job.say("model", PrepProgress(step="script", attempt=1, max_attempts=1 + self.unit_fixes))
-        return await generate._ask(job.model, req)
+        try:
+            return await generate._ask(job.model, req)
+        finally:  # answered, failed or cancelled: whatever the provider cached of the prefix is there now
+            self._prefix_back.set()
 
     def head_start(self) -> None:
         """Send the first stanza's first draft now (§11 item 30): ``stream.general_streamed`` calls this before the
@@ -308,6 +320,8 @@ class HarnessRun(stream._Run):
                 self._qa_cached = True
                 return kept
             self.cached["qa"]["miss"] += 1
+        if self.qa_shared:  # read the prefix the first stanza request wrote, never race it (§11 item 32)
+            await self._prefix_back.wait()
         self.calls["qa"] += 1
         try:
             out = await generate._ask(self.job.model, self._qa_req)
@@ -362,6 +376,7 @@ class HarnessRun(stream._Run):
             await asyncio.gather(qa_task, return_exceptions=True)
             raise
         self.drop_head_start()  # not taken (the first stanza came from the step cache): nothing waits for it
+        self._prefix_back.set()  # every stanza came from the step cache: no request to wait for
         if stopped is not None:
             qa_task.cancel()
             await asyncio.gather(qa_task, return_exceptions=True)

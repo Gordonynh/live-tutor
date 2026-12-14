@@ -32,7 +32,7 @@ class LatencyChat(FakeChat):
         self.rows: list[tuple[str, str | None, float, float]] = []
 
     async def _wait(self, req) -> tuple[str, str | None, float]:
-        step = v05.classify(req.system)
+        step = v05.classify(req.system, req.messages)
         asked = next((m.group(1) for msg in reversed(req.messages) if (m := v05._ASKED_STANZA.search(msg.text))), None)
         start = time.monotonic() - self.t0
         await asyncio.sleep(LATENCY.get(step, 0.0))
@@ -99,6 +99,37 @@ def test_the_first_stanza_is_asked_beside_the_second_reading_not_after_it(tmp_pa
     serial = sum(LATENCY[k] for k in ("analyze", "fig", "scheme", "dual", "stanza"))
     assert _first(run) < serial
     assert _first(off) - _first(run) > 0.4  # ≈ min(dual, b1 + its check); dual 0.8 s, b1 0.7 s here
+
+
+@pytest.mark.parametrize("early", ["on", "off"])
+def test_qa_is_asked_once_the_first_stanza_is_back_and_b1_is_not_slower(tmp_path, toolchain, monkeypatch, early):
+    """§11 item 32: qa reads the prefix the first stanza request wrote to the provider cache, so it goes out only after
+    that request is back, never beside it. b1 is asked exactly as before (as soon as the scheme passed, beside the
+    second reading), the first push is not later, and qa is still back long before the last stanza."""
+    monkeypatch.setenv("LT_PREP_EARLY_STANZA", early)
+    monkeypatch.delenv("LT_PREP_QA_SHARED", raising=False)
+    run, chat, sc = _prep(tmp_path / "shared", toolchain)
+    monkeypatch.setenv("LT_PREP_QA_SHARED", "off")
+    old, chat_old, sc_old = _prep(tmp_path / "old", toolchain)
+
+    b1, qa = chat.row("stanza", "b1"), chat.row("qa")
+    assert qa[0] >= b1[1], "qa must not be sent before the first stanza's answer is back"
+    old_b1, old_qa = chat_old.row("stanza", "b1"), chat_old.row("qa")
+    if early == "off":  # the qa@v5 layout: asked with b1, so it could not read b1's cache entry
+        assert old_qa[0] < old_b1[1]
+
+    # b1 is asked when it was asked before: right after the scheme (beside dual when early, after it when not)
+    for c in (chat, chat_old):
+        after = c.row("dual")[1] if early == "off" else c.row("scheme")[1]
+        assert 0 <= c.row("stanza", "b1")[0] - after < 0.15
+    assert abs(b1[0] - chat.row("scheme")[1] - (old_b1[0] - chat_old.row("scheme")[1])) < 0.15
+    assert _first(run) < _first(old) + 0.2  # the first push is not later
+
+    # qa is off the whole-lesson path: back before the last stanza is asked; same requests, same lesson
+    last = max(s for st, _, s, _ in chat.rows if st == "stanza")
+    assert qa[1] < last
+    assert dict(sc.calls) == dict(sc_old.calls) and run.ids == old.ids
+    assert (run.folder / "script.bs").read_text() == (old.folder / "script.bs").read_text()
 
 
 def test_a_second_reading_that_repairs_the_model_layer_asks_the_first_stanza_again(tmp_path, toolchain, monkeypatch):

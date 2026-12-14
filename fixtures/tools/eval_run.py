@@ -189,7 +189,7 @@ def _step_of(req: Any) -> str:
         return name
     from tutor.testing.scenarios_v05 import classify
 
-    return classify(req.system)
+    return classify(req.system, req.messages)
 
 
 def _timed_model(hub: Any) -> Any:
