@@ -163,6 +163,8 @@ class RasterRequest(Model):
     start: int = Field(0, ge=0, description="paper page number given to the first page of this file (the pages of "
                                             "the earlier files of a photo group come first)")
     max_pages: int = Field(PAPER_MAX_PAGES, ge=1, le=PAPER_MAX_PAGES)
+    redact: bool = Field(True, description="paint the header name lines of the paper's first page white before its "
+                                           "image is first written (§3.3 step 4); the layout step does it again")
 
 
 class RasterPage(Model):

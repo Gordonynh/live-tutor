@@ -2806,6 +2806,8 @@ export interface RasterRequest {
   /** paper page number given to the first page of this file (the pages of the earlier files of a photo group come first) */
   start?: number;
   max_pages?: number;
+  /** paint the header name lines of the paper's first page white before its image is first written (§3.3 step 4); the layout step does it again */
+  redact?: boolean;
 }
 
 /** Answer of ``POST /papers/{pid}/files/{k}/pages``. */

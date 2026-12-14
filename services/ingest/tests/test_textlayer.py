@@ -246,7 +246,7 @@ def run_paper(data_dir, files: list[bytes], pid: str = "pp0123456789ab", redact:
     start, pages = 0, []
     for k, data in enumerate(files):
         (src / str(k)).write_bytes(data)
-        res = paper.raster(ps, pid, str(k), start, 200)
+        res = paper.raster(ps, pid, str(k), start, 200, redact)
         pages += [p.n for p in res.pages if p.reason is None]
         start += len(res.pages)
     layouts = {n: paper.layout(ps, pid, n, redact) for n in pages}

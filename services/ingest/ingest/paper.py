@@ -56,7 +56,10 @@ def _save_webp(img: Image.Image) -> bytes:
 # ---------------------------------------------------------------- rasterise
 
 
-def raster(ps: PaperStore, pid: str, k: str, start: int, max_pages: int) -> RasterResult:
+def raster(ps: PaperStore, pid: str, k: str, start: int, max_pages: int, redact_names: bool = True) -> RasterResult:
+    """Page images of ``in/<k>``. The first page of a paper is redacted *before* its image is first written (the
+    text layer's lines, else one OCR pass): an unredacted page never reaches the disk, even if the layout step
+    never runs (import cancelled, process killed). When that OCR fails the page is not written (``ocr_failed``)."""
     try:
         path = ps.source(pid, k)
     except KeyError:
@@ -78,9 +81,20 @@ def raster(ps: PaperStore, pid: str, k: str, start: int, max_pages: int) -> Rast
                     out.append(RasterPage(n=n, file_page=r.file_page, w=meta["w"], h=meta["h"],
                                           text_layer=meta["text_layer"]))
                     continue
+            text_lines, redacted = r.text_lines, 0
+            if redact_names and n == 0:
+                try:
+                    raw = text_lines if text_lines is not None else ocr_page(r.image)
+                except Exception:  # noqa: BLE001 — cannot find the names: do not write the page at all
+                    out.append(RasterPage(n=n, file_page=r.file_page, w=0, h=0, text_layer=False,
+                                          reason="ocr_failed"))
+                    continue
+                kept, redacted = redact_page(r.image, raw, "pdf_text" if text_lines is not None else "ocr")
+                if text_lines is not None:
+                    text_lines = kept
             meta = {"file": k, "file_page": r.file_page, "w": r.image.width, "h": r.image.height,
-                    "text_layer": r.text_lines is not None,
-                    "lines": textlayer.dump_lines(r.text_lines) if r.text_lines is not None else None}
+                    "text_layer": text_lines is not None, "redacted": redacted,
+                    "lines": textlayer.dump_lines(text_lines) if text_lines is not None else None}
             with lock_for(pid, n):
                 write_atomic(img_p, _save_webp(r.image))
                 write_atomic(meta_p, json.dumps(meta, ensure_ascii=False).encode("utf-8"))
@@ -108,23 +122,32 @@ def _rect_box(b: Box) -> np.ndarray:
     return np.array([[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]], dtype=float)
 
 
+def redact_page(img: Image.Image, raw: list[RawLine], source: str) -> tuple[list[RawLine], int]:
+    """Paint the header name lines of a paper's first page white (in place) and drop them from ``raw``: the lines
+    kept and how many were dropped (§3.3 step 4)."""
+    if not raw:
+        return raw, 0
+    w, h = img.size
+    skew = estimate_skew([ln.box for ln in raw]) if source == "ocr" else 0.0
+    boxes = [deskew_box(ln.box, skew, w, h) for ln in raw]
+    first = reading_order(boxes, [], w, h)
+    hits = redact.name_lines([ln.text for ln in raw], boxes, first.order)
+    if not hits:
+        return raw, 0
+    redact.paint(img, [raw[i].box for i in hits], redact.PAD * first.lh)
+    return [ln for i, ln in enumerate(raw) if i not in hits], len(hits)
+
+
 def analyse(img: Image.Image, raw: list[RawLine], n: int, source: str, redact_names: bool
             ) -> tuple[PageLayout, list[RawLine], int]:
     """Lay out one page image whose lines are already read. Returns the layout, the lines kept (name lines removed)
     and how many were redacted; ``img`` is painted white in place where names were."""
     w, h = img.size
-    skew = estimate_skew([ln.box for ln in raw]) if source == "ocr" else 0.0
-    boxes = [deskew_box(ln.box, skew, w, h) for ln in raw]
     redacted = 0
     if redact_names and n == 0 and raw:
-        first = reading_order(boxes, [], w, h)
-        hits = redact.name_lines([ln.text for ln in raw], boxes, first.order)
-        if hits:
-            lh = first.lh
-            redact.paint(img, [raw[i].box for i in hits], redact.PAD * lh)
-            raw = [ln for i, ln in enumerate(raw) if i not in hits]
-            boxes = [b for i, b in enumerate(boxes) if i not in hits]
-            redacted = len(hits)
+        raw, redacted = redact_page(img, raw, source)
+    skew = estimate_skew([ln.box for ln in raw]) if source == "ocr" else 0.0
+    boxes = [deskew_box(ln.box, skew, w, h) for ln in raw]
 
     figs_px = find_figures(img, raw)
     lh0 = float(np.median([b.h for b in boxes])) if boxes else h / 30
@@ -201,6 +224,8 @@ def layout(ps: PaperStore, pid: str, n: int, redact_names: bool = True) -> PageL
             except Exception:  # noqa: BLE001
                 raise PaperError(500, "ocr_failed") from None
         lay, kept, redacted = analyse(img, raw, n, source, redact_names)
+        if redact_names and meta.get("redacted"):  # painted out when the page was rasterised
+            lay = lay.model_copy(update={"redacted": lay.redacted + int(meta["redacted"])})
         if redacted:
             write_atomic(img_p, _save_webp(img))
             if meta.get("lines") is not None:  # the sidecar must not keep the name either

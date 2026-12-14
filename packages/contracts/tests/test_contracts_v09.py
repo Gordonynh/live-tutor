@@ -148,7 +148,7 @@ def test_unknown_keys_are_errors():
 
 
 def test_ingest_requests():
-    assert c.RasterRequest().model_dump() == {"start": 0, "max_pages": c.PAPER_MAX_PAGES}
+    assert c.RasterRequest().model_dump() == {"start": 0, "max_pages": c.PAPER_MAX_PAGES, "redact": True}
     with pytest.raises(ValidationError):
         c.RasterRequest(max_pages=c.PAPER_MAX_PAGES + 1)
     assert c.LayoutRequest().redact is True

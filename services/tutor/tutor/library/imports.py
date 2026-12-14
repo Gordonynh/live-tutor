@@ -101,8 +101,9 @@ class IngestClient:
         except ValidationError as e:
             raise IngestError("ingest_bad_answer", r.status_code) from e
 
-    async def raster(self, pid: str, k: int, start: int) -> RasterResult:
-        return await self._model(RasterResult, "POST", f"/papers/{pid}/files/{k}/pages", RasterRequest(start=start))
+    async def raster(self, pid: str, k: int, start: int, redact: bool = True) -> RasterResult:
+        return await self._model(RasterResult, "POST", f"/papers/{pid}/files/{k}/pages",
+                                 RasterRequest(start=start, redact=redact))
 
     async def layout(self, pid: str, n: int, redact: bool) -> PageLayout:
         return await self._model(PageLayout, "POST", f"/papers/{pid}/pages/{n}/layout", LayoutRequest(redact=redact))
@@ -414,7 +415,7 @@ class ImportRunner:
             self._emit(bid, o)
             start = len(self.store.pages(pid))
             try:
-                result = await self.ingest.raster(pid, k, start)
+                result = await self.ingest.raster(pid, k, start, redact)
                 self.store.add_pages(pid, item.file_sha, result.pages, bid, o)
                 bad = sum(1 for p in result.pages if p.reason)
                 log.info("paper %s file %d: %d page(s), %d unreadable", pid, k, len(result.pages), bad)

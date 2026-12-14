@@ -538,7 +538,7 @@ v0.9a 不做队列：`/questions/{id}/open` 只建会话；页面像聊天发题
 |---|---|
 | `PageLayout`（ingest → tutor） | `page, w, h, source(pdf_text|ocr), skew, columns: list[Rect], lines: list[LayoutLine{id, text, quad, chars, conf, column, kind}], figures: list[LayoutFigure{id, rect, column}], redacted: int, confidence`（读字的置信度，不是切题置信度）；行 id `p<n>.L<k>`、图 id `p<n>.fig<k>`；坐标都是页面比例 |
 | `SplitPlan` | `paper_id, rev, author, pages: list[PageSplitInfo{n, confidence, flags}], sections: list[SplitSection], questions: list[SplitQuestion{key, label, section, qtype, score, text, regions: list[SplitRegion{page, rect, lines}], figures, parts, options, answer_lines, masks, answer: SplitAnswer, confidence, flags}], ignored, answer_zone: list[SplitRegion]` |
-| ingest 页级接口的请求与回答 | `RasterRequest{start, max_pages}` / `RasterResult{pages: list[RasterPage{n, file_page, w, h, text_layer, reason}]}`、`LayoutRequest{redact}`、`SplitRequest{pages, rev}`、`CropResult{material_id, text}` |
+| ingest 页级接口的请求与回答 | `RasterRequest{start, max_pages, redact}` / `RasterResult{pages: list[RasterPage{n, file_page, w, h, text_layer, reason}]}`、`LayoutRequest{redact}`、`SplitRequest{pages, rev}`、`CropResult{material_id, text}` |
 | `SplitEdit` | 判别联合：`merge` `split` `recrop` `mark` `redact` `relabel`（§3.7）；`SplitEditRequest{base_rev, edits}` |
 | `ImportOptions` / `ImportCreate` / `ImportText` / `ImportBatch` / `ImportItem` / `ImportProgress` | §3.1；批状态 `open`（收文件中）→ `running` → `done` / `cancelled` |
 | `PaperMeta` / `PaperSummary` / `PaperDetail` / `PaperList` / `PaperPatch` / `PaperChanged` / `SectionInfo` / `PageInfo` | `PaperSummary.counts: PrepCounts{none, queued, running, ready, failed}`，`status: PaperStatus`；`PaperDetail` 另带 `pages: list[PageInfo]` |

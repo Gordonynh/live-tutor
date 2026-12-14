@@ -101,6 +101,37 @@ def test_ocr_of_the_stored_page_cannot_read_the_name(imported):
     assert "选择题" in text  # the page itself is still readable
 
 
+@pytest.mark.parametrize("variant", ["pdf", "scan"])
+def test_the_name_never_reaches_the_disk_even_before_layout(variant, tmp_path):
+    """Integration fix: the first page is redacted before its image is first written, so an import cancelled or
+    killed between the raster and layout steps leaves no unredacted page (image or sidecar) behind."""
+    from ingest.store import PaperStore
+
+    ps, pid = PaperStore(tmp_path / "papers"), "pp0123456789ab"
+    src = ps.dir(pid, create=True) / "in"
+    src.mkdir(exist_ok=True)
+    start = 0
+    for k, data in enumerate(_variants()[variant]):
+        (src / str(k)).write_bytes(data)
+        res = paper.raster(ps, pid, str(k), start, 200)  # no layout step at all
+        assert all(p.reason is None for p in res.pages)
+        start += len(res.pages)
+    stored = [f for f in (tmp_path / "papers").rglob("*") if f.is_file() and f.parent.name != "in"]
+    assert stored and not any(f.parent.name == "layout" for f in stored)
+    for f in stored:
+        raw = f.read_bytes()
+        for needle in _needles(NAME):
+            assert needle not in raw, f"name in {f.relative_to(tmp_path)}"
+    meta = json.loads(ps.page_meta(pid, 0).read_text(encoding="utf-8"))
+    assert meta["redacted"] >= 1
+    with Image.open(ps.page_image(pid, 0)) as im:
+        text = "".join(ln.text for ln in ocr_page(im.convert("RGB")))
+    assert "张小" not in text and "小明" not in text and "姓名" not in text and "20250318" not in text
+    assert "选择题" in text
+    lay = paper.layout(ps, pid, 0)  # the layout step still reports what was painted out
+    assert lay.redacted >= 1 and NAME not in lay.model_dump_json()
+
+
 def test_without_redaction_the_name_stays(tmp_path):
     run = _synth().run_paper(tmp_path, [header_doc().pdf()], redact=False)
     assert run.layouts[0].redacted == 0

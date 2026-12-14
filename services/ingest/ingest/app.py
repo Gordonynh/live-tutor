@@ -9,7 +9,7 @@
 
 Whole-paper import (V09-ARCH §9.4; only the tutor calls these; files live in data/papers/<pid>/):
 
-    POST /papers/{pid}/files/{k}/pages   RasterRequest{start, max_pages} -> RasterResult   rasterise in/<k>
+    POST /papers/{pid}/files/{k}/pages   RasterRequest{start, max_pages, redact} -> RasterResult  rasterise in/<k>
     POST /papers/{pid}/pages/{n}/layout  LayoutRequest{redact} -> PageLayout              text layer or OCR
     POST /papers/{pid}/split             SplitRequest{pages, rev} -> SplitPlan            deterministic split
     POST /papers/{pid}/crop              SplitQuestion -> CropResult{material_id, text}   question material
@@ -143,7 +143,7 @@ def _paper_call(fn, *args):
 def raster_pages(pid: str, k: str, req: RasterRequest) -> RasterResult:
     if not valid_id(pid) or not valid_id(k):
         raise HTTPException(404, {"reason": "file_not_found", "message": "file not found"})
-    return _paper_call(paper.raster, papers(), pid, k, req.start, req.max_pages)
+    return _paper_call(paper.raster, papers(), pid, k, req.start, req.max_pages, req.redact)
 
 
 @app.post("/papers/{pid}/pages/{n}/layout")
