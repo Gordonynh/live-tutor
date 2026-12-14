@@ -158,6 +158,12 @@ class CaseRun:
     review: dict[str, Any] = field(default_factory=dict)
     # phase 4: [讲法] 跨段重复 warnings of the lesson (meta.json teaching.cross_repeat; recorded, never repaired)
     cross_repeat: int = 0
+    # the prompt versions this case was prepared with (meta.json prompts: name -> "<file>@v<n>"), so a run whose prompts
+    # changed part-way is visible (docs/PREP-HARNESS.md §11 items 29, 30)
+    prompts: dict[str, str] = field(default_factory=dict)
+    # every model request of the case in order: step, unit (stanza id), start and length in ms from the start of the
+    # prep (docs/PREP-HARNESS.md §11 item 30: which requests ran one after another before the first stanza)
+    timeline: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -200,6 +206,13 @@ def _timed_model(hub: Any) -> Any:
             self.teaching_lines = 0
             self.rows: list[dict[str, Any]] = []
             self.on_call = self.rows.append  # the accounting rows (tokens per call), counts only
+            self.t_case: float | None = None  # perf_counter at the start of the case's prep (run_case sets it)
+            self.timeline: list[dict[str, Any]] = []
+
+        def take_timeline(self) -> list[dict[str, Any]]:
+            out = sorted(self.timeline, key=lambda r: r["at_ms"])
+            self.timeline = []
+            return out
 
         def take(self) -> tuple[dict[str, int], dict[str, int], dict[str, float], int]:
             out = dict(self.calls), dict(self.repairs), {k: round(v, 1) for k, v in self.ms.items()}, self.vet_lines
@@ -218,6 +231,9 @@ def _timed_model(hub: Any) -> Any:
             self.calls[step] += 1
             self.repairs[step] += int(repair)
             self.ms[step] += (time.perf_counter() - t0) * 1000
+            if self.t_case is not None:  # step and stanza id only, never text
+                self.timeline.append({"step": step, "unit": getattr(req, "unit", None), "repair": repair,
+                                      "at_ms": round((t0 - self.t_case) * 1000), "ms": round((time.perf_counter() - t0) * 1000)})
             if repair and req.messages:  # counted, the prompt itself is not kept
                 self.vet_lines += len(_vet_report().vet_lines(req.messages[-1].content))
                 self.teaching_lines += req.messages[-1].content.count("[讲法]")
@@ -387,6 +403,7 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     if on_request is not None:
         on_request(case)
     t0 = time.perf_counter()
+    model.t_case = t0
 
     def on_stanza(r: Any) -> None:
         if out.first_unit_ms is None and r.stanza != "b0":
@@ -398,6 +415,7 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     folder = lessons / case.id
     if (folder / "meta.json").is_file():
         meta = json.loads((folder / "meta.json").read_text())
+        out.prompts = {k: str(v) for k, v in sorted((meta.get("prompts") or {}).items())}
         out.cross_repeat = int((meta.get("teaching") or {}).get("cross_repeat") or 0)
         if engine is not None:
             harness = meta.get("harness") or {}
@@ -419,6 +437,7 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
         if live and final.lesson is not None:
             out.live = await _live(case, final.lesson, folder, hub, model, voice)
     out.calls, out.repairs, out.model_ms, out.vet_diagnostics = model.take()
+    out.timeline = model.take_timeline()
     rows, out.teaching_diags = model.take_rows()
     out.repair_causes = repair_causes(rows)
     if engine is not None:
@@ -603,7 +622,18 @@ def summary(runs: list[CaseRun]) -> dict[str, Any]:
         "live_first_ms_p50": _pct(firsts, 0.5), "live_first_ms_p95": _pct(firsts, 0.95),
         "repair_causes": causes_total(runs),
         "cross_repeat": sum(r.cross_repeat for r in runs),  # phase 4: [讲法] 跨段重复 warnings (recorded only)
+        "prompt_versions": prompt_versions(runs),
     }
+
+
+def prompt_versions(runs: list[CaseRun]) -> dict[str, list[str]]:
+    """Prompt name -> the versions the cases used (meta.json prompts); a name with two versions means the prompts
+    changed during the run."""
+    seen: dict[str, set[str]] = {}
+    for r in runs:
+        for name, pid in r.prompts.items():
+            seen.setdefault(name, set()).add(pid)
+    return {k: sorted(v) for k, v in sorted(seen.items())}
 
 
 def report(runs: list[CaseRun], head: dict[str, Any]) -> dict[str, Any]:
@@ -673,6 +703,9 @@ def text_table(data: dict[str, Any]) -> str:
                     f"{es.get('reviews_ok', 0)}/{es.get('reviews_asked', 0)} reviews"
                     + (f" (no remarks: {top_causes(es['review_why'])})" if es.get("review_why") else "")
                     + f"  cross-stanza repeats {es.get('cross_repeat', 0)}")
+    mixed = {k: v for k, v in (s.get("prompt_versions") or {}).items() if len(v) > 1}
+    if mixed:
+        rows.append("prompts changed during the run: " + "  ".join(f"{k} {'/'.join(v)}" for k, v in mixed.items()))
     if not data.get("engines"):
         rows.append(f"top repair causes: {top_causes(s.get('repair_causes') or {})}  cross-stanza repeats {s.get('cross_repeat', 0)}")
     eng = data.get("engines") or {}

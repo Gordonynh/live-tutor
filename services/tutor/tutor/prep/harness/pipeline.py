@@ -8,6 +8,11 @@
                                                                     ├─ stanza b2 ─▶ …   (one call per stanza, in order)
                                                                     └─ qa (one call, in parallel) ─▶ whole-lesson compile
 
+The general tier's second reading (dual) runs beside the first stanza's request, not before it (§11 item 30,
+``HarnessRun.head_start``; ``LT_PREP_EARLY_STANZA=off`` restores the order): b1's request needs the model layer, the facts
+and the scheme, the dual mark only b1's check, which waits for it. A second reading that repaired the model layer drops
+that draft and b1 is asked again. The path to the first push is analyze → fig → scheme → b1.
+
 Step A (``analyze.py``, phase 2) runs only with a task model of its own (``LT_PREP_ANALYZE``); its card is a reading
 aid for fig@v4 and scheme@v6. Without a card (no task model, or A failed) everything below is phase 1 unchanged.
 
@@ -41,7 +46,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
@@ -73,6 +80,13 @@ log = logging.getLogger("tutor.prep")
 ENGINE = "harness"
 
 
+def early_stanza(env: Mapping[str, str] | None = None) -> bool:
+    """``LT_PREP_EARLY_STANZA`` (default on; ``off`` / ``0`` turns it off): the first stanza's request is sent as soon
+    as the scheme passed, beside the second reading (§11 item 30), instead of after it."""
+    v = (os.environ if env is None else env).get("LT_PREP_EARLY_STANZA", "on").strip().lower()
+    return v not in ("0", "off", "no", "false")
+
+
 def _safe(diags: list[str]) -> list[str]:
     return [d for d in diags if not ("poll" in d or "[规则P" in d)]
 
@@ -92,6 +106,7 @@ class HarnessRun(stream._Run):
         self.session = PrepSession.plan(scheme) if scheme is not None else PrepSession()
         self.retry = UnitRetryManager(meter)
         self._cur: str | None = None  # the stanza being checked / repaired
+        self._early: tuple[str, asyncio.Task[str]] | None = None  # the first stanza's draft, sent early (head_start)
         self._reqs: dict[str, ModelRequest] = {}  # the last draft request of each stanza (repairs extend it)
         self._qa_req: ModelRequest | None = None
         self.asks: list[str] = []  # the model layer's asks rule 6 needs a slot for (stanza@v2 lists the ones left)
@@ -203,6 +218,35 @@ class HarnessRun(stream._Run):
         job.say("model", PrepProgress(step="script", attempt=1, max_attempts=1 + self.unit_fixes))
         return await generate._ask(job.model, req)
 
+    def head_start(self) -> None:
+        """Send the first stanza's first draft now (§11 item 30): ``stream.general_streamed`` calls this before the
+        second reading is back. The request is the one ``go`` would send (it needs the model layer, the facts and the
+        scheme; the second reading's mark only changes the check, set before ``go``); ``go`` takes its answer instead of
+        asking again. Nothing is sent without a scheme (the legacy request) or when the step cache has the stanza."""
+        if self.scheme is None or not self.scheme.parts or self._early is not None:
+            return
+        part = self.scheme.parts[0]
+        key = self._unit_key(part)
+        if key is not None and self.cache is not None and self.cache.get("stanza", key) is not None:
+            return
+        self._early = (part.id, asyncio.create_task(self._draft(part, False)))
+
+    def drop_head_start(self) -> None:
+        """The early draft is not wanted (the second reading repaired the model layer, or failed): cancel it."""
+        if self._early is not None:
+            task = self._early[1]
+            self._early = None
+            task.cancel()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never "exception was never retrieved"
+
+    async def _first_draft(self, part: SchemePart, fresh: bool) -> str:
+        """``_draft``, or the head start's answer for its stanza's first draft."""
+        early = self._early
+        if early is not None and early[0] == part.id and not fresh:
+            self._early = None
+            return await early[1]
+        return await self._draft(part, fresh)
+
     def _review(self, part: SchemePart, left: int) -> None:
         """Step F for the stanza just pushed: as the student meets it (the compiled sentences and board writing), next
         to the stanza before it; the script text when the compiled lesson does not have it."""
@@ -293,7 +337,7 @@ class HarnessRun(stream._Run):
                         self.review.cached += 1
                     continue
                 try:
-                    await self.retry.run(part.id, lambda fresh, p=part: self._draft(p, fresh),
+                    await self.retry.run(part.id, lambda fresh, p=part: self._first_draft(p, fresh),
                                          lambda text, fixes, sid=part.id: self._check(sid, text, fixes))
                     self.session.done(part.id)
                     if key is not None and self.cache is not None:
@@ -313,9 +357,11 @@ class HarnessRun(stream._Run):
                     stopped = part.id
                     break
         except BaseException:
+            self.drop_head_start()
             qa_task.cancel()
             await asyncio.gather(qa_task, return_exceptions=True)
             raise
+        self.drop_head_start()  # not taken (the first stanza came from the step cache): nothing waits for it
         if stopped is not None:
             qa_task.cancel()
             await asyncio.gather(qa_task, return_exceptions=True)
@@ -403,6 +449,8 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
         r = HarnessRun(*args, meter=meter, budget=budget, cache=step_cache, review=review)
         runs.append(r)
         return r
+
+    run.head_start = early_stanza()  # type: ignore[attr-defined]  # stream.general_streamed reads it
 
     try:
         outcome = await stream.write_streamed(bm, toolchain, bundle, problem, examples_dir=examples_dir, emit=emit,

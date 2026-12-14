@@ -367,16 +367,39 @@ async def general_streamed(job: _Job, fig: generate.Step, run_cls: Callable[...,
     scheme = await generate.write_scheme(job, fig_src, results, "general")
     dual: str | None = None
     mark: DualMark | None = None
+    extra = ""  # no hedging instruction when the second reading differed (see generate.write_general)
+
+    def ex_of(src: str) -> str:
+        return example(job.examples_dir, "line1d" if "line1d" in fig_kinds(src) else "calc")
+
+    writer: _Run | None = None
     answer = answer_of(scheme, results) or (answer_of(None, results) if late else None) or generate.last_calc_ask(results)
     if answer is not None and generate._fact(results, answer) is not None:
-        dual, fig_src, results = await generate.second_reading(job, fig, scheme, answer)
+        reading = generate.second_reading(job, fig, scheme, answer)
+        if getattr(run_cls, "head_start", False):
+            # the prep harness (docs/PREP-HARNESS.md §11 item 30): the first stanza's request needs the model layer,
+            # the facts and the scheme, not the second reading (whose mark only its check uses), so it is sent now and
+            # runs beside the second reading; a second reading that repaired the model layer drops it (asked again)
+            writer = run_cls(job, "general", fig_src, results, scheme, ex_of(fig_src), extra, None, False, on_unit)
+            writer.head_start()  # type: ignore[attr-defined]
+            try:
+                dual, read_src, results = await reading
+            except BaseException:
+                writer.drop_head_start()  # type: ignore[attr-defined]
+                raise
+            if read_src != fig_src:
+                writer.drop_head_start()  # type: ignore[attr-defined]
+                writer = None
+            fig_src = read_src
+        else:
+            dual, fig_src, results = await reading
         name, fact = answer.split(".", 1)
         agreed = generate._fact(results, answer)
         mark = DualMark(name, fact, dual, agreed.exact if dual == "agree" and agreed is not None else None)  # type: ignore[arg-type]
-    kinds = fig_kinds(fig_src)
-    ex = example(job.examples_dir, "line1d" if "line1d" in kinds else "calc")
-    extra = ""  # no hedging instruction when the second reading differed (see generate.write_general)
-    writer = run_cls(job, "general", fig_src, results, scheme, ex, extra, mark, False, on_unit)
+    if writer is None:
+        writer = run_cls(job, "general", fig_src, results, scheme, ex_of(fig_src), extra, mark, False, on_unit)
+    else:
+        writer.dual = mark  # before go(): every check of the head start's draft compiles with it
     outcome = await writer.go()
     outcome.written.dual = compiled_dual(outcome.written.compiled, mark) if mark is not None else None
     return outcome

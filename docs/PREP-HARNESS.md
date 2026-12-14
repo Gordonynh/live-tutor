@@ -243,7 +243,7 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
 4. 跨段重复分句什么时候从 warning 升为错误？建议看完第 4 阶段的数据再定。
 5. 第 1 阶段的 `--real` 对比要用户手动跑（要花钱），大概两遍 × 约 20 道题；按上面的估算旧管道约 30 美元、harness 约 15 美元，需要用户同意这笔预算，或先只跑 5 道。
 
-## 11 落地状态（2026-12-12，第 0、1 阶段；2026-12-13 整套 12 题真实复测，第 29 条；2026-12-13 圆锥停课、规则 2 结构数、收尾句说答案，第 28 条；2026-12-13 第 5 阶段，第 24 条；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
+## 11 落地状态（2026-12-12，第 0、1 阶段；2026-12-13 首段关键路径，第 30 条；2026-12-13 整套 12 题真实复测，第 29 条；2026-12-13 圆锥停课、规则 2 结构数、收尾句说答案，第 28 条；2026-12-13 第 5 阶段，第 24 条；第 15 条规则 1 分小类与代码先修；2026-12-13 第 2 阶段，第 18 条；同日修复原因，第 19 条；修复原因第二轮，第 20 条；G2 判法与分情况的行，第 21 条；第 3 阶段，第 22 条；第 4 阶段，第 23 条）
 
 已合入：第 0 阶段（每次调用记账、`LT_PREP_ENGINE`、`eval_run --engine`）和第 1 阶段（`prep/harness/`、`stanza@v1`、`qa@v1`，之后改为 `stanza@v2`、`qa@v2`，见第 14 条）。2026-12-12 起默认改为 `harness+fallback`：`stanza@v2` 真实复测 g07、g10 两课都完整（不再 `prep_tail`），花费 $0.27 / $0.17，不高于旧管道的 $0.28 / $0.20，首段约 23 s（旧管道 45–61 s），见 `.results/eval-2026-12-12-2.json`。要回到旧管道设 `LT_PREP_ENGINE=legacy`。
 
@@ -476,4 +476,29 @@ D 每次调用只写一段，`on_unit(lesson, sid)` 和 `pub.unit` 的接口不�
     - 这次测跑时第 28 条的提示词升版落在中途，后面的题可能用了新版（eval 结果里没有记提示词版本，下次该记上）；12 题都不是旋转体，新版多出的只是旋转体讲法和「平方、2π 可写」，不改变结论。
     - 圆锥一课（第 28 条）修完后真实重备：5 段全过、卡片一次过、圆心角用弧长、余弦定理得 4√2；圆柱一课（l914972cbe6）展开成正方形 ABB′A′，答案 2√2π。
 
-还没做：qa 读 stanza 的前缀缓存（第 22 条）；用户试听 3 节课；首段时间下次复测再看（第 29 条）。
+30. **首段前的关键路径：第二路读题不再挡 b1**（2026-12-13，没有计费的模型调用，离线量）。第 29 条猜「harness 首段前串行请求多，网关一慢就涨得多」，这次对着代码和两轮 eval 核了一遍。
+    - **代码里首段前是什么**：通用档（12 道评测题都是）是 analyze（task）→ fig → scheme → dual → b1，全部串行；精确档没有 dual。逐个看能不能挪：
+      - analyze → fig：**不能并行**。fig@v7 的请求里有卡片：system 里的卡片规则（`card_rules`）、user 里的 `<problem_card>`，示例也按卡片的图种选（`job.guess()`）。
+      - fig → scheme：scheme 要 fig 的模型层和事实表；scheme → dual：dual 的所求取课纲的 `answer`，goal 句子取课纲里求它那一段的 brief（`goal_sentence`）。都不能挪。
+      - dual → b1：**不必串行**。b1 的请求（system、共享前缀、本段任务）只要模型层、事实表、课纲；dual 的结果 `DualMark` 只进 b1 的**检查**（`compile_with(dual=…)`）。只有 dual 不一致、修了 fig 并且留下了修过的模型层时，b1 的输入才会变。
+      - qa 和 b1 同时发，不挡 b1；review 在每段推出后跑，不挡；b0 是确定性的、最先推，eval 的首段（`first_unit_ms`）取第一个不是 b0 的 `stanza.ready`，不算它；b1 推出前要配音，两条管道一样（eval 用静音 TTS，不计）。
+      - 旧管道首段前是 fig → scheme → dual → 整课流式请求（b1 在流的中途到）。所以 harness 只**多一次 analyze**（Haiku，中位 1.7 s）；第 29 条「analyze、fig、scheme、b1 四次串行」漏了 dual，两条管道首段前都有 fig、scheme、dual 三次串行请求。
+    - **涨的 10 s 从哪来**（eval 里每题各步的模型耗时 `model_ms` 和首段时间，中位数；「首段减前面」= 首段 − analyze、fig、scheme、dual 的模型耗时，harness 里约等于 b1 的请求加检查）：
+
+      | | 第 -10 轮 harness | 第 -12 轮 harness | 第 -10 轮旧管道 | 第 -12 轮旧管道 |
+      |---|---|---|---|---|
+      | 首段 | 20.3 s | 31.9 s | 44.6 s | 43.0 s |
+      | analyze + fig + scheme + dual | 16.6 s | 23.1 s | 15.8 s | 17.2 s |
+      | 其中 fig + scheme | 12.5 s | 17.6 s | 13.9 s | 13.9 s |
+      | 其中 dual | 2.2 s | 2.7 s | 2.1 s | 2.7 s |
+      | 首段减前面 | 3.3 s | 9.3 s | 27.1 s | 27.0 s |
+      | 单次 stanza / 整课请求 | 3.5 s | 8.1 s | 11.3 s | 12.6 s |
+
+      harness 涨的 11.6 s 里约 6 s 是 **b1 这一次请求本身**（单次 stanza 从 3.5 s 到 8.1 s，输出 token 差不多：g07 六段合计 2305 → 1918），约 5 s 是 fig + scheme（单次 fig +1.5 s、scheme +0.8 s，课纲修复从 4 题变成 6 题）。假设只对了一部分：串行链只比旧管道长一次 analyze，大头是单次请求变慢，而 b1 怎么排都在首段之前。能从编排上拿掉的只有 dual。
+    - **改动**：`HarnessRun.head_start`。课纲通过后 `stream.general_streamed` 先建写稿器、发 b1 的首稿，再等第二路读题；读题回来把 `DualMark` 设到写稿器上，`go` 拿这份首稿（不再问一次）带着它检查。读题回来的模型层和原来不同（修过的被留下）就取消这份首稿、用新模型层重建写稿器再问 b1（多付一次，少见）；步骤缓存里已有 b1 时不提前发；读题抛错时取消首稿再抛。请求和以前逐字节相同（同一个函数生成，只是早发），前缀缓存不受影响；推出的课不变（测试比对 `script.bs` 逐字相同、调用数相同）。开关 `LT_PREP_EARLY_STANZA`，默认开，`off` 回到原顺序。旧管道不动：只有 harness 传进来的 `run` 带 `head_start` 标记。改后关键路径：通用档 analyze → fig → scheme → b1（dual 和 b1 并行，只有 b1 的检查等它），精确档不变。
+    - **离线测量**（`FakeChat` 按步注入延迟：analyze 1.5、fig 6、scheme 5、dual 2.7（第 29 条中位）、stanza 4、qa 9、review 1 s；真编译器、内核、核验层；g01、g07 各跑开 / 关）：首段 **19.5 s → 16.5 s**（g07 19.3 → 16.5），省下的正好是 dual 的 2.7 s；最后一段推出 39.6 → 36.6 s；调用数一样。按第 29 条的中位数估，harness 首段约 31.9 − 2.7 ≈ 29 s，是旧管道的约 69%，**单靠这一步过不了 ≤60%**；第 -10 轮的网关状况下约 18 s（41%）。要不要再动 analyze（让 fig 不带卡片）看下次真实复测。
+    - **eval 记录**：每题多 `prompts`（meta.json 的提示词版本）和 `timeline`（每次请求的 step、unit、是否修复、从备课开始算的开始时间和耗时，单位 ms，不含任何文字）；汇总多 `prompt_versions`（每个提示词用过的版本，一个名字两个版本就是跑到一半换过提示词，表格多一行 `prompts changed during the run`）。下次真实复测能直接从 `timeline` 看出 b1 是不是和 dual 同时发、首段前哪一次请求最慢。
+    - 没做的：analyze 和 fig 并行（要让 fig 不带卡片，改的是 fig 的输入，只能靠整套 `--real` 验证，收益中位 1.7 s）；dual 提前到 scheme 之前（它的所求和 goal 句子取自课纲）；qa 等 b1 回来再发、免得和 b1 抢网关（没有证据说并发拖慢了单次请求，离线量不出来）。
+    - 测试：`services/tutor/tests/prep/test_harness_latency.py` 的 `test_the_first_stanza_is_asked_beside_the_second_reading_not_after_it`（注入延迟：analyze → fig → scheme 依次，b1 在 dual 回来之前就发出；关掉开关时 b1 等 dual；两种 `script.bs` 和调用数相同；首段早于串行延迟之和、比关掉时早 0.4 s 以上）、`test_a_second_reading_that_repairs_the_model_layer_asks_the_first_stanza_again`（读题换了模型层：b1 问两次、照样 ready）、`test_the_switch_reads_off_values`。
+
+还没做：qa 读 stanza 的前缀缓存（第 22 条）；用户试听 3 节课；首段 ≤60% 等下次真实复测（dual 已移出关键路径，第 30 条；复测时看 `timeline`）。
