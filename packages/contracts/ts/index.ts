@@ -2,6 +2,10 @@
 
 export const CONTRACT_VERSION = 1;
 export const COLUMN_W = 560;
+export const PAPER_MAX_BYTES = 104857600;
+export const PAPER_MAX_PAGES = 200;
+export const REVIEW_BELOW = 0.8;
+export const ASSIST_CONFIDENCE = 0.85;
 
 /*
 contracts.common
@@ -242,6 +246,31 @@ Secrets never appear in these models on the way out: a connection reports ``key_
 ``"***"`` keeps the stored key, ``""`` clears it (DeepTutor's mask-and-restore rule).
 */
 
+/*
+contracts.library
+
+Question library contracts, v0.9a part (WP9-0; docs/V09-ARCH.md §3, §4.2, §9; handoff docs/handoff/V09-0.md).
+
+Whole papers are imported, split into questions and kept in the tutor's ``data/library.db``. Three groups of types:
+
+* ingest → tutor (``PageLayout``, ``SplitPlan`` and the requests / answers of the page-level ingest routes,
+  §9.4). Both services import these models, so they have one definition.
+* tutor REST under ``/api/library`` (§9.1): import batches, papers, questions, opening a question.
+* SSE events of ``GET /api/library/events`` (§9.2): ``import`` (``ImportProgress``), ``paper`` (``PaperChanged``),
+  ``question`` (``QuestionState``).
+
+Geometry: every ``Rect`` and ``Quad`` here is page-normalised 0..1 of the page image it belongs to (x right, y down,
+origin top-left), like the anchor index. Pages of a paper are numbered from 0 across all its source files.
+Line ids are ``p<n>.L<k>`` (page n from 0, k from 1 in reading order), figure ids ``p<n>.fig<k>``.
+
+Answers printed on the paper (the 「参考答案」 zone and 【答案】【解析】 lines inside a question) never enter a
+question's ``text``, its question material or the search index; they travel only in ``SplitQuestion.answer`` and
+``QuestionDetail.answer`` (asked for explicitly). Names from the paper header are never in any of these models.
+
+Later milestones extend this module (v0.9b WP9-E0: search fields, topics, queue and spend; v0.9c WP9-I0: split edits,
+``answer_check``); fields they add are left out of the JSON when absent so v0.9a payloads keep their bytes.
+*/
+
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
 export type Quad = [number, number, number, number, number, number, number, number];
 
@@ -307,6 +336,35 @@ export type RoleSource = "settings" | "env" | "auto" | "none";
 export type ProviderErrorCode = "auth" | "forbidden" | "rate_limited" | "quota" | "timeout" | "unreachable" | "invalid_url" | "not_found" | "bad_request" | "context_too_long" | "server" | "unsupported" | "refused" | "invalid_response" | "not_configured" | "truncated";
 
 export type CapEvidence = "metadata" | "name" | "user" | "none";
+
+/** [x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1 */
+export type Rect = [number, number, number, number];
+
+export type QType = "choice" | "multi" | "blank" | "answer" | "judge" | "other";
+
+export type Subject = "math" | "physics" | "chem" | "bio" | "chinese" | "english" | "history" | "geo" | "politics" | "other";
+
+export type PaperSource = "upload" | "text" | "chat";
+
+export type PaperStatus = "importing" | "ready" | "review" | "partial" | "failed";
+
+export type QuestionPrep = "none" | "queued" | "paused" | "running" | "ready" | "failed";
+
+export type TextSource = "pdf_text" | "ocr";
+
+export type LineKind = "section" | "qstart" | "part" | "option" | "answer_head" | "answer_inline" | "caption" | "title" | "noise" | "text";
+
+export type SplitAuthor = "rule" | "model" | "user";
+
+export type SplitFlag = "gap" | "tall" | "figure_unassigned" | "mid_column" | "unassigned_lines" | "no_questions" | "cross_page" | "assist_rejected" | "failed";
+
+export type ImportStatus = "open" | "running" | "done" | "cancelled";
+
+export type ImportItemState = "queued" | "running" | "done" | "partial" | "duplicate" | "failed" | "cancelled";
+
+export type ImportStep = "pages" | "layout" | "split" | "crop" | "store";
+
+export type AnswerSource = "key_section" | "inline";
 
 export type Term = string | Call;
 
@@ -748,6 +806,14 @@ export interface ConstDecl {
   unit?: string | null;
 }
 
+/** Answer of ingest ``POST /papers/{pid}/crop`` (body: one ``SplitQuestion``): the question material. */
+export interface CropResult {
+  /** "m…": from the stitched image, so cropping the same question again gives the same id */
+  material_id: string;
+  /** Material.text of the question material; equals SplitQuestion.text */
+  text: string;
+}
+
 /** ``POST /api/settings/connections/{id}/detect``: read-only model discovery (GET …/models). */
 export interface DetectResult {
   status: "ok" | ProviderErrorCode;
@@ -958,6 +1024,79 @@ export interface Halt {
   ms: number;
 }
 
+/** ``POST /api/library/imports``, ``GET …/{bid}``, ``…/start``, ``…/cancel``. */
+export interface ImportBatch {
+  /** "ib" + 12 hex */
+  id: string;
+  status: ImportStatus;
+  options: ImportOptions;
+  items: ImportItem[];
+  /** seconds since the epoch */
+  created_at: number;
+  updated_at: number;
+}
+
+/** ``POST /api/library/imports``. */
+export interface ImportCreate {
+  options?: ImportOptions;
+}
+
+/**
+ * One uploaded file or pasted text of a batch. Answer of ``POST …/files`` and ``…/text``. The file name is
+ * shown here only; it is never logged or indexed.
+ */
+export interface ImportItem {
+  batch_id: string;
+  /** from 0, upload order; within a photo group it is the page order */
+  ord: number;
+  kind: "pdf" | "photo" | "text";
+  /** file name as uploaded (display only); the title for pasted text */
+  name: string;
+  bytes: number;
+  /** photo group: items with the same group become one paper */
+  group?: string | null;
+  /** sha256 hex of the file (of the UTF-8 text for pasted text) */
+  file_sha: string;
+  paper_id?: string | null;
+  state: ImportItemState;
+  pages_done?: number;
+  pages_total?: number;
+  /** questions split out so far */
+  questions?: number;
+  /** failed / partial: reason code */
+  reason?: string | null;
+  /** duplicate: the paper id already holding this file */
+  duplicate_of?: string | null;
+}
+
+export interface ImportOptions {
+  /** drop and paint white the header name lines (§8) */
+  redact_names?: boolean;
+  /** photos without a group: one paper for all of them (pages in upload order) or one paper each */
+  photos?: "one" | "each";
+  /** queue every question for prep after import (v0.9b; ignored before) */
+  auto_prep?: boolean;
+}
+
+/** Data of the SSE event ``import``: after each page, each split, a failure. */
+export interface ImportProgress {
+  batch_id: string;
+  ord: number;
+  paper_id?: string | null;
+  state: ImportItemState;
+  step?: ImportStep | null;
+  pages_done: number;
+  pages_total: number;
+  questions: number;
+  reason?: string | null;
+}
+
+/** ``POST /api/library/imports/{bid}/text``: a pasted whole paper. */
+export interface ImportText {
+  text: string;
+  title?: string | null;
+}
+
 /**
  * ``ind II2 male normal of=I1,I2``: one individual of a pedigree. The id is the generation
  * in Roman numerals plus the number within it (``I1``, ``II3``, ``III1``).
@@ -990,6 +1129,43 @@ export interface KernelResult {
   checks: Record<string, CheckResult>;
   warnings: string[];
   elapsed_ms: number;
+}
+
+/** A figure (large ink blob without text, ``layout.find_figures``) of a page. */
+export interface LayoutFigure {
+  /** "p<n>.fig<k>", k from 1, top to bottom within a column */
+  id: string;
+  rect: Rect;
+  /** index into PageLayout.columns; null = spans the columns */
+  column: number | null;
+}
+
+/**
+ * One text line of a page, in reading order. ``text`` is exactly the concatenation of ``chars[i].c`` (the
+ * ``AnchorLine`` rule, so a question material's anchor lines are these lines with new ids and moved boxes).
+ * Super / subscripts restored from a PDF text layer are written ``x^2``, ``a_n``; a run of two or more scripted
+ * glyphs is braced: ``x^{10}``, ``a_{n+1}``. The markers ``^ _ { }`` are chars of their own with a zero-width quad
+ * at the left edge of the next glyph and ``conf`` 1. OCR lines carry what OCR read (it drops scripts, §2.3).
+ */
+export interface LayoutLine {
+  /** "p<n>.L<k>": page n from 0, k from 1 in reading order */
+  id: string;
+  /** exactly the concatenation of chars[i].c */
+  text: string;
+  /** line box in the original page image (not deskewed), page-normalised */
+  quad: Quad;
+  chars: AnchorChar[];
+  /** 0..1; 1 for the text layer */
+  conf: number;
+  /** index into PageLayout.columns; null = a full-width line (通栏) */
+  column: number | null;
+  kind: LineKind;
+}
+
+/** Body of ingest ``POST /papers/{pid}/pages/{n}/layout``. */
+export interface LayoutRequest {
+  /** drop the header name lines and paint them white (§3.3 step 4) */
+  redact?: boolean;
 }
 
 export interface Lesson {
@@ -1817,6 +1993,131 @@ export interface Page {
   img: string;
 }
 
+/** One page of a paper. Image: ``/api/library/papers/{pid}/pages/{n}`` (image/webp). */
+export interface PageInfo {
+  n: number;
+  w: number;
+  h: number;
+  status: "pending" | "done" | "failed";
+  reason?: string | null;
+  text_source?: TextSource | null;
+  /** split confidence of the page; null before the split */
+  confidence?: number | null;
+}
+
+/**
+ * ``POST /papers/{pid}/pages/{n}/layout`` of ingest, also ``data/papers/<pid>/layout/<n>.json``. Header lines
+ * with a student's name are not here at all (only counted in ``redacted``) and are painted white on the page
+ * image.
+ */
+export interface PageLayout {
+  /** page number in the paper, from 0 */
+  page: number;
+  /** pixel width of the page image pages/<n>.webp */
+  w: number;
+  /** pixel height of the page image */
+  h: number;
+  source: TextSource;
+  /** degrees the text is rotated (counter-clockwise positive); coordinates stay those of the original image, only the reading-order analysis was deskewed */
+  skew: number;
+  /** the columns left to right; one entry for a single-column page */
+  columns: Rect[];
+  /** reading order: full-width lines above the columns, each column top to bottom, full-width lines below */
+  lines: LayoutLine[];
+  figures: LayoutFigure[];
+  /** header lines removed and painted white (name, class, number …) */
+  redacted?: number;
+  /** 0..1, how well the text was read: mean char confidence, 1 for a text layer. Not the split confidence (PageSplitInfo.confidence) */
+  confidence: number;
+}
+
+export interface PageRect {
+  page: number;
+  rect: Rect;
+}
+
+export interface PageSplitInfo {
+  n: number;
+  /** 0..1, §3.4 step 7; below REVIEW_BELOW the page is 「待校对」 */
+  confidence: number;
+  flags?: SplitFlag[];
+}
+
+/** Data of the SSE event ``paper``: metadata, split revision, status or badge counts changed. */
+export interface PaperChanged {
+  id: string;
+  /** split revision */
+  rev: number;
+  status: PaperStatus;
+  counts: PrepCounts;
+}
+
+/** ``GET /api/library/papers/{pid}``. */
+export interface PaperDetail {
+  paper: PaperSummary;
+  sections: SectionInfo[];
+  pages: PageInfo[];
+  /** paper order */
+  questions: QuestionSummary[];
+}
+
+/** ``GET /api/library/papers?cursor&limit&subject&year&exam&status&source``. */
+export interface PaperList {
+  items: PaperSummary[];
+  /** opaque; null = last page */
+  next_cursor?: string | null;
+}
+
+/**
+ * Editable metadata of a paper (§4.3). v0.9a fills ``subject`` / ``year`` / ``exam`` only where the title says
+ * so plainly; WP9-F's rules fill the rest.
+ */
+export interface PaperMeta {
+  subject?: Subject | null;
+  /** exam year, 2025 */
+  year?: number | null;
+  /** province / city or 「全国」: "北京" */
+  region?: string | null;
+  /** paper name in the exam system (卷别): "新课标Ⅰ卷", "全国甲卷" */
+  exam?: string | null;
+  /** "高三" */
+  grade?: string | null;
+}
+
+/** ``PATCH /api/library/papers/{pid}``: absent = unchanged, null = clear (title cannot be cleared). */
+export interface PaperPatch {
+  title?: string | null;
+  subject?: Subject | null;
+  year?: number | null;
+  region?: string | null;
+  exam?: string | null;
+  grade?: string | null;
+}
+
+/** One paper of ``GET /api/library/papers`` (ordered by ``updated_at`` desc). */
+export interface PaperSummary {
+  /** "pp" + 12 hex */
+  id: string;
+  /** from the title line, else the file name without extension, else 「未命名试卷」 */
+  title: string;
+  /** the user renamed it (kept over later guesses) */
+  title_set?: boolean;
+  source: PaperSource;
+  meta: PaperMeta;
+  status: PaperStatus;
+  page_count: number;
+  /** pages read so far (for 「导入中 5/12 页」) */
+  pages_done: number;
+  /** pages below REVIEW_BELOW (「待校对 n 页」) */
+  review_pages?: number;
+  question_count: number;
+  counts: PrepCounts;
+  /** current split revision; 0 = not split yet */
+  split_rev?: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface ParamDecl {
   name: string;
   /** e.g. "> 0" */
@@ -2281,6 +2582,15 @@ export interface Pos {
   state: PlayState;
 }
 
+/** Questions of a paper by badge; ``queued`` includes paused ones. */
+export interface PrepCounts {
+  none?: number;
+  queued?: number;
+  running?: number;
+  ready?: number;
+  failed?: number;
+}
+
 /** Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text. */
 export interface PrepProgress {
   /** v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step); the prep harness adds analyze (reading the problem into a ProblemCard, prompt analyze@v1) */
@@ -2355,6 +2665,152 @@ export interface Qa {
   id: string;
   triggers: string[];
   utts: Utt[];
+}
+
+export interface QuestionAnswer {
+  text: string;
+  source: AnswerSource;
+}
+
+/** ``GET /api/library/questions/{id}?answer=1``. */
+export interface QuestionDetail {
+  /** library id; never reused after a delete */
+  id: number;
+  paper_id: string;
+  /** from 0, paper order */
+  ord: number;
+  /** printed number, "17" */
+  label: string;
+  section_ord?: number | null;
+  qtype: QType;
+  score?: number | null;
+  /** the start of the question text, at most 120 characters */
+  excerpt: string;
+  /** choice questions: shown in the row */
+  options?: QuestionOption[];
+  has_figure?: boolean;
+  /** a printed answer exists (its text needs QuestionDetail ?answer=1) */
+  answer_known?: boolean;
+  /** question material; null for pasted text (text-only) */
+  material_id?: string | null;
+  /** URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material */
+  thumb?: string | null;
+  lesson_id?: string | null;
+  prep: QuestionPrep;
+  /** failed: LessonState.reason */
+  prep_reason?: string | null;
+  paper_title: string;
+  /** the whole question text (no answers) */
+  text: string;
+  parts?: QuestionPart[];
+  /** the chat session opened for it, if any */
+  session_id?: string | null;
+  /** only with ?answer=1; else always null */
+  answer?: QuestionAnswer | null;
+}
+
+/**
+ * ``POST /api/library/questions/{id}/link`` (v0.9a; kept for compatibility later): attach the lesson the page
+ * started with ``POST /api/lessons``. Answers ``QuestionState``.
+ */
+export interface QuestionLink {
+  lesson_id: string;
+}
+
+/**
+ * ``POST /api/library/questions/{id}/open``: the question's chat session (made on first open, titled
+ * 「卷名 · 第 17 题」, first message = the question material). v0.9a never starts prep here.
+ */
+export interface QuestionOpen {
+  session_id: string;
+  lesson_id?: string | null;
+}
+
+export interface QuestionOption {
+  label: string;
+  text: string;
+}
+
+/**
+ * ``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search
+ * fields come with v0.9b.
+ */
+export interface QuestionPage {
+  items: QuestionSummary[];
+  next_cursor?: string | null;
+  /** matching questions; null when not counted */
+  total?: number | null;
+}
+
+export interface QuestionPart {
+  label: string;
+  c0: number;
+  c1: number;
+}
+
+/** Data of the SSE event ``question``; answer of ``…/link``. */
+export interface QuestionState {
+  id: number;
+  prep: QuestionPrep;
+  lesson_id?: string | null;
+  reason?: string | null;
+}
+
+/** A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``). */
+export interface QuestionSummary {
+  /** library id; never reused after a delete */
+  id: number;
+  paper_id: string;
+  /** from 0, paper order */
+  ord: number;
+  /** printed number, "17" */
+  label: string;
+  section_ord?: number | null;
+  qtype: QType;
+  score?: number | null;
+  /** the start of the question text, at most 120 characters */
+  excerpt: string;
+  /** choice questions: shown in the row */
+  options?: QuestionOption[];
+  has_figure?: boolean;
+  /** a printed answer exists (its text needs QuestionDetail ?answer=1) */
+  answer_known?: boolean;
+  /** question material; null for pasted text (text-only) */
+  material_id?: string | null;
+  /** URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material */
+  thumb?: string | null;
+  lesson_id?: string | null;
+  prep: QuestionPrep;
+  /** failed: LessonState.reason */
+  prep_reason?: string | null;
+}
+
+export interface RasterPage {
+  /** paper page number, from 0 */
+  n: number;
+  /** page number within the source file, from 0 */
+  file_page: number;
+  w: number;
+  h: number;
+  /** the page has a usable PDF text layer (§3.3 step 1) */
+  text_layer: boolean;
+  /** set when this page could not be rasterised (reason code); the other pages go on */
+  reason?: string | null;
+}
+
+/**
+ * Body of ingest ``POST /papers/{pid}/files/{k}/pages``: rasterise ``data/papers/<pid>/in/<k>`` (written by the
+ * tutor) into ``pages/<n>.webp``.
+ */
+export interface RasterRequest {
+  /** paper page number given to the first page of this file (the pages of the earlier files of a photo group come first) */
+  start?: number;
+  max_pages?: number;
+}
+
+/** Answer of ``POST /papers/{pid}/files/{k}/pages``. */
+export interface RasterResult {
+  pages: RasterPage[];
 }
 
 export interface Ready {
@@ -2527,6 +2983,13 @@ export interface SchemePoll {
   kind: PollKind;
 }
 
+export interface SectionInfo {
+  ord: number;
+  label: string;
+  qtype?: QType | null;
+  score_each?: number | null;
+}
+
 /**
  * ``param a in [-2, 2] step 0.5 = 1`` in a plot2d block (v0.8, docs/V05-ARCH.md §2.3 滑块; glossary
  * ``slider``): a parameter the student can change with a slider on the page. The function bodies may use
@@ -2582,6 +3045,110 @@ export interface SpeciesDecl {
   tag: string | null;
   /** trailing ^ (gas) or v (precipitate) */
   state: "gas" | "ppt" | null;
+}
+
+/** The printed answer of a question. Never part of the question text or material. */
+export interface SplitAnswer {
+  text: string;
+  source: AnswerSource;
+  /** line ids it was read from (answer_lines of the question for inline answers, answer-zone lines for key_section) */
+  lines: string[];
+}
+
+export interface SplitOption {
+  /** "A" … "D" (half-width, upper case) */
+  label: string;
+  /** the option's text without its label */
+  text: string;
+}
+
+/** A sub-question 「(1)」: a character range of ``SplitQuestion.text``. */
+export interface SplitPart {
+  /** as printed without brackets: "1", "2", "ⅰ", "①" */
+  label: string;
+  /** start offset in the question text (code points) */
+  c0: number;
+  /** end offset, exclusive */
+  c1: number;
+}
+
+/**
+ * Answer of ingest ``POST /papers/{pid}/split``; ``data/papers/<pid>/split.json``; ``split_revisions.plan_json``;
+ * ``GET /api/library/papers/{pid}/split`` (v0.9c).
+ */
+export interface SplitPlan {
+  paper_id: string;
+  rev: number;
+  author: SplitAuthor;
+  pages: PageSplitInfo[];
+  sections: SplitSection[];
+  /** paper order */
+  questions: SplitQuestion[];
+  /** line ids deliberately in no question (noise, title, section headings are implicit and not listed) */
+  ignored?: string[];
+  /** the 「参考答案」 zone, possibly over several columns / pages; painted grey in review */
+  answer_zone?: SplitRegion[];
+}
+
+/**
+ * One question of a split, also the body of ingest ``POST /papers/{pid}/crop``. Pasted text (no pages) has
+ * ``regions``, ``figures``, ``masks``, ``answer_lines`` empty and is never cropped (``text_material``).
+ */
+export interface SplitQuestion {
+  /** unique within one revision; the rule splitter writes "q1", "q2", … in paper order */
+  key: string;
+  /** the printed number, "17" */
+  label: string;
+  /** SplitSection.ord it belongs to; null = before any section */
+  section?: number | null;
+  qtype: QType;
+  /** 「（12 分）」 or the section's score_each */
+  score?: number | null;
+  /** the question lines' texts joined with "\n"; answers excluded; this becomes Material.text of the question material and questions.text */
+  text: string;
+  regions: SplitRegion[];
+  /** figure ids, in order */
+  figures?: string[];
+  parts?: SplitPart[];
+  options?: SplitOption[];
+  /** line ids inside the regions that hold the question's 【答案】【解析】: painted white in the crop, never in text */
+  answer_lines?: string[];
+  /** areas painted white in the crop (review redactions, v0.9c) */
+  masks?: PageRect[];
+  answer?: SplitAnswer | null;
+  /** 0..1 */
+  confidence: number;
+  flags?: SplitFlag[];
+}
+
+/** One piece of a question on one page (a question that runs over a column or page has several, in order). */
+export interface SplitRegion {
+  page: number;
+  rect: Rect;
+  /** line ids in reading order */
+  lines: string[];
+}
+
+/** Body of ingest ``POST /papers/{pid}/split``: split the pages whose ``layout/<n>.json`` exist. */
+export interface SplitRequest {
+  /** paper page numbers in order; failed pages left out (their place stays empty) */
+  pages: number[];
+  /** revision number written into the plan */
+  rev?: number;
+}
+
+/** A 大题 heading: 「一、选择题：本题共 8 小题，每小题 5 分」. */
+export interface SplitSection {
+  /** from 0, in paper order */
+  ord: number;
+  /** the heading text as printed (up to the colon) */
+  label: string;
+  /** from the heading name; null = not named */
+  qtype?: QType | null;
+  /** 「每小题 m 分」 */
+  score_each?: number | null;
+  /** line id of the heading; null for pasted text */
+  line?: string | null;
 }
 
 export interface Stanza {

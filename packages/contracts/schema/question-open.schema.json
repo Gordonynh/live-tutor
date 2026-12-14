@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/library/questions/{id}/open``: the question's chat session (made on first open, titled\n「卷名 · 第 17 题」, first message = the question material). v0.9a never starts prep here.",
+  "properties": {
+    "lesson_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lesson Id"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "QuestionOpen",
+  "type": "object"
+}

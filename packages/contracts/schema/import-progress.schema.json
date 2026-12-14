@@ -1,0 +1,92 @@
+{
+  "additionalProperties": false,
+  "description": "Data of the SSE event ``import``: after each page, each split, a failure.",
+  "properties": {
+    "batch_id": {
+      "title": "Batch Id",
+      "type": "string"
+    },
+    "ord": {
+      "title": "Ord",
+      "type": "integer"
+    },
+    "pages_done": {
+      "title": "Pages Done",
+      "type": "integer"
+    },
+    "pages_total": {
+      "title": "Pages Total",
+      "type": "integer"
+    },
+    "paper_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Paper Id"
+    },
+    "questions": {
+      "title": "Questions",
+      "type": "integer"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "state": {
+      "enum": [
+        "queued",
+        "running",
+        "done",
+        "partial",
+        "duplicate",
+        "failed",
+        "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "step": {
+      "anyOf": [
+        {
+          "enum": [
+            "pages",
+            "layout",
+            "split",
+            "crop",
+            "store"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Step"
+    }
+  },
+  "required": [
+    "batch_id",
+    "ord",
+    "state",
+    "pages_done",
+    "pages_total",
+    "questions"
+  ],
+  "title": "ImportProgress",
+  "type": "object"
+}

@@ -142,7 +142,7 @@
 
 ### 3.3 一页的版面（ingest，`PageLayout`）
 
-1. **文字来源**：PDF 页先试文字层（pypdfium2 `PdfTextPage`）。可用的条件：本页字符 ≥ 30，其中可打印、非私用区字符 ≥ 90%。可用时按 `get_charbox` 得到每个字的框，**按基线偏移和字高还原上下标**（比所在行基线高出 ≥ 0.25 行高且字高 ≤ 0.75 倍的记为上标，低出的记为下标），在文字里写成 `x^2`、`a_n`，字框照旧一字一框。不可用（扫描件、字体没有 ToUnicode 的乱码）时走 OCR。照片一律 OCR。
+1. **文字来源**：PDF 页先试文字层（pypdfium2 `PdfTextPage`）。可用的条件：本页字符 ≥ 30，其中可打印、非私用区字符 ≥ 90%。可用时按 `get_charbox` 得到每个字的框，**按基线偏移和字高还原上下标**（比所在行基线高出 ≥ 0.25 行高且字高 ≤ 0.75 倍的记为上标，低出的记为下标），在文字里写成 `x^2`、`a_n`（连续两个以上的上 / 下标字加花括号：`x^{10}`、`a_{n+1}`），字框照旧一字一框；记号 `^ _ { }` 各占一个零宽字框（放在下一个字的左缘），所以行文字仍等于各字拼接（`AnchorLine` 的规则，WP9-0 定）。不可用（扫描件、字体没有 ToUnicode 的乱码）时走 OCR。照片一律 OCR。
 2. **纠斜**：取 OCR 行框上边的中位角度，超过 0.5° 时只在**坐标上**旋转到水平再做后续判断，不重跑 OCR；存下来的字框仍是原图坐标（`resolve` 本来就按行的方向画框）。
 3. **页眉页脚**：多页间同一纵向位置重复的行、匹配「第 n 页 / 共 n 页」「- n -」的行标为 `noise`。
 4. **卷头姓名栏**（缺省开）：第一页、第一道大题或题号之前、匹配 `姓名|班级|学号|考号|准考证号|座位号|学校` 的行：文字不写进 `PageLayout`，在页面图上涂白，只记一个计数（§8）。
@@ -218,18 +218,18 @@
 - 备份照 DEPLOY 的做法：`sqlite3 data/library.db ".backup …"`。
 - 不选：独立的数据库服务（多一个进程要管）、ORM 与迁移框架（新依赖，收益小）、列式分析库（没有中文全文检索）、独立搜索引擎（新服务或新依赖，这个规模用不上）。
 
-**迁移**：`services/tutor/tutor/library/migrations/NNNN_<名字>.sql`，启动时按编号顺序在事务里执行未执行过的，最后写 `PRAGMA user_version`。迁移前若库已存在，先 `VACUUM INTO 'library.db.bak-v<旧版本>'`（保留最近 2 个）。不写降级迁移；派生表（全文索引、去重桶、规则标签）任何时候都能用 `reindex` 重建（§4.7）。
+**迁移**：`services/tutor/tutor/library/migrations/NNNN_<名字>.sql`，编号从 0001 起连续，启动时按编号顺序执行未执行过的：每个迁移一个 `BEGIN IMMEDIATE` 事务，最后在同一事务里写 `PRAGMA user_version`（迁移文件自己不写 `BEGIN` / `COMMIT`）。迁移前若库已存在且版本 ≥ 1，先 `VACUUM INTO 'library.db.bak-v<旧版本>'`（保留最近 2 个）；库比代码新时拒绝启动。不写降级迁移；派生表（全文索引、去重桶、规则标签）任何时候都能用 `reindex` 重建（§4.7）。
 
 ### 4.2 数据模型
 
 ```
 papers          卷：id 'pp…' PK, title, title_set, source(upload|text|chat), subject, year, region, exam(卷别), grade,
-                sha UNIQUE, page_count, status(importing|ready|review|partial|failed), split_rev, created_at, updated_at
+                sha UNIQUE（「零散题目」为 NULL）, page_count, status(importing|ready|review|partial|failed), split_rev, created_at, updated_at
 source_files    源文件：sha PK, paper_id → papers ON DELETE CASCADE, ord, kind(pdf|photo|text), name, bytes
-pages           页：(paper_id, n) PK, file_sha, file_page, w, h, text_source(pdf_text|ocr), confidence,
+pages           页：(paper_id, n) PK（n 从 0 起、跨文件连续编号）, file_sha, file_page, w, h, text_source(pdf_text|ocr), confidence（切题置信度）,
                 status(pending|done|failed), reason, ms
 sections        大题：(paper_id, ord) PK, label, qtype, score_each
-questions       题：id INTEGER PK, paper_id → papers CASCADE, ord, label('17'), section_ord, qtype(choice|multi|blank|
+questions       题：id INTEGER PK AUTOINCREMENT（删了不复用）, paper_id → papers CASCADE, ord, label('17'), section_ord, qtype(choice|multi|blank|
                 answer|judge|other), score, text（题目文字，规整前）, qkey（problem_key 的 sha256 前 16 位）,
                 fig_hash（题图 dHash，64 位十六进制，可空）, has_figure, material_id, lesson_id, prep（缓存的状态）,
                 prep_reason, answer_known, difficulty_est(1–3), difficulty_set, mh BLOB（MinHash 64×u32）, split_rev,
@@ -243,7 +243,8 @@ qfts            FTS5 虚表（contentless，rowid = questions.id）：body, tags
 qband           MinHash 分桶：(band, bucket, question_id)，索引 (band, bucket)
 split_revisions (paper_id, rev) PK, author(rule|model|user), plan_json, created_at
 import_batches  导入任务：id 'ib…' PK, status, options_json, created_at, updated_at
-import_items    导入项：(batch_id, ord) PK, file_sha, paper_id, state, pages_done, pages_total, reason, duplicate_of
+import_items    导入项：(batch_id, ord) PK, kind, name, bytes, group_key, file_sha, paper_id → papers SET NULL, state, step,
+                pages_done, pages_total, questions, reason, duplicate_of
 prep_jobs       备课队列：§6.1
 spend           花费账：(day, scope, ref) PK, amount, unit(cny|wtok)
 meta            键值：队列开关、并发、上限、单价快照、导入的旧会话标记等
@@ -535,24 +536,25 @@ v0.9a 不做队列：`/questions/{id}/open` 只建会话；页面像聊天发题
 
 | 类型 | 字段要点 |
 |---|---|
-| `PageLayout`（ingest → tutor） | `page, w, h, source(pdf_text|ocr), skew, columns: list[Rect], lines: list[LayoutLine{id, text, quad, chars, conf, column, kind}], figures: list[Rect], redacted: int, confidence` |
-| `SplitPlan` | `paper_id, rev, author, pages: list[PageSplitInfo{n, confidence, flags}], sections, questions: list[SplitQuestion{key, label, section, qtype, score, regions: list[SplitRegion{page, rect, lines}], figures, parts, options, answer_lines, masks, confidence, flags}], ignored, answer_zone` |
+| `PageLayout`（ingest → tutor） | `page, w, h, source(pdf_text|ocr), skew, columns: list[Rect], lines: list[LayoutLine{id, text, quad, chars, conf, column, kind}], figures: list[LayoutFigure{id, rect, column}], redacted: int, confidence`（读字的置信度，不是切题置信度）；行 id `p<n>.L<k>`、图 id `p<n>.fig<k>`；坐标都是页面比例 |
+| `SplitPlan` | `paper_id, rev, author, pages: list[PageSplitInfo{n, confidence, flags}], sections: list[SplitSection], questions: list[SplitQuestion{key, label, section, qtype, score, text, regions: list[SplitRegion{page, rect, lines}], figures, parts, options, answer_lines, masks, answer: SplitAnswer, confidence, flags}], ignored, answer_zone: list[SplitRegion]` |
+| ingest 页级接口的请求与回答 | `RasterRequest{start, max_pages}` / `RasterResult{pages: list[RasterPage{n, file_page, w, h, text_layer, reason}]}`、`LayoutRequest{redact}`、`SplitRequest{pages, rev}`、`CropResult{material_id, text}` |
 | `SplitEdit` | 判别联合：`merge` `split` `recrop` `mark` `redact` `relabel`（§3.7）；`SplitEditRequest{base_rev, edits}` |
-| `ImportOptions` / `ImportCreate` / `ImportBatch` / `ImportItem` / `ImportProgress` | §3.1 |
-| `PaperMeta` / `PaperSummary` / `PaperDetail` / `PaperList` / `PaperPatch` / `PaperChanged` / `SectionInfo` | `PaperSummary.counts: PrepCounts{none, queued, running, ready, failed}`，`status: PaperStatus` |
-| `QuestionSummary` / `QuestionDetail` / `QuestionPage` / `QuestionPatch` / `QuestionOpen` / `QuestionState` | `prep: QuestionPrep = none|queued|paused|running|ready|failed`；`excerpt` 与 `hl: list[tuple[int, int]]`；`thumb`（题材料图的地址）；`similar: int`；`answer_check` |
+| `ImportOptions` / `ImportCreate` / `ImportText` / `ImportBatch` / `ImportItem` / `ImportProgress` | §3.1；批状态 `open`（收文件中）→ `running` → `done` / `cancelled` |
+| `PaperMeta` / `PaperSummary` / `PaperDetail` / `PaperList` / `PaperPatch` / `PaperChanged` / `SectionInfo` / `PageInfo` | `PaperSummary.counts: PrepCounts{none, queued, running, ready, failed}`，`status: PaperStatus`；`PaperDetail` 另带 `pages: list[PageInfo]` |
+| `QuestionSummary` / `QuestionDetail` / `QuestionPage` / `QuestionPatch` / `QuestionOpen` / `QuestionLink` / `QuestionState` | `prep: QuestionPrep = none|queued|paused|running|ready|failed`；`excerpt`；`thumb`（题材料图的地址）；`options`。v0.9b 加 `hl: list[tuple[int, int]]`、`similar: int`、考点（WP9-E0，连同 `QuestionPatch`），v0.9c 加 `answer_check`（WP9-I0） |
 | `TopicNode` | `id, name, aliases, children, kinds` |
 | `PrepRequest` / `PrepEstimate` / `PrepQueued` / `QueueState` / `QueuePatch` / `Cost` | `Cost{amount, unit: cny|wtok}` |
 | `ModelPrice`（`settings.py`） | `input, output, cache_read, cache_write`（元 / 百万 token），`tts_chars`（元 / 百万字符，可空）；挂在 `ModelOverride.price` |
 
-`gen.py` 的 `ROOTS` 加：`paper-list`、`paper-detail`、`question-page`、`question-detail`、`split-plan`、`split-edit-request`、`import-batch`、`queue-state`、`prep-estimate`、`page-layout`。ingest 也依赖 `contracts`，所以 `PageLayout`、`SplitPlan` 两边同一份定义。
+`gen.py` 的 `ROOTS` 加：`paper-list`、`paper-detail`、`question-page`、`question-detail`、`split-plan`、`split-edit-request`、`import-batch`、`queue-state`、`prep-estimate`、`page-layout`。WP9-0 加了其中 v0.9a 的 7 个，另加三个事件与回答 `import-progress`、`question-open`、`question-state`；`split-edit-request`（WP9-I0）、`queue-state`、`prep-estimate`（WP9-E0）由各自的契约包加。ingest 也依赖 `contracts`，所以 `PageLayout`、`SplitPlan` 两边同一份定义。
 
 ### 9.4 ingest 新接口（只给 tutor 调，仍只听 127.0.0.1）
 
 ```
-POST /papers/{pid}/files/{k}/pages        → {pages: [{n, w, h, text_layer: bool}]}   栅格化，写 pages/<n>.webp
+POST /papers/{pid}/files/{k}/pages        {start, max_pages} → {pages: [{n, file_page, w, h, text_layer: bool, reason}]}   栅格化，写 pages/<n>.webp
 POST /papers/{pid}/pages/{n}/layout       {redact: bool} → PageLayout                 文字层或 OCR，写 layout/<n>.json
-POST /papers/{pid}/split                  {pages: int[]} → SplitPlan                  确定性切题
+POST /papers/{pid}/split                  {pages: int[], rev} → SplitPlan             确定性切题
 POST /papers/{pid}/crop                   SplitQuestion → {material_id, text}          题材料（data/materials/）
 POST /papers/{pid}/edit                   {plan, edits} → SplitPlan                    应用校对操作（v0.9c）
 ```

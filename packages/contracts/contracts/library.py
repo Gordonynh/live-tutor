@@ -1,0 +1,548 @@
+"""Question library contracts, v0.9a part (WP9-0; docs/V09-ARCH.md §3, §4.2, §9; handoff docs/handoff/V09-0.md).
+
+Whole papers are imported, split into questions and kept in the tutor's ``data/library.db``. Three groups of types:
+
+* ingest → tutor (``PageLayout``, ``SplitPlan`` and the requests / answers of the page-level ingest routes,
+  §9.4). Both services import these models, so they have one definition.
+* tutor REST under ``/api/library`` (§9.1): import batches, papers, questions, opening a question.
+* SSE events of ``GET /api/library/events`` (§9.2): ``import`` (``ImportProgress``), ``paper`` (``PaperChanged``),
+  ``question`` (``QuestionState``).
+
+Geometry: every ``Rect`` and ``Quad`` here is page-normalised 0..1 of the page image it belongs to (x right, y down,
+origin top-left), like the anchor index. Pages of a paper are numbered from 0 across all its source files.
+Line ids are ``p<n>.L<k>`` (page n from 0, k from 1 in reading order), figure ids ``p<n>.fig<k>``.
+
+Answers printed on the paper (the 「参考答案」 zone and 【答案】【解析】 lines inside a question) never enter a
+question's ``text``, its question material or the search index; they travel only in ``SplitQuestion.answer`` and
+``QuestionDetail.answer`` (asked for explicitly). Names from the paper header are never in any of these models.
+
+Later milestones extend this module (v0.9b WP9-E0: search fields, topics, queue and spend; v0.9c WP9-I0: split edits,
+``answer_check``); fields they add are left out of the JSON when absent so v0.9a payloads keep their bytes."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from .anchor import AnchorChar
+from .common import Model, Quad
+
+# ---------------------------------------------------------------- limits and thresholds
+
+PAPER_MAX_BYTES = 100 * 1024 * 1024
+"""One file of a library import (the chat upload keeps its 40 MB)."""
+PAPER_MAX_PAGES = 200
+"""Pages of one PDF of a library import (the chat upload keeps its 20)."""
+REVIEW_BELOW = 0.8
+"""A page whose split confidence is below this is 「待校对」; also the bar for the chat's one-photo-many-questions
+choice (§7.6)."""
+ASSIST_CONFIDENCE = 0.85
+"""The confidence written for a page whose split was taken from the model pass (v0.9c); a user's split is 1.0."""
+
+Rect = Annotated[
+    tuple[float, float, float, float],
+    Field(description="[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1"),
+]
+
+# ---------------------------------------------------------------- shared literals
+
+QType = Literal["choice", "multi", "blank", "answer", "judge", "other"]
+"""Question type: choice 单选, multi 多选, blank 填空, answer 解答, judge 判断, other."""
+
+Subject = Literal["math", "physics", "chem", "bio", "chinese", "english", "history", "geo", "politics", "other"]
+"""School subject of a paper. Topic trees (v0.9b) exist for math, physics, chem and bio only."""
+
+PaperSource = Literal["upload", "text", "chat"]
+"""upload: files (PDF / photos); text: pasted whole-paper text; chat: the virtual paper 「零散题目」 holding the
+problems sent in chat (one per library)."""
+
+PaperStatus = Literal["importing", "ready", "review", "partial", "failed"]
+"""importing: pages still being read; ready: every page done, none below ``REVIEW_BELOW``; review: done but some page
+is 「待校对」; partial: some page or question failed, the rest is in; failed: nothing usable."""
+
+QuestionPrep = Literal["none", "queued", "paused", "running", "ready", "failed"]
+"""The badge of a question's lesson (§6.1), deliberately not ``LessonStatus``: none 未备, queued 排队中,
+paused 已暂停 (queued while the whole queue is paused), running 备课中, ready 可以听, failed 失败. v0.9a has no
+queue, so it only uses none / running / ready / failed."""
+
+TextSource = Literal["pdf_text", "ocr"]
+"""Where a page's text came from: the PDF text layer (super / subscripts restored) or OCR."""
+
+LineKind = Literal["section", "qstart", "part", "option", "answer_head", "answer_inline", "caption", "title", "noise",
+                   "text"]
+"""Class of a layout line (§3.3 step 7): section 大题 heading; qstart a line starting with a question number;
+part 小问 「(1)」; option 选项 (a line may hold several); answer_head the heading of the answer zone; answer_inline
+【答案】【解析】…; caption 「图 n」; title the paper title; noise page header / footer / page number; text any other
+line. A ``qstart`` the splitter does not accept stays ``qstart`` here (the split decides)."""
+
+SplitAuthor = Literal["rule", "model", "user"]
+"""Who wrote a split revision: the deterministic splitter, the model pass (v0.9c) or a review edit (v0.9c)."""
+
+SplitFlag = Literal["gap", "tall", "figure_unassigned", "mid_column", "unassigned_lines", "no_questions",
+                    "cross_page", "assist_rejected", "failed"]
+"""Why a page or question may need review (§3.4 step 7): gap = a number skipped in the sequence; tall = one question
+takes over 60% of the height of a multi-column page; figure_unassigned = a figure no question owns; mid_column = a
+question number in the middle of a column; unassigned_lines = body lines outside every question; no_questions = a
+page without questions; cross_page = the question continues on another page or column (informational);
+assist_rejected = the model pass was rejected; failed = the page could not be read."""
+
+ImportStatus = Literal["open", "running", "done", "cancelled"]
+"""Import batch: open = accepting files (``POST …/files``, ``…/text``) until ``…/start``; running; done = every item
+finished (each item has its own state, some may have failed); cancelled."""
+
+ImportItemState = Literal["queued", "running", "done", "partial", "duplicate", "failed", "cancelled"]
+"""Import item: queued (uploaded, waiting); running; done; partial (some pages failed, the paper is in);
+duplicate (the file is already in the library, ``duplicate_of`` names the paper, nothing is redone); failed;
+cancelled."""
+
+ImportStep = Literal["pages", "layout", "split", "crop", "store"]
+"""What an import item is doing: rasterising pages, reading page layouts, splitting, cropping question materials,
+writing the library."""
+
+AnswerSource = Literal["key_section", "inline"]
+"""Where a printed answer came from: the 「参考答案」 zone at the end, or 【答案】【解析】 lines in the question."""
+
+# ---------------------------------------------------------------- ingest → tutor: page layout
+
+
+class LayoutLine(Model):
+    """One text line of a page, in reading order. ``text`` is exactly the concatenation of ``chars[i].c`` (the
+    ``AnchorLine`` rule, so a question material's anchor lines are these lines with new ids and moved boxes).
+    Super / subscripts restored from a PDF text layer are written ``x^2``, ``a_n``; a run of two or more scripted
+    glyphs is braced: ``x^{10}``, ``a_{n+1}``. The markers ``^ _ { }`` are chars of their own with a zero-width quad
+    at the left edge of the next glyph and ``conf`` 1. OCR lines carry what OCR read (it drops scripts, §2.3)."""
+
+    id: str = Field(description='"p<n>.L<k>": page n from 0, k from 1 in reading order')
+    text: str = Field(description="exactly the concatenation of chars[i].c")
+    quad: Quad = Field(description="line box in the original page image (not deskewed), page-normalised")
+    chars: list[AnchorChar]
+    conf: float = Field(description="0..1; 1 for the text layer")
+    column: int | None = Field(description="index into PageLayout.columns; null = a full-width line (通栏)")
+    kind: LineKind
+
+    @model_validator(mode="after")
+    def _text_matches_chars(self) -> "LayoutLine":
+        if "".join(ch.c for ch in self.chars) != self.text:
+            raise ValueError(f"{self.id}: text must equal the concatenation of chars")
+        return self
+
+
+class LayoutFigure(Model):
+    """A figure (large ink blob without text, ``layout.find_figures``) of a page."""
+
+    id: str = Field(description='"p<n>.fig<k>", k from 1, top to bottom within a column')
+    rect: Rect
+    column: int | None = Field(description="index into PageLayout.columns; null = spans the columns")
+
+
+class PageLayout(Model):
+    """``POST /papers/{pid}/pages/{n}/layout`` of ingest, also ``data/papers/<pid>/layout/<n>.json``. Header lines
+    with a student's name are not here at all (only counted in ``redacted``) and are painted white on the page
+    image."""
+
+    page: int = Field(description="page number in the paper, from 0")
+    w: int = Field(description="pixel width of the page image pages/<n>.webp")
+    h: int = Field(description="pixel height of the page image")
+    source: TextSource
+    skew: float = Field(description="degrees the text is rotated (counter-clockwise positive); coordinates stay those "
+                                    "of the original image, only the reading-order analysis was deskewed")
+    columns: list[Rect] = Field(description="the columns left to right; one entry for a single-column page")
+    lines: list[LayoutLine] = Field(description="reading order: full-width lines above the columns, each column "
+                                                "top to bottom, full-width lines below")
+    figures: list[LayoutFigure]
+    redacted: int = Field(0, description="header lines removed and painted white (name, class, number …)")
+    confidence: float = Field(description="0..1, how well the text was read: mean char confidence, 1 for a text "
+                                          "layer. Not the split confidence (PageSplitInfo.confidence)")
+
+
+class RasterRequest(Model):
+    """Body of ingest ``POST /papers/{pid}/files/{k}/pages``: rasterise ``data/papers/<pid>/in/<k>`` (written by the
+    tutor) into ``pages/<n>.webp``."""
+
+    start: int = Field(0, ge=0, description="paper page number given to the first page of this file (the pages of "
+                                            "the earlier files of a photo group come first)")
+    max_pages: int = Field(PAPER_MAX_PAGES, ge=1, le=PAPER_MAX_PAGES)
+
+
+class RasterPage(Model):
+    n: int = Field(description="paper page number, from 0")
+    file_page: int = Field(description="page number within the source file, from 0")
+    w: int
+    h: int
+    text_layer: bool = Field(description="the page has a usable PDF text layer (§3.3 step 1)")
+    reason: str | None = Field(None, description="set when this page could not be rasterised (reason code); the "
+                                                 "other pages go on")
+
+
+class RasterResult(Model):
+    """Answer of ``POST /papers/{pid}/files/{k}/pages``."""
+
+    pages: list[RasterPage]
+
+
+class LayoutRequest(Model):
+    """Body of ingest ``POST /papers/{pid}/pages/{n}/layout``."""
+
+    redact: bool = Field(True, description="drop the header name lines and paint them white (§3.3 step 4)")
+
+
+class SplitRequest(Model):
+    """Body of ingest ``POST /papers/{pid}/split``: split the pages whose ``layout/<n>.json`` exist."""
+
+    pages: list[int] = Field(description="paper page numbers in order; failed pages left out (their place stays empty)")
+    rev: int = Field(1, ge=1, description="revision number written into the plan")
+
+
+class CropResult(Model):
+    """Answer of ingest ``POST /papers/{pid}/crop`` (body: one ``SplitQuestion``): the question material."""
+
+    material_id: str = Field(description='"m…": from the stitched image, so cropping the same question again '
+                                         "gives the same id")
+    text: str = Field(description="Material.text of the question material; equals SplitQuestion.text")
+
+
+# ---------------------------------------------------------------- split plan
+
+
+class SplitRegion(Model):
+    """One piece of a question on one page (a question that runs over a column or page has several, in order)."""
+
+    page: int
+    rect: Rect
+    lines: list[str] = Field(description="line ids in reading order")
+
+
+class PageRect(Model):
+    page: int
+    rect: Rect
+
+
+class SplitPart(Model):
+    """A sub-question 「(1)」: a character range of ``SplitQuestion.text``."""
+
+    label: str = Field(description='as printed without brackets: "1", "2", "ⅰ", "①"')
+    c0: int = Field(description="start offset in the question text (code points)")
+    c1: int = Field(description="end offset, exclusive")
+
+
+class SplitOption(Model):
+    label: str = Field(description='"A" … "D" (half-width, upper case)')
+    text: str = Field(description="the option's text without its label")
+
+
+class SplitAnswer(Model):
+    """The printed answer of a question. Never part of the question text or material."""
+
+    text: str
+    source: AnswerSource
+    lines: list[str] = Field(description="line ids it was read from (answer_lines of the question for inline answers, "
+                                         "answer-zone lines for key_section)")
+
+
+class SplitSection(Model):
+    """A 大题 heading: 「一、选择题：本题共 8 小题，每小题 5 分」."""
+
+    ord: int = Field(description="from 0, in paper order")
+    label: str = Field(description="the heading text as printed (up to the colon)")
+    qtype: QType | None = Field(None, description="from the heading name; null = not named")
+    score_each: float | None = Field(None, description="「每小题 m 分」")
+    line: str | None = Field(None, description="line id of the heading; null for pasted text")
+
+
+class SplitQuestion(Model):
+    """One question of a split, also the body of ingest ``POST /papers/{pid}/crop``. Pasted text (no pages) has
+    ``regions``, ``figures``, ``masks``, ``answer_lines`` empty and is never cropped (``text_material``)."""
+
+    key: str = Field(description='unique within one revision; the rule splitter writes "q1", "q2", … in paper order')
+    label: str = Field(description='the printed number, "17"')
+    section: int | None = Field(None, description="SplitSection.ord it belongs to; null = before any section")
+    qtype: QType
+    score: float | None = Field(None, description="「（12 分）」 or the section's score_each")
+    text: str = Field(description='the question lines\' texts joined with "\\n"; answers excluded; this becomes '
+                                  "Material.text of the question material and questions.text")
+    regions: list[SplitRegion]
+    figures: list[str] = Field(default_factory=list, description="figure ids, in order")
+    parts: list[SplitPart] = Field(default_factory=list)
+    options: list[SplitOption] = Field(default_factory=list)
+    answer_lines: list[str] = Field(default_factory=list, description="line ids inside the regions that hold the "
+                                                                      "question's 【答案】【解析】: painted white in the "
+                                                                      "crop, never in text")
+    masks: list[PageRect] = Field(default_factory=list, description="areas painted white in the crop (review "
+                                                                    "redactions, v0.9c)")
+    answer: SplitAnswer | None = None
+    confidence: float = Field(description="0..1")
+    flags: list[SplitFlag] = Field(default_factory=list)
+
+
+class PageSplitInfo(Model):
+    n: int
+    confidence: float = Field(description="0..1, §3.4 step 7; below REVIEW_BELOW the page is 「待校对」")
+    flags: list[SplitFlag] = Field(default_factory=list)
+
+
+class SplitPlan(Model):
+    """Answer of ingest ``POST /papers/{pid}/split``; ``data/papers/<pid>/split.json``; ``split_revisions.plan_json``;
+    ``GET /api/library/papers/{pid}/split`` (v0.9c)."""
+
+    paper_id: str
+    rev: int = Field(ge=1)
+    author: SplitAuthor
+    pages: list[PageSplitInfo]
+    sections: list[SplitSection]
+    questions: list[SplitQuestion] = Field(description="paper order")
+    ignored: list[str] = Field(default_factory=list, description="line ids deliberately in no question (noise, title, "
+                                                                 "section headings are implicit and not listed)")
+    answer_zone: list[SplitRegion] = Field(default_factory=list, description="the 「参考答案」 zone, possibly over "
+                                                                             "several columns / pages; painted grey "
+                                                                             "in review")
+
+
+# ---------------------------------------------------------------- imports (tutor REST)
+
+
+class ImportOptions(Model):
+    redact_names: bool = Field(True, description="drop and paint white the header name lines (§8)")
+    photos: Literal["one", "each"] = Field("one", description="photos without a group: one paper for all of them "
+                                                              "(pages in upload order) or one paper each")
+    auto_prep: bool = Field(False, description="queue every question for prep after import (v0.9b; ignored before)")
+
+
+class ImportCreate(Model):
+    """``POST /api/library/imports``."""
+
+    options: ImportOptions = Field(default_factory=ImportOptions)
+
+
+class ImportText(Model):
+    """``POST /api/library/imports/{bid}/text``: a pasted whole paper."""
+
+    text: str = Field(min_length=1, max_length=200_000)
+    title: str | None = Field(None, max_length=100)
+
+
+class ImportItem(Model):
+    """One uploaded file or pasted text of a batch. Answer of ``POST …/files`` and ``…/text``. The file name is
+    shown here only; it is never logged or indexed."""
+
+    batch_id: str
+    ord: int = Field(description="from 0, upload order; within a photo group it is the page order")
+    kind: Literal["pdf", "photo", "text"]
+    name: str = Field(description="file name as uploaded (display only); the title for pasted text")
+    bytes: int
+    group: str | None = Field(None, description="photo group: items with the same group become one paper")
+    file_sha: str = Field(description="sha256 hex of the file (of the UTF-8 text for pasted text)")
+    paper_id: str | None = None
+    state: ImportItemState
+    pages_done: int = 0
+    pages_total: int = 0
+    questions: int = Field(0, description="questions split out so far")
+    reason: str | None = Field(None, description="failed / partial: reason code")
+    duplicate_of: str | None = Field(None, description="duplicate: the paper id already holding this file")
+
+
+class ImportBatch(Model):
+    """``POST /api/library/imports``, ``GET …/{bid}``, ``…/start``, ``…/cancel``."""
+
+    id: str = Field(description='"ib" + 12 hex')
+    status: ImportStatus
+    options: ImportOptions
+    items: list[ImportItem]
+    created_at: float = Field(description="seconds since the epoch")
+    updated_at: float
+
+
+class ImportProgress(Model):
+    """Data of the SSE event ``import``: after each page, each split, a failure."""
+
+    batch_id: str
+    ord: int
+    paper_id: str | None = None
+    state: ImportItemState
+    step: ImportStep | None = None
+    pages_done: int
+    pages_total: int
+    questions: int
+    reason: str | None = None
+
+
+# ---------------------------------------------------------------- papers
+
+
+class PaperMeta(Model):
+    """Editable metadata of a paper (§4.3). v0.9a fills ``subject`` / ``year`` / ``exam`` only where the title says
+    so plainly; WP9-F's rules fill the rest."""
+
+    subject: Subject | None = None
+    year: int | None = Field(None, description="exam year, 2025")
+    region: str | None = Field(None, description='province / city or 「全国」: "北京"')
+    exam: str | None = Field(None, description='paper name in the exam system (卷别): "新课标Ⅰ卷", "全国甲卷"')
+    grade: str | None = Field(None, description='"高三"')
+
+
+class PrepCounts(Model):
+    """Questions of a paper by badge; ``queued`` includes paused ones."""
+
+    none: int = 0
+    queued: int = 0
+    running: int = 0
+    ready: int = 0
+    failed: int = 0
+
+
+class PaperSummary(Model):
+    """One paper of ``GET /api/library/papers`` (ordered by ``updated_at`` desc)."""
+
+    id: str = Field(description='"pp" + 12 hex')
+    title: str = Field(description="from the title line, else the file name without extension, else 「未命名试卷」")
+    title_set: bool = Field(False, description="the user renamed it (kept over later guesses)")
+    source: PaperSource
+    meta: PaperMeta
+    status: PaperStatus
+    page_count: int
+    pages_done: int = Field(description="pages read so far (for 「导入中 5/12 页」)")
+    review_pages: int = Field(0, description="pages below REVIEW_BELOW (「待校对 n 页」)")
+    question_count: int
+    counts: PrepCounts
+    split_rev: int = Field(0, description="current split revision; 0 = not split yet")
+    created_at: float
+    updated_at: float
+
+
+class PaperList(Model):
+    """``GET /api/library/papers?cursor&limit&subject&year&exam&status&source``."""
+
+    items: list[PaperSummary]
+    next_cursor: str | None = Field(None, description="opaque; null = last page")
+
+
+class SectionInfo(Model):
+    ord: int
+    label: str
+    qtype: QType | None = None
+    score_each: float | None = None
+
+
+class PageInfo(Model):
+    """One page of a paper. Image: ``/api/library/papers/{pid}/pages/{n}`` (image/webp)."""
+
+    n: int
+    w: int
+    h: int
+    status: Literal["pending", "done", "failed"]
+    reason: str | None = None
+    text_source: TextSource | None = None
+    confidence: float | None = Field(None, description="split confidence of the page; null before the split")
+
+
+class PaperPatch(Model):
+    """``PATCH /api/library/papers/{pid}``: absent = unchanged, null = clear (title cannot be cleared)."""
+
+    title: str | None = Field(None, min_length=1, max_length=100)
+    subject: Subject | None = None
+    year: int | None = Field(None, ge=1950, le=2100)
+    region: str | None = Field(None, max_length=40)
+    exam: str | None = Field(None, max_length=40)
+    grade: str | None = Field(None, max_length=20)
+
+
+class PaperChanged(Model):
+    """Data of the SSE event ``paper``: metadata, split revision, status or badge counts changed."""
+
+    id: str
+    rev: int = Field(description="split revision")
+    status: PaperStatus
+    counts: PrepCounts
+
+
+# ---------------------------------------------------------------- questions
+
+
+class QuestionOption(Model):
+    label: str
+    text: str
+
+
+class QuestionPart(Model):
+    label: str
+    c0: int
+    c1: int
+
+
+class QuestionAnswer(Model):
+    text: str
+    source: AnswerSource
+
+
+class QuestionSummary(Model):
+    """A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``)."""
+
+    id: int = Field(description="library id; never reused after a delete")
+    paper_id: str
+    ord: int = Field(description="from 0, paper order")
+    label: str = Field(description='printed number, "17"')
+    section_ord: int | None = None
+    qtype: QType
+    score: float | None = None
+    excerpt: str = Field(description="the start of the question text, at most 120 characters")
+    options: list[QuestionOption] = Field(default_factory=list, description="choice questions: shown in the row")
+    has_figure: bool = False
+    answer_known: bool = Field(False, description="a printed answer exists (its text needs QuestionDetail ?answer=1)")
+    material_id: str | None = Field(None, description="question material; null for pasted text (text-only)")
+    thumb: str | None = Field(None, description="URL of the question material image, "
+                                                "/api/materials/{material_id}/pages/0.png; null without a material")
+    lesson_id: str | None = None
+    prep: QuestionPrep
+    prep_reason: str | None = Field(None, description="failed: LessonState.reason")
+
+
+class QuestionDetail(QuestionSummary):
+    """``GET /api/library/questions/{id}?answer=1``."""
+
+    paper_title: str
+    text: str = Field(description="the whole question text (no answers)")
+    parts: list[QuestionPart] = Field(default_factory=list)
+    session_id: str | None = Field(None, description="the chat session opened for it, if any")
+    answer: QuestionAnswer | None = Field(None, description="only with ?answer=1; else always null")
+
+
+class QuestionPage(Model):
+    """``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search
+    fields come with v0.9b."""
+
+    items: list[QuestionSummary]
+    next_cursor: str | None = None
+    total: int | None = Field(None, description="matching questions; null when not counted")
+
+
+class QuestionOpen(Model):
+    """``POST /api/library/questions/{id}/open``: the question's chat session (made on first open, titled
+    「卷名 · 第 17 题」, first message = the question material). v0.9a never starts prep here."""
+
+    session_id: str
+    lesson_id: str | None = None
+
+
+class QuestionLink(Model):
+    """``POST /api/library/questions/{id}/link`` (v0.9a; kept for compatibility later): attach the lesson the page
+    started with ``POST /api/lessons``. Answers ``QuestionState``."""
+
+    lesson_id: str = Field(min_length=1, max_length=64)
+
+
+class QuestionState(Model):
+    """Data of the SSE event ``question``; answer of ``…/link``."""
+
+    id: int
+    prep: QuestionPrep
+    lesson_id: str | None = None
+    reason: str | None = None
+
+
+class PaperDetail(Model):
+    """``GET /api/library/papers/{pid}``."""
+
+    paper: PaperSummary
+    sections: list[SectionInfo]
+    pages: list[PageInfo]
+    questions: list[QuestionSummary] = Field(description="paper order")

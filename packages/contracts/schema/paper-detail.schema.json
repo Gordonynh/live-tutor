@@ -1,0 +1,559 @@
+{
+  "$defs": {
+    "PageInfo": {
+      "additionalProperties": false,
+      "description": "One page of a paper. Image: ``/api/library/papers/{pid}/pages/{n}`` (image/webp).",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "split confidence of the page; null before the split",
+          "title": "Confidence"
+        },
+        "h": {
+          "title": "H",
+          "type": "integer"
+        },
+        "n": {
+          "title": "N",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "done",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "text_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "pdf_text",
+                "ocr"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text Source"
+        },
+        "w": {
+          "title": "W",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "n",
+        "w",
+        "h",
+        "status"
+      ],
+      "title": "PageInfo",
+      "type": "object"
+    },
+    "PaperMeta": {
+      "additionalProperties": false,
+      "description": "Editable metadata of a paper (§4.3). v0.9a fills ``subject`` / ``year`` / ``exam`` only where the title says\nso plainly; WP9-F's rules fill the rest.",
+      "properties": {
+        "exam": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "paper name in the exam system (卷别): \"新课标Ⅰ卷\", \"全国甲卷\"",
+          "title": "Exam"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "\"高三\"",
+          "title": "Grade"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "province / city or 「全国」: \"北京\"",
+          "title": "Region"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "exam year, 2025",
+          "title": "Year"
+        }
+      },
+      "title": "PaperMeta",
+      "type": "object"
+    },
+    "PaperSummary": {
+      "additionalProperties": false,
+      "description": "One paper of ``GET /api/library/papers`` (ordered by ``updated_at`` desc).",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/PrepCounts"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "description": "\"pp\" + 12 hex",
+          "title": "Id",
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/$defs/PaperMeta"
+        },
+        "page_count": {
+          "title": "Page Count",
+          "type": "integer"
+        },
+        "pages_done": {
+          "description": "pages read so far (for 「导入中 5/12 页」)",
+          "title": "Pages Done",
+          "type": "integer"
+        },
+        "question_count": {
+          "title": "Question Count",
+          "type": "integer"
+        },
+        "review_pages": {
+          "default": 0,
+          "description": "pages below REVIEW_BELOW (「待校对 n 页」)",
+          "title": "Review Pages",
+          "type": "integer"
+        },
+        "source": {
+          "enum": [
+            "upload",
+            "text",
+            "chat"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "split_rev": {
+          "default": 0,
+          "description": "current split revision; 0 = not split yet",
+          "title": "Split Rev",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "importing",
+            "ready",
+            "review",
+            "partial",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "title": {
+          "description": "from the title line, else the file name without extension, else 「未命名试卷」",
+          "title": "Title",
+          "type": "string"
+        },
+        "title_set": {
+          "default": false,
+          "description": "the user renamed it (kept over later guesses)",
+          "title": "Title Set",
+          "type": "boolean"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "source",
+        "meta",
+        "status",
+        "page_count",
+        "pages_done",
+        "question_count",
+        "counts",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "PaperSummary",
+      "type": "object"
+    },
+    "PrepCounts": {
+      "additionalProperties": false,
+      "description": "Questions of a paper by badge; ``queued`` includes paused ones.",
+      "properties": {
+        "failed": {
+          "default": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "none": {
+          "default": 0,
+          "title": "None",
+          "type": "integer"
+        },
+        "queued": {
+          "default": 0,
+          "title": "Queued",
+          "type": "integer"
+        },
+        "ready": {
+          "default": 0,
+          "title": "Ready",
+          "type": "integer"
+        },
+        "running": {
+          "default": 0,
+          "title": "Running",
+          "type": "integer"
+        }
+      },
+      "title": "PrepCounts",
+      "type": "object"
+    },
+    "QuestionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "title": "QuestionOption",
+      "type": "object"
+    },
+    "QuestionSummary": {
+      "additionalProperties": false,
+      "description": "A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``).",
+      "properties": {
+        "answer_known": {
+          "default": false,
+          "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",
+          "title": "Answer Known",
+          "type": "boolean"
+        },
+        "excerpt": {
+          "description": "the start of the question text, at most 120 characters",
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "has_figure": {
+          "default": false,
+          "title": "Has Figure",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "library id; never reused after a delete",
+          "title": "Id",
+          "type": "integer"
+        },
+        "label": {
+          "description": "printed number, \"17\"",
+          "title": "Label",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "question material; null for pasted text (text-only)",
+          "title": "Material Id"
+        },
+        "options": {
+          "description": "choice questions: shown in the row",
+          "items": {
+            "$ref": "#/$defs/QuestionOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "ord": {
+          "description": "from 0, paper order",
+          "title": "Ord",
+          "type": "integer"
+        },
+        "paper_id": {
+          "title": "Paper Id",
+          "type": "string"
+        },
+        "prep": {
+          "enum": [
+            "none",
+            "queued",
+            "paused",
+            "running",
+            "ready",
+            "failed"
+          ],
+          "title": "Prep",
+          "type": "string"
+        },
+        "prep_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed: LessonState.reason",
+          "title": "Prep Reason"
+        },
+        "qtype": {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "title": "Qtype",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "section_ord": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Ord"
+        },
+        "thumb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
+          "title": "Thumb"
+        }
+      },
+      "required": [
+        "id",
+        "paper_id",
+        "ord",
+        "label",
+        "qtype",
+        "excerpt",
+        "prep"
+      ],
+      "title": "QuestionSummary",
+      "type": "object"
+    },
+    "SectionInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "ord": {
+          "title": "Ord",
+          "type": "integer"
+        },
+        "qtype": {
+          "anyOf": [
+            {
+              "enum": [
+                "choice",
+                "multi",
+                "blank",
+                "answer",
+                "judge",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Qtype"
+        },
+        "score_each": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score Each"
+        }
+      },
+      "required": [
+        "ord",
+        "label"
+      ],
+      "title": "SectionInfo",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/library/papers/{pid}``.",
+  "properties": {
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/PageInfo"
+      },
+      "title": "Pages",
+      "type": "array"
+    },
+    "paper": {
+      "$ref": "#/$defs/PaperSummary"
+    },
+    "questions": {
+      "description": "paper order",
+      "items": {
+        "$ref": "#/$defs/QuestionSummary"
+      },
+      "title": "Questions",
+      "type": "array"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/SectionInfo"
+      },
+      "title": "Sections",
+      "type": "array"
+    }
+  },
+  "required": [
+    "paper",
+    "sections",
+    "pages",
+    "questions"
+  ],
+  "title": "PaperDetail",
+  "type": "object"
+}

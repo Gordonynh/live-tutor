@@ -1,0 +1,305 @@
+{
+  "$defs": {
+    "AnchorChar": {
+      "additionalProperties": false,
+      "properties": {
+        "c": {
+          "description": "one character",
+          "title": "C",
+          "type": "string"
+        },
+        "conf": {
+          "title": "Conf",
+          "type": "number"
+        },
+        "q": {
+          "description": "[x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Q",
+          "type": "array"
+        }
+      },
+      "required": [
+        "c",
+        "q",
+        "conf"
+      ],
+      "title": "AnchorChar",
+      "type": "object"
+    },
+    "LayoutFigure": {
+      "additionalProperties": false,
+      "description": "A figure (large ink blob without text, ``layout.find_figures``) of a page.",
+      "properties": {
+        "column": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "index into PageLayout.columns; null = spans the columns",
+          "title": "Column"
+        },
+        "id": {
+          "description": "\"p<n>.fig<k>\", k from 1, top to bottom within a column",
+          "title": "Id",
+          "type": "string"
+        },
+        "rect": {
+          "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rect",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "rect",
+        "column"
+      ],
+      "title": "LayoutFigure",
+      "type": "object"
+    },
+    "LayoutLine": {
+      "additionalProperties": false,
+      "description": "One text line of a page, in reading order. ``text`` is exactly the concatenation of ``chars[i].c`` (the\n``AnchorLine`` rule, so a question material's anchor lines are these lines with new ids and moved boxes).\nSuper / subscripts restored from a PDF text layer are written ``x^2``, ``a_n``; a run of two or more scripted\nglyphs is braced: ``x^{10}``, ``a_{n+1}``. The markers ``^ _ { }`` are chars of their own with a zero-width quad\nat the left edge of the next glyph and ``conf`` 1. OCR lines carry what OCR read (it drops scripts, §2.3).",
+      "properties": {
+        "chars": {
+          "items": {
+            "$ref": "#/$defs/AnchorChar"
+          },
+          "title": "Chars",
+          "type": "array"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "index into PageLayout.columns; null = a full-width line (通栏)",
+          "title": "Column"
+        },
+        "conf": {
+          "description": "0..1; 1 for the text layer",
+          "title": "Conf",
+          "type": "number"
+        },
+        "id": {
+          "description": "\"p<n>.L<k>\": page n from 0, k from 1 in reading order",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "section",
+            "qstart",
+            "part",
+            "option",
+            "answer_head",
+            "answer_inline",
+            "caption",
+            "title",
+            "noise",
+            "text"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "quad": {
+          "description": "line box in the original page image (not deskewed), page-normalised",
+          "maxItems": 8,
+          "minItems": 8,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Quad",
+          "type": "array"
+        },
+        "text": {
+          "description": "exactly the concatenation of chars[i].c",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "quad",
+        "chars",
+        "conf",
+        "column",
+        "kind"
+      ],
+      "title": "LayoutLine",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /papers/{pid}/pages/{n}/layout`` of ingest, also ``data/papers/<pid>/layout/<n>.json``. Header lines\nwith a student's name are not here at all (only counted in ``redacted``) and are painted white on the page\nimage.",
+  "properties": {
+    "columns": {
+      "description": "the columns left to right; one entry for a single-column page",
+      "items": {
+        "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+        "maxItems": 4,
+        "minItems": 4,
+        "prefixItems": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      },
+      "title": "Columns",
+      "type": "array"
+    },
+    "confidence": {
+      "description": "0..1, how well the text was read: mean char confidence, 1 for a text layer. Not the split confidence (PageSplitInfo.confidence)",
+      "title": "Confidence",
+      "type": "number"
+    },
+    "figures": {
+      "items": {
+        "$ref": "#/$defs/LayoutFigure"
+      },
+      "title": "Figures",
+      "type": "array"
+    },
+    "h": {
+      "description": "pixel height of the page image",
+      "title": "H",
+      "type": "integer"
+    },
+    "lines": {
+      "description": "reading order: full-width lines above the columns, each column top to bottom, full-width lines below",
+      "items": {
+        "$ref": "#/$defs/LayoutLine"
+      },
+      "title": "Lines",
+      "type": "array"
+    },
+    "page": {
+      "description": "page number in the paper, from 0",
+      "title": "Page",
+      "type": "integer"
+    },
+    "redacted": {
+      "default": 0,
+      "description": "header lines removed and painted white (name, class, number …)",
+      "title": "Redacted",
+      "type": "integer"
+    },
+    "skew": {
+      "description": "degrees the text is rotated (counter-clockwise positive); coordinates stay those of the original image, only the reading-order analysis was deskewed",
+      "title": "Skew",
+      "type": "number"
+    },
+    "source": {
+      "enum": [
+        "pdf_text",
+        "ocr"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "w": {
+      "description": "pixel width of the page image pages/<n>.webp",
+      "title": "W",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "page",
+    "w",
+    "h",
+    "source",
+    "skew",
+    "columns",
+    "lines",
+    "figures",
+    "confidence"
+  ],
+  "title": "PageLayout",
+  "type": "object"
+}

@@ -1,0 +1,223 @@
+{
+  "$defs": {
+    "QuestionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "title": "QuestionOption",
+      "type": "object"
+    },
+    "QuestionSummary": {
+      "additionalProperties": false,
+      "description": "A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``).",
+      "properties": {
+        "answer_known": {
+          "default": false,
+          "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",
+          "title": "Answer Known",
+          "type": "boolean"
+        },
+        "excerpt": {
+          "description": "the start of the question text, at most 120 characters",
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "has_figure": {
+          "default": false,
+          "title": "Has Figure",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "library id; never reused after a delete",
+          "title": "Id",
+          "type": "integer"
+        },
+        "label": {
+          "description": "printed number, \"17\"",
+          "title": "Label",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "question material; null for pasted text (text-only)",
+          "title": "Material Id"
+        },
+        "options": {
+          "description": "choice questions: shown in the row",
+          "items": {
+            "$ref": "#/$defs/QuestionOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "ord": {
+          "description": "from 0, paper order",
+          "title": "Ord",
+          "type": "integer"
+        },
+        "paper_id": {
+          "title": "Paper Id",
+          "type": "string"
+        },
+        "prep": {
+          "enum": [
+            "none",
+            "queued",
+            "paused",
+            "running",
+            "ready",
+            "failed"
+          ],
+          "title": "Prep",
+          "type": "string"
+        },
+        "prep_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed: LessonState.reason",
+          "title": "Prep Reason"
+        },
+        "qtype": {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "title": "Qtype",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "section_ord": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Ord"
+        },
+        "thumb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
+          "title": "Thumb"
+        }
+      },
+      "required": [
+        "id",
+        "paper_id",
+        "ord",
+        "label",
+        "qtype",
+        "excerpt",
+        "prep"
+      ],
+      "title": "QuestionSummary",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search\nfields come with v0.9b.",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/QuestionSummary"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Next Cursor"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "matching questions; null when not counted",
+      "title": "Total"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "QuestionPage",
+  "type": "object"
+}

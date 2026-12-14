@@ -1,0 +1,210 @@
+{
+  "$defs": {
+    "ImportItem": {
+      "additionalProperties": false,
+      "description": "One uploaded file or pasted text of a batch. Answer of ``POST …/files`` and ``…/text``. The file name is\nshown here only; it is never logged or indexed.",
+      "properties": {
+        "batch_id": {
+          "title": "Batch Id",
+          "type": "string"
+        },
+        "bytes": {
+          "title": "Bytes",
+          "type": "integer"
+        },
+        "duplicate_of": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "duplicate: the paper id already holding this file",
+          "title": "Duplicate Of"
+        },
+        "file_sha": {
+          "description": "sha256 hex of the file (of the UTF-8 text for pasted text)",
+          "title": "File Sha",
+          "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "photo group: items with the same group become one paper",
+          "title": "Group"
+        },
+        "kind": {
+          "enum": [
+            "pdf",
+            "photo",
+            "text"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "file name as uploaded (display only); the title for pasted text",
+          "title": "Name",
+          "type": "string"
+        },
+        "ord": {
+          "description": "from 0, upload order; within a photo group it is the page order",
+          "title": "Ord",
+          "type": "integer"
+        },
+        "pages_done": {
+          "default": 0,
+          "title": "Pages Done",
+          "type": "integer"
+        },
+        "pages_total": {
+          "default": 0,
+          "title": "Pages Total",
+          "type": "integer"
+        },
+        "paper_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paper Id"
+        },
+        "questions": {
+          "default": 0,
+          "description": "questions split out so far",
+          "title": "Questions",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed / partial: reason code",
+          "title": "Reason"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "partial",
+            "duplicate",
+            "failed",
+            "cancelled"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "batch_id",
+        "ord",
+        "kind",
+        "name",
+        "bytes",
+        "file_sha",
+        "state"
+      ],
+      "title": "ImportItem",
+      "type": "object"
+    },
+    "ImportOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_prep": {
+          "default": false,
+          "description": "queue every question for prep after import (v0.9b; ignored before)",
+          "title": "Auto Prep",
+          "type": "boolean"
+        },
+        "photos": {
+          "default": "one",
+          "description": "photos without a group: one paper for all of them (pages in upload order) or one paper each",
+          "enum": [
+            "one",
+            "each"
+          ],
+          "title": "Photos",
+          "type": "string"
+        },
+        "redact_names": {
+          "default": true,
+          "description": "drop and paint white the header name lines (§8)",
+          "title": "Redact Names",
+          "type": "boolean"
+        }
+      },
+      "title": "ImportOptions",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /api/library/imports``, ``GET …/{bid}``, ``…/start``, ``…/cancel``.",
+  "properties": {
+    "created_at": {
+      "description": "seconds since the epoch",
+      "title": "Created At",
+      "type": "number"
+    },
+    "id": {
+      "description": "\"ib\" + 12 hex",
+      "title": "Id",
+      "type": "string"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ImportItem"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "options": {
+      "$ref": "#/$defs/ImportOptions"
+    },
+    "status": {
+      "enum": [
+        "open",
+        "running",
+        "done",
+        "cancelled"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "number"
+    }
+  },
+  "required": [
+    "id",
+    "status",
+    "options",
+    "items",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "ImportBatch",
+  "type": "object"
+}

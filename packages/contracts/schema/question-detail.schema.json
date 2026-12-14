@@ -1,0 +1,270 @@
+{
+  "$defs": {
+    "QuestionAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "key_section",
+            "inline"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "source"
+      ],
+      "title": "QuestionAnswer",
+      "type": "object"
+    },
+    "QuestionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "title": "QuestionOption",
+      "type": "object"
+    },
+    "QuestionPart": {
+      "additionalProperties": false,
+      "properties": {
+        "c0": {
+          "title": "C0",
+          "type": "integer"
+        },
+        "c1": {
+          "title": "C1",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "c0",
+        "c1"
+      ],
+      "title": "QuestionPart",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/library/questions/{id}?answer=1``.",
+  "properties": {
+    "answer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QuestionAnswer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "only with ?answer=1; else always null"
+    },
+    "answer_known": {
+      "default": false,
+      "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",
+      "title": "Answer Known",
+      "type": "boolean"
+    },
+    "excerpt": {
+      "description": "the start of the question text, at most 120 characters",
+      "title": "Excerpt",
+      "type": "string"
+    },
+    "has_figure": {
+      "default": false,
+      "title": "Has Figure",
+      "type": "boolean"
+    },
+    "id": {
+      "description": "library id; never reused after a delete",
+      "title": "Id",
+      "type": "integer"
+    },
+    "label": {
+      "description": "printed number, \"17\"",
+      "title": "Label",
+      "type": "string"
+    },
+    "lesson_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lesson Id"
+    },
+    "material_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "question material; null for pasted text (text-only)",
+      "title": "Material Id"
+    },
+    "options": {
+      "description": "choice questions: shown in the row",
+      "items": {
+        "$ref": "#/$defs/QuestionOption"
+      },
+      "title": "Options",
+      "type": "array"
+    },
+    "ord": {
+      "description": "from 0, paper order",
+      "title": "Ord",
+      "type": "integer"
+    },
+    "paper_id": {
+      "title": "Paper Id",
+      "type": "string"
+    },
+    "paper_title": {
+      "title": "Paper Title",
+      "type": "string"
+    },
+    "parts": {
+      "items": {
+        "$ref": "#/$defs/QuestionPart"
+      },
+      "title": "Parts",
+      "type": "array"
+    },
+    "prep": {
+      "enum": [
+        "none",
+        "queued",
+        "paused",
+        "running",
+        "ready",
+        "failed"
+      ],
+      "title": "Prep",
+      "type": "string"
+    },
+    "prep_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "failed: LessonState.reason",
+      "title": "Prep Reason"
+    },
+    "qtype": {
+      "enum": [
+        "choice",
+        "multi",
+        "blank",
+        "answer",
+        "judge",
+        "other"
+      ],
+      "title": "Qtype",
+      "type": "string"
+    },
+    "score": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Score"
+    },
+    "section_ord": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Section Ord"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the chat session opened for it, if any",
+      "title": "Session Id"
+    },
+    "text": {
+      "description": "the whole question text (no answers)",
+      "title": "Text",
+      "type": "string"
+    },
+    "thumb": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
+      "title": "Thumb"
+    }
+  },
+  "required": [
+    "id",
+    "paper_id",
+    "ord",
+    "label",
+    "qtype",
+    "excerpt",
+    "prep",
+    "paper_title",
+    "text"
+  ],
+  "title": "QuestionDetail",
+  "type": "object"
+}

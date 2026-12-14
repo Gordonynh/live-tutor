@@ -1,0 +1,493 @@
+{
+  "$defs": {
+    "PageRect": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "rect": {
+          "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rect",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page",
+        "rect"
+      ],
+      "title": "PageRect",
+      "type": "object"
+    },
+    "PageSplitInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "description": "0..1, §3.4 step 7; below REVIEW_BELOW the page is 「待校对」",
+          "title": "Confidence",
+          "type": "number"
+        },
+        "flags": {
+          "items": {
+            "enum": [
+              "gap",
+              "tall",
+              "figure_unassigned",
+              "mid_column",
+              "unassigned_lines",
+              "no_questions",
+              "cross_page",
+              "assist_rejected",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "n": {
+          "title": "N",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "n",
+        "confidence"
+      ],
+      "title": "PageSplitInfo",
+      "type": "object"
+    },
+    "SplitAnswer": {
+      "additionalProperties": false,
+      "description": "The printed answer of a question. Never part of the question text or material.",
+      "properties": {
+        "lines": {
+          "description": "line ids it was read from (answer_lines of the question for inline answers, answer-zone lines for key_section)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "source": {
+          "enum": [
+            "key_section",
+            "inline"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "source",
+        "lines"
+      ],
+      "title": "SplitAnswer",
+      "type": "object"
+    },
+    "SplitOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "description": "\"A\" … \"D\" (half-width, upper case)",
+          "title": "Label",
+          "type": "string"
+        },
+        "text": {
+          "description": "the option's text without its label",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "title": "SplitOption",
+      "type": "object"
+    },
+    "SplitPart": {
+      "additionalProperties": false,
+      "description": "A sub-question 「(1)」: a character range of ``SplitQuestion.text``.",
+      "properties": {
+        "c0": {
+          "description": "start offset in the question text (code points)",
+          "title": "C0",
+          "type": "integer"
+        },
+        "c1": {
+          "description": "end offset, exclusive",
+          "title": "C1",
+          "type": "integer"
+        },
+        "label": {
+          "description": "as printed without brackets: \"1\", \"2\", \"ⅰ\", \"①\"",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "c0",
+        "c1"
+      ],
+      "title": "SplitPart",
+      "type": "object"
+    },
+    "SplitQuestion": {
+      "additionalProperties": false,
+      "description": "One question of a split, also the body of ingest ``POST /papers/{pid}/crop``. Pasted text (no pages) has\n``regions``, ``figures``, ``masks``, ``answer_lines`` empty and is never cropped (``text_material``).",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "answer_lines": {
+          "description": "line ids inside the regions that hold the question's 【答案】【解析】: painted white in the crop, never in text",
+          "items": {
+            "type": "string"
+          },
+          "title": "Answer Lines",
+          "type": "array"
+        },
+        "confidence": {
+          "description": "0..1",
+          "title": "Confidence",
+          "type": "number"
+        },
+        "figures": {
+          "description": "figure ids, in order",
+          "items": {
+            "type": "string"
+          },
+          "title": "Figures",
+          "type": "array"
+        },
+        "flags": {
+          "items": {
+            "enum": [
+              "gap",
+              "tall",
+              "figure_unassigned",
+              "mid_column",
+              "unassigned_lines",
+              "no_questions",
+              "cross_page",
+              "assist_rejected",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "key": {
+          "description": "unique within one revision; the rule splitter writes \"q1\", \"q2\", … in paper order",
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "description": "the printed number, \"17\"",
+          "title": "Label",
+          "type": "string"
+        },
+        "masks": {
+          "description": "areas painted white in the crop (review redactions, v0.9c)",
+          "items": {
+            "$ref": "#/$defs/PageRect"
+          },
+          "title": "Masks",
+          "type": "array"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/SplitOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/SplitPart"
+          },
+          "title": "Parts",
+          "type": "array"
+        },
+        "qtype": {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "title": "Qtype",
+          "type": "string"
+        },
+        "regions": {
+          "items": {
+            "$ref": "#/$defs/SplitRegion"
+          },
+          "title": "Regions",
+          "type": "array"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "「（12 分）」 or the section's score_each",
+          "title": "Score"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SplitSection.ord it belongs to; null = before any section",
+          "title": "Section"
+        },
+        "text": {
+          "description": "the question lines' texts joined with \"\\n\"; answers excluded; this becomes Material.text of the question material and questions.text",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "qtype",
+        "text",
+        "regions",
+        "confidence"
+      ],
+      "title": "SplitQuestion",
+      "type": "object"
+    },
+    "SplitRegion": {
+      "additionalProperties": false,
+      "description": "One piece of a question on one page (a question that runs over a column or page has several, in order).",
+      "properties": {
+        "lines": {
+          "description": "line ids in reading order",
+          "items": {
+            "type": "string"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        },
+        "rect": {
+          "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rect",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page",
+        "rect",
+        "lines"
+      ],
+      "title": "SplitRegion",
+      "type": "object"
+    },
+    "SplitSection": {
+      "additionalProperties": false,
+      "description": "A 大题 heading: 「一、选择题：本题共 8 小题，每小题 5 分」.",
+      "properties": {
+        "label": {
+          "description": "the heading text as printed (up to the colon)",
+          "title": "Label",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "line id of the heading; null for pasted text",
+          "title": "Line"
+        },
+        "ord": {
+          "description": "from 0, in paper order",
+          "title": "Ord",
+          "type": "integer"
+        },
+        "qtype": {
+          "anyOf": [
+            {
+              "enum": [
+                "choice",
+                "multi",
+                "blank",
+                "answer",
+                "judge",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "from the heading name; null = not named",
+          "title": "Qtype"
+        },
+        "score_each": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "「每小题 m 分」",
+          "title": "Score Each"
+        }
+      },
+      "required": [
+        "ord",
+        "label"
+      ],
+      "title": "SplitSection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Answer of ingest ``POST /papers/{pid}/split``; ``data/papers/<pid>/split.json``; ``split_revisions.plan_json``;\n``GET /api/library/papers/{pid}/split`` (v0.9c).",
+  "properties": {
+    "answer_zone": {
+      "description": "the 「参考答案」 zone, possibly over several columns / pages; painted grey in review",
+      "items": {
+        "$ref": "#/$defs/SplitRegion"
+      },
+      "title": "Answer Zone",
+      "type": "array"
+    },
+    "author": {
+      "enum": [
+        "rule",
+        "model",
+        "user"
+      ],
+      "title": "Author",
+      "type": "string"
+    },
+    "ignored": {
+      "description": "line ids deliberately in no question (noise, title, section headings are implicit and not listed)",
+      "items": {
+        "type": "string"
+      },
+      "title": "Ignored",
+      "type": "array"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/PageSplitInfo"
+      },
+      "title": "Pages",
+      "type": "array"
+    },
+    "paper_id": {
+      "title": "Paper Id",
+      "type": "string"
+    },
+    "questions": {
+      "description": "paper order",
+      "items": {
+        "$ref": "#/$defs/SplitQuestion"
+      },
+      "title": "Questions",
+      "type": "array"
+    },
+    "rev": {
+      "minimum": 1,
+      "title": "Rev",
+      "type": "integer"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/SplitSection"
+      },
+      "title": "Sections",
+      "type": "array"
+    }
+  },
+  "required": [
+    "paper_id",
+    "rev",
+    "author",
+    "pages",
+    "sections",
+    "questions"
+  ],
+  "title": "SplitPlan",
+  "type": "object"
+}

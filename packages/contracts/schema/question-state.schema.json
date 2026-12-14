@@ -1,0 +1,52 @@
+{
+  "additionalProperties": false,
+  "description": "Data of the SSE event ``question``; answer of ``…/link``.",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "lesson_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lesson Id"
+    },
+    "prep": {
+      "enum": [
+        "none",
+        "queued",
+        "paused",
+        "running",
+        "ready",
+        "failed"
+      ],
+      "title": "Prep",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    }
+  },
+  "required": [
+    "id",
+    "prep"
+  ],
+  "title": "QuestionState",
+  "type": "object"
+}
