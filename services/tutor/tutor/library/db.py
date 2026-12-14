@@ -128,6 +128,8 @@ def migrate(path: Path, folder: Path = MIGRATIONS_DIR, *, keep_backups: int = KE
         pending = [mg for mg in migs if mg.version > current]
         if not pending:
             return current
+        if any("USING fts5" in mg.sql() for mg in pending):
+            check_fts5()
         if current >= 1:
             _backup(conn, path, current, keep_backups)
         for mg in pending:
@@ -153,6 +155,25 @@ def migrate(path: Path, folder: Path = MIGRATIONS_DIR, *, keep_backups: int = KE
         return user_version(conn)
     finally:
         conn.close()
+
+
+FTS5_MIN_SQLITE = (3, 43, 0)  # contentless_delete
+
+
+def check_fts5() -> None:
+    """Fail with a plain message when the bundled SQLite cannot make the search index (FTS5 with
+    ``contentless_delete``), instead of an obscure ``no such module: fts5`` in the middle of a migration."""
+    have = sqlite3.sqlite_version
+    probe = sqlite3.connect(":memory:")
+    try:
+        probe.execute("CREATE VIRTUAL TABLE t USING fts5(x, content = '', contentless_delete = 1)")
+    except sqlite3.Error as exc:
+        need = ".".join(map(str, FTS5_MIN_SQLITE))
+        raise MigrationError(f"this Python's SQLite {have} cannot build the question search index "
+                             f"(needs FTS5 with contentless_delete, SQLite >= {need}): {exc}. "
+                             "Use a Python built against a newer SQLite.") from exc
+    finally:
+        probe.close()
 
 
 def _statements(sql: str) -> Iterator[str]:

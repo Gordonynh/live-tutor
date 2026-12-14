@@ -16,7 +16,7 @@ from tutor.library.db import LibraryDB, MigrationError, latest_version, load_mig
 
 V09A_TABLES = {"papers", "source_files", "pages", "sections", "questions", "question_parts", "question_opts",
                "answers", "tags", "split_revisions", "import_batches", "import_items", "meta"}
-LATER_TABLES = {"qfts", "qband", "similar", "prep_jobs", "spend"}
+V09B_TABLES = {"qfts", "qband", "similar", "prep_batches", "prep_jobs", "spend"}
 
 
 def tables(path: Path) -> set[str]:
@@ -59,7 +59,7 @@ def test_init_creates_the_v09a_tables(lib: LibraryDB):
     assert lib.ensure() == latest_version()
     names = tables(lib.path)
     assert V09A_TABLES <= names
-    assert not (LATER_TABLES & names)
+    assert V09B_TABLES <= names
     with lib.connect() as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1

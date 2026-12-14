@@ -366,6 +366,20 @@ export type ImportStep = "pages" | "layout" | "split" | "crop" | "store";
 
 export type AnswerSource = "key_section" | "inline";
 
+export type TagSource = "rule" | "card" | "model" | "user";
+
+export type TopicKind = "solid3d" | "plot2d" | "chem" | "pedigree" | "mol3d" | "plane2d";
+
+export type QuestionSort = "relevance" | "paper" | "recent";
+
+export type SearchMode = "list" | "fts" | "scan";
+
+export type CostUnit = "cny" | "wtok";
+
+export type QueuePauseReason = "user" | "model_auth" | "model_not_configured" | "budget" | "rate_limited";
+
+export type PrepJobState = "queued" | "running" | "done" | "failed" | "cancelled";
+
 export type Term = string | Call;
 
 export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid" | "set" | "truth";
@@ -804,6 +818,12 @@ export interface ConstDecl {
   line: number;
   /** v0.8: the unit written after the value (let v0 = 20 m/s → expr "20", unit "m/s"). Normal form: unit words of boardscript.parser.UNIT_WORDS joined by "*" and "/", left to right, each with an optional integer power "^n" (m/s^2, kg*m/s^2, km/h, g/mol); no spaces, no brackets. The kernel (kernel/calc_units.py) turns it into a sympy.physics.units quantity; absent = a pure number */
   unit?: string | null;
+}
+
+/** An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added. */
+export interface Cost {
+  amount: number;
+  unit: CostUnit;
 }
 
 /** Answer of ingest ``POST /papers/{pid}/crop`` (body: one ``SplitQuestion``): the question material. */
@@ -1440,6 +1460,25 @@ export interface ModelOverride {
   /** None keeps the detected capabilities */
   caps?: Capability[] | null;
   hidden?: boolean;
+  /** v0.9b: the user's price for this model; null = none */
+  price?: ModelPrice | null;
+}
+
+/**
+ * What the user pays for a model, yuan per million tokens (v0.9b, docs/V09-ARCH.md §6.4). Nothing is built in:
+ * prices change too often. A model without a price is accounted in weighted tokens.
+ */
+export interface ModelPrice {
+  /** yuan / million input tokens */
+  input: number;
+  /** yuan / million output tokens */
+  output: number;
+  /** yuan / million cache-read tokens; null = 0.1 × input */
+  cache_read?: number | null;
+  /** yuan / million cache-write tokens; null = 1.25 × input */
+  cache_write?: number | null;
+  /** speech models: yuan / million characters */
+  tts_chars?: number | null;
 }
 
 export interface Mol {
@@ -2591,6 +2630,36 @@ export interface PrepCounts {
   failed?: number;
 }
 
+/**
+ * Answer of ``POST /api/library/prep/estimate`` (§6.4, §6.5). ``selected = reused + skipped + to_prep`` (a
+ * question counted once, in the first matching bucket).
+ */
+export interface PrepEstimate {
+  /** questions in the request */
+  selected: number;
+  /** already ready (only_missing), already queued / running, or without material */
+  skipped: number;
+  /** same question as one that is ready or already in the queue: attached, not queued (「其中 n 道与已备好的题相同，直接复用」) */
+  reused: number;
+  /** lessons that would be queued (distinct materials) */
+  to_prep: number;
+  /** median of the last 20 finished jobs; with no history 0.3 yuan or 100000 wtok */
+  per_lesson: Cost;
+  /** how many finished jobs the median is from; 0 = the default */
+  history: number;
+  /** per_lesson × to_prep */
+  total: Cost;
+  /** 1.5 × total: the batch cap if the user confirms */
+  cap: Cost;
+  /** spent today */
+  today: Cost;
+  daily_cap: Cost;
+  /** today + total would pass daily_cap: the queue would pause */
+  over_daily: boolean;
+  /** unit is cny (the writing model has a price); false = wtok */
+  priced: boolean;
+}
+
 /** Finer prep status for the page (v0.4, docs/V04-ARCH.md §4.3). Never carries problem text. */
 export interface PrepProgress {
   /** v0.5 adds scheme (writing the scheme, prompt scheme@v1) and vet (checking claims; the second reading dual@v1 counts as part of this step); the prep harness adds analyze (reading the problem into a ProblemCard, prompt analyze@v1) */
@@ -2600,6 +2669,33 @@ export interface PrepProgress {
   max_attempts?: number;
   /** Chinese, at most 200 characters, e.g. the first compiler diagnostic */
   detail?: string | null;
+}
+
+/** Answer of ``POST /api/library/prep``. */
+export interface PrepQueued {
+  /** "pb" + 12 hex; null when nothing was queued */
+  batch_id?: string | null;
+  /** new queue rows */
+  queued: number;
+  reused: number;
+  skipped: number;
+  /** the batch cap in force; null when nothing was queued */
+  cap?: Cost | null;
+}
+
+/**
+ * ``POST /api/library/prep/estimate`` and ``POST /api/library/prep``: what to prepare. Exactly one of
+ * ``question_ids`` (at most 2000) and ``paper_id``.
+ */
+export interface PrepRequest {
+  question_ids?: number[] | null;
+  paper_id?: string | null;
+  /** skip questions whose lesson is ready */
+  only_missing?: boolean;
+  /** redo even when a lesson exists (the lesson's own force) */
+  force?: boolean;
+  /** ``POST /prep`` only: the batch cap the user confirmed in the dialog (the estimate's ``cap``); absent = the server uses 1.5 × its own estimate */
+  cap?: Cost | null;
 }
 
 /** A known vendor: fills the form. Base URLs follow DeepTutor's provider registry. */
@@ -2699,6 +2795,18 @@ export interface QuestionDetail {
   prep: QuestionPrep;
   /** failed: LessonState.reason */
   prep_reason?: string | null;
+  /** title of the paper, for search results that mix papers (a paper view leaves it null; QuestionDetail has paper_title) */
+  paper_name?: string | null;
+  /** search only: [start, end) character ranges of the query pieces inside ``excerpt`` (code points of the original text; the page wraps them in <mark>); null without ``find`` */
+  hl?: Pair[] | null;
+  /** number of near questions (kind near) in the library; null = not computed */
+  similar?: number | null;
+  /** topic tags, strongest first; null = not loaded */
+  topics?: TopicTag[] | null;
+  /** the user's value, else the estimate; 1 易 2 中 3 难 */
+  difficulty?: number | null;
+  /** true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」) */
+  difficulty_set?: boolean | null;
   paper_title: string;
   /** the whole question text (no answers) */
   text: string;
@@ -2707,6 +2815,10 @@ export interface QuestionDetail {
   session_id?: string | null;
   /** only with ?answer=1; else always null */
   answer?: QuestionAnswer | null;
+  /** v0.9b: questions that share its lesson (kind same); null = not computed */
+  same?: SimilarQuestion[] | null;
+  /** v0.9b: similar questions (kind near), best score first, at most 20; null = not computed */
+  near?: SimilarQuestion[] | null;
 }
 
 /**
@@ -2732,20 +2844,65 @@ export interface QuestionOption {
 }
 
 /**
- * ``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search
- * fields come with v0.9b.
+ * ``GET /api/library/questions`` (query: ``QuestionQuery``). v0.9a filters by paper and prep only; v0.9b adds
+ * ``find`` and the other filters.
  */
 export interface QuestionPage {
   items: QuestionSummary[];
   next_cursor?: string | null;
   /** matching questions; null when not counted */
   total?: number | null;
+  /** v0.9b: how the page was produced; null in v0.9a payloads */
+  mode?: SearchMode | null;
+  /** v0.9b: ranked results stop at the 1000th row; true when more exist (the page says 「请加筛选条件」) */
+  capped?: boolean | null;
+  /** v0.9b: the query pieces as searched (normalised), for the 「已搜：…」 chips; null without ``find`` */
+  pieces?: string[] | null;
 }
 
 export interface QuestionPart {
   label: string;
   c0: number;
   c1: number;
+}
+
+/**
+ * ``PATCH /api/library/questions/{id}`` → ``QuestionDetail``. Absent field = unchanged (use
+ * ``model_fields_set``); ``difficulty: null`` clears the user's value (back to the estimate).
+ */
+export interface QuestionPatch {
+  qtype?: QType | null;
+  /** topic ids; stored as source user, weight 1 */
+  tags_add?: string[] | null;
+  /** topic ids; stored as source user, weight 0 (reindex never re-adds) */
+  tags_remove?: string[] | null;
+  difficulty?: number | null;
+}
+
+/**
+ * Query string of ``GET /api/library/questions`` (§4.5, §9.1). Every field optional; filters combine with AND.
+ * ``find`` is split on whitespace into pieces; pieces are AND-ed phrases. Years are inclusive.
+ */
+export interface QuestionQuery {
+  /** the search text */
+  find?: string | null;
+  subject?: Subject | null;
+  year_from?: number | null;
+  year_to?: number | null;
+  /** exact 卷别 */
+  exam?: string | null;
+  qtype?: QType | null;
+  /** topic id; a prefix matches the whole subtree ("math.solid" includes "math.solid.dihedral") */
+  topic?: string | null;
+  prep?: QuestionPrep | null;
+  has_figure?: boolean | null;
+  answer_known?: boolean | null;
+  /** paper id */
+  paper?: string | null;
+  sort?: QuestionSort;
+  /** opaque, from the previous page's next_cursor */
+  cursor?: string | null;
+  limit?: number;
 }
 
 /** Data of the SSE event ``question``; answer of ``…/link``. */
@@ -2783,6 +2940,89 @@ export interface QuestionSummary {
   prep: QuestionPrep;
   /** failed: LessonState.reason */
   prep_reason?: string | null;
+  /** title of the paper, for search results that mix papers (a paper view leaves it null; QuestionDetail has paper_title) */
+  paper_name?: string | null;
+  /** search only: [start, end) character ranges of the query pieces inside ``excerpt`` (code points of the original text; the page wraps them in <mark>); null without ``find`` */
+  hl?: Pair[] | null;
+  /** number of near questions (kind near) in the library; null = not computed */
+  similar?: number | null;
+  /** topic tags, strongest first; null = not loaded */
+  topics?: TopicTag[] | null;
+  /** the user's value, else the estimate; 1 易 2 中 3 难 */
+  difficulty?: number | null;
+  /** true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」) */
+  difficulty_set?: boolean | null;
+}
+
+/** One ``POST /prep`` batch. */
+export interface QueueBatch {
+  id: string;
+  total: number;
+  done?: number;
+  failed?: number;
+  cancelled?: number;
+  cap?: Cost | null;
+  spent?: Cost | null;
+  created_at: number;
+}
+
+/** ``POST /api/library/queue/cancel``: exactly one of the three. */
+export interface QueueCancel {
+  question_ids?: number[] | null;
+  paper_id?: string | null;
+  batch_id?: string | null;
+}
+
+/** A queue row as the queue bar shows it. */
+export interface QueueJob {
+  id: number;
+  question_id?: number | null;
+  lesson_id?: string | null;
+  state: PrepJobState;
+  priority: number;
+  batch_id?: string | null;
+  attempts?: number;
+  /** queued after a failure: earliest start (seconds since epoch) */
+  next_at?: number | null;
+  /** failed / cancelled: LessonState.reason, or 「budget」 */
+  reason?: string | null;
+  /** 「卷名 · 第 17 题」 */
+  label?: string | null;
+}
+
+/** ``PATCH /api/library/queue``: absent = unchanged. */
+export interface QueuePatch {
+  /** true: pause (reason user); false: resume (clears any reason) */
+  paused?: boolean | null;
+  concurrency?: number | null;
+  /** in the unit ``QueueState.daily_cap`` reports (yuan or weighted tokens) */
+  daily_cap?: number | null;
+}
+
+/**
+ * ``GET /api/library/queue``, ``PATCH``, ``POST …/queue/cancel`` and the data of the SSE event ``queue``
+ * (at most once a second).
+ */
+export interface QueueState {
+  paused?: boolean;
+  pause_reason?: QueuePauseReason | null;
+  /** rate_limited: when the queue resumes by itself */
+  resume_at?: number | null;
+  /** batch jobs at once (priority 2) */
+  concurrency?: number;
+  /** all running jobs (any priority) */
+  running?: number;
+  queued?: number;
+  done_today?: number;
+  failed_today?: number;
+  today: Cost;
+  daily_cap: Cost;
+  /** unit is cny; false = wtok */
+  priced: boolean;
+  /** running first, then the next queued ones; at most 30 */
+  jobs?: QueueJob[];
+  /** batches with unfinished jobs, newest first; at most 10 */
+  batches?: QueueBatch[];
 }
 
 export interface RasterPage {
@@ -2992,6 +3232,23 @@ export interface SectionInfo {
   score_each?: number | null;
 }
 
+/** Another question that is the same (shares the lesson) or near (variant), v0.9b (§4.6). */
+export interface SimilarQuestion {
+  id: number;
+  paper_id: string;
+  paper_title: string;
+  /** printed number, "17" */
+  label: string;
+  kind: "same" | "near";
+  /** text similarity 0..1 (same: 1) */
+  score: number;
+  /** up to 3 differences, 「『Aa』→『aa』」 (near only) */
+  diff?: string[];
+  prep: QuestionPrep;
+  /** start of its text, at most 80 characters */
+  excerpt: string;
+}
+
 /**
  * ``param a in [-2, 2] step 0.5 = 1`` in a plot2d block (v0.8, docs/V05-ARCH.md §2.3 滑块; glossary
  * ``slider``): a parameter the student can change with a slider on the page. The function bodies may use
@@ -3190,6 +3447,32 @@ export interface TimingPreview {
   coverage: number;
   words?: WordTime[];
   message?: string | null;
+}
+
+/**
+ * One node of the topic tree, ``GET /api/library/topics?subject`` → ``TopicNode[]`` (the roots). Ids are
+ * stable (``math.func.mono``); the tree is the hand-written JSON under ``library/topics/``.
+ */
+export interface TopicNode {
+  id: string;
+  name: string;
+  aliases?: string[];
+  children?: TopicNode[];
+  /** template figure kinds of this leaf */
+  kinds?: TopicKind[];
+  /** questions under this node (with its subtree) that have the tag and are not user-removed; null = not counted */
+  count?: number | null;
+}
+
+/**
+ * A topic on a question (v0.9b). ``name`` is the leaf's Chinese name; a free tag harvested from a card whose
+ * method name matched no leaf has ``id`` = ``free:<name>``.
+ */
+export interface TopicTag {
+  /** topic id, "math.solid.dihedral" */
+  id: string;
+  name: string;
+  source: TagSource;
 }
 
 /** ``POST /api/settings/connections/{id}/test``: one small billable call, only on a click. */

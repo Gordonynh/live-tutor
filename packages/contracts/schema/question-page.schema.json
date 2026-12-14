@@ -29,6 +29,34 @@
           "title": "Answer Known",
           "type": "boolean"
         },
+        "difficulty": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the user's value, else the estimate; 1 易 2 中 3 难",
+          "title": "Difficulty"
+        },
+        "difficulty_set": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」)",
+          "title": "Difficulty Set"
+        },
         "excerpt": {
           "description": "the start of the question text, at most 120 characters",
           "title": "Excerpt",
@@ -38,6 +66,32 @@
           "default": false,
           "title": "Has Figure",
           "type": "boolean"
+        },
+        "hl": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "search only: [start, end) character ranges of the query pieces inside ``excerpt`` (code points of the original text; the page wraps them in <mark>); null without ``find``",
+          "title": "Hl"
         },
         "id": {
           "description": "library id; never reused after a delete",
@@ -90,6 +144,19 @@
         "paper_id": {
           "title": "Paper Id",
           "type": "string"
+        },
+        "paper_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "title of the paper, for search results that mix papers (a paper view leaves it null; QuestionDetail has paper_title)",
+          "title": "Paper Name"
         },
         "prep": {
           "enum": [
@@ -152,6 +219,20 @@
           "default": null,
           "title": "Section Ord"
         },
+        "similar": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "number of near questions (kind near) in the library; null = not computed",
+          "title": "Similar"
+        },
         "thumb": {
           "anyOf": [
             {
@@ -164,6 +245,22 @@
           "default": null,
           "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
           "title": "Thumb"
+        },
+        "topics": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TopicTag"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "topic tags, strongest first; null = not loaded",
+          "title": "Topics"
         }
       },
       "required": [
@@ -177,17 +274,80 @@
       ],
       "title": "QuestionSummary",
       "type": "object"
+    },
+    "TopicTag": {
+      "additionalProperties": false,
+      "description": "A topic on a question (v0.9b). ``name`` is the leaf's Chinese name; a free tag harvested from a card whose\nmethod name matched no leaf has ``id`` = ``free:<name>``.",
+      "properties": {
+        "id": {
+          "description": "topic id, \"math.solid.dihedral\"",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "card",
+            "model",
+            "user"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source"
+      ],
+      "title": "TopicTag",
+      "type": "object"
     }
   },
   "additionalProperties": false,
-  "description": "``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search\nfields come with v0.9b.",
+  "description": "``GET /api/library/questions`` (query: ``QuestionQuery``). v0.9a filters by paper and prep only; v0.9b adds\n``find`` and the other filters.",
   "properties": {
+    "capped": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9b: ranked results stop at the 1000th row; true when more exist (the page says 「请加筛选条件」)",
+      "title": "Capped"
+    },
     "items": {
       "items": {
         "$ref": "#/$defs/QuestionSummary"
       },
       "title": "Items",
       "type": "array"
+    },
+    "mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "list",
+            "fts",
+            "scan"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9b: how the page was produced; null in v0.9a payloads",
+      "title": "Mode"
     },
     "next_cursor": {
       "anyOf": [
@@ -200,6 +360,22 @@
       ],
       "default": null,
       "title": "Next Cursor"
+    },
+    "pieces": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9b: the query pieces as searched (normalised), for the 「已搜：…」 chips; null without ``find``",
+      "title": "Pieces"
     },
     "total": {
       "anyOf": [

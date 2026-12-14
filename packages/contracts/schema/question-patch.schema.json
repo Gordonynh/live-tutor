@@ -1,0 +1,76 @@
+{
+  "additionalProperties": false,
+  "description": "``PATCH /api/library/questions/{id}`` → ``QuestionDetail``. Absent field = unchanged (use\n``model_fields_set``); ``difficulty: null`` clears the user's value (back to the estimate).",
+  "properties": {
+    "difficulty": {
+      "anyOf": [
+        {
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Difficulty"
+    },
+    "qtype": {
+      "anyOf": [
+        {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Qtype"
+    },
+    "tags_add": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "topic ids; stored as source user, weight 1",
+      "title": "Tags Add"
+    },
+    "tags_remove": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "topic ids; stored as source user, weight 0 (reindex never re-adds)",
+      "title": "Tags Remove"
+    }
+  },
+  "title": "QuestionPatch",
+  "type": "object"
+}

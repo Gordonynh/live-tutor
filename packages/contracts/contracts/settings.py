@@ -57,12 +57,24 @@ class ModelInfo(Model):
     effort: bool | None = Field(default=None, description="accepts output_config.effort (Anthropic metadata); None = unknown")
 
 
+class ModelPrice(Model):
+    """What the user pays for a model, yuan per million tokens (v0.9b, docs/V09-ARCH.md §6.4). Nothing is built in:
+    prices change too often. A model without a price is accounted in weighted tokens."""
+
+    input: float = Field(ge=0, description="yuan / million input tokens")
+    output: float = Field(ge=0, description="yuan / million output tokens")
+    cache_read: float | None = Field(default=None, ge=0, description="yuan / million cache-read tokens; null = 0.1 × input")
+    cache_write: float | None = Field(default=None, ge=0, description="yuan / million cache-write tokens; null = 1.25 × input")
+    tts_chars: float | None = Field(default=None, ge=0, description="speech models: yuan / million characters")
+
+
 class ModelOverride(Model):
     """A user correction to one model: add it (not listed by the endpoint), fix its capabilities, hide it."""
 
     id: str
     caps: list[Capability] | None = Field(default=None, description="None keeps the detected capabilities")
     hidden: bool = False
+    price: ModelPrice | None = Field(default=None, exclude_if=lambda v: v is None, description="v0.9b: the user's price for this model; null = none")
 
 
 class ConnectionIn(Model):

@@ -1,0 +1,69 @@
+{
+  "$defs": {
+    "TopicNode": {
+      "additionalProperties": false,
+      "description": "One node of the topic tree, ``GET /api/library/topics?subject`` → ``TopicNode[]`` (the roots). Ids are\nstable (``math.func.mono``); the tree is the hand-written JSON under ``library/topics/``.",
+      "properties": {
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/TopicNode"
+          },
+          "title": "Children",
+          "type": "array"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "questions under this node (with its subtree) that have the tag and are not user-removed; null = not counted",
+          "title": "Count"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "template figure kinds of this leaf",
+          "items": {
+            "enum": [
+              "solid3d",
+              "plot2d",
+              "chem",
+              "pedigree",
+              "mol3d",
+              "plane2d"
+            ],
+            "type": "string"
+          },
+          "title": "Kinds",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "TopicNode",
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/TopicNode"
+}

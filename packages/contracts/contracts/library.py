@@ -28,6 +28,14 @@ from pydantic import Field, model_validator
 from .anchor import AnchorChar
 from .common import Model, Quad
 
+
+
+def _unset(v: object) -> bool:
+    """``exclude_if`` of the fields v0.9b added to v0.9a models: ``None`` is left out of the JSON, so a v0.9a payload
+    keeps its exact bytes."""
+    return v is None
+
+
 # ---------------------------------------------------------------- limits and thresholds
 
 PAPER_MAX_BYTES = 100 * 1024 * 1024
@@ -102,6 +110,36 @@ writing the library."""
 
 AnswerSource = Literal["key_section", "inline"]
 """Where a printed answer came from: the 「参考答案」 zone at the end, or 【答案】【解析】 lines in the question."""
+
+TagSource = Literal["rule", "card", "model", "user"]
+"""Where a topic tag came from (§4.4): ``rule`` keyword rules, ``card`` harvested from the lesson's card.json,
+``model`` the optional tagging prompt, ``user`` added by the teacher."""
+
+TopicKind = Literal["solid3d", "plot2d", "chem", "pedigree", "mol3d", "plane2d"]
+"""Template figure kinds a topic leaf may carry (§4.3 「可能走精确档」); only a hint."""
+
+QuestionSort = Literal["relevance", "paper", "recent"]
+"""Order of ``GET /api/library/questions``: relevance = bm25 (only with ``find``; otherwise falls back to paper),
+paper = paper title, then printed order, recent = paper ``updated_at`` desc, then printed order. Ties always break by
+paper id and ``ord``."""
+
+SearchMode = Literal["list", "fts", "scan"]
+"""How a ``QuestionPage`` was produced: list (no ``find``), fts (bigram phrases through ``qfts``), scan (``find``
+was only single characters: ``instr`` scan over ``questions.text``)."""
+
+CostUnit = Literal["cny", "wtok"]
+"""Unit of a ``Cost``: cny = yuan (the model has a ``ModelPrice``), wtok = weighted tokens
+(input + 5 × output + 0.1 × cache read + 1.25 × cache write)."""
+
+QueuePauseReason = Literal["user", "model_auth", "model_not_configured", "budget", "rate_limited"]
+"""Why the whole queue is paused (§6.3): user pressed pause; model_auth / model_not_configured: connection problem,
+go to settings; budget: the daily cap is reached; rate_limited: 3 jobs failed with a rate limit in one minute
+(resumes by itself at ``resume_at``)."""
+
+PrepJobState = Literal["queued", "running", "done", "failed", "cancelled"]
+"""State of a queue row (§6.1). A paused queue does not change rows (the switch is in ``meta``)."""
+
+PrepPriority = Annotated[int, Field(ge=0, le=2, description="0 chat / 「现在就听」, 1 opened in the library, 2 batch")]
 
 # ---------------------------------------------------------------- ingest → tutor: page layout
 
@@ -476,6 +514,29 @@ class QuestionAnswer(Model):
     source: AnswerSource
 
 
+class TopicTag(Model):
+    """A topic on a question (v0.9b). ``name`` is the leaf's Chinese name; a free tag harvested from a card whose
+    method name matched no leaf has ``id`` = ``free:<name>``."""
+
+    id: str = Field(description='topic id, "math.solid.dihedral"')
+    name: str
+    source: TagSource
+
+
+class SimilarQuestion(Model):
+    """Another question that is the same (shares the lesson) or near (variant), v0.9b (§4.6)."""
+
+    id: int
+    paper_id: str
+    paper_title: str
+    label: str = Field(description='printed number, "17"')
+    kind: Literal["same", "near"]
+    score: float = Field(description="text similarity 0..1 (same: 1)")
+    diff: list[str] = Field(default_factory=list, description='up to 3 differences, 「『Aa』→『aa』」 (near only)')
+    prep: QuestionPrep
+    excerpt: str = Field(description="start of its text, at most 80 characters")
+
+
 class QuestionSummary(Model):
     """A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``)."""
 
@@ -496,6 +557,19 @@ class QuestionSummary(Model):
     lesson_id: str | None = None
     prep: QuestionPrep
     prep_reason: str | None = Field(None, description="failed: LessonState.reason")
+    # v0.9b (WP9-E0). All optional: v0.9a payloads stay valid, and a v0.9a server leaves them null.
+    paper_name: str | None = Field(None, exclude_if=_unset, description="title of the paper, for search results that mix papers (a "
+                                                    "paper view leaves it null; QuestionDetail has paper_title)")
+    hl: list[tuple[int, int]] | None = Field(None, exclude_if=_unset, description="search only: [start, end) character ranges of the "
+                                                               "query pieces inside ``excerpt`` (code points of the "
+                                                               "original text; the page wraps them in <mark>); "
+                                                               "null without ``find``")
+    similar: int | None = Field(None, exclude_if=_unset, ge=0, description="number of near questions (kind near) in the library; "
+                                                         "null = not computed")
+    topics: list[TopicTag] | None = Field(None, exclude_if=_unset, description="topic tags, strongest first; null = not loaded")
+    difficulty: int | None = Field(None, exclude_if=_unset, ge=1, le=3, description="the user's value, else the estimate; 1 易 2 中 3 难")
+    difficulty_set: bool | None = Field(None, exclude_if=_unset, description="true: the user set ``difficulty``; false: it is an "
+                                                          "estimate (the page writes 「估计」)")
 
 
 class QuestionDetail(QuestionSummary):
@@ -506,15 +580,24 @@ class QuestionDetail(QuestionSummary):
     parts: list[QuestionPart] = Field(default_factory=list)
     session_id: str | None = Field(None, description="the chat session opened for it, if any")
     answer: QuestionAnswer | None = Field(None, description="only with ?answer=1; else always null")
+    same: list[SimilarQuestion] | None = Field(None, exclude_if=_unset, description="v0.9b: questions that share its lesson (kind "
+                                                                 "same); null = not computed")
+    near: list[SimilarQuestion] | None = Field(None, exclude_if=_unset, description="v0.9b: similar questions (kind near), best score "
+                                                                 "first, at most 20; null = not computed")
 
 
 class QuestionPage(Model):
-    """``GET /api/library/questions?paper&prep&…&cursor&limit``. v0.9a filters by paper and prep only; search
-    fields come with v0.9b."""
+    """``GET /api/library/questions`` (query: ``QuestionQuery``). v0.9a filters by paper and prep only; v0.9b adds
+    ``find`` and the other filters."""
 
     items: list[QuestionSummary]
     next_cursor: str | None = None
     total: int | None = Field(None, description="matching questions; null when not counted")
+    mode: SearchMode | None = Field(None, exclude_if=_unset, description="v0.9b: how the page was produced; null in v0.9a payloads")
+    capped: bool | None = Field(None, exclude_if=_unset, description="v0.9b: ranked results stop at the 1000th row; true when more "
+                                                  "exist (the page says 「请加筛选条件」)")
+    pieces: list[str] | None = Field(None, exclude_if=_unset, description="v0.9b: the query pieces as searched (normalised), for the "
+                                                       "「已搜：…」 chips; null without ``find``")
 
 
 class QuestionOpen(Model):
@@ -548,3 +631,192 @@ class PaperDetail(Model):
     sections: list[SectionInfo]
     pages: list[PageInfo]
     questions: list[QuestionSummary] = Field(description="paper order")
+
+
+# ---------------------------------------------------------------- v0.9b: search, topics, editing (WP9-E0)
+
+
+class QuestionQuery(Model):
+    """Query string of ``GET /api/library/questions`` (§4.5, §9.1). Every field optional; filters combine with AND.
+    ``find`` is split on whitespace into pieces; pieces are AND-ed phrases. Years are inclusive."""
+
+    find: str | None = Field(None, max_length=200, description="the search text")
+    subject: Subject | None = None
+    year_from: int | None = Field(None, ge=1950, le=2100)
+    year_to: int | None = Field(None, ge=1950, le=2100)
+    exam: str | None = Field(None, max_length=40, description="exact 卷别")
+    qtype: QType | None = None
+    topic: str | None = Field(None, max_length=80, description="topic id; a prefix matches the whole subtree "
+                                                               '("math.solid" includes "math.solid.dihedral")')
+    prep: QuestionPrep | None = None
+    has_figure: bool | None = None
+    answer_known: bool | None = None
+    paper: str | None = Field(None, description="paper id")
+    sort: QuestionSort = "relevance"
+    cursor: str | None = Field(None, description="opaque, from the previous page's next_cursor")
+    limit: int = Field(50, ge=1, le=100)
+
+
+class QuestionPatch(Model):
+    """``PATCH /api/library/questions/{id}`` → ``QuestionDetail``. Absent field = unchanged (use
+    ``model_fields_set``); ``difficulty: null`` clears the user's value (back to the estimate)."""
+
+    qtype: QType | None = None
+    tags_add: list[str] | None = Field(None, max_length=20, description="topic ids; stored as source user, weight 1")
+    tags_remove: list[str] | None = Field(None, max_length=20, description="topic ids; stored as source user, "
+                                                                           "weight 0 (reindex never re-adds)")
+    difficulty: int | None = Field(None, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def _qtype_not_null(self) -> QuestionPatch:
+        if "qtype" in self.model_fields_set and self.qtype is None:
+            raise ValueError("qtype cannot be cleared")
+        return self
+
+
+class TopicNode(Model):
+    """One node of the topic tree, ``GET /api/library/topics?subject`` → ``TopicNode[]`` (the roots). Ids are
+    stable (``math.func.mono``); the tree is the hand-written JSON under ``library/topics/``."""
+
+    id: str
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    children: list[TopicNode] = Field(default_factory=list)
+    kinds: list[TopicKind] = Field(default_factory=list, description="template figure kinds of this leaf")
+    count: int | None = Field(None, ge=0, description="questions under this node (with its subtree) that have the "
+                                                      "tag and are not user-removed; null = not counted")
+
+
+TopicNode.model_rebuild()
+
+
+# ---------------------------------------------------------------- v0.9b: batch prep queue (§6, WP9-E0)
+
+
+class Cost(Model):
+    """An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added."""
+
+    amount: float = Field(ge=0)
+    unit: CostUnit
+
+
+class PrepRequest(Model):
+    """``POST /api/library/prep/estimate`` and ``POST /api/library/prep``: what to prepare. Exactly one of
+    ``question_ids`` (at most 2000) and ``paper_id``."""
+
+    question_ids: list[int] | None = Field(None, min_length=1, max_length=2000)
+    paper_id: str | None = None
+    only_missing: bool = Field(True, description="skip questions whose lesson is ready")
+    force: bool = Field(False, description="redo even when a lesson exists (the lesson's own force)")
+    cap: Cost | None = Field(None, description="``POST /prep`` only: the batch cap the user confirmed in the dialog "
+                                               "(the estimate's ``cap``); absent = the server uses 1.5 × its own "
+                                               "estimate")
+
+    @model_validator(mode="after")
+    def _one_target(self) -> PrepRequest:
+        if (self.question_ids is None) == (self.paper_id is None):
+            raise ValueError("give exactly one of question_ids and paper_id")
+        return self
+
+
+class PrepEstimate(Model):
+    """Answer of ``POST /api/library/prep/estimate`` (§6.4, §6.5). ``selected = reused + skipped + to_prep`` (a
+    question counted once, in the first matching bucket)."""
+
+    selected: int = Field(ge=0, description="questions in the request")
+    skipped: int = Field(ge=0, description="already ready (only_missing), already queued / running, or without "
+                                           "material")
+    reused: int = Field(ge=0, description="same question as one that is ready or already in the queue: attached, "
+                                          "not queued (「其中 n 道与已备好的题相同，直接复用」)")
+    to_prep: int = Field(ge=0, description="lessons that would be queued (distinct materials)")
+    per_lesson: Cost = Field(description="median of the last 20 finished jobs; with no history 0.3 yuan or 100000 "
+                                         "wtok")
+    history: int = Field(ge=0, le=20, description="how many finished jobs the median is from; 0 = the default")
+    total: Cost = Field(description="per_lesson × to_prep")
+    cap: Cost = Field(description="1.5 × total: the batch cap if the user confirms")
+    today: Cost = Field(description="spent today")
+    daily_cap: Cost
+    over_daily: bool = Field(description="today + total would pass daily_cap: the queue would pause")
+    priced: bool = Field(description="unit is cny (the writing model has a price); false = wtok")
+
+
+class PrepQueued(Model):
+    """Answer of ``POST /api/library/prep``."""
+
+    batch_id: str | None = Field(None, description='"pb" + 12 hex; null when nothing was queued')
+    queued: int = Field(ge=0, description="new queue rows")
+    reused: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    cap: Cost | None = Field(None, description="the batch cap in force; null when nothing was queued")
+
+
+class QueueJob(Model):
+    """A queue row as the queue bar shows it."""
+
+    id: int
+    question_id: int | None = None
+    lesson_id: str | None = None
+    state: PrepJobState
+    priority: int = Field(ge=0, le=2)
+    batch_id: str | None = None
+    attempts: int = 0
+    next_at: float | None = Field(None, description="queued after a failure: earliest start (seconds since epoch)")
+    reason: str | None = Field(None, description="failed / cancelled: LessonState.reason, or 「budget」")
+    label: str | None = Field(None, description='「卷名 · 第 17 题」')
+
+
+class QueueBatch(Model):
+    """One ``POST /prep`` batch."""
+
+    id: str
+    total: int
+    done: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    cap: Cost | None = None
+    spent: Cost | None = None
+    created_at: float
+
+
+class QueueState(Model):
+    """``GET /api/library/queue``, ``PATCH``, ``POST …/queue/cancel`` and the data of the SSE event ``queue``
+    (at most once a second)."""
+
+    paused: bool = False
+    pause_reason: QueuePauseReason | None = None
+    resume_at: float | None = Field(None, description="rate_limited: when the queue resumes by itself")
+    concurrency: int = Field(2, ge=1, le=4, description="batch jobs at once (priority 2)")
+    running: int = Field(0, ge=0, description="all running jobs (any priority)")
+    queued: int = Field(0, ge=0)
+    done_today: int = Field(0, ge=0)
+    failed_today: int = Field(0, ge=0)
+    today: Cost
+    daily_cap: Cost
+    priced: bool = Field(description="unit is cny; false = wtok")
+    jobs: list[QueueJob] = Field(default_factory=list, description="running first, then the next queued ones; at "
+                                                                   "most 30")
+    batches: list[QueueBatch] = Field(default_factory=list, description="batches with unfinished jobs, newest "
+                                                                        "first; at most 10")
+
+
+class QueuePatch(Model):
+    """``PATCH /api/library/queue``: absent = unchanged."""
+
+    paused: bool | None = Field(None, description="true: pause (reason user); false: resume (clears any reason)")
+    concurrency: int | None = Field(None, ge=1, le=4)
+    daily_cap: float | None = Field(None, gt=0, description="in the unit ``QueueState.daily_cap`` reports "
+                                                            "(yuan or weighted tokens)")
+
+
+class QueueCancel(Model):
+    """``POST /api/library/queue/cancel``: exactly one of the three."""
+
+    question_ids: list[int] | None = Field(None, min_length=1, max_length=2000)
+    paper_id: str | None = None
+    batch_id: str | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> QueueCancel:
+        if sum(x is not None for x in (self.question_ids, self.paper_id, self.batch_id)) != 1:
+            raise ValueError("give exactly one of question_ids, paper_id and batch_id")
+        return self

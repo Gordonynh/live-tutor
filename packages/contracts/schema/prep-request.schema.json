@@ -1,0 +1,88 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /api/library/prep/estimate`` and ``POST /api/library/prep``: what to prepare. Exactly one of\n``question_ids`` (at most 2000) and ``paper_id``.",
+  "properties": {
+    "cap": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cost"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``POST /prep`` only: the batch cap the user confirmed in the dialog (the estimate's ``cap``); absent = the server uses 1.5 × its own estimate"
+    },
+    "force": {
+      "default": false,
+      "description": "redo even when a lesson exists (the lesson's own force)",
+      "title": "Force",
+      "type": "boolean"
+    },
+    "only_missing": {
+      "default": true,
+      "description": "skip questions whose lesson is ready",
+      "title": "Only Missing",
+      "type": "boolean"
+    },
+    "paper_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Paper Id"
+    },
+    "question_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 2000,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Question Ids"
+    }
+  },
+  "title": "PrepRequest",
+  "type": "object"
+}

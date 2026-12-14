@@ -1,0 +1,313 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "QueueBatch": {
+      "additionalProperties": false,
+      "description": "One ``POST /prep`` batch.",
+      "properties": {
+        "cancelled": {
+          "default": 0,
+          "title": "Cancelled",
+          "type": "integer"
+        },
+        "cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "done": {
+          "default": 0,
+          "title": "Done",
+          "type": "integer"
+        },
+        "failed": {
+          "default": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "spent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "total",
+        "created_at"
+      ],
+      "title": "QueueBatch",
+      "type": "object"
+    },
+    "QueueJob": {
+      "additionalProperties": false,
+      "description": "A queue row as the queue bar shows it.",
+      "properties": {
+        "attempts": {
+          "default": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "batch_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Id"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "「卷名 · 第 17 题」",
+          "title": "Label"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "next_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "queued after a failure: earliest start (seconds since epoch)",
+          "title": "Next At"
+        },
+        "priority": {
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed / cancelled: LessonState.reason, or 「budget」",
+          "title": "Reason"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "priority"
+      ],
+      "title": "QueueJob",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/library/queue``, ``PATCH``, ``POST …/queue/cancel`` and the data of the SSE event ``queue``\n(at most once a second).",
+  "properties": {
+    "batches": {
+      "description": "batches with unfinished jobs, newest first; at most 10",
+      "items": {
+        "$ref": "#/$defs/QueueBatch"
+      },
+      "title": "Batches",
+      "type": "array"
+    },
+    "concurrency": {
+      "default": 2,
+      "description": "batch jobs at once (priority 2)",
+      "maximum": 4,
+      "minimum": 1,
+      "title": "Concurrency",
+      "type": "integer"
+    },
+    "daily_cap": {
+      "$ref": "#/$defs/Cost"
+    },
+    "done_today": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Done Today",
+      "type": "integer"
+    },
+    "failed_today": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Failed Today",
+      "type": "integer"
+    },
+    "jobs": {
+      "description": "running first, then the next queued ones; at most 30",
+      "items": {
+        "$ref": "#/$defs/QueueJob"
+      },
+      "title": "Jobs",
+      "type": "array"
+    },
+    "pause_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "user",
+            "model_auth",
+            "model_not_configured",
+            "budget",
+            "rate_limited"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pause Reason"
+    },
+    "paused": {
+      "default": false,
+      "title": "Paused",
+      "type": "boolean"
+    },
+    "priced": {
+      "description": "unit is cny; false = wtok",
+      "title": "Priced",
+      "type": "boolean"
+    },
+    "queued": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Queued",
+      "type": "integer"
+    },
+    "resume_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "rate_limited: when the queue resumes by itself",
+      "title": "Resume At"
+    },
+    "running": {
+      "default": 0,
+      "description": "all running jobs (any priority)",
+      "minimum": 0,
+      "title": "Running",
+      "type": "integer"
+    },
+    "today": {
+      "$ref": "#/$defs/Cost"
+    }
+  },
+  "required": [
+    "today",
+    "daily_cap",
+    "priced"
+  ],
+  "title": "QueueState",
+  "type": "object"
+}

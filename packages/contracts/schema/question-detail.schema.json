@@ -65,6 +65,111 @@
       ],
       "title": "QuestionPart",
       "type": "object"
+    },
+    "SimilarQuestion": {
+      "additionalProperties": false,
+      "description": "Another question that is the same (shares the lesson) or near (variant), v0.9b (§4.6).",
+      "properties": {
+        "diff": {
+          "description": "up to 3 differences, 「『Aa』→『aa』」 (near only)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Diff",
+          "type": "array"
+        },
+        "excerpt": {
+          "description": "start of its text, at most 80 characters",
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "same",
+            "near"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "description": "printed number, \"17\"",
+          "title": "Label",
+          "type": "string"
+        },
+        "paper_id": {
+          "title": "Paper Id",
+          "type": "string"
+        },
+        "paper_title": {
+          "title": "Paper Title",
+          "type": "string"
+        },
+        "prep": {
+          "enum": [
+            "none",
+            "queued",
+            "paused",
+            "running",
+            "ready",
+            "failed"
+          ],
+          "title": "Prep",
+          "type": "string"
+        },
+        "score": {
+          "description": "text similarity 0..1 (same: 1)",
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "paper_id",
+        "paper_title",
+        "label",
+        "kind",
+        "score",
+        "prep",
+        "excerpt"
+      ],
+      "title": "SimilarQuestion",
+      "type": "object"
+    },
+    "TopicTag": {
+      "additionalProperties": false,
+      "description": "A topic on a question (v0.9b). ``name`` is the leaf's Chinese name; a free tag harvested from a card whose\nmethod name matched no leaf has ``id`` = ``free:<name>``.",
+      "properties": {
+        "id": {
+          "description": "topic id, \"math.solid.dihedral\"",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "card",
+            "model",
+            "user"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source"
+      ],
+      "title": "TopicTag",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -88,6 +193,34 @@
       "title": "Answer Known",
       "type": "boolean"
     },
+    "difficulty": {
+      "anyOf": [
+        {
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the user's value, else the estimate; 1 易 2 中 3 难",
+      "title": "Difficulty"
+    },
+    "difficulty_set": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」)",
+      "title": "Difficulty Set"
+    },
     "excerpt": {
       "description": "the start of the question text, at most 120 characters",
       "title": "Excerpt",
@@ -97,6 +230,32 @@
       "default": false,
       "title": "Has Figure",
       "type": "boolean"
+    },
+    "hl": {
+      "anyOf": [
+        {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "search only: [start, end) character ranges of the query pieces inside ``excerpt`` (code points of the original text; the page wraps them in <mark>); null without ``find``",
+      "title": "Hl"
     },
     "id": {
       "description": "library id; never reused after a delete",
@@ -133,6 +292,22 @@
       "description": "question material; null for pasted text (text-only)",
       "title": "Material Id"
     },
+    "near": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SimilarQuestion"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9b: similar questions (kind near), best score first, at most 20; null = not computed",
+      "title": "Near"
+    },
     "options": {
       "description": "choice questions: shown in the row",
       "items": {
@@ -149,6 +324,19 @@
     "paper_id": {
       "title": "Paper Id",
       "type": "string"
+    },
+    "paper_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "title of the paper, for search results that mix papers (a paper view leaves it null; QuestionDetail has paper_title)",
+      "title": "Paper Name"
     },
     "paper_title": {
       "title": "Paper Title",
@@ -198,6 +386,22 @@
       "title": "Qtype",
       "type": "string"
     },
+    "same": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SimilarQuestion"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9b: questions that share its lesson (kind same); null = not computed",
+      "title": "Same"
+    },
     "score": {
       "anyOf": [
         {
@@ -235,6 +439,20 @@
       "description": "the chat session opened for it, if any",
       "title": "Session Id"
     },
+    "similar": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "number of near questions (kind near) in the library; null = not computed",
+      "title": "Similar"
+    },
     "text": {
       "description": "the whole question text (no answers)",
       "title": "Text",
@@ -252,6 +470,22 @@
       "default": null,
       "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
       "title": "Thumb"
+    },
+    "topics": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/TopicTag"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "topic tags, strongest first; null = not loaded",
+      "title": "Topics"
     }
   },
   "required": [

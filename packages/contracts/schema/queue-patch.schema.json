@@ -1,0 +1,49 @@
+{
+  "additionalProperties": false,
+  "description": "``PATCH /api/library/queue``: absent = unchanged.",
+  "properties": {
+    "concurrency": {
+      "anyOf": [
+        {
+          "maximum": 4,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Concurrency"
+    },
+    "daily_cap": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "in the unit ``QueueState.daily_cap`` reports (yuan or weighted tokens)",
+      "title": "Daily Cap"
+    },
+    "paused": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "true: pause (reason user); false: resume (clears any reason)",
+      "title": "Paused"
+    }
+  },
+  "title": "QueuePatch",
+  "type": "object"
+}

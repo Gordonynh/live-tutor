@@ -1,0 +1,209 @@
+{
+  "additionalProperties": false,
+  "description": "Query string of ``GET /api/library/questions`` (§4.5, §9.1). Every field optional; filters combine with AND.\n``find`` is split on whitespace into pieces; pieces are AND-ed phrases. Years are inclusive.",
+  "properties": {
+    "answer_known": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Answer Known"
+    },
+    "cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "opaque, from the previous page's next_cursor",
+      "title": "Cursor"
+    },
+    "exam": {
+      "anyOf": [
+        {
+          "maxLength": 40,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "exact 卷别",
+      "title": "Exam"
+    },
+    "find": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the search text",
+      "title": "Find"
+    },
+    "has_figure": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Has Figure"
+    },
+    "limit": {
+      "default": 50,
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "paper": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "paper id",
+      "title": "Paper"
+    },
+    "prep": {
+      "anyOf": [
+        {
+          "enum": [
+            "none",
+            "queued",
+            "paused",
+            "running",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prep"
+    },
+    "qtype": {
+      "anyOf": [
+        {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Qtype"
+    },
+    "sort": {
+      "default": "relevance",
+      "enum": [
+        "relevance",
+        "paper",
+        "recent"
+      ],
+      "title": "Sort",
+      "type": "string"
+    },
+    "subject": {
+      "anyOf": [
+        {
+          "enum": [
+            "math",
+            "physics",
+            "chem",
+            "bio",
+            "chinese",
+            "english",
+            "history",
+            "geo",
+            "politics",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Subject"
+    },
+    "topic": {
+      "anyOf": [
+        {
+          "maxLength": 80,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "topic id; a prefix matches the whole subtree (\"math.solid\" includes \"math.solid.dihedral\")",
+      "title": "Topic"
+    },
+    "year_from": {
+      "anyOf": [
+        {
+          "maximum": 2100,
+          "minimum": 1950,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Year From"
+    },
+    "year_to": {
+      "anyOf": [
+        {
+          "maximum": 2100,
+          "minimum": 1950,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Year To"
+    }
+  },
+  "title": "QuestionQuery",
+  "type": "object"
+}

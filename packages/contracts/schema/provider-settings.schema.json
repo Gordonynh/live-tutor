@@ -304,12 +304,90 @@
         "id": {
           "title": "Id",
           "type": "string"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPrice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.9b: the user's price for this model; null = none"
         }
       },
       "required": [
         "id"
       ],
       "title": "ModelOverride",
+      "type": "object"
+    },
+    "ModelPrice": {
+      "additionalProperties": false,
+      "description": "What the user pays for a model, yuan per million tokens (v0.9b, docs/V09-ARCH.md §6.4). Nothing is built in:\nprices change too often. A model without a price is accounted in weighted tokens.",
+      "properties": {
+        "cache_read": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "yuan / million cache-read tokens; null = 0.1 × input",
+          "title": "Cache Read"
+        },
+        "cache_write": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "yuan / million cache-write tokens; null = 1.25 × input",
+          "title": "Cache Write"
+        },
+        "input": {
+          "description": "yuan / million input tokens",
+          "minimum": 0,
+          "title": "Input",
+          "type": "number"
+        },
+        "output": {
+          "description": "yuan / million output tokens",
+          "minimum": 0,
+          "title": "Output",
+          "type": "number"
+        },
+        "tts_chars": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "speech models: yuan / million characters",
+          "title": "Tts Chars"
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "title": "ModelPrice",
       "type": "object"
     },
     "Preset": {

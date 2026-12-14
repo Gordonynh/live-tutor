@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Answer of ``POST /api/library/prep``.",
+  "properties": {
+    "batch_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "\"pb\" + 12 hex; null when nothing was queued",
+      "title": "Batch Id"
+    },
+    "cap": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cost"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the batch cap in force; null when nothing was queued"
+    },
+    "queued": {
+      "description": "new queue rows",
+      "minimum": 0,
+      "title": "Queued",
+      "type": "integer"
+    },
+    "reused": {
+      "minimum": 0,
+      "title": "Reused",
+      "type": "integer"
+    },
+    "skipped": {
+      "minimum": 0,
+      "title": "Skipped",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "queued",
+    "reused",
+    "skipped"
+  ],
+  "title": "PrepQueued",
+  "type": "object"
+}

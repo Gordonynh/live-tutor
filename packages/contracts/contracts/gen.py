@@ -56,8 +56,7 @@ ROOTS: dict[str, Any] = {
     "chat-session-create": c.ChatSessionCreate,
     "chat-session-patch": c.ChatSessionPatch,
     "chat-message-create": c.ChatMessageCreate,
-    # v0.9a question library (docs/V09-ARCH.md §9.3; WP9-0). split-edit-request (v0.9c), queue-state and
-    # prep-estimate (v0.9b) are added by the contract packages of those milestones.
+    # v0.9a question library (docs/V09-ARCH.md §9.3; WP9-0). split-edit-request (v0.9c) is added by WP9-I0.
     "page-layout": c.PageLayout,
     "split-plan": c.SplitPlan,
     "import-batch": c.ImportBatch,
@@ -68,6 +67,16 @@ ROOTS: dict[str, Any] = {
     "question-detail": c.QuestionDetail,
     "question-open": c.QuestionOpen,
     "question-state": c.QuestionState,
+    # v0.9b search, topics and the prep queue (WP9-E0)
+    "question-query": c.QuestionQuery,
+    "question-patch": c.QuestionPatch,
+    "topic-node": c.TopicNode,
+    "prep-request": c.PrepRequest,
+    "prep-estimate": c.PrepEstimate,
+    "prep-queued": c.PrepQueued,
+    "queue-state": c.QueueState,
+    "queue-patch": c.QueuePatch,
+    "queue-cancel": c.QueueCancel,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -117,6 +126,13 @@ ALIASES: dict[str, Any] = {
     "ImportItemState": c.ImportItemState,
     "ImportStep": c.ImportStep,
     "AnswerSource": c.AnswerSource,
+    "TagSource": c.TagSource,
+    "TopicKind": c.TopicKind,
+    "QuestionSort": c.QuestionSort,
+    "SearchMode": c.SearchMode,
+    "CostUnit": c.CostUnit,
+    "QueuePauseReason": c.QueuePauseReason,
+    "PrepJobState": c.PrepJobState,
     "Term": c.Term,
     "FactKind": c.FactKind,
     "AnyFig": c.AnyFig,

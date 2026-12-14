@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Answer of ``POST /api/library/prep/estimate`` (§6.4, §6.5). ``selected = reused + skipped + to_prep`` (a\nquestion counted once, in the first matching bucket).",
+  "properties": {
+    "cap": {
+      "$ref": "#/$defs/Cost",
+      "description": "1.5 × total: the batch cap if the user confirms"
+    },
+    "daily_cap": {
+      "$ref": "#/$defs/Cost"
+    },
+    "history": {
+      "description": "how many finished jobs the median is from; 0 = the default",
+      "maximum": 20,
+      "minimum": 0,
+      "title": "History",
+      "type": "integer"
+    },
+    "over_daily": {
+      "description": "today + total would pass daily_cap: the queue would pause",
+      "title": "Over Daily",
+      "type": "boolean"
+    },
+    "per_lesson": {
+      "$ref": "#/$defs/Cost",
+      "description": "median of the last 20 finished jobs; with no history 0.3 yuan or 100000 wtok"
+    },
+    "priced": {
+      "description": "unit is cny (the writing model has a price); false = wtok",
+      "title": "Priced",
+      "type": "boolean"
+    },
+    "reused": {
+      "description": "same question as one that is ready or already in the queue: attached, not queued (「其中 n 道与已备好的题相同，直接复用」)",
+      "minimum": 0,
+      "title": "Reused",
+      "type": "integer"
+    },
+    "selected": {
+      "description": "questions in the request",
+      "minimum": 0,
+      "title": "Selected",
+      "type": "integer"
+    },
+    "skipped": {
+      "description": "already ready (only_missing), already queued / running, or without material",
+      "minimum": 0,
+      "title": "Skipped",
+      "type": "integer"
+    },
+    "to_prep": {
+      "description": "lessons that would be queued (distinct materials)",
+      "minimum": 0,
+      "title": "To Prep",
+      "type": "integer"
+    },
+    "today": {
+      "$ref": "#/$defs/Cost",
+      "description": "spent today"
+    },
+    "total": {
+      "$ref": "#/$defs/Cost",
+      "description": "per_lesson × to_prep"
+    }
+  },
+  "required": [
+    "selected",
+    "skipped",
+    "reused",
+    "to_prep",
+    "per_lesson",
+    "history",
+    "total",
+    "cap",
+    "today",
+    "daily_cap",
+    "over_daily",
+    "priced"
+  ],
+  "title": "PrepEstimate",
+  "type": "object"
+}
