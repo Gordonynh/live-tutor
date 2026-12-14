@@ -1,0 +1,204 @@
+// The question library of the tutor service (`/api/library`, docs/V09-ARCH.md §9.1, v0.9a part; contracts in
+// docs/handoff/V09-0.md). Plain fetch calls; errors are LessonFailed like the rest of the page (`not_found` for a 404,
+// `http_<status>` otherwise, `service_unavailable` when nothing answers).
+//
+// Opening a question in v0.9a is three calls (§9.1): the page starts the lesson itself (`POST /api/lessons` with the
+// question material, as the chat does for a sent problem), attaches it (`POST …/questions/{id}/link`), then asks for the
+// question's chat session (`POST …/questions/{id}/open`, made on the first open). v0.9b folds the first two into
+// `/open` and the prep queue.
+import type {
+  ImportBatch,
+  ImportItem,
+  ImportOptions,
+  LessonCreated,
+  LessonState,
+  PaperDetail,
+  PaperList,
+  PaperPatch,
+  PaperSummary,
+  QType,
+  QuestionDetail,
+  QuestionOpen,
+  QuestionPrep,
+  QuestionState,
+  QuestionSummary,
+  Subject,
+} from '@lt/contracts';
+import { PAPER_MAX_BYTES } from '@lt/contracts';
+import { LessonFailed } from '../lessonSource';
+
+const BASE = '/api/library';
+
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new LessonFailed('service_unavailable', '连不上讲题服务（127.0.0.1:7860）。先运行 pnpm dev。');
+  }
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      detail = typeof body.detail === 'string' ? body.detail : ((body.detail as { message?: string })?.message ?? '');
+    } catch {
+      /* not JSON */
+    }
+    // the dev proxy answers 5xx when nothing listens on 7860
+    if (res.status >= 500 && !detail) throw new LessonFailed('service_unavailable', '连不上讲题服务（127.0.0.1:7860）。先运行 pnpm dev。');
+    throw new LessonFailed(res.status === 404 ? 'not_found' : `http_${res.status}`, detail || `${res.status} ${res.statusText}`);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const paperAt = (pid: string): string => `${BASE}/papers/${encodeURIComponent(pid)}`;
+const questionAt = (id: number): string => `${BASE}/questions/${id}`;
+const importAt = (bid: string): string => `${BASE}/imports/${encodeURIComponent(bid)}`;
+
+export const libraryApi = {
+  papers: (cursor?: string | null, limit = 50): Promise<PaperList> =>
+    call<PaperList>(`${BASE}/papers?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  paper: (pid: string): Promise<PaperDetail> => call<PaperDetail>(paperAt(pid)),
+  patchPaper: (pid: string, body: PaperPatch): Promise<PaperSummary> => call<PaperSummary>(paperAt(pid), json('PATCH', body)),
+  removePaper: (pid: string): Promise<void> => call<void>(paperAt(pid), { method: 'DELETE' }),
+  question: (id: number): Promise<QuestionDetail> => call<QuestionDetail>(questionAt(id)),
+  open: (id: number): Promise<QuestionOpen> => call<QuestionOpen>(`${questionAt(id)}/open`, { method: 'POST' }),
+  link: (id: number, lessonId: string): Promise<QuestionState> => call<QuestionState>(`${questionAt(id)}/link`, json('POST', { lesson_id: lessonId })),
+
+  createImport: (options: ImportOptions): Promise<ImportBatch> => call<ImportBatch>(`${BASE}/imports`, json('POST', { options })),
+  uploadFile: (bid: string, file: File, group?: string | null): Promise<ImportItem> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    if (group) form.append('group', group);
+    return call<ImportItem>(`${importAt(bid)}/files`, { method: 'POST', body: form });
+  },
+  uploadText: (bid: string, text: string, title?: string | null): Promise<ImportItem> =>
+    call<ImportItem>(`${importAt(bid)}/text`, json('POST', { text, title: title?.trim() || null })),
+  startImport: (bid: string): Promise<ImportBatch> => call<ImportBatch>(`${importAt(bid)}/start`, { method: 'POST' }),
+  getImport: (bid: string): Promise<ImportBatch> => call<ImportBatch>(importAt(bid)),
+  cancelImport: (bid: string): Promise<ImportBatch> => call<ImportBatch>(`${importAt(bid)}/cancel`, { method: 'POST' }),
+};
+
+/** `GET /api/lessons/{id}` without the polling of `loadLesson`: one look at the status. */
+export async function lessonStatus(id: string): Promise<LessonState | null> {
+  try {
+    return await call<LessonState>(`/api/lessons/${encodeURIComponent(id)}`);
+  } catch {
+    return null;
+  }
+}
+
+/** Starts (or joins, or finds in the lesson cache) the lesson of a question: its material, or its text for a pasted paper. */
+export async function startLesson(q: Pick<QuestionSummary, 'id' | 'material_id'>): Promise<string> {
+  let body: { material_id: string } | { text: string };
+  if (q.material_id) body = { material_id: q.material_id };
+  else body = { text: (await libraryApi.question(q.id)).text };
+  return (await call<LessonCreated>('/api/lessons', json('POST', body))).lesson_id;
+}
+
+export interface Opened {
+  session_id: string;
+  lesson_id: string;
+  /** the lesson's status right after opening (null: could not be read) */
+  lesson: LessonState | null;
+}
+
+/**
+ * Opens a question (§9.1, v0.9a): a question without a lesson gets one started and linked first, then its chat
+ * session. A failed lesson is not started again by opening (it shows why, with 「重新备课」 = `retry`). Returns the
+ * session, the lesson and the lesson's status.
+ */
+export async function openQuestion(q: Pick<QuestionSummary, 'id' | 'material_id' | 'lesson_id' | 'prep'>, retry = false): Promise<Opened> {
+  let lessonId = q.lesson_id ?? null;
+  if (!lessonId || retry || q.prep === 'none') {
+    lessonId = await startLesson(q);
+    await libraryApi.link(q.id, lessonId);
+  }
+  const opened = await libraryApi.open(q.id);
+  const id = opened.lesson_id ?? lessonId;
+  return { session_id: opened.session_id, lesson_id: id, lesson: await lessonStatus(id) };
+}
+
+// ---------------------------------------------------------------- labels shared by the views
+
+export const QTYPE_TEXT: Record<QType, string> = { choice: '选择', multi: '多选', blank: '填空', answer: '解答', judge: '判断', other: '其他' };
+
+export const SUBJECT_TEXT: Record<Subject, string> = {
+  math: '数学',
+  physics: '物理',
+  chem: '化学',
+  bio: '生物',
+  chinese: '语文',
+  english: '英语',
+  history: '历史',
+  geo: '地理',
+  politics: '政治',
+  other: '其他',
+};
+
+/** The badge of a question (§6.1): its text and the mark class (`.sb-mark` shapes). */
+export const PREP_TEXT: Record<QuestionPrep, string> = { none: '未备', queued: '排队中', paused: '已暂停', running: '备课中', ready: '可以听', failed: '失败' };
+
+/** A lesson status as a question badge (the page's own view while it watches a lesson). */
+export function prepOf(status: LessonState['status'] | undefined | null): QuestionPrep {
+  if (status === 'ready') return 'ready';
+  if (status === 'failed') return 'failed';
+  if (!status) return 'none';
+  return 'running';
+}
+
+// ---------------------------------------------------------------- import files
+
+/** Upload caps (§3.2, Q14): a PDF up to PAPER_MAX_BYTES (100 MB); a photo as in the chat, 40 MB. */
+export const PHOTO_MAX_BYTES = 40 * 1024 * 1024;
+export { PAPER_MAX_BYTES };
+
+export type FileKind = 'pdf' | 'photo';
+
+/** What an added file is, or why it cannot be imported. */
+export function classify(f: Pick<File, 'name' | 'type' | 'size'>): { kind: FileKind } | { error: string } {
+  const name = f.name.toLowerCase();
+  if (f.type === 'application/pdf' || name.endsWith('.pdf')) return f.size > PAPER_MAX_BYTES ? { error: '超过 100 MB' } : { kind: 'pdf' };
+  if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|heic|heif|bmp|gif|tiff?)$/.test(name)) return f.size > PHOTO_MAX_BYTES ? { error: '超过 40 MB' } : { kind: 'photo' };
+  if (/\.(docx?|wps)$/.test(name)) return { error: 'Word 试卷请另存为 PDF 再导入' };
+  return { error: '只能导入 PDF 和照片' };
+}
+
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+/** File names in natural order (「第2页」 before 「第10页」), the page order of a photo group (§3.2). */
+export const naturalCompare = (a: string, b: string): number => collator.compare(a, b);
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+// ---------------------------------------------------------------- library URLs (§7.1)
+
+export interface LibraryRoute {
+  /** null: the library home (the paper list) */
+  paper: string | null;
+  /** `?q=<question id>`: the question open in the lesson panel */
+  question: number | null;
+}
+
+export function readRoute(loc: Pick<Location, 'pathname' | 'search'> = location): LibraryRoute {
+  const m = /^\/library\/([\w-]+)\/?$/.exec(loc.pathname);
+  const q = Number(new URLSearchParams(loc.search).get('q'));
+  return { paper: m ? decodeURIComponent(m[1]!) : null, question: Number.isInteger(q) && q > 0 ? q : null };
+}
+
+/** The URL of a library route; the page's other query parameters (mic=0, voice=local, …) are kept. */
+export function routeUrl(r: LibraryRoute, search: string = location.search): string {
+  const p = new URLSearchParams(search);
+  p.delete('s');
+  p.delete('lesson');
+  if (r.question) p.set('q', String(r.question));
+  else p.delete('q');
+  const q = p.toString();
+  return `/library${r.paper ? `/${encodeURIComponent(r.paper)}` : ''}${q ? `?${q}` : ''}`;
+}
+
+export const isLibraryPath = (path: string): boolean => path === '/library' || path === '/library/' || path.startsWith('/library/');

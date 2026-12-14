@@ -25,6 +25,8 @@ export function App() {
       </Suspense>
     );
   }
+  // v0.9: the question library is a view of the chat shell (`/library`, `/library/<paper id>`, docs/V09-ARCH.md §7.1)
+  if (path === '/library' || path.startsWith('/library/')) return <ChatApp />;
   const lesson = new URLSearchParams(location.search).get('lesson');
   // the chat client (docs/handoff/CHAT.md); `?lesson=<id>` stays the standalone lesson page
   return lesson ? <LessonPage id={lesson} /> : <ChatApp />;

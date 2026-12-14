@@ -28,6 +28,20 @@ export interface SidebarProps {
   onPin: (id: string, pinned: boolean) => void;
   onDelete: (id: string) => void;
   onCollapse: () => void;
+  /** v0.9 (docs/V09-ARCH.md §7.1): the 「题库」 entry under 「新建」 */
+  library?: LibraryEntry;
+}
+
+export interface LibraryEntry {
+  /** the library view is shown (the entry is highlighted) */
+  active: boolean;
+  /** number of papers; null while unknown or without a library API */
+  count: number | null;
+  /** more papers than counted (shown as 「100+」) */
+  more?: boolean;
+  /** an import is running */
+  busy?: boolean;
+  onOpen: () => void;
 }
 
 export function StatusMark({ session, unread }: { session: ChatSession; unread: boolean }) {
@@ -52,7 +66,7 @@ export function StatusMark({ session, unread }: { session: ChatSession; unread: 
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { sessions, activeId, unread, sending, query, onQuery, onSelect, onNew, onRename, onPin, onDelete, onCollapse } = props;
+  const { sessions, activeId, unread, sending, query, onQuery, onSelect, onNew, onRename, onPin, onDelete, onCollapse, library } = props;
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -125,6 +139,30 @@ export function Sidebar(props: SidebarProps) {
         </svg>
         新建
       </button>
+      {library && (
+        <a
+          className={`sb-lib${library.active ? ' on' : ''}`}
+          href="/library"
+          aria-current={library.active ? 'page' : undefined}
+          data-testid="library-entry"
+          onClick={(e) => {
+            e.preventDefault();
+            library.onOpen();
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M5 4.5h4v15H5zM10.5 4.5h4v15h-4zM16 5.2l3.6-.9 3 14.6-3.6.8z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" transform="translate(-1 0)" />
+          </svg>
+          <span>题库</span>
+          {library.busy && <i className="spin" aria-label="正在导入" />}
+          {library.count !== null && library.count > 0 && (
+            <span className="sb-lib-n" aria-label={`${library.count}${library.more ? ' 份以上' : ' 份'}试卷`}>
+              {library.count}
+              {library.more ? '+' : ''}
+            </span>
+          )}
+        </a>
+      )}
       <input className="sb-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索会话" aria-label="搜索会话" />
 
       <nav className="sb-list" data-testid="session-list">

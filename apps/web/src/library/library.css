@@ -1,0 +1,150 @@
+/* The question library (docs/V09-ARCH.md §7, v0.9a). Colours only through the tokens of app.css (light and dark both
+   apply); the shapes of chat.css are reused: .sb-mark badges, .modal, .sb-menu, .lc-primary / .lc-secondary buttons,
+   .lesson-panel and .composer-slot. */
+
+.lib { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.lib-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.lib-head { gap: 8px; }
+.lib-title { color: var(--ink); font-size: 16px; }
+.lib-import-btn { margin-left: auto; padding: 7px 14px; font-size: 14px; }
+.lib-scroll { padding-top: 6px; }
+.lib-papers, .lib-paper { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+
+/* buttons that read as links */
+.lib-link { border: 0; background: transparent; color: var(--accent); padding: 4px 6px; border-radius: 8px; font-size: 14px; }
+.lib-link:hover { background: var(--hover); }
+.lib-error { margin: 8px 0; color: var(--bad); font-size: 14px; }
+.lib-remark { margin: 0; color: var(--muted); font-size: 13px; }
+.lib-empty { color: var(--muted); text-align: center; margin: 12vh auto 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.lib-empty p { margin: 0; }
+.lib-empty .lc-primary { margin-top: 10px; }
+.lib-more { align-self: center; }
+
+/* ---------- paper cards ---------- */
+.lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.lib-card { display: flex; flex-direction: column; gap: 6px; padding: 13px 15px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); cursor: pointer; outline: none; }
+.lib-card:hover { border-color: var(--accent); }
+.lib-card:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.lib-card-head { display: flex; align-items: baseline; gap: 10px; }
+.lib-card-title { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-card-n { flex: none; color: var(--muted); font-size: 13px; }
+.lib-card-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.lib-card-status { margin: 0; color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.lib-card.importing .lib-card-status { color: var(--accent); }
+.lib-progress { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.lib-progress span { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width 0.3s; }
+.lib-stack { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--track); gap: 1px; }
+.lib-seg { flex-basis: 0; min-width: 3px; }
+.lib-seg.ready { background: var(--ok-ink); }
+.lib-seg.prep { background: var(--accent); }
+.lib-seg.queued { background: var(--warm); }
+.lib-seg.bad { background: var(--bad); }
+.lib-seg.none { background: var(--rest); }
+
+/* files of a running import that are not papers yet */
+.lib-pendings { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--sunk); }
+.lib-pending { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--muted); }
+.lib-pending > span:last-of-type { display: inline-flex; align-items: center; gap: 5px; }
+.lib-pending.bad { color: var(--bad); }
+.lib-pending.dup { color: var(--ink); }
+.lib-pendings > .lib-link { align-self: flex-end; }
+
+/* ---------- one paper ---------- */
+.lib-paper-head { display: flex; flex-direction: column; gap: 4px; }
+.lib-backlink { align-self: flex-start; margin-left: -6px; }
+.lib-paper-title { display: flex; align-items: center; gap: 6px; }
+.lib-paper-title h2 { margin: 0; font-size: 20px; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.lib-paper-more { opacity: 1; }
+.lib-rename { flex: 1; font-size: 18px; }
+.lib-questions { display: flex; flex-direction: column; gap: 14px; }
+.lib-section { display: flex; flex-direction: column; gap: 6px; }
+.lib-section-h { margin: 6px 2px 2px; font-size: 14px; font-weight: 650; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+
+/* ---------- a question row ---------- */
+.q-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); cursor: pointer; outline: none; }
+.q-row:hover { border-color: var(--accent); }
+.q-row:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.q-row.open { background: var(--accent-soft); border-color: var(--accent); }
+.q-label { flex: none; min-width: 2.2em; padding-top: 1px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.q-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.q-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.q-tag { display: inline-flex; align-items: center; font-size: 11.5px; line-height: 18px; padding: 0 7px; border-radius: 6px; background: var(--step-bg); color: var(--ink); white-space: nowrap; }
+.q-tag.soft { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.q-excerpt { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.q-excerpt.muted { color: var(--muted); }
+.q-opts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 13px; color: var(--muted); }
+.q-opts b { color: var(--ink); font-weight: 600; }
+.q-thumb { flex: none; width: 132px; height: 88px; object-fit: contain; border-radius: 8px; border: 1px solid var(--line); background: var(--lt-board-bg); }
+.q-mark { margin-top: 1px; }
+.sb-mark.none { color: var(--muted); background: transparent; border: 1px solid var(--line); }
+.sb-mark.queued { color: var(--warm); background: var(--warm-soft); }
+
+/* ---------- the import dialog ---------- */
+.modal.lib-import { width: min(620px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.modal.lib-import h2 { margin: 0; }
+.lib-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.lib-tabs button { border: 0; background: transparent; padding: 7px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
+.lib-tabs button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.lib-tabpanel { display: flex; flex-direction: column; gap: 10px; }
+.lib-drop { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px; border: 1.5px dashed var(--line); border-radius: 12px; background: var(--field); text-align: center; }
+.lib-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.lib-drop p { margin: 0; color: var(--muted); font-size: 14px; }
+.lib-files { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.lib-file { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 3px 4px; border-radius: 8px; }
+.lib-file .sb-icon { width: 26px; height: 26px; font-size: 13px; }
+.lib-file.bad { color: var(--bad); }
+.lib-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-fsize, .lib-page { flex: none; color: var(--muted); font-size: 12.5px; }
+.lib-ferr { flex: none; font-size: 12.5px; }
+.lib-photos { margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.lib-photos legend { display: flex; align-items: center; gap: 12px; padding: 0 4px; font-size: 13.5px; font-weight: 600; }
+.lib-photos legend .cp-check { font-weight: 400; }
+.lib-photos ol { list-style: none; margin: 0; padding: 0; }
+.lib-input { border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; background: var(--field); outline: none; font-size: 14px; }
+.lib-input:focus { border-color: var(--accent); background: var(--field-on); }
+.lib-paste { min-height: 220px; resize: vertical; line-height: 1.55; }
+.lib-redact { font-size: 13.5px; }
+.lib-uploading { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13.5px; }
+.modal-actions .primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); font-weight: 600; }
+
+/* dropping files anywhere on the library */
+.lib-dropmask { position: absolute; inset: 8px; z-index: 50; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 85%, transparent); pointer-events: none; }
+.lib-dropmask p { margin: 0; font-size: 18px; font-weight: 600; color: var(--accent); }
+
+/* ---------- the lesson panel beside the list (as in the chat: the list narrows to a column) ---------- */
+.lib.with-panel .lib-col { flex: 0 0 min(400px, 34%); border-right: 1px solid var(--line); }
+.lib.with-panel .lib-cards { grid-template-columns: minmax(0, 1fr); }
+.lib.with-panel .q-thumb { width: 96px; height: 64px; }
+.lib.with-panel .lib-import-btn { padding: 6px 10px; }
+.lib-panel { position: relative; }
+.lib-panel-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+.lib-panel.card-mode .lib-panel-bar { padding: 10px 16px 6px; }
+.lib-panel-title { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-back { display: none; }
+.lib-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 20px 20px; max-width: 760px; width: 100%; margin: 0 auto; }
+.lib-panel-body .lc-remark { display: inline-flex; align-items: center; gap: 6px; }
+.lib-qa { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 14px; }
+.lib-qa-log { max-height: 22vh; overflow-y: auto; }
+.lib-qa-log .lesson-live:empty { display: none; }
+.lib-qa-log .lesson-live .msg { max-width: 86%; }
+.lib-qa-log .lesson-live .msg.me { align-self: flex-end; }
+
+@media (max-width: 760px) {
+  .lib-cards { grid-template-columns: minmax(0, 1fr); }
+  .q-thumb { width: 96px; height: 64px; }
+  .lib-import-btn { padding: 6px 10px; }
+}
+/* narrow: the panel covers the list; 「← 题目」 goes back */
+@media (max-width: 900px) {
+  .lib.with-panel .lib-col { display: none; }
+  .lib-panel .lib-back { display: inline-flex; }
+  .lib-panel:not(.card-mode) .lib-panel-bar { padding-top: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .lib-progress span { transition: none; } }
+
+/* ---------- the 「题库」 entry of the session sidebar (chat/Sidebar.tsx; ChatApp imports this file) ---------- */
+.sb-lib { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 14px; }
+.sb-lib:hover { background: var(--hover); }
+.sb-lib.on { background: var(--accent-soft); font-weight: 600; }
+.sb-lib .spin { color: var(--accent); }
+.sb-lib-n { margin-left: auto; color: var(--muted); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }

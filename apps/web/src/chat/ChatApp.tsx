@@ -17,7 +17,10 @@ import { AskComposer, ProblemComposer } from './Composer';
 import { Sidebar } from './Sidebar';
 import { Thread } from './Thread';
 import { GENERAL_HINT, SAMPLES } from './samples';
+import { LibraryView } from '../library/LibraryView';
+import { isLibraryPath, libraryApi, routeUrl } from '../library/api';
 import './chat.css';
+import '../library/library.css';
 
 export const APP_TITLE = '巧课利 Chalkwise';
 /** The tab title: the number of sessions that became ready while not open, then the product name. */
@@ -55,8 +58,14 @@ interface Panel {
   key: number;
 }
 
+type View = 'chat' | 'library';
+const viewOf = (path: string): View => (isLibraryPath(path) ? 'library' : 'chat');
+
 export function ChatApp() {
-  const [active, setActive] = useState<string | null>(() => new URLSearchParams(location.search).get('s'));
+  // v0.9: `/library…` is the question library in the same shell (docs/V09-ARCH.md §7.1)
+  const [view, setView] = useState<View>(() => viewOf(location.pathname));
+  const [papers, setPapers] = useState<{ count: number; more: boolean } | null>(null);
+  const [active, setActive] = useState<string | null>(() => (viewOf(location.pathname) === 'chat' ? new URLSearchParams(location.search).get('s') : null));
   const activeRef = useRef(active);
   activeRef.current = active;
   const [all, setAll] = useState<ChatSession[] | null>(null);
@@ -137,6 +146,7 @@ export function ChatApp() {
     if (url !== location.pathname + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', url);
     activeRef.current = id;
     setActive(id);
+    setView('chat');
     setPanel(null);
     if (id)
       setUnread((u) => {
@@ -150,7 +160,9 @@ export function ChatApp() {
 
   useEffect(() => {
     const onPop = (): void => {
-      activeRef.current = new URLSearchParams(location.search).get('s');
+      const v = viewOf(location.pathname);
+      setView(v);
+      activeRef.current = v === 'chat' ? new URLSearchParams(location.search).get('s') : null;
       setActive(activeRef.current);
       setPanel(null);
     };
@@ -183,6 +195,46 @@ export function ChatApp() {
     const id = activeRef.current;
     if (id) void loadDetail(id);
   }, [loadDetail]);
+
+  // ---------------------------------------------------------------- the library (v0.9)
+  const openLibrary = useCallback((): void => {
+    const url = routeUrl({ paper: null, question: null });
+    if (url !== location.pathname + location.search) history.pushState(null, '', url);
+    activeRef.current = null;
+    setActive(null);
+    setPanel(null);
+    setView('library');
+    if (narrow()) setSbOpen(false);
+  }, []);
+  // the paper count of the sidebar entry; null without a library API
+  useEffect(() => {
+    if (view === 'library') return; // the view reports it itself
+    let dead = false;
+    libraryApi
+      .papers(null, 100)
+      .then((l) => !dead && setPapers({ count: l.items.length, more: !!l.next_cursor }))
+      .catch(() => !dead && setPapers(null));
+    return () => {
+      dead = true;
+    };
+  }, [view]);
+  const onLibCount = useCallback((count: number, more: boolean): void => setPapers({ count, more }), []);
+  // a question opened in the library folds the sidebar away like the chat's lesson panel
+  const onLibPanel = useCallback((open: boolean): void => {
+    if (open) {
+      if (!narrow() && sbBefore.current === null) {
+        setSbOpen((was) => {
+          sbBefore.current = was;
+          return false;
+        });
+      }
+    } else if (sbBefore.current !== null) {
+      // on a narrow screen the sidebar is a drawer over the list: it does not come back by itself
+      if (!narrow()) setSbOpen(sbBefore.current);
+      sbBefore.current = null;
+    }
+  }, []);
+  const onLibSessions = useCallback((): void => void refresh(), [refresh]);
 
   // ---------------------------------------------------------------- actions
   const send = async (input: { text?: string; file?: File }): Promise<void> => {
@@ -296,10 +348,16 @@ export function ChatApp() {
             onPin={pin}
             onDelete={remove}
             onCollapse={() => setSbOpen(false)}
+            library={{ active: view === 'library', count: papers?.count ?? null, more: papers?.more, onOpen: openLibrary }}
           />
           <div className="sb-scrim" onClick={() => setSbOpen(false)} aria-hidden="true" />
         </>
       )}
+      {view === 'library' ? (
+        <main className="chat-main">
+          <LibraryView headStart={!sbOpen && expand} onPanel={onLibPanel} onSessions={onLibSessions} onCount={onLibCount} />
+        </main>
+      ) : (
       <main className="chat-main">
         <section className="thread-col">
           <header className="tc-head">
@@ -355,6 +413,7 @@ export function ChatApp() {
           </section>
         )}
       </main>
+      )}
     </div>
   );
 }
