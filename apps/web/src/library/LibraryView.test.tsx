@@ -48,6 +48,7 @@ function api(over: { lesson?: (id: string) => unknown; papers?: () => PaperListT
     ['GET', new RegExp(`/api/library/papers/${PID}$`), () => ({ json: detail() })],
     ['POST', /\/api\/lessons$/, () => ({ json: { lesson_id: 'l0000000001' } })],
     ['POST', /\/api\/library\/questions\/\d+\/link$/, (b) => ({ json: { id: 1, prep: 'running', lesson_id: (b as { lesson_id: string }).lesson_id } })],
+    ['POST', /\/api\/library\/prep$/, () => ({ json: { batch_id: 'pb0123456789ab', queued: 1, reused: 0, skipped: 0, cap: null } })],
     ['POST', /\/api\/library\/questions\/(\d+)\/open$/, (_b, url) => ({ json: { session_id: 's000000000001', lesson_id: url.includes('/3/') ? 'l0000000003' : url.includes('/2/') ? 'l0000000002' : 'l0000000001' } })],
     ['GET', /\/api\/lessons\/(l\w+)$/, (_b, url) => ({ json: (over.lesson ?? ((id: string) => ({ id, status: 'ready' })))(url.split('/').pop()!) })],
     ['POST', /\/api\/sessions\/s\w+\/messages$/, () => ({ json: {} })],
@@ -112,7 +113,7 @@ describe('the paper view', () => {
     expect(host.querySelector('[role=listbox]')!.getAttribute('aria-label')).toBe('题目');
   });
 
-  it('opening a question without a lesson: createLesson → link → open → the panel plays', async () => {
+  it('opening a question without a lesson: one /open call (the queue prepares it) → the panel plays', async () => {
     const calls = api();
     const onPanel = vi.fn();
     const onSessions = vi.fn();
@@ -121,11 +122,7 @@ describe('the paper view', () => {
     await flush();
     await flush();
     const writes = calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]);
-    expect(writes).toEqual([
-      ['/api/lessons', { material_id: 'm000000000001' }],
-      ['/api/library/questions/1/link', { lesson_id: 'l0000000001' }],
-      ['/api/library/questions/1/open', undefined],
-    ]);
+    expect(writes).toEqual([['/api/library/questions/1/open', undefined]]); // v0.9b: no /api/lessons, no /link
     expect(location.search).toBe('?voice=local&q=1');
     const stub = host.querySelector('[data-testid=lesson-stub]')!;
     expect(stub.getAttribute('data-id')).toBe('l0000000001');
@@ -179,6 +176,29 @@ describe('the paper view', () => {
     expect(host.querySelector('[data-testid=lesson-stub]')!.getAttribute('data-autoplay')).toBe('1');
   });
 
+  it('a paused queue holds the lesson back: the panel waits on the question, then follows the lesson once its job starts', async () => {
+    let lessonId: string | null = null;
+    mockFetch([
+      ['GET', /\/api\/library\/papers\?/, () => ({ json: LIST })],
+      ['GET', new RegExp(`/api/library/papers/${PID}$`), () => ({ json: detail() })],
+      ['POST', /\/api\/library\/questions\/1\/open$/, () => ({ json: { session_id: 's000000000001', lesson_id: null } })],
+      ['GET', /\/api\/library\/questions\/1$/, () => ({ json: { ...detail().questions[0]!, paper_title: '2025 期中数学', text: 't', lesson_id: lessonId, prep: lessonId ? 'running' : 'paused', same: [], near: [], topics: [] } })],
+      ['GET', /\/api\/lessons\/(l\w+)$/, (_b, url) => ({ json: { id: url.split('/').pop(), status: 'model' } })],
+    ]);
+    await mount(`/library/${PID}`);
+    act(() => q('1').click());
+    await flush();
+    await flush();
+    const panel = host.querySelector('[data-testid=library-panel]')!;
+    expect(panel.getAttribute('data-phase')).toBe('card');
+    expect(q('1').querySelector('.sb-mark')!.textContent).toBe('排队中');
+    lessonId = 'l0000000001'; // the queue resumed and started the job: the session switched to the lesson
+    await flush(1600);
+    await flush();
+    expect(q('1').querySelector('.sb-mark')!.textContent).toBe('备课中');
+    expect(host.querySelector('[data-testid=lesson-card]')!.getAttribute('data-status')).toBe('preparing');
+  });
+
   it('a failed lesson: the reason and 重新备课 (opening alone does not start it again)', async () => {
     let status = 'failed';
     const calls = api({ lesson: (id) => ({ id, status, reason: status === 'failed' ? 'script_error' : null, message: '讲稿第 3 行' }) });
@@ -195,7 +215,13 @@ describe('the paper view', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid=prep-again]')!.click());
     await flush();
     await flush();
-    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/lessons').map((c) => c.body)).toEqual([{ material_id: 'm000000000003' }]);
+    // 重新备课: the queue is asked to redo it (force), then the open jumps it to the front
+    expect(calls.filter((c) => c.method === 'POST' && /\/library\/(prep|questions\/\d+\/open)$/.test(c.url)).map((c) => [c.url, c.body])).toEqual([
+      ['/api/library/questions/3/open', undefined],
+      ['/api/library/prep', { question_ids: [3], only_missing: false, force: true }],
+      ['/api/library/questions/3/open', undefined],
+    ]);
+    expect(calls.some((c) => c.url === '/api/lessons')).toBe(false);
     expect(host.querySelector('[data-testid=lesson-card]')!.getAttribute('data-status')).toBe('preparing');
   });
 
@@ -304,7 +330,7 @@ describe('search, selection, queue (v0.9b)', () => {
     expect(location.search).toBe('?find=%E4%BA%8C%E9%9D%A2%E8%A7%92');
   });
 
-  it('select → bar with the estimate → B → the dialog → confirm → a note, the bar goes, the queue bar shows', async () => {
+  it('select → bar with the estimate → B → the dialog → confirm → a remark, the bar goes, the queue bar shows', async () => {
     {
       const calls = api2();
       await mount('/library?find=二面角');

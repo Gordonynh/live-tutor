@@ -84,7 +84,7 @@ export function PrepDialog({ request, title, onClose, onQueued }: PrepDialogProp
               <dt>预计花费</dt>
               <dd data-testid="est-total">
                 {costText(est.total)}
-                <span className="lib-prep-note">
+                <span className="lib-prep-remark">
                   每节约 {costText(est.per_lesson)}，{est.history ? `按最近 ${est.history} 节课的中位数` : '还没有历史，按缺省值'}
                 </span>
               </dd>
@@ -93,7 +93,7 @@ export function PrepDialog({ request, title, onClose, onQueued }: PrepDialogProp
               <dt>本批上限</dt>
               <dd data-testid="est-cap">
                 {costText(est.cap)}
-                <span className="lib-prep-note">到了上限，这一批剩下的会取消（预计的 1.5 倍）</span>
+                <span className="lib-prep-remark">到了上限，这一批剩下的会取消（预计的 1.5 倍）</span>
               </dd>
             </div>
             <div>
@@ -110,11 +110,11 @@ export function PrepDialog({ request, title, onClose, onQueued }: PrepDialogProp
           </p>
         )}
         {est && !est.priced && (
-          <p className="lib-prep-note" data-testid="est-unpriced">
+          <p className="lib-prep-remark" data-testid="est-unpriced">
             还没有给写课模型填单价，花费按加权 token 估算（不是人民币）。可以在<a href="/settings">设置页</a>的模型表里填单价。
           </p>
         )}
-        {none && <p className="lib-prep-note">没有需要新备的课。</p>}
+        {none && <p className="lib-prep-remark">没有需要新备的课。</p>}
         {error && (
           <p className="lib-error" role="alert">
             {error}

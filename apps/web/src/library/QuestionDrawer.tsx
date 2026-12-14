@@ -61,7 +61,7 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
   const [d, setD] = useState<QuestionDetail | null>(null);
   const [same, setSame] = useState<SimilarQuestion[]>([]);
   const [near, setNear] = useState<SimilarQuestion[]>([]);
-  const [simNote, setSimNote] = useState('');
+  const [simRemark, setSimRemark] = useState('');
   const [tree, setTree] = useState<readonly TopicNode[] | null>(given ?? null);
   const [pick, setPick] = useState('');
   const [error, setError] = useState('');
@@ -75,7 +75,7 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
     setD(null);
     setSame([]);
     setNear([]);
-    setSimNote('');
+    setSimRemark('');
     setAnswer(null);
     setShowAnswer(false);
     setError('');
@@ -96,7 +96,7 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
             setNear(s.near);
           }
         } catch {
-          if (!dead) setSimNote('相似题还没有算出来。');
+          if (!dead) setSimRemark('相似题还没有算出来。');
         }
       })
       .catch((e) => !dead && setError(errorText(e)));
@@ -254,8 +254,8 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
 
             <SimilarList title="同题（共用一节课）" items={same} onOpen={onOpenQuestion} testid="drawer-same" />
             <SimilarList title="相似题" items={near} onOpen={onOpenQuestion} testid="drawer-near" />
-            {!same.length && !near.length && simNote && <p className="lib-remark">{simNote}</p>}
-            {!same.length && !near.length && !simNote && d.same && <p className="lib-remark">没有找到相同或相似的题。</p>}
+            {!same.length && !near.length && simRemark && <p className="lib-remark">{simRemark}</p>}
+            {!same.length && !near.length && !simRemark && d.same && <p className="lib-remark">没有找到相同或相似的题。</p>}
 
             {d.answer_known && (
               <section className="qd-sec" data-testid="drawer-answer">

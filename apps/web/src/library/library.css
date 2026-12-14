@@ -198,8 +198,8 @@ mark { background: color-mix(in srgb, var(--warm) 28%, transparent); color: inhe
 .lib-prep-dl > div { display: flex; gap: 12px; }
 .lib-prep-dl dt { flex: none; width: 5.5em; color: var(--muted); }
 .lib-prep-dl dd { margin: 0; flex: 1; min-width: 0; }
-.lib-prep-note { display: block; color: var(--muted); font-size: 12.5px; margin: 2px 0 0; }
-.modal p.lib-prep-note { margin: 0 0 12px; }
+.lib-prep-remark { display: block; color: var(--muted); font-size: 12.5px; margin: 2px 0 0; }
+.modal p.lib-prep-remark { margin: 0 0 12px; }
 .modal p.lib-prep-warn { color: var(--warm); margin: 0 0 12px; }
 .modal.lib-prep h2 { overflow-wrap: anywhere; }
 

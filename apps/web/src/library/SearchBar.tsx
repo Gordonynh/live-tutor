@@ -1,6 +1,6 @@
 // The search box of the library home (docs/V09-ARCH.md §7.2, §7.5): typing searches after a short pause (Enter at
 // once, the IME's own Enter does not), 「/」 anywhere on the page focuses it, Esc empties it. Under it the pieces the
-// server really searched (「已搜：二面角」 chips, `QuestionPage.pieces`) and, for a one-character query, the scan note.
+// server really searched (「已搜：二面角」 chips, `QuestionPage.pieces`) and, for a one-character query, the scan remark.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { SearchMode } from '@lt/contracts';
 
