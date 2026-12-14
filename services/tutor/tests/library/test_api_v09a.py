@@ -134,7 +134,12 @@ def test_import_browse_open_link_delete(client, make_pdf, golden_lesson, lib_set
     state = QuestionState.model_validate(client.post(f"/api/library/questions/{qid}/link",
                                                      json={"lesson_id": "l00000000aa"}).json())
     assert (state.prep, state.lesson_id) == ("ready", "l00000000aa")
-    assert client.get(f"/api/sessions/{o1.session_id}").json()["session"]["lesson_id"] == "l00000000aa"
+    linked = client.get(f"/api/sessions/{o1.session_id}").json()["session"]
+    assert linked["lesson_id"] == "l00000000aa"
+    # the lesson is ready, yet the session keeps 「卷名 · 第 n 题」 (not the lesson's title): in the list too
+    assert linked["title"] == "2025 期中数学测试卷 · 第 1 题"
+    listed = {s["id"]: s["title"] for s in client.get("/api/sessions").json()["sessions"]}
+    assert listed[o1.session_id] == "2025 期中数学测试卷 · 第 1 题"
     assert QuestionOpen.model_validate(client.post(f"/api/library/questions/{qid}/open").json()).lesson_id \
         == "l00000000aa"
     ready = QuestionPage.model_validate(client.get("/api/library/questions", params={"prep": "ready"}).json())

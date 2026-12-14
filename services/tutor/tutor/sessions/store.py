@@ -184,14 +184,15 @@ class SessionStore:
         return len(found)
 
     def _insert(self, conn: sqlite3.Connection, lesson_id: str | None, text: str | None, material_id: str | None,
-                title: str, now: float | None = None, question_id: int | None = None) -> str:
-        """A session with its problem and (when there is a lesson) its lesson card."""
+                title: str, now: float | None = None, question_id: int | None = None, title_set: bool = False) -> str:
+        """A session with its problem and (when there is a lesson) its lesson card. ``title_set``: the title is kept
+        over the lesson's (as after a rename)."""
         now = time.time() if now is None else now
         sid = "s" + uuid.uuid4().hex[:12]
         conn.execute(
             "INSERT INTO sessions (id, title, title_set, lesson_id, created_at, updated_at, preferences_json,"
-            " question_id) VALUES (?, ?, 0, ?, ?, ?, '{}', ?)",
-            (sid, title, lesson_id, now, now, question_id),
+            " question_id) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)",
+            (sid, title, int(title_set), lesson_id, now, now, question_id),
         )
         conn.execute(
             "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
@@ -244,10 +245,12 @@ class SessionStore:
                title: str | None = None, question_id: int | None = None) -> dict[str, Any]:
         """A new session with its problem and its lesson card. v0.9: ``question_id`` (a session opened from the
         library); without one, a session with a problem is given to ``on_create`` (the chat paper 「零散题目」).
-        A failing hook never fails the session."""
+        A failing hook never fails the session. A library session's title (「卷名 · 第 n 题」) is kept over the
+        lesson's title once it is ready."""
         name = (title or "").strip()[:MAX_TITLE] or title_from_text(text)
+        keep = question_id is not None and bool((title or "").strip())
         with self._db() as conn:
-            sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id)
+            sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id, title_set=keep)
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
         hook = self.on_create
         if question_id is None and hook is not None and ((text and text.strip()) or material_id):
