@@ -12,7 +12,7 @@ from contracts.library import ImportOptions, PaperPatch, SplitAnswer, SplitPlan,
 
 from tutor.library.db import LibraryDB
 from tutor.library.store import CHAT_PAPER_ID, LibraryStore, decode_cursor, encode_cursor, prep_from_state, qkey_of
-from tutor.library.textsplit import classify, split_text
+from tutor.library.textsplit import classify, excerpt, options_start, split_text
 
 
 @pytest.fixture
@@ -175,6 +175,26 @@ def test_split_sections_restart_numbering_parts_and_options():
     assert [(p.label, answer.text[p.c0:p.c1]) for p in answer.parts] == [("1", "(1)求a_n"), ("2", "(2)求前n项和")]
     assert answer.answer.source == "inline" and "a_n=2n-1" not in answer.text
     assert split_text(text, "pp0000000000d2")[0] == plan  # deterministic
+
+
+def test_compact_options_and_stem_excerpts():
+    """Integration fix: options whose text starts with a digit (「A.1 B.-1 C.i D.-i」) on one line are options; a
+    choice question's excerpt is its stem, without the options."""
+    text = ("一、选择题：每小题 5 分\n1. 已知集合A={x|x^2<4}，则A∩N=（  ）\nA.(1,2)   B.(0,2)   C.{0,1}   D.∅\n"
+            "2. 复数z=(1+i)/(1-i)的虚部为（  ）\nA.1 B.-1 C.i D.-i\n"
+            "3. 下列数中最大的是\nA. 1.5\nB. 2.25\nC．3\nD、0.5\n")
+    plan, _ = split_text(text, "pp0000000000d4")
+    q1, q2, q3 = plan.questions
+    assert [(o.label, o.text) for o in q1.options] == [("A", "(1,2)"), ("B", "(0,2)"), ("C", "{0,1}"), ("D", "∅")]
+    assert [(o.label, o.text) for o in q2.options] == [("A", "1"), ("B", "-1"), ("C", "i"), ("D", "-i")]
+    assert [(o.label, o.text) for o in q3.options] == [("A", "1.5"), ("B", "2.25"), ("C", "3"), ("D", "0.5")]
+    assert q2.qtype == "choice" and q2.text.endswith("A.1 B.-1 C.i D.-i")  # the text keeps them (the prep needs them)
+    assert excerpt(q2.text, 120, has_options=True) == "2. 复数z=(1+i)/(1-i)的虚部为（  ）"
+    assert excerpt(q1.text, 120, has_options=True) == "1. 已知集合A={x|x^2<4}，则A∩N=（  ）"
+    assert excerpt(q2.text, 5, has_options=True) == "2. 复数"
+    assert excerpt(q2.text, 120) == q2.text  # without options nothing is cut
+    assert options_start("1. 求 x 的值") is None
+    assert options_start("A.1 B.2") == 0 and excerpt("A.1 B.2", 120, has_options=True) == "A.1 B.2"  # no stem: keep
 
 
 def test_split_without_numbers_is_one_question():

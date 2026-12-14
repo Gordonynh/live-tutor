@@ -10,7 +10,8 @@ numerals and super / subscripts are left alone so they stay recognisable):
 * section 「一、选择题：本题共 8 小题，每小题 5 分」 (the name must say what kind of section it is);
 * qstart 「17.」「3、」「例2」「第5题」 (not 「1.5」);
 * part 「(1)」「（ⅱ）」「①」;
-* option 「A.」…「D.」 at the start of a line, after a space or a closing bracket, several per line;
+* option 「A.」…「D.」 at the start of a line, after a space or a closing bracket, several per line (「A.1 B.-1」
+  too: an option's text may start with a digit);
 * answer_head 「参考答案」「答案与解析」 on a line of its own: everything after it is the answer zone;
 * answer_inline 「【答案】」「解析：」: from that line to the next question the lines are the question's answer;
 * title: the first line before any question or section that names a paper (试卷 / 试题 / 考试 / 测试 / 卷).
@@ -47,7 +48,7 @@ SCORE_EACH = re.compile(r"每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分")
 QSTART = re.compile(r"^\s*(?:(\d{1,3})\s*[.、](?!\d)|例\s*(\d{1,2})|第\s*(\d{1,3})\s*题)")
 QSCORE = re.compile(r"\(\s*(\d+(?:\.\d+)?)\s*分\s*\)")
 PART = re.compile(r"^\s*(?:\(\s*(\d{1,2}|[ⅰⅱⅲⅳⅴ]|iv|v|i{1,3})\s*\)|([①②③④⑤⑥⑦⑧⑨⑩]))")
-OPTION = re.compile(r"(?:^|(?<=[\s)]))([A-D])\s*[.、](?!\d)")
+OPTION = re.compile(r"(?:^|(?<=[\s)]))([A-D])\s*[.、]")  # 「A.1 B.-1」: an option may start with a digit
 ANSWER_HEAD = re.compile(r"^\s*[【\[]?\s*(?:参考)?答案(?:及|与)?(?:解析|评分标准|详解)?\s*[】\]]?\s*[:]?\s*$"
                          r"|^\s*[【\[]?\s*(?:参考答案|答案解析)")
 ANSWER_INLINE = re.compile(r"^\s*(?:【\s*(?:答案|解析|详解|分析|点睛|点评)\s*】|(?:答案|解析|详解|分析|点睛|点评)\s*:)")
@@ -115,7 +116,8 @@ def _parts(text: str) -> list[SplitPart]:
     return out
 
 
-def _options(text: str) -> list[SplitOption]:
+def _option_run(text: str) -> list[tuple[str, int, int]]:
+    """The option markers A, B, C … of a question text: (label, marker start, option text start); [] for none."""
     found: list[tuple[str, int, int]] = []  # label, marker start, text start
     pos = 0
     for line in text.split("\n"):
@@ -129,8 +131,29 @@ def _options(text: str) -> list[SplitOption]:
             run.append((label, s, e))
         elif run and ord(label) == ord(run[-1][0]) + 1:
             run.append((label, s, e))
-    if len(run) < 2:
-        return []
+    return run if len(run) >= 2 else []
+
+
+def options_start(text: str) -> int | None:
+    """Where the options of a choice question begin in its text (None without options): the excerpt of a question
+    is its stem, the options are shown on their own."""
+    run = _option_run(text)
+    return run[0][1] if run else None
+
+
+def excerpt(text: str, limit: int, *, has_options: bool = False) -> str:
+    """The first ``limit`` characters of a question's text, without its options when it has some."""
+    if has_options:
+        cut = options_start(text)
+        if cut is not None:
+            stem = text[:cut].rstrip()
+            if stem:
+                text = stem
+    return text[:limit]
+
+
+def _options(text: str) -> list[SplitOption]:
+    run = _option_run(text)
     out = []
     for i, (label, _s, e) in enumerate(run):
         stop = run[i + 1][1] if i + 1 < len(run) else len(text)

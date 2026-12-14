@@ -35,6 +35,7 @@ from contracts.library import (REVIEW_BELOW, ImportBatch, ImportItem, ImportOpti
 
 from ..modelport.replay import problem_key
 from .db import LibraryDB
+from .textsplit import excerpt
 
 CHAT_PAPER_ID = "pp000000000000"
 CHAT_PAPER_TITLE = "零散题目"
@@ -564,10 +565,11 @@ class LibraryStore:
     def _summary(self, r: sqlite3.Row, badge: tuple[str, str | None], options: list[QuestionOption],
                  cls: type[QuestionSummary] = QuestionSummary, **extra: Any) -> Any:
         return cls(id=r["id"], paper_id=r["paper_id"], ord=r["ord"], label=r["label"], section_ord=r["section_ord"],
-                   qtype=r["qtype"], score=r["score"], excerpt=(r["text"] or "")[:EXCERPT_CHARS], options=options,
+                   qtype=r["qtype"], score=r["score"],
+                   excerpt=excerpt(r["text"] or "", EXCERPT_CHARS, has_options=bool(options)), options=options,
                    has_figure=bool(r["has_figure"]), answer_known=bool(r["answer_known"]),
-                   material_id=r["material_id"], thumb=_thumb(r["material_id"], self.golden_dir), lesson_id=r["lesson_id"],
-                   prep=badge[0], prep_reason=badge[1], **extra)
+                   material_id=r["material_id"], thumb=_thumb(r["material_id"], self.golden_dir),
+                   lesson_id=r["lesson_id"], prep=badge[0], prep_reason=badge[1], **extra)
 
     def list_questions(self, *, paper: str | None = None, prep: str | None = None, cursor: str | None = None,
                        limit: int | None = None) -> QuestionPage:
