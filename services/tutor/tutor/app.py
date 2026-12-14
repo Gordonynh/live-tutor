@@ -12,6 +12,8 @@ from fastapi import FastAPI
 
 from .api import build_router
 from .guard import LocalOnly
+from .library.api import LibraryService, build_library_router
+from .library.imports import IngestClient
 from .live.chain import brain_factory
 from .prep.config import Settings, load_settings
 from .prep.pictures import build_pic_router, prefs_path
@@ -27,7 +29,9 @@ from .voice.api import build_voice_router
 from .voice.clips import SessionClips
 
 
-def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps] | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps] | None = None, *,
+               ingest: IngestClient | None = None) -> FastAPI:
+    """``ingest``: the client of ingest's page-level routes for the question library (tests pass a fake)."""
     settings = settings or load_settings()
     hub = ProviderHub.from_settings(settings)  # v0.4 provider layer (docs/V04-ARCH.md §2)
     clips = SessionClips()  # v0.4: audio of live model answers, in memory
@@ -47,8 +51,15 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     sessions = SessionStore(settings.data_dir / "sessions.db", settings.lessons_dir)
     sessions.open()
     app.state.sessions = sessions
-    app.include_router(build_router(get_deps, store, keep=sessions.lesson_ids))
+    # v0.9 question library (docs/V09-ARCH.md §4, WP9-B): data/library.db, data/papers/; the chat's problems go into
+    # its paper 「零散题目」 (sessions.on_create); the lessons it links are kept by the TTL prune too (§4.2 清理)
+    library = LibraryService(settings.data_dir, store, sessions, ingest or IngestClient(settings.ingest_url))
+    sessions.on_create = library.chat_hook
+    app.state.library = library
+    app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids()))
     app.include_router(build_session_router(sessions, store))
+    app.include_router(build_library_router(library))  # /api/library (v0.9a)
+    # WP9-G mounts its queue routes here, built from app.state.library (library/api_prep.py)
     tts_name = "none" if settings.tts in ("silent", "none") else f"edge-tts:{settings.tts_voice}"
     engine: list = []  # v0.3 engine for live answers when no tts role is set; built from these settings on first use
 

@@ -8,6 +8,11 @@ the connection wrapper that commits and always closes, ``preferences_json`` merg
 workspaces, soft delete or edit branches); a session points at one lesson; synchronous calls behind a thread lock;
 lazy start; a one-time import of the lessons prepared before sessions existed.
 
+v0.9 (docs/V09-ARCH.md §4.2, WP9-B): ``sessions.question_id`` is a soft reference to the question library
+(``data/library.db``): the question a session was opened for, or the 「零散题目」 question a chat problem became.
+``on_create`` (set by the app) is called for every new chat session that has a problem and no question yet, and
+returns the library question id to record.
+
 What is stored (the users are minors, so only what the feature needs): the problem text or the uploaded material's
 id, the lesson id, the questions (typed, or the recognised text of spoken ones) and the tutor's answers to them, titles
 and timestamps. Never audio. Nothing
@@ -26,7 +31,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .search import bounded_excerpt, normalize_query
 
@@ -64,6 +69,8 @@ class SessionStore:
         self.lessons_dir = Path(lessons_dir) if lessons_dir is not None else None
         self._lock = threading.RLock()
         self._ready = False
+        # v0.9: (session id, lesson id, problem text, material id) -> library question id, for new chat problems
+        self.on_create: Callable[[str, str | None, str | None, str | None], int | None] | None = None
 
     # ------------------------------------------------------------------ plumbing
 
@@ -123,6 +130,11 @@ class SessionStore:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
             if "spoken" not in cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0")
+            # v0.9: the library question of a session (soft reference into library.db)
+            scols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "question_id" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN question_id INTEGER")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_question ON sessions(question_id)")
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -171,25 +183,27 @@ class SessionStore:
             self._insert(conn, lesson_id, text, material_id, title[:MAX_TITLE], now=stamp)
         return len(found)
 
-    def _insert(self, conn: sqlite3.Connection, lesson_id: str, text: str | None, material_id: str | None,
-                title: str, now: float | None = None) -> str:
+    def _insert(self, conn: sqlite3.Connection, lesson_id: str | None, text: str | None, material_id: str | None,
+                title: str, now: float | None = None, question_id: int | None = None) -> str:
+        """A session with its problem and (when there is a lesson) its lesson card."""
         now = time.time() if now is None else now
         sid = "s" + uuid.uuid4().hex[:12]
         conn.execute(
-            "INSERT INTO sessions (id, title, title_set, lesson_id, created_at, updated_at, preferences_json)"
-            " VALUES (?, ?, 0, ?, ?, ?, '{}')",
-            (sid, title, lesson_id, now, now),
+            "INSERT INTO sessions (id, title, title_set, lesson_id, created_at, updated_at, preferences_json,"
+            " question_id) VALUES (?, ?, 0, ?, ?, ?, '{}', ?)",
+            (sid, title, lesson_id, now, now, question_id),
         )
         conn.execute(
             "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
             " VALUES (?, 'user', 'problem', ?, ?, NULL, ?)",
             (sid, text or "", material_id, now),
         )
-        conn.execute(
-            "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
-            " VALUES (?, 'tutor', 'lesson', '', NULL, ?, ?)",
-            (sid, lesson_id, now),
-        )
+        if lesson_id is not None:
+            conn.execute(
+                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
+                " VALUES (?, 'tutor', 'lesson', '', NULL, ?, ?)",
+                (sid, lesson_id, now),
+            )
         return sid
 
     @staticmethod
@@ -203,6 +217,7 @@ class SessionStore:
             "pinned": bool(prefs.get("pinned")) if isinstance(prefs, dict) else False,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            "question_id": row["question_id"] if "question_id" in row.keys() else None,
         }
 
     @staticmethod
@@ -225,14 +240,30 @@ class SessionStore:
 
     # ------------------------------------------------------------------ sessions
 
-    def create(self, lesson_id: str, text: str | None = None, material_id: str | None = None,
-               title: str | None = None) -> dict[str, Any]:
-        """A new session with its problem and its lesson card."""
+    def create(self, lesson_id: str | None, text: str | None = None, material_id: str | None = None,
+               title: str | None = None, question_id: int | None = None) -> dict[str, Any]:
+        """A new session with its problem and its lesson card. v0.9: ``question_id`` (a session opened from the
+        library); without one, a session with a problem is given to ``on_create`` (the chat paper 「零散题目」).
+        A failing hook never fails the session."""
         name = (title or "").strip()[:MAX_TITLE] or title_from_text(text)
         with self._db() as conn:
-            sid = self._insert(conn, lesson_id, text, material_id, name)
+            sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id)
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+        hook = self.on_create
+        if question_id is None and hook is not None and ((text and text.strip()) or material_id):
+            try:
+                qid = hook(sid, lesson_id, text, material_id)
+            except Exception:  # noqa: BLE001 - the library is an extra; the chat session stands without it
+                log.exception("library hook failed for session %s", sid)
+                qid = None
+            if qid is not None:
+                self.set_question(sid, qid)
+                row = self._get_row(sid) or row
         return self._row(row)
+
+    def _get_row(self, session_id: str) -> sqlite3.Row | None:
+        with self._db() as conn:
+            return conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
 
     def get(self, session_id: str) -> dict[str, Any] | None:
         with self._db() as conn:
@@ -309,6 +340,60 @@ class SessionStore:
         are the ones made before sessions existed, not ones that appear later."""
         with self._db():
             pass
+
+    # ------------------------------------------------------------------ v0.9: library questions
+
+    def set_question(self, session_id: str, question_id: int | None) -> None:
+        with self._db() as conn:
+            conn.execute("UPDATE sessions SET question_id = ? WHERE id = ?", (question_id, session_id))
+
+    def by_question(self, question_id: int) -> dict[str, Any] | None:
+        """The most recent session opened for (or made from) this library question."""
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE question_id = ? ORDER BY created_at DESC, id LIMIT 1",
+                               (question_id,)).fetchone()
+        return self._row(row) if row is not None else None
+
+    def clear_questions(self, question_ids: list[int]) -> int:
+        """Drop the soft references to deleted questions; the sessions stay."""
+        if not question_ids:
+            return 0
+        with self._db() as conn:
+            cur = conn.execute(f"UPDATE sessions SET question_id = NULL WHERE question_id IN "
+                               f"({','.join('?' * len(question_ids))})", question_ids)
+        return cur.rowcount
+
+    def set_lesson(self, session_id: str, lesson_id: str) -> None:
+        """Point a session (and its lesson card, added if it had none) at another lesson. Not counted as use."""
+        with self._db() as conn:
+            if conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
+                return
+            conn.execute("UPDATE sessions SET lesson_id = ? WHERE id = ?", (lesson_id, session_id))
+            card = conn.execute("SELECT id FROM messages WHERE session_id = ? AND kind = 'lesson'"
+                                " ORDER BY created_at, id LIMIT 1", (session_id,)).fetchone()
+            if card is not None:
+                conn.execute("UPDATE messages SET lesson_id = ? WHERE id = ?", (lesson_id, card["id"]))
+            else:
+                first = conn.execute("SELECT created_at FROM messages WHERE session_id = ? ORDER BY created_at, id"
+                                     " LIMIT 1", (session_id,)).fetchone()
+                conn.execute("INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id,"
+                             " created_at) VALUES (?, 'tutor', 'lesson', '', NULL, ?, ?)",
+                             (session_id, lesson_id, first["created_at"] if first is not None else time.time()))
+
+    def problems(self) -> list[dict[str, Any]]:
+        """Every session with its problem (oldest first): ``id``, ``lesson_id``, ``question_id``, ``text``,
+        ``material_id``, ``created_at``. For the library's one-time import of the chat problems."""
+        with self._db() as conn:
+            rows = conn.execute(
+                """
+                SELECT s.id, s.lesson_id, s.question_id, s.created_at,
+                       (SELECT m.content FROM messages m WHERE m.session_id = s.id AND m.kind = 'problem'
+                        ORDER BY m.created_at, m.id LIMIT 1) AS text,
+                       (SELECT m.material_id FROM messages m WHERE m.session_id = s.id AND m.kind = 'problem'
+                        ORDER BY m.created_at, m.id LIMIT 1) AS material_id
+                FROM sessions s ORDER BY s.created_at, s.id
+                """).fetchall()
+        return [dict(r) for r in rows]
 
     def lesson_ids(self) -> set[str]:
         """Lessons some session points at (kept by the uploaded-lesson TTL)."""
