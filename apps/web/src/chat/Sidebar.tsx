@@ -8,7 +8,7 @@
 // open row menu at a time, closed by a click outside or Escape) and web/components/sessions/SessionActionsMenu.tsx
 // (rename / pin-unpin / delete items; the menu closes before the delete confirmation opens). Changes: plain React and
 // the app's CSS tokens (no Tailwind, lucide or i18next), a status mark per row, no archive / workspaces / threads.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ChatSession } from '@lt/contracts';
 import { Logo } from '../Logo';
 import { groupSessions } from './groups';
@@ -30,6 +30,16 @@ export interface SidebarProps {
   onCollapse: () => void;
   /** v0.9 (docs/V09-ARCH.md §7.1): the 「题库」 entry under 「新建」 */
   library?: LibraryEntry;
+  /** v1.0 (docs/V10-ARCH.md §7.4): the learner switch under the brand (only drawn with a second learner) */
+  learner?: ReactNode;
+  /** v1.0 (§5.5): the 「我的学习」 entry at the bottom */
+  me?: MeEntry;
+}
+
+export interface MeEntry {
+  /** the view is shown */
+  active: boolean;
+  onOpen: () => void;
 }
 
 export interface LibraryEntry {
@@ -66,7 +76,7 @@ export function StatusMark({ session, unread }: { session: ChatSession; unread: 
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { sessions, activeId, unread, sending, query, onQuery, onSelect, onNew, onRename, onPin, onDelete, onCollapse, library } = props;
+  const { sessions, activeId, unread, sending, query, onQuery, onSelect, onNew, onRename, onPin, onDelete, onCollapse, library, learner, me } = props;
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -133,6 +143,7 @@ export function Sidebar(props: SidebarProps) {
           </svg>
         </button>
       </div>
+      {learner}
       <button type="button" className="sb-new" onClick={onNew} data-testid="new-session">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
           <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -252,6 +263,24 @@ export function Sidebar(props: SidebarProps) {
       </nav>
 
       <div className="sb-foot">
+        {me && (
+          <a
+            className={`settings-link${me.active ? ' on' : ''}`}
+            href="/me"
+            aria-current={me.active ? 'page' : undefined}
+            data-testid="me-entry"
+            onClick={(e) => {
+              e.preventDefault();
+              me.onOpen();
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <circle cx="12" cy="8.5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M5 20c1.2-3.6 3.8-5.5 7-5.5s5.8 1.9 7 5.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            我的学习
+          </a>
+        )}
         <a className="settings-link" href="/settings">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
             <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.7" />

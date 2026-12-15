@@ -20,6 +20,9 @@ import { MIC_HINT_MS, UNHEARD_MS, dockModel, hasDockVoice, legacyMic, type DockV
 import { LocalVoice } from './localVoice';
 import { qaCapture, type QaCapture } from './chat/qaCapture';
 import { hasPollVoice, type PageEvent, type PollVoice } from './voice/machine';
+import { readLearnerId } from './learner/api';
+import { pushPrefs, scaledWait } from './learner/prefs';
+import { PrimerCard, SelfRate } from './learner/Primer';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
 type Load =
@@ -244,6 +247,8 @@ export interface LessonEmbed {
   autoplay?: boolean;
   /** a question typed in the session composer before the lesson was open: asked once the voice layer is up */
   firstAsk?: string | null;
+  /** v1.0: the chat session the lesson is opened from (`greet.chat`, docs/V10-ARCH.md §3.3) */
+  chat?: string | null;
 }
 
 export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
@@ -269,6 +274,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   const speedRef = useRef<((s: Speed) => Promise<boolean>) | null>(null);
   /** v0.6: applies the learner's volume again (on top of the voice layer's dip) */
   const volRef = useRef<(() => void) | null>(null);
+  /** v1.0: the speed actually playing (a speed package adopted), reported in `pos.rate` */
+  const rateRef = useRef<number>(1);
 
   const [load, setLoad] = useState<Load>({ phase: 'loading' });
   const [lesson, setLesson] = useState<Lesson | null>(null);
@@ -528,7 +535,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
           a.written = true;
           a.deciding = false;
           a.pending = null;
-          a.countdown = startCountdown(poll.wait_ms, Date.now());
+          // v1.0 §5.3: the learner's factor on the wait (prefs.poll_wait_scale), capped at 90 s
+          a.countdown = startCountdown(scaledWait(poll.wait_ms), Date.now());
           pollVoice()?.pollOpen(poll.id);
           pace();
           report(p);
@@ -702,7 +710,10 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
           for (const [x, pkg] of found) base[x] = withOpened(pkg, opened);
           setSpeeds([1, ...([1.25, 1.5] as const).filter((x) => found.has(x))]);
           const want = prefsRef.current.speed;
-          if (want !== 1 && base[want] && player.setSpeed(base[want]!)) adopt(base[want]!);
+          if (want !== 1 && base[want] && player.setSpeed(base[want]!)) {
+            rateRef.current = want;
+            adopt(base[want]!);
+          }
           // the packages are voiced after the lesson is ready: look again a little later while some are missing
           if (found.size < 2 && tries > 1) {
             const timer = setTimeout(() => void offerSpeeds(base[1] ?? l, tries - 1), 15_000);
@@ -714,7 +725,10 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
           if (!pkg) return false;
           if (pkg === player.lesson) return true;
           const ok = player.setSpeed(pkg);
-          if (ok) adopt(pkg);
+          if (ok) {
+            rateRef.current = x;
+            adopt(pkg);
+          }
           return ok;
         };
         cleanup.push(() => (speedRef.current = null));
@@ -870,6 +884,10 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
             uplink: params.get('uplink') !== '0',
             playback: () => player.playback,
             stream: ringUrl ? { ready: player.streamReady, feed: (frame) => void player.feedStream(frame) } : null,
+            // v1.0 (docs/V10-ARCH.md §8.2): whose lesson it is, from which chat session, at what speed
+            learner: readLearnerId(),
+            chat: embedRef.current?.chat ?? null,
+            rate: () => rateRef.current,
           });
           voice = new FailoverVoice(client as InstanceType<typeof VoiceClient>, makeLocal);
           setMicWanted(wanted);
@@ -1120,10 +1138,15 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   };
   const onPrefs = {
     speed: (s: Speed): void => {
-      void speedRef.current?.(s).then((ok) => ok && setPrefs((p) => ({ ...p, speed: writePref('speed', s) })));
+      void speedRef.current?.(s).then((ok) => {
+        if (!ok) return;
+        setPrefs((p) => ({ ...p, speed: writePref('speed', s) }));
+        void pushPrefs(); // v1.0: the learner's own copy (docs/V10-ARCH.md §5.3)
+      });
     },
     volume: (v: number): void => {
       const vol = writePref('volume', v);
+      void pushPrefs();
       prefsRef.current = { ...prefsRef.current, volume: vol };
       setPrefs((p) => ({ ...p, volume: vol }));
       volRef.current?.(); // the voice layer's dip stays applied on top
@@ -1163,7 +1186,12 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
           {heard || (typeIt ? (pollUi ? '没有听到声音。请输入答案。' : '没有听到声音。请输入问题，或者按空格接着讲。') : session?.spoken ? '在听，请说…' : pollUi ? '请输入你的答案…' : '请输入你的问题…')}
         </p>
       )}
-      {ended && <LessonTally tally={tally} />}
+      {ended && (
+        <LessonTally tally={tally}>
+          {/* v1.0 §5.5: 「听懂了」 / 「还不太懂」 (a self evidence); not asked again when left alone */}
+          <SelfRate lessonId={id} />
+        </LessonTally>
+      )}
     </>
   );
   const chips: ReactNode = suggestions.length > 0 && !pollUi && (
@@ -1227,7 +1255,15 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
           onSyncMs={onPrefs.syncMs}
           theme={themeMode}
           onTheme={onPrefs.theme}
-          {...(embed ? { readFirst, onReadFirst: (on: boolean) => setReadFirst(writeReadFirst(on)) } : {})}
+          {...(embed
+            ? {
+                readFirst,
+                onReadFirst: (on: boolean) => {
+                  setReadFirst(writeReadFirst(on));
+                  void pushPrefs();
+                },
+              }
+            : {})}
         />
         {embed && (
           <button type="button" className="panel-close" onClick={embed.onClose} aria-label="收起课堂" title="收起课堂" data-testid="lesson-close">
@@ -1238,6 +1274,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         )}
       </header>
       <NoticeStack items={notices} onClose={(nid) => setNotices((l) => dropNotice(l, nid))} />
+      {/* v1.0 §5.2: the pre-lesson card from the learner's stats (nothing without evidence; not voiced) */}
+      <PrimerCard lessonId={id} />
 
       <main className={embed && !(lesson && withRail) && view.card === 'none' ? 'stage solo' : 'stage'}>
         {embed ? (
@@ -1402,13 +1440,14 @@ const PAGE_CSS = `
 `;
 
 /** The card after the last sentence (§8): page memory only. */
-function LessonTally({ tally }: { tally: Tally }) {
+function LessonTally({ tally, children }: { tally: Tally; children?: ReactNode }) {
   return (
     <section className="lesson-tally" aria-label="本课小结" data-testid="lesson-tally">
       <h3>这节课讲完了</h3>
       {tallyLines(tally).map((l) => (
         <p key={l}>{l}</p>
       ))}
+      {children}
     </section>
   );
 }

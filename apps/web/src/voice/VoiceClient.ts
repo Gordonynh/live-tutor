@@ -155,6 +155,13 @@ export interface VoiceOptions extends Partial<Tunables> {
   /** v0.8: the page can play streamed live answers (the player's ring worklet). Greet says `caps.tts = "stream"`
    *  only when `ready` resolved true; binary frames from the server go to `feed`. */
   stream?: StreamSink | null;
+  /** v1.0 (docs/V10-ARCH.md §3.3, §8.2): the page's current learner (`lt.learner`), sent in `greet.learner`; absent or
+   *  null leaves the field out (the server uses the default learner) */
+  learner?: string | null;
+  /** v1.0: the chat session the lesson was opened from, sent in `greet.chat` (finds the question) */
+  chat?: string | null;
+  /** v1.0: the current playback rate, sent in `pos.rate` (only for the play summary); absent: no `rate` */
+  rate?: () => number | null;
   deps?: Partial<VoiceDeps>;
 }
 
@@ -909,7 +916,13 @@ export class VoiceClient implements VoiceBridge, PollVoice {
           break;
         case 'greet':
           this.sentCaps = JSON.stringify(this.caps);
-          this.send({ t: 'greet', lesson_id: this.lessonId, caps: this.caps });
+          this.send({
+            t: 'greet',
+            lesson_id: this.lessonId,
+            caps: this.caps,
+            ...(this.opts.learner ? { learner: this.opts.learner } : {}),
+            ...(this.opts.chat ? { chat: this.opts.chat } : {}),
+          });
           break;
         case 'wait':
           if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -1073,12 +1086,14 @@ export class VoiceClient implements VoiceBridge, PollVoice {
   private sendPos(force: boolean): void {
     if (this.state.phase === 'off') return;
     const { stanza, utt, state } = this.pos;
-    const key = `${stanza}|${utt}|${state}`;
+    const r = this.opts.rate?.() ?? null;
+    const rate = r !== null && r > 0 && r <= 4 ? r : null;
+    const key = `${stanza}|${utt}|${state}|${rate}`;
     const now = Date.now();
     if (!force && key === this.sentPos && now - this.sentPosAt < 1000) return;
     this.sentPos = key;
     this.sentPosAt = now;
-    this.send({ t: 'pos', stanza, utt, ms: Math.round(this.pos.ms), state });
+    this.send({ t: 'pos', stanza, utt, ms: Math.round(this.pos.ms), state, ...(rate !== null ? { rate } : {}) });
   }
 
   // ------------------------------------------------------------------ state machine

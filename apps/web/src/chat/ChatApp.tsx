@@ -20,8 +20,13 @@ import { importAndPrep, importFiles, importSummary, probePhoto } from './importF
 import { GENERAL_HINT, SAMPLES } from './samples';
 import { LibraryView } from '../library/LibraryView';
 import { errorText, isLibraryPath, libraryApi, routeUrl } from '../library/api';
+import { HomeCard } from '../learner/HomeCard';
+import { LearnerSwitch, useLearners } from '../learner/LearnerSwitch';
+import { MeView, PausedBar, isMePath, meUrl } from '../learner/MeView';
+import { pushPrefs } from '../learner/prefs';
 import './chat.css';
 import '../library/library.css';
+import '../learner/learner.css';
 
 export const APP_TITLE = '巧课利 Chalkwise';
 /** The tab title: the number of sessions that became ready while not open, then the product name. */
@@ -46,6 +51,7 @@ export function newlyReady(before: ReadonlyMap<string, ChatStatus>, after: reado
 function urlFor(id: string | null): string {
   const p = new URLSearchParams(location.search);
   p.delete('lesson');
+  p.delete('tab'); // 「我的学习」's tab (v1.0)
   if (id) p.set('s', id);
   else p.delete('s');
   const q = p.toString();
@@ -67,8 +73,8 @@ interface PickerState {
 /** what a paper sent from the chat leaves on the home page */
 type Card = { kind: 'import'; batch: ImportBatch; skipped: string[] } | { kind: 'queued'; text: string };
 
-type View = 'chat' | 'library';
-const viewOf = (path: string): View => (isLibraryPath(path) ? 'library' : 'chat');
+type View = 'chat' | 'library' | 'me';
+const viewOf = (path: string): View => (isLibraryPath(path) ? 'library' : isMePath(path) ? 'me' : 'chat');
 
 export function ChatApp() {
   // v0.9: `/library…` is the question library in the same shell (docs/V09-ARCH.md §7.1)
@@ -98,6 +104,15 @@ export function ChatApp() {
   const [pickerError, setPickerError] = useState('');
   const statuses = useRef(new Map<string, ChatStatus>());
   const wasReady = useRef(new Set<string>());
+  // v1.0 (docs/V10-ARCH.md §7.4): the page's learner; switching reloads the page at the home (sessions and preferences
+  // are the new learner's)
+  const learners = useLearners(() => location.assign(urlFor(null)));
+  const learnerId = learners.current?.id ?? null;
+  // the preferences of the learner settled at start may differ from what the keys held when the page opened
+  const learnerReadFirst = learners.current?.prefs?.read_first;
+  useEffect(() => {
+    if (learnerId) setReadFirst(readReadFirst());
+  }, [learnerId, learnerReadFirst]);
 
   // ---------------------------------------------------------------- the list, polled while something prepares
   const refresh = useCallback(async (): Promise<void> => {
@@ -249,6 +264,17 @@ export function ChatApp() {
     }
   }, []);
   const onLibSessions = useCallback((): void => void refresh(), [refresh]);
+
+  // ---------------------------------------------------------------- 「我的学习」 (v1.0, `/me`)
+  const openMe = useCallback((tab: 'overview' | 'topics' | 'settings' = 'overview'): void => {
+    const url = meUrl(tab);
+    if (url !== location.pathname + location.search) history.pushState(null, '', url);
+    activeRef.current = null;
+    setActive(null);
+    setPanel(null);
+    setView('me');
+    if (narrow()) setSbOpen(false);
+  }, []);
 
   // ---------------------------------------------------------------- actions
   const sendNow = async (input: { text?: string; file?: File }): Promise<void> => {
@@ -410,7 +436,10 @@ export function ChatApp() {
         void refresh();
       });
 
-  const onReadFirst = (on: boolean): void => setReadFirst(writeReadFirst(on));
+  const onReadFirst = (on: boolean): void => {
+    setReadFirst(writeReadFirst(on));
+    void pushPrefs(); // v1.0: one copy per learner (docs/V10-ARCH.md §5.3)
+  };
 
   // search results carry the statuses of the latest list
   const shown = useMemo(() => {
@@ -421,7 +450,7 @@ export function ChatApp() {
 
   const panelOpen = !!panel && panel.session === active;
   const embed: LessonEmbed | undefined = panelOpen
-    ? { thread: threadSlot, composer: composerSlot, onClose: closePanel, onQa, autoplay: true, firstAsk: panel.ask }
+    ? { thread: threadSlot, composer: composerSlot, onClose: closePanel, onQa, autoplay: true, firstAsk: panel.ask, chat: panel.session }
     : undefined;
 
   const expand = (
@@ -458,6 +487,8 @@ export function ChatApp() {
             onDelete={remove}
             onCollapse={() => setSbOpen(false)}
             library={{ active: view === 'library', count: papers?.count ?? null, more: papers?.more, onOpen: openLibrary }}
+            learner={learners.list && learners.current && <LearnerSwitch list={learners.list} current={learners.current} onSwitch={learners.switchTo} onManage={() => openMe('settings')} />}
+            me={learners.available ? { active: view === 'me', onOpen: () => openMe() } : undefined}
           />
           <div className="sb-scrim" onClick={() => setSbOpen(false)} aria-hidden="true" />
         </>
@@ -466,9 +497,14 @@ export function ChatApp() {
         <main className="chat-main">
           <LibraryView headStart={!sbOpen && expand} onPanel={onLibPanel} onSessions={onLibSessions} onCount={onLibCount} />
         </main>
+      ) : view === 'me' ? (
+        <main className="chat-main">
+          <MeView learners={learners} headStart={!sbOpen && expand} />
+        </main>
       ) : (
       <main className="chat-main">
         <section className="thread-col">
+          {learners.current?.settings?.paused && <PausedBar onSettings={() => openMe('settings')} />}
           <header className="tc-head">
             {!sbOpen && expand}
             <h1 className="tc-title">{active ? (session?.title ?? '') : ''}</h1>
@@ -518,6 +554,18 @@ export function ChatApp() {
                 <p className="welcome-hint" data-testid="general-hint">
                   {GENERAL_HINT}
                 </p>
+                {learners.current && (
+                  <HomeCard
+                    key={learners.current.id}
+                    learner={learners.current}
+                    onLearner={learners.update}
+                    onSession={(sid) => {
+                      go(sid);
+                      void refresh();
+                    }}
+                    onTopics={() => openMe('topics')}
+                  />
+                )}
                 <h3 className="welcome-h">样例课</h3>
                 <div className="demos">
                   {SAMPLES.map((d) => (

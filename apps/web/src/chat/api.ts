@@ -3,9 +3,11 @@
 // that shows it (`POST /api/sessions`).
 import type { ChatMessage, ChatSession, ChatSessionDetail, ChatSessionList } from '@lt/contracts';
 import { LessonFailed, createLesson } from '../lessonSource';
+import { learnerHeaders } from '../learner/api';
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+// v1.0 (docs/V10-ARCH.md §8.1): the list is the current learner's (`X-Learner`), and a new session is recorded under it
+async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, { ...init, headers: { ...learnerHeaders(), ...(init.headers as Record<string, string> | undefined) } });
   if (!res.ok) {
     let detail = '';
     try {

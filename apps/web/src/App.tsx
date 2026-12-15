@@ -1,6 +1,10 @@
 import { lazy, Suspense } from 'react';
 import { ChatApp } from './chat/ChatApp';
 import { LessonPage } from './LessonPage';
+import { installLearnerHeader } from './learner/api';
+
+// v1.0 (docs/V10-ARCH.md §3.3): every same-origin /api request names the page's learner (`X-Learner`)
+installLearnerHeader();
 
 // WP5's speaker-echo test page lives with the voice code.
 const AecTest = lazy(() => import('./voice/AecTest').then((m) => ({ default: m.AecTest })));
@@ -27,6 +31,8 @@ export function App() {
   }
   // v0.9: the question library is a view of the chat shell (`/library`, `/library/<paper id>`, docs/V09-ARCH.md §7.1)
   if (path === '/library' || path.startsWith('/library/')) return <ChatApp />;
+  // v1.0: 「我的学习」 is a view of the chat shell too (docs/V10-ARCH.md §5.5)
+  if (path === '/me') return <ChatApp />;
   const lesson = new URLSearchParams(location.search).get('lesson');
   // the chat client (docs/handoff/CHAT.md); `?lesson=<id>` stays the standalone lesson page
   return lesson ? <LessonPage id={lesson} /> : <ChatApp />;
