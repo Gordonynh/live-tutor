@@ -184,6 +184,10 @@ class LearnerService:
         if self.settings(self.get(lid).id).paused:
             raise LearnerError(409, "paused", "记录已暂停")
         info = self.lookup.find(question_id=body.question_id, lesson_id=body.lesson_id)
+        if info.question_id is None and body.question_id is None and body.lesson_id:
+            qid = self._session_question(lid, body.lesson_id)
+            if qid is not None:
+                info = self.lookup.find(question_id=qid)
         eid = new_evidence_id()
         item = EvidenceSelf(kind="self", id=eid, learner_id=lid, ts=time.time(), ref=eid, lesson_id=body.lesson_id,
                             question_id=info.question_id if info.question_id is not None else body.question_id,
@@ -192,6 +196,19 @@ class LearnerService:
         self.write([item])
         log.info("learner %s: self evidence (%s)", lid, body.value)
         return item
+
+    def _session_question(self, lid: str, lesson_id: str) -> int | None:
+        """The question of this learner's newest chat session on ``lesson_id`` (v1.0 integration): a lesson shared by
+        several questions (a replay lesson opened from a paper and from the chat's 「零散题目」) names no single question,
+        but the session the rating comes from does. None without sessions or such a session."""
+        if self.sessions is None:
+            return None
+        try:
+            rows = self.sessions.list(learner=lid, default=lid == self.default_id())
+        except Exception:  # noqa: BLE001 - the rating is kept without a question
+            return None
+        hits = [r for r in rows if r.get("lesson_id") == lesson_id and r.get("question_id") is not None]
+        return max(hits, key=lambda r: r.get("updated_at") or 0)["question_id"] if hits else None
 
     def _delete(self, lid: str, where: str, args: tuple, reason: str = "delete") -> int:
         with self.db.connect() as conn:

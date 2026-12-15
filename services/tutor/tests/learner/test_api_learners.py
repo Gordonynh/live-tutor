@@ -205,3 +205,24 @@ def test_live_answers_get_the_learner_recall(tmp_path, monkeypatch):
     sink.study("c9", lesson_id="p01", learner=app.state.learners.default_id(), chat=None, ts=1.0)
     assert recall.who("c9").learner == app.state.learners.default_id()
     sink.close()
+
+
+def test_a_rating_on_a_shared_lesson_takes_the_question_of_the_learners_session(client, app):
+    """v1.0 integration (found by learner.spec.ts on a full stack): one replay lesson used by two questions (a paper's
+    and the chat's 「零散题目」) names no single question; the learner's newest session on that lesson does."""
+    qid = add_question(app, "lq0000000002")
+    now = time.time()
+    with app.state.library.db.connect() as conn:
+        other = conn.execute("INSERT INTO questions (paper_id, ord, label, lesson_id, created_at, updated_at) "
+                             "VALUES ('pp1', 2, '2', 'lq0000000002', ?, ?)", (now, now)).lastrowid
+    lid = app.state.learners.default_id()
+    rate = lambda: client.post(f"/api/learners/{lid}/evidence", json={"lesson_id": "lq0000000002", "value": "unsure"})  # noqa: E731
+    assert rate().json()["question_id"] is None  # no session: ambiguous, kept without a question
+    sid = app.state.sessions.create("lq0000000002", "题", question_id=qid)["id"]
+    item = rate().json()
+    assert item["question_id"] == qid and [t["topic_id"] for t in item["topics"]] == ["math.solid.perp", "math.solid.dihedral"]
+    app.state.sessions.set_question(sid, other)
+    assert rate().json()["question_id"] == other
+    other_learner = client.post("/api/learners", json={"name": "乙"}).json()["id"]
+    assert client.post(f"/api/learners/{other_learner}/evidence",
+                       json={"lesson_id": "lq0000000002", "value": "unsure"}).json()["question_id"] is None
