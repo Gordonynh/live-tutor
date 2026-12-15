@@ -9,10 +9,18 @@
 // dev stack: it needs the learner API (WP10-A, WP10-B) and one library question with a ready lesson and topic tags
 // (import a sample paper of fixtures/papers/.gen and prep one of its replay questions, as library-b.spec.ts does).
 // Each missing piece skips with its reason. No model is called (the lesson is a replay, silent TTS).
+//
+// v1.0b: 「现在整理」 against the protocol mock (`scripts/py python -m tutor.testing.provider_mock --port 7871
+// --scenario cube,series`; LT_E2E_MOCK_URL / LT_E2E_MOCK_FROM_TUTOR as in v04-flow.spec.ts): disabled with 「需要在设置里配
+// 一个模型」 → a mock connection on the `task` role → the run adds one model entry citing the lesson's self rating →
+// deleting that evidence marks it 「依据已删」 → 「保留」 makes it the learner's own. The connection, the role and the
+// learner's data are put back afterwards.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { Learner, QuestionDetail, QuestionPage, TopicStat } from '@lt/contracts';
 
 const PARAMS = 'voice=local&mic=0';
+const MOCK = (process.env.LT_E2E_MOCK_URL ?? 'http://127.0.0.1:7871').replace(/\/$/, '');
+const MOCK_FOR_TUTOR = (process.env.LT_E2E_MOCK_FROM_TUTOR ?? MOCK).replace(/\/$/, '');
 
 interface Hook {
   ready: boolean;
@@ -138,5 +146,74 @@ test('learner: evidence, topics, delete, a second learner with its own sessions 
     if (other) await request.delete(`/api/learners/${other}?sessions=delete`);
     if (session) await request.delete(`/api/sessions/${session}`, { headers: { 'X-Learner': me.id } });
     await request.patch(`/api/learners/${me.id}`, { data: { prefs: {} } });
+  }
+});
+
+test('learner: 现在整理 with the protocol mock → a model entry → 依据已删 → 保留', async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const why = await stackReady(request);
+  test.skip(!!why, why ?? '');
+  const mock = await request.get(`${MOCK}/_mock/info`).then((r) => r.ok(), () => false);
+  test.skip(!mock, `needs the protocol mock at ${MOCK} (tutor.testing.provider_mock)`);
+  const roles = ((await (await request.get('/api/settings/providers')).json()) as { roles: { role: string; binding: unknown }[] }).roles;
+  test.skip(roles.some((r) => (r.role === 'task' || r.role === 'lesson_writer') && r.binding), 'needs a stack without a lesson_writer / task model');
+  const picked = await pickQuestion(request);
+  test.skip(typeof picked === 'string', typeof picked === 'string' ? picked : '');
+  const q = picked as QuestionDetail;
+  const me = ((await (await request.get('/api/learners')).json()) as Learner[])[0]!;
+  let session: string | null = null;
+  let conn: string | null = null;
+  try {
+    // ---- a lesson and its self rating (with voice=local the page plays without the lesson socket, so the rating is
+    //      the evidence), then the memory tab without a model
+    const opened = (await (await request.post(`/api/library/questions/${q.id}/open`, { headers: { 'X-Learner': me.id } })).json()) as { session_id: string };
+    session = opened.session_id;
+    await page.goto(`/?s=${session}&${PARAMS}`);
+    await listenToEnd(page);
+    await page.getByTestId('self-rate').getByRole('button', { name: '还不太懂' }).click();
+    await expect(page.getByTestId('self-rate')).toContainText('记下了：还不太懂');
+    await page.getByTestId('lesson-close').click();
+    await page.goto(`/me?tab=memory&${PARAMS}`);
+    await expect(page.getByTestId('consolidate')).toBeDisabled();
+    await expect(page.getByTestId('consolidate-why')).toHaveText('需要在设置里配一个模型。');
+
+    // ---- the mock as the task model: the estimate allows a run
+    const r = await request.post('/api/settings/connections', {
+      data: { api_key: 'lt-mock-key', name: `learner mock ${Date.now().toString(36)}`, kind: 'anthropic', base_url: `${MOCK_FOR_TUTOR}/anthropic`, preset: 'custom_anthropic' },
+    });
+    expect(r.ok()).toBe(true);
+    conn = ((await r.json()) as { id: string }).id;
+    expect((await request.post(`/api/settings/connections/${conn}/detect`)).ok()).toBe(true);
+    expect((await request.put('/api/settings/roles', { data: { assign: [{ role: 'task', binding: { connection: conn, model: 'claude-opus-5-5' } }] } })).ok()).toBe(true);
+    await page.reload();
+    const go = page.getByTestId('consolidate');
+    await expect(go).toBeEnabled({ timeout: 15_000 });
+    await expect(page.getByTestId('consolidate-why')).toContainText('条新记录');
+
+    // ---- 现在整理 → polls the run → the entry the mock wrote, citing the lesson's evidence
+    await go.click();
+    await expect(page.getByTestId('consolidate-why')).toHaveText('整理好了：1 处改动。', { timeout: 30_000 });
+    const entry = page.locator('[data-section="habits"] [data-source="model"]');
+    await expect(entry).toHaveCount(1);
+    await expect(entry.locator('.lr-source')).toHaveText('整理');
+    await expect(go).toBeDisabled();
+    await expect(page.getByTestId('consolidate-why')).toHaveText('整理好了：1 处改动。');
+
+    // ---- its evidence deleted → 「依据已删」 → 保留: the learner's own
+    expect((await request.post(`/api/learners/${me.id}/evidence/delete`, { data: { question_id: q.id } })).ok()).toBe(true);
+    await page.reload();
+    const orphan = page.locator('[data-section="habits"] .lr-entry.orphan');
+    await expect(orphan).toHaveCount(1);
+    await expect(orphan.getByTestId('orphan')).toContainText('依据已删');
+    await orphan.getByRole('button', { name: '保留' }).click();
+    const kept = page.locator('[data-section="habits"] [data-source="user"]');
+    await expect(kept).toHaveCount(1);
+    await expect(kept).not.toHaveClass(/orphan/);
+    await expect(kept.locator('.lr-source')).toHaveText('我写的');
+  } finally {
+    await request.put('/api/settings/roles', { data: { assign: [{ role: 'task', binding: null }] } }).catch(() => null);
+    if (conn) await request.delete(`/api/settings/connections/${conn}`).catch(() => null);
+    if (session) await request.delete(`/api/sessions/${session}`, { headers: { 'X-Learner': me.id } });
+    await request.post(`/api/learners/${me.id}/reset`, { data: { keep_profile: true } });
   }
 });

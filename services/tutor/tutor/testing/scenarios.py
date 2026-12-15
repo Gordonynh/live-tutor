@@ -12,6 +12,7 @@ round fixes it; the scheme (v0.5) passes at once; live questions get one grounde
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 # A problem none of the fixtures has (fixtures/problems has no cube): typed text, so its material is
@@ -109,9 +110,24 @@ def scripted(text: str) -> str:
 SPOKEN_QUESTION = "正切值为什么是对边比邻边"
 
 
+MEMORY_MARKER = "这一步只整理学习记忆"  # memory@v1 (tutor.learner.consolidate.MARKER)
+
+
+def memory(body: dict[str, Any]) -> str | None:
+    """v1.0: a consolidation request (memory@v1) gets one valid ``add`` citing the first two ``ev:`` refs of the
+    request's citation pool (the e2e of 「现在整理」); None for any other request."""
+    text = json.dumps(body, ensure_ascii=False)
+    if MEMORY_MARKER not in text:
+        return None
+    m = re.search(r"<pool>\\n(.*?)\\n</pool>", text)
+    refs = [r for r in (m.group(1).split("\\n") if m else []) if r.startswith("ev:")][:2]
+    ops = [{"op": "add", "section": "habits", "text": f"最近有 {len(refs)} 条新的学习记录", "refs": refs}] if refs else []
+    return json.dumps({"ops": ops}, ensure_ascii=False)
+
+
 def reply(body: dict[str, Any]) -> str:
     """``MockConfig.reply`` for either protocol: the scripted answer for the prompt in ``body``."""
-    return scripted(json.dumps(body, ensure_ascii=False))
+    return memory(body) or scripted(json.dumps(body, ensure_ascii=False))
 
 
 SCENARIOS: dict[str, dict[str, Any]] = {"cube": {"reply": reply, "heard": SPOKEN_QUESTION, "problem": PROBLEM}}
@@ -162,6 +178,8 @@ def combined(names: list[str]) -> Any:
     last = {"name": names[0]}
 
     def reply_any(body: dict[str, Any]) -> str:
+        if (mem := memory(body)) is not None:  # v1.0 consolidation: not a scenario's prompt
+            return mem
         text = _squash(json.dumps(body, ensure_ascii=False).replace("\\n", "\n"))
         hit = next((n for n, k in keys if k and k in text), None)
         if hit is not None:
@@ -171,5 +189,5 @@ def combined(names: list[str]) -> Any:
     return reply_any
 
 
-__all__ = ["BODY", "BODY_BAD", "FIGS", "FIGS_BAD", "LIVE_REPLY", "PROBLEM", "QUESTION", "SCENARIOS", "SCHEME",
-           "SPOKEN_QUESTION", "combined", "reply", "scripted"]
+__all__ = ["BODY", "BODY_BAD", "FIGS", "FIGS_BAD", "LIVE_REPLY", "MEMORY_MARKER", "PROBLEM", "QUESTION", "SCENARIOS", "SCHEME",
+           "SPOKEN_QUESTION", "combined", "memory", "reply", "scripted"]

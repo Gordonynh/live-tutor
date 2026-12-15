@@ -392,3 +392,18 @@ def test_the_cli_builds_its_consolidator_without_a_model(tmp_path, capsys):
         lesson(conn, db.default_learner_id(), 0)
     assert cli.main(["--data-dir", str(data), "consolidate", "--estimate"]) == 0  # never a request, even if it could
     assert "reason no_model" in capsys.readouterr().out
+
+
+def test_the_protocol_mock_answers_a_consolidation_with_a_valid_batch(env):
+    """The e2e of 「现在整理」 runs against ``tutor.testing.provider_mock``: its reply to memory@v1 passes the checks."""
+    from tutor.testing import scenarios
+
+    db, lid, _user, _model = env
+
+    def body(req):
+        return {"system": req.system, "messages": [{"role": m.role, "content": m.content} for m in req.messages]}
+
+    fake = FakeModel(lambda req: scenarios.combined(["cube", "series"])(body(req)))
+    done = run(Consolidator(db, model=lambda: fake, spend=Ledger(), clock=lambda: NOW), lid)
+    assert done.status == "done" and [op.op for op in done.ops] == ["add"], done.reason
+    assert scenarios.memory({"messages": [{"role": "user", "content": "写课纲"}]}) is None
