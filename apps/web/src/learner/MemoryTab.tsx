@@ -61,7 +61,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const [est, setEst] = useState<ConsolidateEstimate | null>(null);
   const [run, setRun] = useState<ConsolidateRun | null>(null);
-  const [runNote, setRunNote] = useState('');
+  const [runRemark, setRunRemark] = useState('');
   const [error, setError] = useState('');
   /** the tutor has no entries routes yet (they come with the model pass): the tab says so instead of failing */
   const [noApi, setNoApi] = useState(false);
@@ -106,7 +106,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
   useEffect(() => {
     setEntries(null);
     setRun(null);
-    setRunNote('');
+    setRunRemark('');
     void loadEntries();
     void loadEstimate().then((e) => {
       // a run started elsewhere (another tab, the automatic one): follow it
@@ -135,7 +135,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
           const r = l.find((x) => x.id === runId);
           if (r && ended(r)) {
             setRun(r);
-            setRunNote(runText(r));
+            setRunRemark(runText(r));
             void loadEntries();
             void loadEstimate();
           } else timer = setTimeout(tick, pollMs);
@@ -153,7 +153,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
 
   const startRun = (): void => {
     setError('');
-    setRunNote('');
+    setRunRemark('');
     learnersApi
       .consolidate(learner)
       .then((r) => alive.current && setRun(r))
@@ -171,7 +171,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
         if (!alive.current) return;
         setRun(r);
         if (ended(r)) {
-          setRunNote(runText(r));
+          setRunRemark(runText(r));
           void loadEstimate();
         }
       })
@@ -216,7 +216,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
             </button>
           )}
           <small id="lr-cons-why" className="lr-why" data-testid="consolidate-why">
-            {runNote || (runId ? '整理在后台进行，可以离开这一页。' : est?.allowed ? estimateText(est) : consolidateReason(est))}
+            {runRemark || (runId ? '整理在后台进行，可以离开这一页。' : est?.allowed ? estimateText(est) : consolidateReason(est))}
           </small>
         </span>
       </div>
