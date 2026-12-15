@@ -1,5 +1,6 @@
 // 「我的学习」 (MeView.tsx and its tabs) against mocked /api/learners routes shaped like the contracts of
-// docs/handoff/V10-0.md: every tab works without a model, 「现在整理」 is disabled with its reason (v1.0a).
+// docs/handoff/V10-0.md: every tab works without a model, 「现在整理」 is disabled with its reason (the v1.0b run,
+// orphans and the consolidation settings are in MemoryTab.test.tsx).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -148,7 +149,7 @@ describe('MeView', () => {
     setValue(host.querySelector<HTMLInputElement>('input[aria-label="新学习者的名字"]')!, '小明');
     click(byTid(host, 'add-learner'));
     await flush();
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: '小明' });
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/learners'))!.body).toEqual({ name: '小明' });
     expect(l.reload).toHaveBeenCalled();
     expect(host.textContent).toContain('切换不设密码');
   });

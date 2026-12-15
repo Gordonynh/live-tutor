@@ -9,6 +9,7 @@
 import type {
   CheckOutcome,
   ConsolidateEstimate,
+  ConsolidateRun,
   EntrySection,
   EntrySource,
   Evidence,
@@ -172,8 +173,13 @@ export const learnersApi = {
   addEntry: (lid: string, body: EntryCreate): Promise<MemoryEntry> => call<MemoryEntry>(at(lid, '/entries'), json('POST', body)),
   patchEntry: (lid: string, mid: string, body: EntryPatch): Promise<MemoryEntry> => call<MemoryEntry>(at(lid, `/entries/${encodeURIComponent(mid)}`), json('PATCH', body)),
   removeEntry: (lid: string, mid: string): Promise<void> => call<void>(at(lid, `/entries/${encodeURIComponent(mid)}`), { method: 'DELETE' }),
-  /** v1.0b runs it; v1.0a only shows why 「现在整理」 is not available */
+  /** 「现在整理」 (§6, docs/handoff/V10-C.md §2): the estimate first (allowed, or the reason it is not) … */
   estimate: (lid: string): Promise<ConsolidateEstimate> => call<ConsolidateEstimate>(at(lid, '/consolidate/estimate'), { method: 'POST' }),
+  /** … then the run, returned at once as `running` (409 `{reason, message}` when it cannot run) … */
+  consolidate: (lid: string): Promise<ConsolidateRun> => call<ConsolidateRun>(at(lid, '/consolidate'), { method: 'POST' }),
+  /** … polled here (newest first, ≤ 50) until it is done, failed or cancelled */
+  runs: (lid: string): Promise<ConsolidateRun[]> => call<ConsolidateRun[]>(at(lid, '/runs')),
+  cancelRun: (lid: string, rid: string): Promise<ConsolidateRun> => call<ConsolidateRun>(at(lid, `/runs/${encodeURIComponent(rid)}/cancel`), { method: 'POST' }),
 
   recommend: (lid: string, limit = 3): Promise<Recommendation[]> => call<Recommendation[]>(at(lid, `/recommend?limit=${limit}`)),
   /** the pre-lesson card; null when there is nothing to say (204) */

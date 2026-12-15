@@ -1,10 +1,12 @@
 // 「我的学习 → 设置」 (docs/V10-ARCH.md §4.4, §4.5, §5.3, §7): the profile, the playback preferences with the
 // adjustments the tutor made or suggests (each with 「因为…」 and a switch), the recording switches (「记住我问过的原话」,
-// 「暂停记录」, how long evidence is kept), export / import / clear, and the learners of this computer.
+// 「暂停记录」, how long evidence is kept), the model consolidation (automatic or not, its daily cap; v1.0b,
+// docs/handoff/V10-C.md §2), export / import / clear, and the learners of this computer.
 import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
-import type { Adjustment, Learner, LearnerExport, LearnerPrefs, LearnerProfile, LearnerSettings, LearnerStyle, Subject } from '@lt/contracts';
+import type { Adjustment, ConsolidateEstimate, Cost, Learner, LearnerExport, LearnerPrefs, LearnerProfile, LearnerSettings, LearnerStyle, Subject } from '@lt/contracts';
 import { LEARNER_NAME_MAX } from '@lt/contracts';
 import { SUBJECT_TEXT } from '../library/api';
+import { capAmount, capValue } from '../library/search';
 import { SPEEDS } from '../lesson/prefs';
 import { GRADES, STYLE_TEXT, errorText, learnersApi } from './api';
 import { initial } from './LearnerSwitch';
@@ -34,6 +36,8 @@ export function SettingsTab({ learner, list, onUpdate, onReload, onSwitch }: Set
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
+  /** the consolidation estimate: whether a model is configured and in which unit it is priced (null: no route) */
+  const [est, setEst] = useState<ConsolidateEstimate | null>(null);
   const lid = learner.id;
   useEffect(() => {
     let dead = false;
@@ -41,6 +45,10 @@ export function SettingsTab({ learner, list, onUpdate, onReload, onSwitch }: Set
       .overview(lid)
       .then((o) => !dead && setAdjustments(o.adjustments ?? []))
       .catch(() => !dead && setAdjustments([]));
+    learnersApi
+      .estimate(lid)
+      .then((e) => !dead && setEst(e))
+      .catch(() => !dead && setEst(null));
     return () => {
       dead = true;
     };
@@ -157,10 +165,7 @@ export function SettingsTab({ learner, list, onUpdate, onReload, onSwitch }: Set
               ))}
             </select>
           </label>
-          <label className="lr-check" title="模型整理还没有开放">
-            <input type="checkbox" checked={false} disabled readOnly />
-            自动整理记忆（需要模型，还没有开放）
-          </label>
+          <Consolidation settings={settings} est={est} onPatch={patchSettings} />
         </div>
       </Group>
 
@@ -488,5 +493,58 @@ function LearnerList({ list, current, onReload, onSwitch }: { list: Learner[]; c
         </div>
       )}
     </div>
+  );
+}
+
+/** The default daily cap of consolidation (LearnerSettings.daily_cap null): 0.5 yuan, or 100 000 wtok. */
+export const DEFAULT_CAP: Record<Cost['unit'], Cost> = { cny: { amount: 0.5, unit: 'cny' }, wtok: { amount: 100_000, unit: 'wtok' } };
+
+/** 「自动整理记忆」 (null = on when a model is configured) and the daily cap in the unit of the `task` model. */
+export function Consolidation({ settings, est, onPatch }: { settings: Partial<LearnerSettings>; est: ConsolidateEstimate | null; onPatch: (s: Partial<LearnerSettings>) => Promise<void> }) {
+  const hasModel = !!est && est.reason !== 'no_model';
+  const unit: Cost['unit'] = est?.cost?.unit ?? settings.daily_cap?.unit ?? 'cny';
+  // a cap saved in the other unit is not used by the server (it falls back to the default)
+  const cap = settings.daily_cap && settings.daily_cap.unit === unit ? settings.daily_cap : null;
+  const [draft, setDraft] = useState(cap ? String(capValue(cap)) : '');
+  useEffect(() => setDraft(cap ? String(capValue(cap)) : ''), [cap?.amount, cap?.unit]); // only when the saved cap changes
+  const why = !est ? '模型整理还没有开放' : hasModel ? '' : '需要在设置里配一个模型';
+  const save = (ev: FormEvent): void => {
+    ev.preventDefault();
+    const v = draft.trim() === '' ? null : Number(draft);
+    if (v !== null && !(Number.isFinite(v) && v >= 0)) return;
+    void onPatch({ daily_cap: v === null ? null : { amount: capAmount(v, unit), unit } });
+  };
+  return (
+    <>
+      <label className="lr-check" title={why || undefined}>
+        <input
+          type="checkbox"
+          checked={hasModel && (settings.auto_consolidate ?? true)}
+          disabled={!hasModel}
+          onChange={(e) => void onPatch({ auto_consolidate: e.target.checked })}
+          data-testid="auto-consolidate"
+        />
+        自动整理记忆（下课后空闲时，每天最多一次，只把新的记录交给你配的模型）{why && `：${why}`}
+      </label>
+      <form className="lr-cap" onSubmit={save}>
+        每天整理花费上限
+        <input
+          type="number"
+          min={0}
+          step={unit === 'cny' ? 0.1 : 1}
+          value={draft}
+          placeholder={String(capValue(DEFAULT_CAP[unit]))}
+          onChange={(e) => setDraft(e.target.value)}
+          aria-label="每天整理花费上限"
+          disabled={!hasModel}
+          data-testid="daily-cap"
+        />
+        {unit === 'cny' ? '元' : '万 token'}
+        <button type="submit" className="lc-secondary" disabled={!hasModel}>
+          保存
+        </button>
+        <small className="lr-why">空着就用缺省（{unit === 'cny' ? '0.5 元' : '10 万 token'}）</small>
+      </form>
+    </>
   );
 }

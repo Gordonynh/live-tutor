@@ -1,17 +1,18 @@
-// 「我的学习 → 记忆」 (docs/V10-ARCH.md §4.3, §4.5): the memory entries in their four sections, each with its source
-// badge and its citations as superscripts (a click lists what is cited). The learner can write an entry, change the
-// text or section of any (a changed entry becomes the learner's own), hide a rule entry (it stays hidden across
-// refreshes) and delete the others. Hidden entries are listed folded, with 「恢复」.
+// 「我的学习 → 记忆」 (docs/V10-ARCH.md §4.3, §4.5, §6): the memory entries in their four sections, each with its
+// source badge and its citations as superscripts (a click lists what is cited). The learner can write an entry, change
+// the text or section of any (a changed entry becomes the learner's own), hide a rule or model entry (it stays hidden
+// across refreshes, 「恢复」 brings it back) and delete the others.
 //
-// v1.0a: 「现在整理」 (the model pass, §6) is shown disabled with its reason; the run, its estimate and the
-// 「依据已删」 choice of an orphan entry come with v1.0b. `EntryRow` keeps a place for both: the header's `consolidate`
-// slot and the row's `status` (an orphan row gets the class `orphan` and, for now, only a remark).
-import { useEffect, useState, type FormEvent } from 'react';
-import type { ConsolidateEstimate, EntrySection, MemoryEntry } from '@lt/contracts';
+// v1.0b (docs/handoff/V10-C.md §2): 「现在整理」 asks for the estimate (allowed, or disabled with the server's reason),
+// starts one run, polls `/runs` until it is done / failed / cancelled (「取消」 while it runs) and reloads the entries;
+// an entry whose evidence was deleted (`orphan`, 「依据已删」) offers 「保留」 (it becomes the learner's own) and 「删除」.
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import type { ConsolidateEstimate, ConsolidateRun, EntrySection, MemoryEntry } from '@lt/contracts';
 import { ENTRY_TEXT_MAX } from '@lt/contracts';
+import { costText } from '../library/search';
 import { SECTIONS, SECTION_TEXT, SOURCE_TEXT, errorText, learnersApi, missing } from './api';
 
-/** Why 「现在整理」 cannot run (v1.0a: never; the reason the estimate gives when there is one). */
+/** Why 「现在整理」 cannot run: the estimate's reason (docs/handoff/V10-C.md §2); null = the tutor has no such route. */
 export function consolidateReason(est: ConsolidateEstimate | null): string {
   switch (est?.reason) {
     case 'no_model':
@@ -21,15 +22,33 @@ export function consolidateReason(est: ConsolidateEstimate | null): string {
     case 'budget':
       return '今天的整理花费到上限了。';
     case 'running':
-      return '正在整理。';
+      return '已经有一次整理在进行。';
     case 'paused':
-      return '「暂停记录」开着。';
+      return '正在暂停记录，不整理。';
     case 'lesson_open':
-      return '正在上课，课后再整理。';
+      return '正在上课，下课后再整理。';
+    case undefined:
+    case null:
+      return est ? '' : '模型整理还没有开放；统计生成的条目照常更新。';
     default:
-      return '模型整理还没有开放；统计生成的条目照常更新。';
+      return '现在不能整理。';
   }
 }
+
+/** What the button's caption says when it can run: how much is new and what one call costs. */
+export function estimateText(est: ConsolidateEstimate): string {
+  return `有 ${est.new_evidence} 条新记录${est.cost ? `，约 ${costText(est.cost)}` : ''}`;
+}
+
+/** The line after a run ended (no reason codes on the page). */
+export function runText(run: ConsolidateRun): string {
+  if (run.status === 'done') return run.ops?.length ? `整理好了：${run.ops.length} 处改动。` : '整理好了：这次没有要改的。';
+  if (run.status === 'cancelled') return '已取消，记忆没有改动。';
+  return '这次整理没有成功，记忆没有改动。';
+}
+
+const ended = (r: ConsolidateRun): boolean => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled';
+export const POLL_MS = 1500;
 
 /** Entries of one section: active and orphan first (newest first), hidden apart. */
 export function bySection(list: readonly MemoryEntry[]): Record<EntrySection, { shown: MemoryEntry[]; hidden: MemoryEntry[] }> {
@@ -38,33 +57,126 @@ export function bySection(list: readonly MemoryEntry[]): Record<EntrySection, { 
   return out;
 }
 
-export function MemoryTab({ learner }: { learner: string }) {
+export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; pollMs?: number }) {
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const [est, setEst] = useState<ConsolidateEstimate | null>(null);
+  const [run, setRun] = useState<ConsolidateRun | null>(null);
+  const [runNote, setRunNote] = useState('');
   const [error, setError] = useState('');
   /** the tutor has no entries routes yet (they come with the model pass): the tab says so instead of failing */
   const [noApi, setNoApi] = useState(false);
   const [section, setSection] = useState<EntrySection>('style');
   const [draft, setDraft] = useState('');
+  const alive = useRef(true);
   useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const loadEntries = useCallback(
+    (): Promise<void> =>
+      learnersApi
+        .entries(learner)
+        .then((l) => void (alive.current && setEntries(l)))
+        .catch((e) => {
+          if (!alive.current) return;
+          setEntries((l) => l ?? []);
+          if (missing(e)) setNoApi(true);
+          else setError(errorText(e));
+        }),
+    [learner],
+  );
+  const loadEstimate = useCallback(
+    (): Promise<ConsolidateEstimate | null> =>
+      learnersApi
+        .estimate(learner)
+        .then((e) => {
+          if (alive.current) setEst(e);
+          return e;
+        })
+        .catch(() => {
+          if (alive.current) setEst(null);
+          return null;
+        }),
+    [learner],
+  );
+
+  useEffect(() => {
+    setEntries(null);
+    setRun(null);
+    setRunNote('');
+    void loadEntries();
+    void loadEstimate().then((e) => {
+      // a run started elsewhere (another tab, the automatic one): follow it
+      if (e?.reason !== 'running') return;
+      learnersApi
+        .runs(learner)
+        .then((l) => {
+          const r = l.find((x) => !ended(x));
+          if (r && alive.current) setRun(r);
+        })
+        .catch(() => {});
+    });
+  }, [learner, loadEntries, loadEstimate]);
+
+  // poll the running run until it ends, then reload the entries and the estimate
+  const runId = run && !ended(run) ? run.id : null;
+  useEffect(() => {
+    if (!runId) return;
     let dead = false;
-    learnersApi
-      .entries(learner)
-      .then((l) => !dead && setEntries(l))
-      .catch((e) => {
-        if (dead) return;
-        setEntries([]);
-        if (missing(e)) setNoApi(true);
-        else setError(errorText(e));
-      });
-    learnersApi
-      .estimate(learner)
-      .then((e) => !dead && setEst(e))
-      .catch((e) => !dead && !missing(e) && setEst(null));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+      learnersApi
+        .runs(learner)
+        .then((l) => {
+          if (dead) return;
+          const r = l.find((x) => x.id === runId);
+          if (r && ended(r)) {
+            setRun(r);
+            setRunNote(runText(r));
+            void loadEntries();
+            void loadEstimate();
+          } else timer = setTimeout(tick, pollMs);
+        })
+        .catch(() => {
+          if (!dead) timer = setTimeout(tick, pollMs);
+        });
+    };
+    timer = setTimeout(tick, pollMs);
     return () => {
       dead = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [learner]);
+  }, [runId, learner, pollMs, loadEntries, loadEstimate]);
+
+  const startRun = (): void => {
+    setError('');
+    setRunNote('');
+    learnersApi
+      .consolidate(learner)
+      .then((r) => alive.current && setRun(r))
+      .catch((e) => {
+        if (!alive.current) return;
+        setError(errorText(e));
+        void loadEstimate();
+      });
+  };
+  const cancelRun = (): void => {
+    if (!runId) return;
+    learnersApi
+      .cancelRun(learner, runId)
+      .then((r) => {
+        if (!alive.current) return;
+        setRun(r);
+        if (ended(r)) {
+          setRunNote(runText(r));
+          void loadEstimate();
+        }
+      })
+      .catch((e) => alive.current && setError(errorText(e)));
+  };
 
   const put = (e: MemoryEntry): void => setEntries((l) => (l ? (l.some((x) => x.id === e.id) ? l.map((x) => (x.id === e.id ? e : x)) : [e, ...l]) : [e]));
   const act = async (fn: () => Promise<void>): Promise<void> => {
@@ -91,11 +203,20 @@ export function MemoryTab({ learner }: { learner: string }) {
       <div className="lr-tools">
         <p className="lib-remark lr-grow">每条记忆都写着依据；点上标看引用的记录。改过的条目算你自己写的，以后不会被自动改动。</p>
         <span className="lr-consolidate">
-          <button type="button" className="lc-secondary" disabled aria-describedby="lr-cons-why" data-testid="consolidate">
-            现在整理
-          </button>
-          <small id="lr-cons-why" className="lr-why">
-            {consolidateReason(est)}
+          {runId ? (
+            <span className="lr-running" data-testid="consolidate-running">
+              <span className="lib-remark">正在整理…</span>
+              <button type="button" className="lc-secondary" onClick={cancelRun} data-testid="consolidate-cancel">
+                取消
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="lc-secondary" disabled={!est?.allowed} onClick={startRun} aria-describedby="lr-cons-why" data-testid="consolidate">
+              现在整理
+            </button>
+          )}
+          <small id="lr-cons-why" className="lr-why" data-testid="consolidate-why">
+            {runNote || (runId ? '整理在后台进行，可以离开这一页。' : est?.allowed ? estimateText(est) : consolidateReason(est))}
           </small>
         </span>
       </div>
@@ -130,6 +251,7 @@ export function MemoryTab({ learner }: { learner: string }) {
                   entry={e}
                   onSave={(text, sec) => act(async () => put(await learnersApi.patchEntry(learner, e.id, { text, section: sec })))}
                   onHide={() => act(async () => put(await learnersApi.patchEntry(learner, e.id, { status: 'hidden' })))}
+                  onKeep={() => act(async () => put(await learnersApi.patchEntry(learner, e.id, { status: 'active' })))}
                   onDelete={() =>
                     act(async () => {
                       await learnersApi.removeEntry(learner, e.id);
@@ -166,9 +288,11 @@ export interface EntryRowProps {
   onSave: (text: string, section: EntrySection) => Promise<void>;
   onHide: () => Promise<void>;
   onDelete: () => Promise<void>;
+  /** 「依据已删」 → 「保留」: the entry becomes the learner's own (PATCH status active) */
+  onKeep?: () => Promise<void>;
 }
 
-export function EntryRow({ entry, onSave, onHide, onDelete }: EntryRowProps) {
+export function EntryRow({ entry, onSave, onHide, onDelete, onKeep }: EntryRowProps) {
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(entry.text);
@@ -213,8 +337,18 @@ export function EntryRow({ entry, onSave, onHide, onDelete }: EntryRowProps) {
             </button>
           </sup>
         ))}
-        {entry.status === 'orphan' && <small className="lr-why">依据已删</small>}
       </span>
+      {entry.status === 'orphan' ? (
+        <span className="lr-actions lr-orphan" data-testid="orphan">
+          <small className="lr-why">依据已删：留着就算你自己写的</small>
+          <button type="button" className="lib-link" onClick={() => void onKeep?.()}>
+            保留
+          </button>
+          <button type="button" className="lib-link danger" onClick={() => void onDelete()}>
+            删除
+          </button>
+        </span>
+      ) : (
       <span className="lr-actions">
         <button
           type="button"
@@ -227,16 +361,18 @@ export function EntryRow({ entry, onSave, onHide, onDelete }: EntryRowProps) {
         >
           改
         </button>
-        {entry.source === 'rule' ? (
+        {entry.source !== 'user' && (
           <button type="button" className="lib-link" onClick={() => void onHide()}>
             隐藏
           </button>
-        ) : (
+        )}
+        {entry.source !== 'rule' && (
           <button type="button" className="lib-link danger" onClick={() => void onDelete()}>
             删除
           </button>
         )}
       </span>
+      )}
       {open !== null && refs[open] && (
         <div className="lr-refs">
           {refs.map((r, i) => (
