@@ -20,6 +20,12 @@
 pnpm test                            # 名表检查 + 契约新鲜度 + 精确档金样（p01–p06 与 v0.6 时间基线逐字节比）+ p08/p09、p10/s08、p11 金样新鲜度 + 全部 pytest（两个环境，含 v0.5 的 12 道评测题）+ tsc + vitest
 scripts/py python scripts/check-names.py   # 只跑名表检查（见 docs/MVP-ARCH.md §11）
 pnpm test:e2e                        # Playwright（本机 Chrome），97 条（v0.8 的真栈用例要先 scripts/py tutor-prep p10 --tts silent、p11 同；v0.6 的验收 10 和 v0.7 的流式识别要先 scripts/py tutor-prep p03-poll --tts silent；v0.7 的假麦克风放 fixtures/audio 里本机 say 合成的成人语音，这些片段不入库，测试前自动在本机生成，只能在 macOS 上生成）；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series（见下），否则这些用例 skip
+# 另起一套自己的栈跑 e2e（不碰开发用的 5273 / 7860 / 7862 和 data/）：临时数据目录 + 另外的端口
+#   LT_DATA_DIR=/tmp/lt-e2e LT_TTS=silent scripts/py-ingest uvicorn ingest.app:app --port 7962
+#   LT_DATA_DIR=/tmp/lt-e2e LT_TTS=silent LT_INGEST_URL=http://127.0.0.1:7962 scripts/py uvicorn tutor.app:app --port 7960
+#   LT_WEB_PORT=5373 LT_TUTOR_URL=http://127.0.0.1:7960 pnpm --filter web exec vite --bypass-lock
+#   LT_E2E_BASE_URL=http://127.0.0.1:5373 pnpm --filter web exec playwright test library library-b chat
+#   （要先 LT_DATA_DIR=/tmp/lt-e2e scripts/py tutor-prep p01 --tts silent 备好样例课，p02–p06 同）
 scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key；场景可以逗号连写，按题目原文分派（v0.5 的场景见 tutor/testing/scenarios_v05.py）
 scripts/py python fixtures/tools/golden_check.py check      # 精确档回归：p01–p06 与 v0.6 时间基线逐字节相同；--mask-timing 去掉 Op.t / Op.dur 后与 v0.4 基线比（内容不变）；timing-diff 列出每个动作的时间变化
 scripts/py python fixtures/tools/vet_report.py run          # v0.5 评测：12 道通用档题过真实备课管道，统计已核验 / 未核验和讲稿里每个数的来路
