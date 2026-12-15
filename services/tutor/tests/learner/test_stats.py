@@ -153,12 +153,42 @@ def test_states(ldb, lid):
                               now=NOW)
 
     assert st(graded=2, mastery=0.5) == "weak"
-    assert stats.state_of({"graded": 1, "mastery": 0.5, "asks_30d": 3, "risk": 0, "due_at": None}, 2, now=NOW) == "maybe_weak"
-    assert stats.state_of({"graded": 1, "mastery": 0.5, "asks_30d": 3, "risk": 0, "due_at": None}, 1, now=NOW) == "ok"
+    # maybe_weak: >= 2 asks in 30 days and >= 1.5 asks per lesson on the topic in the same window
+    asked = lambda asks, lessons, graded=1, mastery=0.5: stats.state_of(  # noqa: E731
+        {"graded": graded, "mastery": mastery, "asks_30d": asks, "risk": 0, "due_at": None}, lessons, now=NOW)
+    assert asked(3, 2) == "maybe_weak" and asked(2, 1) == "maybe_weak" and asked(2, 0) == "maybe_weak"
+    assert asked(3, 3) == "ok"  # one ask per lesson: an ordinary pace of questions
+    assert asked(1, 0) == "ok"  # one ask is not evidence
+    assert asked(6, 1, graded=2, mastery=0.7) == "ok"  # with graded evidence the checks decide
     assert st(graded=3, mastery=0.9, risk=0.6) == "due"
     assert st(graded=3, mastery=0.9, risk=0.1, due_at=NOW - 1) == "due"
     assert st(graded=3, mastery=0.9, risk=0.1, due_at=NOW + 1) == "mastered"
     assert st(graded=2, mastery=0.9, risk=0.1, due_at=NOW + 1) == "ok"
+
+
+def test_a_forgotten_topic_is_due_not_weak(ldb, lid):
+    """Low mastery on a topic whose graded evidence once showed it known (>= 2 rows at mastery >= 0.8) is forgetting:
+    ``due`` (a review), not ``weak`` (a gap). The same failures without that history are ``weak``."""
+    t0 = NOW - 60 * DAY
+    with ldb.connect() as conn:
+        for k in range(2):
+            check(conn, lid, t0 + k * DAY, topics=(("math.a", 1.0),))
+        for k in range(3):
+            check(conn, lid, NOW - 5 * DAY + k * 60, "reveal", topics=(("math.a", 1.0),))
+            check(conn, lid, NOW - 5 * DAY + k * 60, "reveal", topics=(("math.b", 1.0),))
+        stats.rebuild(conn, lid, now=NOW)
+        got = {s.topic_id: s for s in stats.topic_stats(conn, lid, now=NOW)}
+        assert got["math.a"].mastery < stats.WEAK_BELOW and got["math.b"].mastery < stats.WEAK_BELOW
+        assert (got["math.a"].state, got["math.b"].state) == ("due", "weak")
+        assert stats.known_before(conn, lid, ["math.a", "math.b"]) == {"math.a"}
+        assert stats.topic_stat(conn, lid, "math.a", now=NOW).state == "due"
+        assert [s.topic_id for s in stats.weak(conn, lid, now=NOW)] == ["math.b"]
+        # the history survives the retention fold (the newest five qualities stay in base_json)
+        stats.fold_ids(conn, lid, [r[0] for r in conn.execute(
+            "SELECT id FROM evidence WHERE learner_id = ? AND ts < ?", (lid, t0 + 2 * DAY))])
+        conn.execute("DELETE FROM evidence WHERE learner_id = ? AND ts < ?", (lid, t0 + 2 * DAY))
+        stats.rebuild(conn, lid, now=NOW)
+        assert stats.topic_stat(conn, lid, "math.a", now=NOW).state == "due"
 
 
 def test_delete_recomputes_updates_rule_entries_and_orphans(ldb, lid):

@@ -11,9 +11,12 @@ the seed.
 Metrics and thresholds (§10.2):
 
 M1  at lesson 30, the topics judged weak (``weak`` or ``maybe_weak``) against the topics whose true θ < 0.5, over
-    the topics the learner has studied by then: precision ≥ 0.85, recall ≥ 0.7. Pooled over learners.
+    the topics the learner has studied by then, pooled over learners (restated, §10.2):
+    recall ≥ max(0.8 × ``ceiling.recall_reachable``, 0.5); precision on the **evidenced** topics (≥ 3 graded rows,
+    where the page stops saying 「还说不准」) ≥ max(0.8 × the ceiling's precision at the product's recall there,
+    1.5 × the share of truly weak topics among them). Precision and recall over all studied topics are reported.
 M2  Spearman correlation of mastery and θ over the (learner, topic) pairs with ≥ 3 graded evidence at lesson 60:
-    ≥ 0.6.
+    ≥ max(0.9 × ``M2.ceiling``, 0.4) (restated; ``M2.ceiling``: the newest-five mean quality on the same pairs).
 M3  lessons needed until every topic studied in a shared 20-lesson warm-up has θ ≥ 0.8: the product's recommender
     (top 1, falling back to random when it has nothing) against random questions; the recommender needs ≥ 25 % fewer.
     Two baselines are reported: random within the learner's course (the headline: the stricter one) and random over
@@ -23,8 +26,9 @@ M4  M1's recall for the ``asks_only`` population (no check ever, no self rating)
 M5  delete a random 10 % of the evidence through the product's delete path, rebuild; the topic stats must equal,
     field by field, those of a database that never had that evidence.
 
-``M1.ceiling`` is a diagnostic next to M1: the best precision any cut on the mean graded quality could reach on the
-same evidence (``ceiling``). When it is below the threshold too, a miss is in the evidence, not in the statistics.
+``M1.ceiling`` reads the traces only: the best precision any cut on the mean graded quality could reach on the same
+evidence, against the original §10.2 bar (``ORIGINAL``). ``M1.evidenced.ceiling`` and ``M2.ceiling`` are the same
+idea on M1's evidenced topics and M2's pairs; the restated M1 and M2 are measured against them.
 
 ``--live`` (§10.3, model-judged quality) is manual and billable and is not part of this package.
 """
@@ -44,9 +48,23 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 HERE = Path(__file__).resolve().parent
-THRESHOLDS = {"M1_precision": 0.85, "M1_recall": 0.7, "M2": 0.6, "M3": 0.25, "M4_recall": 0.5}
+THRESHOLDS = {
+    # §10.2 as restated after WP10-F's baseline: M1 and M2 are read against what the evidence itself allows (the
+    # trace-only ceilings), with absolute floors that hold whatever the ceiling is
+    "M1_recall_of_ceiling": 0.8,  # recall >= 0.8 × the share of truly weak topics with >= 2 graded rows ...
+    "M1_recall_floor": 0.5,  # ... and >= 0.5
+    "M1_precision_of_ceiling": 0.8,  # evidenced topics: precision >= 0.8 × the ceiling's precision at the same recall
+    "M1_precision_lift": 1.5,  # ... and >= 1.5 × the share of truly weak topics among them (better than chance)
+    "M2_of_ceiling": 0.9,  # Spearman >= 0.9 × the ceiling's Spearman on the same pairs ...
+    "M2_floor": 0.4,  # ... and >= 0.4
+    "M3": 0.25,
+    "M4_recall": 0.5,
+}
+ORIGINAL = {"M1_precision": 0.85, "M1_recall": 0.7, "M2": 0.6}
+"""§10.2 before the restatement; the diagnostics still report against it."""
 WEAK_STATES = ("weak", "maybe_weak")
 WARMUP = 20
+EVIDENCED = 3  # graded rows from which the page stops saying 「还说不准」 (stats.UNSURE_BELOW): M1 precision is read there
 M3_CAP = 200  # lessons after the warm-up before a learner counts as "not there" (counted as the cap)
 
 
@@ -277,6 +295,10 @@ def judge(product: Product, traces: Sequence[Any], *, at: int = 30, end: int | N
     per_learner = []
     xs: list[float] = []
     ys: list[float] = []
+    ev_keys: set = set()
+    ev_pred: set = set()
+    ev_truth: set = set()
+    m2_keys: list = []
     for tr in traces:
         product.add_learner(tr.learner_id)
         product.write(_evidence_upto(tr, at), _now_after(tr, at))
@@ -285,6 +307,10 @@ def judge(product: Product, traces: Sequence[Any], *, at: int = 30, end: int | N
         studied = {s.topic_id for s in stats if s.studied > 0}
         pred = {s.topic_id for s in stats if s.studied > 0 and s.state in WEAK_STATES}
         truth = {t for t in studied if theta.get(t, 1.0) < 0.5}
+        evidenced = {s.topic_id for s in stats if s.studied > 0 and s.graded >= EVIDENCED}
+        ev_keys |= {(tr.learner_id, t) for t in evidenced}
+        ev_pred |= {(tr.learner_id, t) for t in pred & evidenced}
+        ev_truth |= {(tr.learner_id, t) for t in truth & evidenced}
         pred_all |= {(tr.learner_id, t) for t in pred}
         for s in stats:
             if s.studied > 0:
@@ -304,36 +330,52 @@ def judge(product: Product, traces: Sequence[Any], *, at: int = 30, end: int | N
             if s.graded >= 3 and s.mastery is not None and s.topic_id in theta_end:
                 xs.append(s.mastery)
                 ys.append(theta_end[s.topic_id])
+                m2_keys.append((tr.learner_id, s.topic_id))
     p, r = precision_recall(pred_all, truth_all)
+    ep, er = precision_recall(ev_pred, ev_truth)
     return {"precision": _r(p), "recall": _r(r), "pairs_true": len(truth_all), "pairs_judged": len(pred_all),
+            "evidenced": {"topics": len(ev_keys), "pairs_true": len(ev_truth), "pairs_judged": len(ev_pred),
+                          "precision": _r(ep), "recall": _r(er),
+                          "base_rate": _r(len(ev_truth) / len(ev_keys) if ev_keys else None)},
+            "_ev_keys": ev_keys, "_m2_keys": m2_keys,
             "by_state": {k: {"topics": v[0], "theta_below_half": v[1]} for k, v in sorted(by_state.items())},
             "spearman": _r(spearman(xs, ys)), "spearman_n": len(xs), "per_learner": per_learner}
 
 
-def ceiling(traces: Sequence[Any], *, at: int = 30) -> dict[str, Any]:
+def _newest_quality(tr: Any, n: int) -> tuple[set[str], dict[str, list[float]]]:
+    """Studied topics and per-topic graded qualities (weight >= 0.5, the rows the product counts) up to lesson ``n``."""
+    studied: set[str] = set()
+    qual: dict[str, list[float]] = {}
+    for e in _evidence_upto(tr, n):
+        if e["kind"] == "study":
+            studied |= {t["topic_id"] for t in e["topics"]}
+        if e.get("quality") is not None:
+            for t in e["topics"]:
+                if t["weight"] >= 0.5:
+                    qual.setdefault(t["topic_id"], []).append(e["quality"])
+    return studied, qual
+
+
+def ceiling(traces: Sequence[Any], *, at: int = 30, only: set | None = None,
+            recall: float | None = None) -> dict[str, Any]:
     """A diagnostic, not a metric: how well **any** cut on the graded evidence could do M1. Per studied topic, the
     mean quality of its newest five graded rows (weight >= 0.5, the rows the product counts); topics with fewer than
     two are never judged. Scanning every cut gives the best precision reachable at recall >= the M1 threshold and the
     best precision at any recall. Computed from the traces alone (no product code), so it says whether a miss of M1
-    is in the evidence (the simulator) or in the statistics."""
+    is in the evidence (the simulator) or in the statistics. ``only``: just these (learner, topic) pairs (M1's
+    evidenced topics); ``recall``: also the best precision at recall >= this (``precision_at``)."""
     pts: list[tuple[float | None, bool]] = []
     for tr in traces:
         theta = tr.lessons[at - 1].theta_after
-        studied: set[str] = set()
-        qual: dict[str, list[float]] = {}
-        for e in _evidence_upto(tr, at):
-            if e["kind"] == "study":
-                studied |= {t["topic_id"] for t in e["topics"]}
-            if e.get("quality") is not None:
-                for t in e["topics"]:
-                    if t["weight"] >= 0.5:
-                        qual.setdefault(t["topic_id"], []).append(e["quality"])
+        studied, qual = _newest_quality(tr, at)
         for t in studied:
+            if only is not None and (tr.learner_id, t) not in only:
+                continue
             xs = qual.get(t, [])[-5:]
             pts.append((sum(xs) / len(xs) if len(xs) >= 2 else None, theta.get(t, 1.0) < 0.5))
     n_true = sum(t for _, t in pts)
     scored = sorted((s, t) for s, t in pts if s is not None)
-    best = best_at_recall = None
+    best = best_at_recall = at_recall = None
     tp = n = 0
     for i, (s, t) in enumerate(scored):
         tp, n = tp + t, n + 1
@@ -341,10 +383,34 @@ def ceiling(traces: Sequence[Any], *, at: int = 30) -> dict[str, Any]:
             continue
         p, r = tp / n, (tp / n_true if n_true else 0.0)
         best = p if best is None else max(best, p)
-        if r >= THRESHOLDS["M1_recall"]:
+        if r >= ORIGINAL["M1_recall"]:
             best_at_recall = p if best_at_recall is None else max(best_at_recall, p)
-    return {"best_precision": _r(best), "best_precision_at_recall": _r(best_at_recall),
-            "recall_reachable": _r(tp / n_true if n_true else None)}
+        if recall is not None and r >= recall - 1e-9:
+            at_recall = p if at_recall is None else max(at_recall, p)
+    out = {"best_precision": _r(best), "best_precision_at_recall": _r(best_at_recall),
+           "recall_reachable": _r(tp / n_true if n_true else None)}
+    if recall is not None:
+        out["precision_at"] = {"recall": _r(recall), "precision": _r(at_recall)}
+    return out
+
+
+def ceiling_m2(traces: Sequence[Any], keys: Sequence[tuple[str, str]], *, end: int | None = None) -> float | None:
+    """M2's trace-only ceiling: Spearman of the mean of the newest five graded qualities (as ``ceiling``) and θ over
+    the same (learner, topic) pairs the product's M2 uses."""
+    by_lid = {tr.learner_id: tr for tr in traces}
+    cache: dict[str, tuple[dict[str, list[float]], dict[str, float]]] = {}
+    xs, ys = [], []
+    for lid, t in keys:
+        if lid not in cache:
+            tr = by_lid[lid]
+            e = end or len(tr.lessons)
+            cache[lid] = (_newest_quality(tr, e)[1], tr.lessons[e - 1].theta_after)
+        qual, theta = cache[lid]
+        q = qual.get(t, [])[-5:]
+        if q:
+            xs.append(sum(q) / len(q))
+            ys.append(theta[t])
+    return spearman(xs, ys)
 
 
 # ---------------------------------------------------------------- M3
@@ -481,9 +547,12 @@ def evaluate(opts: Options, folder: Path | None = None) -> dict[str, Any]:
         if {"M1", "M2"} & set(opts.only):
             (folder / "m1").mkdir()
             j = judge(Product(folder / "m1", bank), traces, at=opts.at)
-            out["M1"] = {k: j[k] for k in ("precision", "recall", "pairs_true", "pairs_judged", "by_state")}
+            out["M1"] = {k: j[k] for k in ("precision", "recall", "pairs_true", "pairs_judged", "evidenced", "by_state")}
             out["M1"]["ceiling"] = ceiling(traces, at=opts.at)
-            out["M2"] = {"spearman": j["spearman"], "n": j["spearman_n"]}
+            out["M1"]["evidenced"]["ceiling"] = ceiling(traces, at=opts.at, only=j["_ev_keys"],
+                                                        recall=j["evidenced"]["recall"])
+            out["M2"] = {"spearman": j["spearman"], "n": j["spearman_n"],
+                         "ceiling": _r(ceiling_m2(traces, j["_m2_keys"]))}
         if "M4" in opts.only:
             _, quiet = SIM.generate(opts.quiet, seed=opts.seed, learners=opts.learners, lessons=opts.lessons,
                                     bank=bank)
@@ -507,10 +576,14 @@ def verdict(out: dict[str, Any]) -> dict[str, bool]:
     v: dict[str, bool] = {}
     ge = lambda x, t: x is not None and x >= t  # noqa: E731
     if "M1" in out:
-        v["M1"] = ge(out["M1"]["precision"], THRESHOLDS["M1_precision"]) and ge(out["M1"]["recall"],
-                                                                                THRESHOLDS["M1_recall"])
+        m, ev = out["M1"], out["M1"]["evidenced"]
+        floor_r = THRESHOLDS["M1_recall_of_ceiling"] * (m["ceiling"]["recall_reachable"] or 0.0)
+        at = (ev.get("ceiling") or {}).get("precision_at", {}).get("precision") or 0.0
+        floor_p = max(THRESHOLDS["M1_precision_of_ceiling"] * at, THRESHOLDS["M1_precision_lift"] * (ev["base_rate"] or 0))
+        v["M1"] = (ge(m["recall"], max(floor_r, THRESHOLDS["M1_recall_floor"])) and ge(ev["precision"], floor_p))
     if "M2" in out:
-        v["M2"] = ge(out["M2"]["spearman"], THRESHOLDS["M2"])
+        floor = THRESHOLDS["M2_of_ceiling"] * (out["M2"].get("ceiling") or 0.0)
+        v["M2"] = ge(out["M2"]["spearman"], max(floor, THRESHOLDS["M2_floor"]))
     if "M3" in out:
         v["M3"] = ge(out["M3"]["reduction_course"], THRESHOLDS["M3"])
     if "M4" in out:

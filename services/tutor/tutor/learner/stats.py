@@ -54,7 +54,9 @@ MASTERY_MIN_WEIGHT = 0.5
 SELF_QUALITY = {"understood": 0.7, "unsure": 0.2, "known": 0.8}
 """Quality of a ``self`` row when the writer left ``quality`` empty."""
 WEAK_MIN_GRADED, WEAK_BELOW = 2, 0.6
-MAYBE_WEAK_ASKS, MAYBE_WEAK_QUESTIONS = 3, 2
+MAYBE_WEAK_ASKS, MAYBE_WEAK_RATE = 2, 1.5
+"""maybe_weak (fewer than ``WEAK_MIN_GRADED`` graded rows): at least ``MAYBE_WEAK_ASKS`` asks on the topic in the last
+30 days and at least ``MAYBE_WEAK_RATE`` asks per lesson on it in the same window (§4.2)."""
 DUE_RISK = 0.5
 MASTERED_MIN_GRADED, MASTERED_AT = 3, 0.8
 UNSURE_BELOW = 3
@@ -380,18 +382,60 @@ def topic_subject(tid: str) -> str | None:
     return head if head in ("math", "physics", "chem", "bio") else None
 
 
-def state_of(row: dict[str, Any] | sqlite3.Row, ask_questions: int = 0, *, now: float) -> str:
-    """The verdict on a topic (§4.2): weak > maybe_weak > due > mastered > ok."""
+def state_of(row: dict[str, Any] | sqlite3.Row, lessons_30d: int = 0, *, now: float, was_known: bool = False) -> str:
+    """The verdict on a topic (§4.2): weak > maybe_weak > due > mastered > ok. ``lessons_30d``: ``study`` rows on the
+    topic in the last 30 days (``window_lessons``), the denominator of the ask rate. ``was_known``: the topic's graded
+    evidence once showed it known (``known_before``); low mastery on such a topic is forgetting — ``due``, a review —
+    not ``weak``."""
     graded, mastery = row["graded"] or 0, row["mastery"]
     if graded >= WEAK_MIN_GRADED and mastery is not None and mastery < WEAK_BELOW:
-        return "weak"
-    if graded < WEAK_MIN_GRADED and (row["asks_30d"] or 0) >= MAYBE_WEAK_ASKS and ask_questions >= MAYBE_WEAK_QUESTIONS:
+        return "due" if was_known else "weak"
+    asks = row["asks_30d"] or 0
+    if graded < WEAK_MIN_GRADED and asks >= MAYBE_WEAK_ASKS and asks >= MAYBE_WEAK_RATE * max(1, lessons_30d):
         return "maybe_weak"
     if (row["risk"] is not None and row["risk"] >= DUE_RISK) or (row["due_at"] is not None and now >= row["due_at"]):
         return "due"
     if graded >= MASTERED_MIN_GRADED and mastery is not None and mastery >= MASTERED_AT:
         return "mastered"
     return "ok"
+
+
+def _low(r: sqlite3.Row) -> bool:
+    return (r["graded"] or 0) >= WEAK_MIN_GRADED and r["mastery"] is not None and r["mastery"] < WEAK_BELOW
+
+
+def known_before(conn: sqlite3.Connection, lid: str, topics: Iterable[str]) -> set[str]:
+    """Of ``topics``, those whose graded evidence (with the qualities folded into ``base_json``) once reached mastery
+    ``MASTERED_AT`` over at least ``WEAK_MIN_GRADED`` rows: the learner showed they could do it, so a later run of
+    failures is forgetting (a review), not a gap (§4.2)."""
+    topics = sorted(set(topics))
+    if not topics:
+        return set()
+    quals: dict[str, list[float]] = {}
+    for r in conn.execute(f"SELECT topic_id, base_json FROM topic_stats WHERE learner_id = ? AND topic_id IN "
+                          f"({','.join('?' * len(topics))})", (lid, *topics)):
+        base = json.loads(r["base_json"] or "{}")
+        quals[r["topic_id"]] = [float(base[f"q{i}"]) for i in range(_HISTORY) if base.get(f"q{i}") is not None]
+    out = {t for t, hist in quals.items() if len(hist) >= WEAK_MIN_GRADED and compute_mastery(hist) >= MASTERED_AT}
+    rows = conn.execute(_EV_BY_TOPIC_SQL.format(marks=",".join("?" * len(topics))) + " AND e.kind IN ('check', 'self')",
+                        (lid, *topics)).fetchall()
+    for r in sorted(rows, key=lambda r: (r["ts"], r["seq"] or 0)):
+        q = quality_of(r["kind"], r["outcome"], r["quality"])
+        t = r["topic_id"]
+        if q is None or r["weight"] < MASTERY_MIN_WEIGHT or t in out:
+            continue
+        hist = quals.setdefault(t, [])
+        hist.append(q)
+        if len(hist) >= WEAK_MIN_GRADED and compute_mastery(hist) >= MASTERED_AT:
+            out.add(t)
+    return out
+
+
+def window_lessons(conn: sqlite3.Connection, lid: str, *, now: float) -> dict[str, int]:
+    """``study`` rows of the last 30 days, per topic (any tag weight, like ``asks_30d``)."""
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT et.topic_id, COUNT(*) FROM evidence e JOIN evidence_topic et ON et.evidence_id = e.id "
+        "WHERE e.learner_id = ? AND e.kind = 'study' AND e.ts >= ? GROUP BY et.topic_id", (lid, now - WINDOW_S))}
 
 
 def ask_questions(conn: sqlite3.Connection, lid: str, *, now: float) -> dict[str, int]:
@@ -412,12 +456,12 @@ def check_counts(conn: sqlite3.Connection, lid: str, *, since: float | None = No
     return {r[0]: (r[1], r[2] or 0) for r in conn.execute(sql + " GROUP BY et.topic_id", args)}
 
 
-def _stat(r: sqlite3.Row, asked: int, now: float) -> TopicStat:
+def _stat(r: sqlite3.Row, lessons_30d: int, now: float, was_known: bool = False) -> TopicStat:
     return TopicStat(topic_id=r["topic_id"], name=topic_name(r["topic_id"]), subject=topic_subject(r["topic_id"]),
                      studied=r["studied"], lessons=r["lessons"], listen_ms=r["listen_ms"], graded=r["graded"],
                      mastery=_unit(r["mastery"]), risk=_unit(r["risk"]), due_at=r["due_at"], asks_30d=r["asks_30d"],
                      replays_30d=r["replays_30d"], skips=r["skips"], last_ts=r["last_ts"],
-                     state=state_of(r, asked, now=now))
+                     state=state_of(r, lessons_30d, now=now, was_known=was_known))
 
 
 def _unit(v: float | None) -> float | None:
@@ -432,9 +476,10 @@ def topic_stats(conn: sqlite3.Connection, lid: str, *, now: float | None = None,
     now = time.time() if now is None else now
     if fresh:
         ensure_fresh(conn, lid, now=now)
-    asked = ask_questions(conn, lid, now=now)
-    out = [_stat(r, asked.get(r["topic_id"], 0), now)
-           for r in conn.execute("SELECT * FROM topic_stats WHERE learner_id = ?", (lid,))]
+    recent = window_lessons(conn, lid, now=now)
+    rows = conn.execute("SELECT * FROM topic_stats WHERE learner_id = ?", (lid,)).fetchall()
+    known = known_before(conn, lid, [r["topic_id"] for r in rows if _low(r)])
+    out = [_stat(r, recent.get(r["topic_id"], 0), now, r["topic_id"] in known) for r in rows]
     if subject is not None:
         out = [s for s in out if s.subject == subject]
     out.sort(key=lambda s: (STATE_ORDER[s.state], -(s.last_ts or 0), s.topic_id))
@@ -447,7 +492,10 @@ def topic_stat(conn: sqlite3.Connection, lid: str, tid: str, *, now: float | Non
     r = conn.execute("SELECT * FROM topic_stats WHERE learner_id = ? AND topic_id = ?", (lid, tid)).fetchone()
     if r is None:
         return None
-    return _stat(r, ask_questions(conn, lid, now=now).get(tid, 0), now)
+    n = conn.execute("SELECT COUNT(*) FROM evidence e JOIN evidence_topic et ON et.evidence_id = e.id WHERE "
+                     "e.learner_id = ? AND et.topic_id = ? AND e.kind = 'study' AND e.ts >= ?",
+                     (lid, tid, now - WINDOW_S)).fetchone()[0]
+    return _stat(r, n, now, _low(r) and tid in known_before(conn, lid, [tid]))
 
 
 def weak(conn: sqlite3.Connection, lid: str, *, now: float | None = None, limit: int | None = None) -> list[TopicStat]:

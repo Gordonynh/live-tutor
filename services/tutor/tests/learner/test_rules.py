@@ -42,11 +42,12 @@ def entries(conn, lid) -> dict[str, sqlite3.Row]:
 def test_every_rule(env):
     db, lid = env
     with db.connect() as conn:
-        for k in range(6):  # 6 lessons: ask 1 idea question each, 1.25x, read skipped in 3, a timeout in 5
+        for k in range(6):  # 6 lessons: 2 idea asks in the first 3, 1 in the rest, 1.25x, read skipped in 3, 5 timeouts
             cid = f"c{k}"
             t = NOW - (6 - k) * DAY
             add(conn, lid, "study", t, qid=k, cid=cid)
-            add(conn, lid, "ask", t + 10, qid=k, cid=cid, stanza_kind="idea")
+            for j in range(2 if k < 3 else 1):
+                add(conn, lid, "ask", t + 10 + j, qid=k, cid=cid, stanza_kind="idea")
             add(conn, lid, "play", t + 20, qid=k, cid=cid, data={"rate": 1.25, "read_skipped": k >= 3})
             add(conn, lid, "check", t + 30, qid=k, cid=cid, outcome="timeout" if k else "reveal",
                 quality=0.1 if k else 0.0)
@@ -56,8 +57,8 @@ def test_every_rule(env):
     assert counts == {"added": 6, "updated": 0, "deleted": 0}
     text = {k: (r["section"], r["text"]) for k, r in got.items()}
     assert text["checks:math.a"] == ("stuck", "『math.a』：近 30 天检查题 6 次对 0 次")
-    assert text["asks:math.a"] == ("stuck", "『math.a』：近 30 天问了 6 次（6 道题）")
-    assert text["ask_stanza"] == ("habits", "常在思路段打断提问（近 6 节课 6 次）")
+    assert text["asks:math.a"] == ("stuck", "『math.a』：近 30 天 6 节课问了 9 次")
+    assert text["ask_stanza"] == ("habits", "常在思路段打断提问（近 6 节课 9 次）")
     assert text["rate"] == ("habits", "常用 1.25 倍速")
     assert text["read_skip"] == ("habits", "近 5 节课 3 次跳过读题段")
     assert text["poll_timeout"] == ("habits", "近 7 次检查题 5 次没来得及作答")

@@ -5,7 +5,7 @@ evidence, ``source = 'rule'``, one per stable ``rule_key``.
 rule_key                  section   text (when)
 ========================  ========  =====================================================================
 ``checks:<topic>``        stuck     『二面角』：近 30 天检查题 4 次对 1 次 (≥ 2 graded checks, < 60 % right)
-``asks:<topic>``          stuck     『二面角』：近 30 天问了 5 次（3 道题） (≥ 3 asks on ≥ 2 questions)
+``asks:<topic>``          stuck     『二面角』：近 30 天 2 节课问了 5 次 (≥ 2 asks, ≥ 1.5 per lesson: maybe_weak)
 ``ask_stanza``            habits    常在思路段打断提问（近 10 节课 7 次） (≥ 5 asks in one stanza kind, ≥ half)
 ``rate``                  habits    常用 1.25 倍速 (≥ 3 of the newest 5 plays at one rate other than 1)
 ``read_skip``             habits    近 5 节课 3 次跳过读题段
@@ -69,10 +69,11 @@ def desired(conn: sqlite3.Connection, lid: str, *, now: float) -> dict[str, tupl
         if len(rows) >= CHECKS_MIN and right / len(rows) < CHECKS_RIGHT_BELOW:
             out[f"checks:{tid}"] = ("stuck", f"『{stats.topic_name(tid)}』：近 30 天检查题 {len(rows)} 次对 {right} 次",
                                     _refs([i for i, _ in rows], tid))
+    lessons = stats.window_lessons(conn, lid, now=now) if asks else {}
     for tid, rows in asks.items():
-        qs = {q for _, q in rows if q is not None}
-        if len(rows) >= stats.MAYBE_WEAK_ASKS and len(qs) >= stats.MAYBE_WEAK_QUESTIONS:
-            out[f"asks:{tid}"] = ("stuck", f"『{stats.topic_name(tid)}』：近 30 天问了 {len(rows)} 次（{len(qs)} 道题）",
+        n = max(1, lessons.get(tid, 0))
+        if len(rows) >= stats.MAYBE_WEAK_ASKS and len(rows) >= stats.MAYBE_WEAK_RATE * n:
+            out[f"asks:{tid}"] = ("stuck", f"『{stats.topic_name(tid)}』：近 30 天 {n} 节课问了 {len(rows)} 次",
                                   _refs([i for i, _ in rows], tid))
     # the stanza kind most questions are asked in, over the newest lessons
     conns = [r[0] for r in conn.execute(

@@ -104,18 +104,25 @@ def test_recommendations_follow_the_rules(ldb, lib):
     lid = ldb.default_learner_id()
     with ldb.connect() as conn:
         recent = history(conn, lid, tags)
-        states = {s.topic_id: s.state for s in stats.topic_stats(conn, lid, now=NOW)}
-        assert (states[WEAK], states[DUE], states[MASTERED]) == ("weak", "due", "mastered")
+        st = {s.topic_id: s for s in stats.topic_stats(conn, lid, now=NOW)}
+        assert (st[WEAK].state, st[DUE].state, st[MASTERED].state) == ("weak", "due", "mastered")
+        # the due topic is known (3 right long ago): a review only; the mastered one is known and not due: no need;
+        # the weak one is a gap
+        assert recommend.known(st[DUE]) and recommend.review(st[DUE]) > 0 and recommend.gap(st[DUE]) == 0
+        assert recommend.known(st[MASTERED]) and recommend.need(st[MASTERED]) == 0
+        assert recommend.gap(st[WEAK]) == pytest.approx(1 - st[WEAK].mastery)
         with store.db.connect() as lconn:
             scored = recommend.score_questions(conn, lconn, lid, now=NOW)
+            last = recommend.last_topics(conn, lconn, lid, recommend.REVIEW_EVERY - 1)
         recs = recommend.recommend(conn, store, lid, now=NOW, limit=10, per_lesson=lambda: Cost(amount=1.5, unit="cny"))
         top3 = recommend.recommend(conn, store, lid, now=NOW)
-    needy = {WEAK, DUE}
+        top1 = recommend.recommend(conn, store, lid, now=NOW, limit=1)
     twins = {a: b for a, b in pairs} | {b: a for a, b in pairs}
     assert len(top3) == 3 and [r.question.id for r in top3] == [r.question.id for r in recs[:3]]
+    assert [r.question.id for r in top1] == [recs[0].question.id]
     assert len(recs) == 10
     for r in recs:
-        assert needy & {t for t, _ in tags[r.question.id]}, r  # every one has a weak or due topic
+        assert any(recommend.need(st[t]) > 0 for t, _ in tags[r.question.id] if t in st), r  # serves a need
         assert r.question.id not in recent and twins.get(r.question.id) not in recent  # nor studied in 7 days
         assert r.reasons and all(len(x) > 0 for x in r.reasons)
         assert (r.estimate is None) == (r.question.prep == "ready")
@@ -123,6 +130,13 @@ def test_recommendations_follow_the_rules(ldb, lib):
             assert r.estimate.amount == 1.5
     got = [r.question.id for r in recs]
     assert not any(twins.get(q) in got for q in got)  # one of a same pair at most
+    # one of the last three lessons was on the known topic: no review is owed, so the list holds at most
+    # ceil(n / 3) - 1 review picks in its first n and none leads
+    assert DUE in last
+    flags = {s.question_id: s.review for s in scored}
+    for n in range(1, 11):
+        assert sum(flags[q] for q in got[:n]) <= -(-n // 3) - 1
+    assert not flags[got[0]]
     assert [r.score for r in recs] == sorted((r.score for r in recs), reverse=True)
     assert any("检查题 4 次对 1 次" in x for r in recs for x in r.reasons)
     assert any("没复习" in x for r in recs for x in r.reasons)
@@ -135,26 +149,80 @@ def test_recommendations_follow_the_rules(ldb, lib):
                 assert scored.index(a) < scored.index(b) or a.score < b.score
 
 
-def test_near_question_of_a_wrong_answer_gets_the_bonus_and_says_so(ldb, lib):
+def test_reviews_are_interleaved_at_a_bounded_share(ldb, lib):
+    """Weak topics come first; a due review of a known topic leads only when none of the last three lessons was a
+    review, so following the top pick gives at most one review in four lessons."""
     store, tags, _ = lib
     lid = ldb.default_learner_id()
-    with store.db.connect() as lconn:
-        a, b = lconn.execute("SELECT question_id, other_id FROM similar WHERE kind = 'near' ORDER BY question_id "
-                             "LIMIT 1").fetchone()
+    by_topic = {t: [q for q, ts in tags.items() if ts[0][0] == t] for t in TOPICS}
     with ldb.connect() as conn:
-        for k in range(3):
-            add(conn, lid, "check", NOW - 30 * DAY + k * DAY, a, tags[a], outcome="reveal", quality=0.0)
+        for k, q in enumerate(by_topic[DUE][:3]):  # known (3 right over 3 lessons), long ago: due
+            add(conn, lid, "study", NOW - 200 * DAY + k * 3 * DAY, q, [(DUE, 1.0)])
+            add(conn, lid, "check", NOW - 200 * DAY + k * 3 * DAY + 60, q, [(DUE, 1.0)], outcome="right", quality=1.0)
+        for k, q in enumerate(by_topic[WEAK][:3]):  # weak, studied 10 days ago
+            add(conn, lid, "study", NOW - 10 * DAY + k * 60, q, [(WEAK, 1.0)])
+            add(conn, lid, "check", NOW - 10 * DAY + k * 60 + 30, q, [(WEAK, 1.0)], outcome="reveal", quality=0.0)
+        stats.rebuild(conn, lid, now=NOW)
+        st = {s.topic_id: s for s in stats.topic_stats(conn, lid, now=NOW)}
+        assert recommend.known(st[DUE]) and st[DUE].state == "due" and st[WEAK].state == "weak"
+        # the gap outweighs the review on score, but no review in the last three lessons: the review leads
+        first = recommend.recommend(conn, store, lid, now=NOW, limit=3)
         with store.db.connect() as lconn:
-            scored = {s.question_id: s for s in recommend.score_questions(conn, lconn, lid, now=NOW)}
-        recs = recommend.recommend(conn, store, lid, now=NOW, limit=200)
-    assert scored[b].near_of == a
-    plain = scored[b].score - recommend.NEAR_BONUS
-    assert plain == pytest.approx(sum(v for _, v in scored[b].topics) + (recommend.READY_BONUS if scored[b].ready else 0)
-                                  - recommend.DIFFICULTY_PENALTY * abs(
-                                      (store.question_detail(b).difficulty or 2) - 1), abs=1e-5)
-    rb = next(r for r in recs if r.question.id == b)
-    label = store.question_detail(a).label
-    assert f"第 {label} 题的变式" in rb.reasons
+            flags = {s.question_id: s.review for s in recommend.score_questions(conn, lconn, lid, now=NOW)}
+        assert flags[first[0].question.id] and not any(flags[r.question.id] for r in first[1:])
+        assert recommend.REVIEW_WEIGHT * st[DUE].risk < recommend.gap(st[WEAK])
+        # after a lesson on the known topic, the next three lessons are learning picks
+        add(conn, lid, "study", NOW + 60, first[0].question.id, tags[first[0].question.id])
+        stats.rebuild(conn, lid, now=NOW + 120)
+        nxt = recommend.recommend(conn, store, lid, now=NOW + 120, limit=3)
+        with store.db.connect() as lconn:
+            flags = {s.question_id: s.review for s in recommend.score_questions(conn, lconn, lid, now=NOW + 120)}
+        assert nxt and not any(flags.get(r.question.id) for r in nxt)
+
+
+def test_unassessed_topics_are_open_and_known_ones_only_reviewed(ldb, lib):
+    store, tags, _ = lib
+    lid = ldb.default_learner_id()
+    by_topic = {t: [q for q, ts in tags.items() if ts[0][0] == t] for t in TOPICS}
+    with ldb.connect() as conn:
+        for k, q in enumerate(by_topic[DUE][:3]):
+            add(conn, lid, "study", NOW - (3 - k) * DAY, q, [(DUE, 1.0), (TOPICS[5], 0.4)])
+            add(conn, lid, "check", NOW - (3 - k) * DAY + 60, q, [(DUE, 1.0)], outcome="right", quality=1.0)
+        stats.rebuild(conn, lid, now=NOW)
+        st = {s.topic_id: s for s in stats.topic_stats(conn, lid, now=NOW)}
+        assert recommend.known(st[DUE]) and recommend.need(st[DUE]) == recommend.review(st[DUE])
+        side = st[TOPICS[5]]  # met only as a light tag: no graded row, still open (× 0.6 for thin evidence)
+        assert side.graded == 0 and side.state == "ok" and recommend.gap(side) == pytest.approx(
+            recommend.FEW_GRADED_FACTOR)
+        recs = recommend.recommend(conn, store, lid, now=NOW, limit=10)
+    assert recs and all(any(t == TOPICS[5] for t, _ in tags[r.question.id]) for r in recs if st[DUE].state != "due")
+    assert any("学过 3 次，还没有检查记录" in x for r in recs for x in r.reasons)
+
+
+def test_the_last_lessons_topics_are_spaced(ldb, lib):
+    """The strongest topics of the last two lessons count half: practice is interleaved, not blocked."""
+    store, tags, _ = lib
+    lid = ldb.default_learner_id()
+    by_topic = {t: [q for q, ts in tags.items() if ts[0][0] == t and len(ts) == 1] for t in TOPICS}
+    a, b, c = TOPICS[3], TOPICS[4], TOPICS[6]
+    with ldb.connect() as conn:
+        for t, quals, start in ((a, (0.0, 0.0), 30), (b, (0.0, 0.6), 28), (c, (1.0, 1.0), 3)):
+            for k, ql in enumerate(quals):  # a: gap 1.0, b: a smaller gap, c: known, studied last
+                q = by_topic[t][k]
+                add(conn, lid, "study", NOW - (start - k) * DAY, q, [(t, 1.0)])
+                for j in range(2 if t == c else 1):
+                    add(conn, lid, "check", NOW - (start - k) * DAY + 60 * (j + 1), q, [(t, 1.0)],
+                        outcome="reveal" if ql == 0 else "right", quality=ql)
+        stats.rebuild(conn, lid, now=NOW)
+        st = {s.topic_id: s for s in stats.topic_stats(conn, lid, now=NOW)}
+        assert recommend.known(st[c]) and recommend.gap(st[a]) > recommend.gap(st[b]) > recommend.SPACED_FACTOR
+        with store.db.connect() as lconn:
+            before = recommend.score_questions(conn, lconn, lid, now=NOW)
+        add(conn, lid, "study", NOW - DAY, by_topic[a][5], [(a, 1.0)])  # a lesson on a just now
+        stats.rebuild(conn, lid, now=NOW)
+        with store.db.connect() as lconn:
+            after = recommend.score_questions(conn, lconn, lid, now=NOW)
+    assert before[0].topics[0][0] == a and after[0].topics[0][0] == b
 
 
 def test_ready_lesson_breaks_ties(ldb, tmp_path):

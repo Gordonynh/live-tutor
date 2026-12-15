@@ -160,8 +160,19 @@ def test_metric_helpers():
     assert EVAL.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
     assert EVAL.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == pytest.approx(-1.0)
     assert EVAL.spearman([1, 2], [1, 2]) is None
-    out = {"M1": {"precision": 0.9, "recall": 0.69}, "M2": {"spearman": 0.6}, "M5": {"equal": True}}
-    assert EVAL.verdict(out) == {"M1": False, "M2": True, "M5": True}
+    # restated §10.2: M1 recall >= max(0.8 × ceiling, 0.5), evidenced precision >= max(0.8 × ceiling at that
+    # recall, 1.5 × base rate); M2 >= max(0.9 × ceiling, 0.4)
+    m1 = lambda recall, prec: {"recall": recall, "ceiling": {"recall_reachable": 0.7},  # noqa: E731
+                               "evidenced": {"precision": prec, "base_rate": 0.1,
+                                             "ceiling": {"precision_at": {"precision": 0.25}}}}
+    out = {"M1": m1(0.56, 0.2), "M2": {"spearman": 0.45, "ceiling": 0.5}, "M5": {"equal": True}}
+    assert EVAL.verdict(out) == {"M1": True, "M2": True, "M5": True}
+    assert not EVAL.verdict({"M1": m1(0.55, 0.2)})["M1"]  # 0.8 × 0.7 = 0.56
+    assert not EVAL.verdict({"M1": m1(0.6, 0.19)})["M1"]  # 0.8 × 0.25 = 0.2
+    assert not EVAL.verdict({"M1": m1(0.6, 0.149) | {"evidenced": m1(0, 0.149)["evidenced"] | {
+        "ceiling": {"precision_at": {"precision": 0.1}}}}})["M1"]  # lift: 1.5 × 0.1 = 0.15
+    assert not EVAL.verdict({"M2": {"spearman": 0.39, "ceiling": 0.3}})["M2"]  # the 0.4 floor
+    assert not EVAL.verdict({"M2": {"spearman": 0.5, "ceiling": 0.6}})["M2"]  # 0.9 × 0.6 = 0.54
 
 
 def test_ceiling_reads_only_the_traces(typical):
@@ -169,6 +180,10 @@ def test_ceiling_reads_only_the_traces(typical):
     c = EVAL.ceiling(traces, at=20)
     assert 0 < c["best_precision"] <= 1 and 0 < c["recall_reachable"] <= 1
     assert c["best_precision_at_recall"] is None or c["best_precision_at_recall"] <= c["best_precision"]
+    keys = {(traces[0].learner_id, t) for t in traces[0].course}
+    sub = EVAL.ceiling(traces, at=20, only=keys, recall=0.5)
+    assert sub["precision_at"]["recall"] == 0.5 and (sub["precision_at"]["precision"] or 0) <= 1
+    assert EVAL.ceiling_m2(traces, sorted(keys)) is None or -1 <= EVAL.ceiling_m2(traces, sorted(keys)) <= 1
 
 
 @SLOW
