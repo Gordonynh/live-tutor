@@ -30,6 +30,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable
 
@@ -41,6 +42,9 @@ TITLE_CHARS = 20  # a title made from the problem text: its first characters
 PICTURE_TITLE = "图片题目"  # ... or this when the problem is a photo / PDF
 MAX_TITLE = 100
 IMPORT_KEY = "imported_lessons"  # meta flag: the lessons prepared before sessions existed have been imported once
+# v1.0 (docs/V10-ARCH.md §3.3, WP10-A): the raw ``X-Learner`` header of the request being served (set by the app's
+# middleware), so a session made by another route (the library's /open) is recorded under the page's learner too
+REQUEST_LEARNER: ContextVar[str | None] = ContextVar("request_learner", default=None)
 
 
 def _json_loads(value: str | None, default: Any) -> Any:
@@ -71,6 +75,8 @@ class SessionStore:
         self._ready = False
         # v0.9: (session id, lesson id, problem text, material id) -> library question id, for new chat problems
         self.on_create: Callable[[str, str | None, str | None, str | None], int | None] | None = None
+        # v1.0: the learner id of a new session given none (set by the app: ``REQUEST_LEARNER`` resolved); None = NULL
+        self.learner_of: Callable[[], str | None] | None = None
 
     # ------------------------------------------------------------------ plumbing
 
@@ -135,6 +141,10 @@ class SessionStore:
             if "question_id" not in scols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN question_id INTEGER")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_question ON sessions(question_id)")
+            # v1.0 (docs/V10-ARCH.md §7.1, WP10-A): the learner of a session (learner.db id); NULL = the default learner
+            if "learner_id" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN learner_id TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_learner ON sessions(learner_id, updated_at)")
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -184,15 +194,16 @@ class SessionStore:
         return len(found)
 
     def _insert(self, conn: sqlite3.Connection, lesson_id: str | None, text: str | None, material_id: str | None,
-                title: str, now: float | None = None, question_id: int | None = None, title_set: bool = False) -> str:
+                title: str, now: float | None = None, question_id: int | None = None, title_set: bool = False,
+                learner_id: str | None = None) -> str:
         """A session with its problem and (when there is a lesson) its lesson card. ``title_set``: the title is kept
         over the lesson's (as after a rename)."""
         now = time.time() if now is None else now
         sid = "s" + uuid.uuid4().hex[:12]
         conn.execute(
             "INSERT INTO sessions (id, title, title_set, lesson_id, created_at, updated_at, preferences_json,"
-            " question_id) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)",
-            (sid, title, int(title_set), lesson_id, now, now, question_id),
+            " question_id, learner_id) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)",
+            (sid, title, int(title_set), lesson_id, now, now, question_id, learner_id),
         )
         conn.execute(
             "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
@@ -219,6 +230,7 @@ class SessionStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "question_id": row["question_id"] if "question_id" in row.keys() else None,
+            "learner_id": row["learner_id"] if "learner_id" in row.keys() else None,
         }
 
     @staticmethod
@@ -242,15 +254,22 @@ class SessionStore:
     # ------------------------------------------------------------------ sessions
 
     def create(self, lesson_id: str | None, text: str | None = None, material_id: str | None = None,
-               title: str | None = None, question_id: int | None = None) -> dict[str, Any]:
+               title: str | None = None, question_id: int | None = None,
+               learner_id: str | None = None) -> dict[str, Any]:
         """A new session with its problem and its lesson card. v0.9: ``question_id`` (a session opened from the
         library); without one, a session with a problem is given to ``on_create`` (the chat paper 「零散题目」).
         A failing hook never fails the session. A library session's title (「卷名 · 第 n 题」) is kept over the
-        lesson's title once it is ready."""
+        lesson's title once it is ready. v1.0: ``learner_id`` (None: ``learner_of()``, else the default learner)."""
         name = (title or "").strip()[:MAX_TITLE] or title_from_text(text)
         keep = question_id is not None and bool((title or "").strip())
+        if learner_id is None and self.learner_of is not None:
+            try:
+                learner_id = self.learner_of()
+            except Exception as e:  # noqa: BLE001 - the session goes to the default learner
+                log.warning("session learner not resolved (%s)", type(e).__name__)
         with self._db() as conn:
-            sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id, title_set=keep)
+            sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id, title_set=keep,
+                               learner_id=learner_id)
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
         hook = self.on_create
         if question_id is None and hook is not None and ((text and text.strip()) or material_id):
@@ -273,23 +292,31 @@ class SessionStore:
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         return self._row(row) if row is not None else None
 
-    def list(self, query: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    def list(self, query: str | None = None, limit: int = 200, *, learner: str | None = None,
+             default: bool = False) -> list[dict[str, Any]]:
         """Every session (pinned first, then by last use), or those whose title or thread text contains ``query``
-        literally (case-insensitive); a match in the thread gives ``match``, a short excerpt around it."""
+        literally (case-insensitive); a match in the thread gives ``match``, a short excerpt around it. v1.0:
+        ``learner`` keeps that learner's sessions only; ``default``: it is the default learner, who also owns the
+        sessions without one."""
         q = normalize_query(query)
+        who, wargs = "1 = 1", ()
+        if learner is not None:
+            who = "(s.learner_id = ? OR s.learner_id IS NULL)" if default else "s.learner_id = ?"
+            wargs = (learner,)
         with self._db() as conn:
             if not q:
-                rows = conn.execute("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+                rows = conn.execute(f"SELECT * FROM sessions s WHERE {who} ORDER BY updated_at DESC LIMIT ?",
+                                    (*wargs, limit)).fetchall()
                 return self._order([self._row(r) for r in rows])
             rows = conn.execute(
-                """
+                f"""
                 SELECT s.* FROM sessions s
-                WHERE INSTR(LOWER(COALESCE(s.title, '')), LOWER(?)) > 0
+                WHERE {who} AND (INSTR(LOWER(COALESCE(s.title, '')), LOWER(?)) > 0
                    OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id
-                              AND INSTR(LOWER(COALESCE(m.content, '')), LOWER(?)) > 0)
+                              AND INSTR(LOWER(COALESCE(m.content, '')), LOWER(?)) > 0))
                 ORDER BY s.updated_at DESC LIMIT ?
                 """,
-                (q, q, limit),
+                (*wargs, q, q, limit),
             ).fetchall()
             out = []
             for r in rows:
@@ -337,6 +364,19 @@ class SessionStore:
             conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
             cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return cur.rowcount > 0
+
+    def reassign_learner(self, learner_id: str, to: str | None = None, *, delete: bool = False) -> int:
+        """v1.0: a learner was deleted: its sessions go to ``to`` (None = the default learner), or are deleted with
+        their messages. Returns the number of sessions."""
+        with self._db() as conn:
+            if delete:
+                ids = [r["id"] for r in conn.execute("SELECT id FROM sessions WHERE learner_id = ?", (learner_id,))]
+                for sid in ids:
+                    conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
+                cur = conn.execute("DELETE FROM sessions WHERE learner_id = ?", (learner_id,))
+            else:
+                cur = conn.execute("UPDATE sessions SET learner_id = ? WHERE learner_id = ?", (to, learner_id))
+        return cur.rowcount
 
     def open(self) -> None:
         """Creates the database and runs the one-time import now (at startup), not on first use: the lessons found then

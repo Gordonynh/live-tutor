@@ -7,6 +7,10 @@
     DELETE /api/sessions/{id}          the session and its messages
     POST   /api/sessions/{id}/messages a question (typed or spoken) or its answer (ChatMessageCreate)
 
+v1.0 (docs/V10-ARCH.md §7.4, §8.1; WP10-A): the request header ``X-Learner`` names the page's learner (absent or
+unknown = the default learner): the list shows that learner's sessions only (the default learner's also those
+without one), a new session records it. Deleting a session clears the words of its ``ask`` evidence (§7.3).
+
 A session's ``status`` is read from its lesson every time (prep runs as a server task whether a page watches or
 not); a ready lesson names the session unless the user renamed it. Nothing here logs problem or message text.
 
@@ -17,21 +21,31 @@ Source: ``deeptutor/api/routers/sessions.py`` (list / get / rename / delete shap
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from contracts import (ChatMessage, ChatMessageCreate, ChatSession, ChatSessionCreate, ChatSessionDetail,
                        ChatSessionList, ChatSessionPatch)
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Response
 
 from ..prep.store import LESSON_ID, LessonStore
 from .store import SessionStore
 
+log = logging.getLogger("tutor.sessions")
+
 SESSION_ID = re.compile(r"s[0-9a-f]{12}")
 
 
-def build_session_router(sessions: SessionStore, lessons: LessonStore) -> APIRouter:
+def build_session_router(sessions: SessionStore, lessons: LessonStore, learners: Any = None) -> APIRouter:
+    """``learners``: the ``tutor.learner.learners.LearnerService`` (None: no learner filtering, as before v1.0)."""
     router = APIRouter(prefix="/api/sessions")
+
+    def who(header: str | None) -> tuple[str | None, bool]:
+        if learners is None:
+            return None, False
+        lid = learners.resolve(header)
+        return lid, lid == learners.default_id()
 
     def view(row: dict[str, Any], match: str | None = None) -> ChatSession:
         lesson_id = row.get("lesson_id")
@@ -63,15 +77,17 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore) -> APIRou
         return row
 
     @router.get("")
-    def list_sessions(q: str | None = None) -> ChatSessionList:
-        return ChatSessionList(sessions=[view(r) for r in sessions.list(q)])
+    def list_sessions(q: str | None = None, x_learner: str | None = Header(None)) -> ChatSessionList:
+        lid, default = who(x_learner)
+        return ChatSessionList(sessions=[view(r) for r in sessions.list(q, learner=lid, default=default)])
 
     @router.post("")
-    def create_session(body: ChatSessionCreate) -> ChatSession:
+    def create_session(body: ChatSessionCreate, x_learner: str | None = Header(None)) -> ChatSession:
         if not LESSON_ID.fullmatch(body.lesson_id) or lessons.get(body.lesson_id) is None:
             raise HTTPException(404, detail="no such lesson")
         text = body.text if body.text and body.text.strip() else None
-        return view(sessions.create(body.lesson_id, text, body.material_id, body.title))
+        return view(sessions.create(body.lesson_id, text, body.material_id, body.title,
+                                    learner_id=who(x_learner)[0]))
 
     @router.get("/{session_id}")
     def get_session(session_id: str) -> ChatSessionDetail:
@@ -90,6 +106,11 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore) -> APIRou
     def delete_session(session_id: str) -> Response:
         found(session_id)
         sessions.delete(session_id)
+        if learners is not None:
+            try:
+                learners.forget_words(session_id)
+            except Exception as e:  # noqa: BLE001 - the session is gone either way
+                log.warning("session %s: forgetting its words failed (%s)", session_id, type(e).__name__)
         return Response(status_code=204)
 
     @router.post("/{session_id}/messages")

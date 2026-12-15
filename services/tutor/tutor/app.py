@@ -12,11 +12,18 @@ from fastapi import FastAPI
 
 from .api import build_router
 from .guard import LocalOnly
+from .learner import DB_NAME as LEARNER_DB, LearnerDB
+from .learner.api import LearnerMount, build_learner_router, mount_extras
+from .learner.evidence import QuestionLookup
+from .learner.learners import LearnerService
+from .learner.retention_policy import RetentionClock
+from .learner.sink import EvidenceSink
 from .library.api import LibraryService, build_library_router
 from .library.api_meta import build_meta_router
 from .library.api_prep import build_prep_router
 from .library.imports import IngestClient
 from .library.queue import PrepQueue
+from .library.store import CHAT_PAPER_ID
 from .library.spend import Spend
 from .live.chain import brain_factory
 from .prep.config import Settings, load_settings
@@ -29,9 +36,29 @@ from .prep.wiring import default_deps
 from .providers import ProviderHub
 from .providers.api import build_settings_router
 from .sessions import SessionStore, build_session_router
+from .sessions.store import REQUEST_LEARNER
 from .voice import create_router
 from .voice.api import build_voice_router
 from .voice.clips import SessionClips
+
+
+class LearnerHeader:
+    """ASGI middleware (v1.0, WP10-A): the ``X-Learner`` header of an HTTP request into ``REQUEST_LEARNER`` for the
+    request's handlers (at most 40 characters; resolved, and unknown ids sent to the default learner, where used)."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        raw = next((v for k, v in scope.get("headers") or () if k == b"x-learner"), None)
+        token = REQUEST_LEARNER.set(raw.decode("latin-1")[:40] if raw else None)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            REQUEST_LEARNER.reset(token)
 
 
 def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps] | None = None, *,
@@ -66,7 +93,16 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     app.state.runner = runner
     app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids(),
                                     runner=runner))
-    app.include_router(build_session_router(sessions, store))
+    # v1.0 (docs/V10-ARCH.md §3.3, §7, §8.1; WP10-A): data/learner.db (migrated on first use), the learners and their
+    # evidence; the lesson session records into the sink (a background writer; it never touches the lesson)
+    learners = LearnerService(LearnerDB(settings.data_dir / LEARNER_DB), QuestionLookup(library.db, sessions,
+                                                                                       CHAT_PAPER_ID), sessions)
+    sink = EvidenceSink(learners, on_idle=RetentionClock(learners))
+    app.state.learners, app.state.learner_sink = learners, sink
+    app.include_router(build_session_router(sessions, store, learners))
+    app.include_router(build_learner_router(learners, sink))  # /api/learners
+    app.add_middleware(LearnerHeader)  # X-Learner → REQUEST_LEARNER: sessions made by any route record their learner
+    sessions.learner_of = lambda: learners.resolve(raw) if (raw := REQUEST_LEARNER.get()) else None
     app.include_router(build_library_router(library))  # /api/library (v0.9a)
     app.include_router(build_meta_router(library))  # v0.9b (WP9-F): /topics, PATCH /questions/{id}, /questions/{id}/similar
     # v0.9b (WP9-G): the batch prep queue, /api/library/{prep,queue}*. Included after the routers above: its lifespan
@@ -80,6 +116,10 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     library.queue = queue
     app.state.queue = queue
     app.include_router(build_prep_router(library, queue))
+    # v1.0: the routers of the other packages under /api/learners (WP10-B stats, WP10-C entries), each from its factory
+    # when its module is there and imports (tutor.learner.api.mount_extras); after the queue: stats prices with it
+    mount_extras(app, LearnerMount(service=learners, db=learners.db, library=library, sessions=sessions, hub=hub,
+                                   settings=settings, sink=sink))
     tts_name = "none" if settings.tts in ("silent", "none") else f"edge-tts:{settings.tts_voice}"
     engine: list = []  # v0.3 engine for live answers when no tts role is set; built from these settings on first use
 
@@ -92,7 +132,7 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     # WS /ws/session; its answer audio goes with it. v0.8: a page with caps.tts = "stream" gets the live answers'
     # audio streamed when the brain's engine can stream (LiveBrain.stream_tts: the tts role on an OpenAI-compatible
     # connection; edge-tts and silent stay whole-sentence)
-    app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt, on_close=clips.drop))
+    app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt, on_close=clips.drop, learner_sink=sink))
     app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
     app.include_router(build_voice_router(hub, clips))  # /api/settings/voice*, /api/sessions/{sid}/audio (v0.4)
     # v0.8 (WP8-G): /api/settings/pictures (the switch, default off) and /api/lessons/{id}/pics/{name}

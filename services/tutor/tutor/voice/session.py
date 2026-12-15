@@ -320,7 +320,7 @@ class Session:
     def __init__(self, ws: WebSocket, brain_factory: BrainFactory, tts_name: str = "none",
                  stt: Callable[[], SttPort | None] | None = None, judge: Judge | None = None,
                  stream_stt: Callable[[], StreamSttPort | None] | None = None,
-                 stream_tts: Callable[[], StreamTtsPort | None] | None = None) -> None:
+                 stream_tts: Callable[[], StreamTtsPort | None] | None = None, learner_sink: Any = None) -> None:
         self.id = uuid.uuid4().hex[:12]
         self._stt = stt  # v0.4: server recognition of ``utter`` frames (docs/V04-ARCH.md §5.3); None: browser only
         self._stream_stt = stream_stt  # v0.7; None: the streaming twin of ``stt()`` (``stream_for``)
@@ -388,6 +388,12 @@ class Session:
         self._stream_no = 0  # last stream number used (1 … 2**32-1, never reused)
         self.tts_stats: dict[str, Any] = {"streams": 0, "sealed": 0, "early_sealed": 0, "whole": 0, "cancelled": 0,
                                           "first_frame_ms": []}
+        # v1.0 (docs/V10-ARCH.md §3, WP10-A): evidence for the learner record. The sink is only ever called (sync,
+        # after the message it records was sent); it never sends, awaits or raises into the lesson
+        self._learn = learner_sink
+        self._play: Any = None  # tutor.learner.evidence.PlayTracker of this connection, from greet on
+        self._kinds: dict[str, str] = {}  # stanza id → scheme kind (read / idea / solve / verify / recap)
+        self._poll_since: dict[str, tuple[str | None, float]] = {}  # poll id → (sentence, monotonic) the wait began
 
     # ------------------------------------------------------------------ loop
 
@@ -426,6 +432,7 @@ class Session:
             pass
         finally:
             _OPEN.pop(self.id, None)
+            self._learn_play()
             await self._cancel_answer(quiet=True)
             await self._cancel_asr()
             await self._drop_streams()
@@ -442,6 +449,7 @@ class Session:
             self._refresh()
         if isinstance(msg, Pos):
             self._pos = msg
+            self._learn_pos(msg)
             self._heard(msg.utt, msg.ms, msg.stanza if msg.state != "answering" else None)
             await self._poll_pos(msg)
         elif isinstance(msg, BargeOnset):
@@ -937,6 +945,7 @@ class Session:
             tier=lesson.tier if isinstance(lesson, Lesson) else None,  # v0.5: the page shows the vet legend for general
             stream=stream,
         ))
+        self._learn_study(msg, lesson)
 
     async def _stream_voice(self) -> StreamTtsPort | None:
         """The engine live answers would stream with (v0.8), or None. ``stream_tts()`` when given; else the brain's:
@@ -979,6 +988,8 @@ class Session:
             self._polls[poll.id] = poll
             for utt in poll.ask + poll.hint + poll.right + poll.reveal:
                 self._says[utt.id] = utt.say  # echo detection only; never logged
+        if self._learn is not None:
+            self._learn_index(lesson)
 
     def _refresh(self) -> None:
         """FIX6 #2: a lesson still being prepared grows while it plays (more stanzas, their polls; the ready lesson at
@@ -1088,6 +1099,7 @@ class Session:
         log.info("session %s: commit turn %d (%s, %d chars%s) → %s", self.id, turn, via, len(text),
                  f", poll {poll}" if poll else "", qa)
         await self._send(Ruling(t="ruling", verdict="commit", text=shown, qa=qa, turn=turn))
+        self._learn_ask(turn, shown, via, poll, qa, ctx)
         self._turn_open = True
         self._turn_text, self._turn_sent, self._turn_poll = text, 0, poll
         self._think = asyncio.create_task(self._think_later(turn))
@@ -1363,6 +1375,7 @@ class Session:
             log.info("session %s: poll %s skipped (%d unanswered in a row)", self.id, poll.id, self._quiet)
             await self._send(PollResult(t="poll.result", poll=poll.id, outcome="skipped", play="reveal", tries=0,
                                         utts=list(poll.reveal)))
+            self._learn_check(poll, "skipped", 0, None)
 
     async def _poll_for(self, poll_id: str) -> Poll | None:
         """The poll a reply / timeout may act on: the one the player is waiting on (FIX6 #5), still open."""
@@ -1457,6 +1470,8 @@ class Session:
             log.warning("session %s: poll %s has no %s sentences in the server lesson", self.id, poll.id, play)
         await self._send(PollResult(t="poll.result", poll=poll.id, outcome=outcome, play=play, tries=run.tries,
                                     pick=pick, utts=utts))
+        self._learn_check(poll, {"right": "right", "wrong": "reveal"}.get(outcome, "timeout"),
+                          run.tries + 1 if outcome == "right" else run.tries, pick)
 
     async def _unclear_line(self, poll: Poll) -> Utt | None:
         """The fixed sentence, voiced by the brain's optional ``voice(utt, session)`` (once per poll), else
@@ -1519,6 +1534,76 @@ class Session:
             await self._notice("tts_silent")
         self._tts_down = down
 
+    # ------------------------------------------------------------------ learner evidence (v1.0, WP10-A)
+
+    def _learn_index(self, lesson: Lesson) -> None:
+        try:
+            from ..learner.evidence import PlayTracker, stanza_kinds
+
+            self._kinds = stanza_kinds(lesson)
+            fresh = PlayTracker.of(lesson)
+            if self._play is not None:  # the lesson grew (FIX6 #2): keep what was folded so far
+                self._play.order, self._play.utts, self._play.last_utt = fresh.order, fresh.utts, fresh.last_utt
+        except Exception as e:  # noqa: BLE001 - the record is an extra
+            log.warning("session %s: learner index failed (%s)", self.id, type(e).__name__)
+
+    def _learn_study(self, msg: Greet, lesson: Any) -> None:
+        if self._learn is None:
+            return
+        try:
+            from ..learner.evidence import PlayTracker
+
+            if isinstance(lesson, Lesson):
+                self._play = PlayTracker.of(lesson)
+            self._learn.study(self.id, lesson_id=msg.lesson_id, learner=msg.learner, chat=msg.chat, ts=time.time())
+        except Exception as e:  # noqa: BLE001
+            log.warning("session %s: learner study failed (%s)", self.id, type(e).__name__)
+
+    def _learn_pos(self, msg: Pos) -> None:
+        if self._learn is None or self._play is None:
+            return
+        try:
+            self._play.pos(msg.utt, msg.ms, msg.rate)
+            if msg.state == "polling":
+                pid = poll_of(msg.utt)
+                if pid and self._poll_since.get(pid, (None, 0.0))[0] != msg.utt:
+                    self._poll_since[pid] = (msg.utt, time.monotonic())
+        except Exception as e:  # noqa: BLE001
+            log.warning("session %s: learner pos failed (%s)", self.id, type(e).__name__)
+
+    def _learn_ask(self, turn: int, words: str, via: str, poll: str | None, qa: str | None, ctx: AskContext) -> None:
+        if self._learn is None or self._play is None:
+            return
+        try:
+            by = None if qa is None else "model" if qa == _LIVE_QA else "fallback" if qa == "_fallback" else "qa"
+            self._learn.ask(self.id, ts=time.time(), turn=turn, stanza=ctx.stanza,
+                            stanza_kind=self._kinds.get(ctx.stanza or ""), in_poll=poll is not None, answer_by=by,
+                            mode="typed" if via == "typed" else "voice", words=words)
+        except Exception as e:  # noqa: BLE001
+            log.warning("session %s: learner ask failed (%s)", self.id, type(e).__name__)
+
+    def _learn_check(self, poll: Poll, outcome: str, tries: int, pick: str | None) -> None:
+        if self._learn is None or self._play is None:
+            return
+        try:
+            since = self._poll_since.get(poll.id)
+            answer_ms = (int((time.monotonic() - since[1]) * 1000)
+                         if since is not None and outcome in ("right", "reveal") else None)
+            self._learn.check(self.id, ts=time.time(), poll_id=poll.id, stanza=poll.after,
+                              stanza_kind=self._kinds.get(poll.after), poll_kind=poll.kind, outcome=outcome,
+                              tries=tries, answer_ms=answer_ms, pick=pick)
+        except Exception as e:  # noqa: BLE001
+            log.warning("session %s: learner check failed (%s)", self.id, type(e).__name__)
+
+    def _learn_play(self) -> None:
+        if self._learn is None or self._play is None:
+            return
+        try:
+            self._learn.play(self.id, ts=time.time(), **self._play.summary())
+        except Exception as e:  # noqa: BLE001
+            log.warning("session %s: learner play failed (%s)", self.id, type(e).__name__)
+        self._play = None
+
     # ------------------------------------------------------------------ sending
 
     async def _send(self, msg: BaseModel) -> None:
@@ -1554,7 +1639,8 @@ def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: 
                   stt: Callable[[], SttPort | None] | None = None,
                   on_close: Callable[[str], None] | None = None, judge: Judge | None = None,
                   stream_stt: Callable[[], StreamSttPort | None] | None = None,
-                  stream_tts: Callable[[], StreamTtsPort | None] | None = None) -> APIRouter:
+                  stream_tts: Callable[[], StreamTtsPort | None] | None = None,
+                  learner_sink: Any = None) -> APIRouter:
     """``app.include_router(create_router(lambda lesson_id: MyBrain(lesson_id)))``.
 
     ``brain_factory(lesson_id)`` runs once per connection, on ``greet``; it may be async and
@@ -1566,12 +1652,14 @@ def create_router(brain_factory: BrainFactory, *, tts_name: str = "none", path: 
     when it exists, else ``stopgap_judge``. ``stream_stt()`` (v0.7): the streaming recogniser for ``utter.open``
     streams, asked on a greet with ``caps.asr == "stream"``; default: the streaming twin of ``stt()``
     (``tutor.voice.stream_stt.stream_for``). ``stream_tts()`` (v0.8): the streaming voice for a page with
-    ``caps.tts == "stream"``; default: the brain's engine of model answers when it is a ``StreamTtsPort``."""
+    ``caps.tts == "stream"``; default: the brain's engine of model answers when it is a ``StreamTtsPort``.
+    ``learner_sink`` (v1.0): a ``tutor.learner.sink.LearnerSink`` that records study / ask / check / play evidence;
+    None = nothing recorded. The messages of a session are the same with or without it."""
     router = APIRouter()
 
     @router.websocket(path)
     async def ws_session(ws: WebSocket) -> None:
-        session = Session(ws, brain_factory, tts_name, stt, judge, stream_stt, stream_tts)
+        session = Session(ws, brain_factory, tts_name, stt, judge, stream_stt, stream_tts, learner_sink)
         try:
             await session.run()
         finally:
