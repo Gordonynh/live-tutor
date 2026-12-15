@@ -6,6 +6,9 @@ export const PAPER_MAX_BYTES = 104857600;
 export const PAPER_MAX_PAGES = 200;
 export const REVIEW_BELOW = 0.8;
 export const ASSIST_CONFIDENCE = 0.85;
+export const WORDS_MAX = 300;
+export const ENTRY_TEXT_MAX = 120;
+export const LEARNER_NAME_MAX = 20;
 
 /*
 contracts.common
@@ -222,6 +225,11 @@ frames with an 8-byte big-endian header (``stream`` u32, ``sample0`` u32) and PC
 estimate) and ``live.sealed`` (the last frame of the stream was sent; the real length). Only a sentence that was
 compiled and vetted is ever voiced: never a model token. A page or server without these keeps the v0.7 behaviour
 (whole-sentence audio files).
+
+v1.0 (docs/V10-ARCH.md §8.2; handoff docs/handoff/V10-0.md): three optional fields for the learner record. Up
+``greet.learner`` (the page's current learner id) and ``greet.chat`` (the chat session the lesson was opened from, to
+find the question), ``pos.rate`` (the playback rate, for the play summary). Absent: the default learner, no question;
+a v0.9 page keeps working and its frames keep their bytes.
 */
 
 /*
@@ -269,6 +277,27 @@ question's ``text``, its question material or the search index; they travel only
 
 Later milestones extend this module (v0.9b WP9-E0: search fields, topics, queue and spend; v0.9c WP9-I0: split edits,
 ``answer_check``); fields they add are left out of the JSON when absent so v0.9a payloads keep their bytes.
+*/
+
+/*
+contracts.learner
+
+Learner profile and long-term memory contracts, v1.0 (WP10-0; docs/V10-ARCH.md §3, §4, §7.1, §8; handoff
+docs/handoff/V10-0.md).
+
+Everything here is about one person and lives in the tutor's ``data/learner.db`` (never in ``library.db`` or the
+lesson cache). REST under ``/api/learners`` (§8.1); the learner of a request is the path's ``{lid}``, the chat routes
+take the header ``X-Learner``. Three layers:
+
+* evidence (layer 0, append-only, deletable): what happened while studying, written by the lesson session
+  (``study`` / ``play`` / ``ask`` / ``check``) or by the page (``self``). Only ``check`` and ``self`` carry a
+  ``quality``. Evidence never holds audio, a typed answer's text, question text, or a model's answer.
+* topic stats (layer 1): mastery and review state per topic, computed from evidence (``TopicStat``).
+* memory entries (layer 2): one readable sentence each, written by the learner (``user``), by templates (``rule``) or
+  by the optional model pass (``model``), always citing evidence or topics (``EntryRef``).
+
+Times are seconds since the epoch (float). Free text written by the learner or the model is data, never an
+instruction: the tutor cleans it before it reaches any prompt.
 */
 
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
@@ -380,6 +409,29 @@ export type QueuePauseReason = "user" | "model_auth" | "model_not_configured" | 
 
 export type PrepJobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
+export type LearnerStyle = "idea_first" | "step_by_step" | "brief";
+
+export type EvidenceKind = "study" | "play" | "ask" | "check" | "self";
+
+export type CheckOutcome = "right" | "reveal" | "timeout" | "skipped";
+
+export type AskAnswerBy = "qa" | "model" | "fallback";
+
+export type SelfValue = "understood" | "unsure" | "known";
+
+export type TopicState = "weak" | "maybe_weak" | "due" | "ok" | "mastered";
+
+export type EntrySection = "goals" | "style" | "habits" | "stuck";
+
+export type EntrySource = "user" | "rule" | "model";
+
+export type EntryStatus = "active" | "hidden" | "orphan";
+
+export type EntryRefKind = "ev" | "topic" | "user";
+
+/** state of a consolidation run (§6): queued, running, done, failed (the batch was rejected twice or the model failed; no entry changed), cancelled */
+export type ConsolidateStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+
 export type Term = string | Call;
 
 export type FactKind = "length" | "angle" | "scalar" | "area" | "volume" | "expr" | "interval" | "points" | "count" | "oxstate" | "species" | "element" | "equation" | "individual" | "genotype" | "bondangle" | "hybrid" | "set" | "truth";
@@ -390,9 +442,24 @@ export type AnyScene = Scene | PlotScene | ChemScene | PedScene | MolScene | Cal
 
 export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMeas | OpFigGrid | OpFigView | OpMatMark | OpMatView | OpTab | OpLineMark | OpPic | OpPoll | OpSwap | OpWipe | OpPage;
 
+export type Evidence = EvidenceStudy | EvidencePlay | EvidenceAsk | EvidenceCheck | EvidenceSelf;
+
+export type MemoryOp = MemoryAdd | MemoryEdit | MemoryDelete;
+
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout | CapsUpdate | UtterOpen | UtterClose;
 
 export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed;
+
+/** A playback adjustment the tutor made or suggests (§5.3), shown with its reason and a switch. */
+export interface Adjustment {
+  /** read_first, poll_wait, … */
+  key: string;
+  /** what it does */
+  text: string;
+  /** 「因为…」 */
+  because: string;
+  on: boolean;
+}
 
 export interface AnchorBlock {
   /** "q<n>" for a question, "q<n>.fig<m>" for its figures */
@@ -807,6 +874,33 @@ export interface ConnectionView {
   last_error?: ProviderErrorCode | null;
 }
 
+/** ``POST /api/learners/{lid}/consolidate/estimate``. */
+export interface ConsolidateEstimate {
+  /** evidence since the last run */
+  new_evidence: number;
+  /** None when no model is configured */
+  cost?: Cost | null;
+  allowed: boolean;
+  /** why not allowed: no_model, no_new_evidence, budget, running, paused, lesson_open */
+  reason?: string | null;
+}
+
+/** A consolidation run (§6): ``POST …/consolidate``, ``GET …/runs`` item. The newest 50 are kept. */
+export interface ConsolidateRun {
+  id: string;
+  status: ConsolidateStatus;
+  started_at: number;
+  finished_at?: number | null;
+  /** evidence seq range read (exclusive from, inclusive to) */
+  seq_from?: number | null;
+  seq_to?: number | null;
+  /** the applied batch (empty unless done) */
+  ops?: MemoryOp[];
+  cost?: Cost | null;
+  /** reason code of a failure or cancellation */
+  reason?: string | null;
+}
+
 /**
  * ``let a1 = 2``: a named constant of a calc block (a scalar expression over literal numbers and
  * earlier names; a literal number must appear in the problem text, rule 2).
@@ -939,6 +1033,33 @@ export interface DiagramScene {
   items: DiagramItemDecl[];
 }
 
+/** ``POST /api/learners/{lid}/entries``: the learner writes an entry (source user). */
+export interface EntryCreate {
+  section: EntrySection;
+  text: string;
+}
+
+/**
+ * ``PATCH /api/learners/{lid}/entries/{mid}``. Changing the text makes the entry the learner's (source user);
+ * ``status`` active keeps an orphan, hidden hides.
+ */
+export interface EntryPatch {
+  text?: string | null;
+  section?: EntrySection | null;
+  status?: "active" | "hidden" | null;
+}
+
+/** One citation of an entry, shown as a superscript that opens the evidence. */
+export interface EntryRef {
+  kind: EntryRefKind;
+  /** evidence id (ev) or topic id (topic); None for user */
+  id?: string | null;
+  /** display text filled by the tutor (time, paper and number, stanza, result) */
+  label?: string;
+  /** age of the cited evidence in whole days */
+  days_ago?: number | null;
+}
+
 /** Codes about audio: asr_unavailable, asr_failed, audio_too_long, bad_message (handoff V07-contracts.md §5). */
 export interface ErrorMsg {
   t: "error";
@@ -946,6 +1067,187 @@ export interface ErrorMsg {
   message: string;
   /** v0.7: the utter / utter.open id the error is about; absent for other errors */
   id?: string | null;
+}
+
+/** A question settled by ``ruling.commit``. */
+export interface EvidenceAsk {
+  /** ULID (26 Crockford base-32 characters, time-ordered) */
+  id: string;
+  learner_id: string;
+  ts: number;
+  /** chat session */
+  session_id?: string | null;
+  /** lesson connection; with kind and ref the idempotency key */
+  conn?: string | null;
+  /** poll id (check), turn number (ask), "play", "study" or the evidence id (self) */
+  ref: string;
+  lesson_id?: string | null;
+  /** library question; None when it could not be found */
+  question_id?: number | null;
+  subject?: Subject | null;
+  topics?: EvidenceTopic[];
+  /** graded kinds only (check, self) */
+  quality?: number | null;
+  kind: "ask";
+  turn: number;
+  stanza?: string | null;
+  stanza_kind?: SchemeKind | null;
+  /** asked while a poll waited */
+  in_poll?: boolean;
+  answer_by?: AskAnswerBy | null;
+  mode: "voice" | "typed";
+  /** what was asked; None when keep_words is off or the chat session was deleted */
+  words?: string | null;
+}
+
+/**
+ * The end of a poll. ``quality`` (§3.2): right at try 1 = 1.0, right at try 2 = 0.6, reveal = 0.0, timeout =
+ * 0.1, skipped = None.
+ */
+export interface EvidenceCheck {
+  /** ULID (26 Crockford base-32 characters, time-ordered) */
+  id: string;
+  learner_id: string;
+  ts: number;
+  /** chat session */
+  session_id?: string | null;
+  /** lesson connection; with kind and ref the idempotency key */
+  conn?: string | null;
+  /** poll id (check), turn number (ask), "play", "study" or the evidence id (self) */
+  ref: string;
+  lesson_id?: string | null;
+  /** library question; None when it could not be found */
+  question_id?: number | null;
+  subject?: Subject | null;
+  topics?: EvidenceTopic[];
+  /** graded kinds only (check, self) */
+  quality?: number | null;
+  kind: "check";
+  poll_id: string;
+  stanza?: string | null;
+  stanza_kind?: SchemeKind | null;
+  poll_kind: PollKind;
+  outcome: CheckOutcome;
+  /** tries taken (right) or made */
+  tries: number;
+  /** from the end of the question to the answer */
+  answer_ms?: number | null;
+  /** letter of the chosen option; the text of an answer is never kept */
+  pick?: string | null;
+}
+
+/**
+ * ``POST /api/learners/{lid}/evidence/delete``: delete every row matching all given conditions (at least one):
+ * one question's evidence and / or a time range.
+ */
+export interface EvidenceDelete {
+  question_id?: number | null;
+  /** ts < before */
+  before?: number | null;
+  /** ts >= after */
+  after?: number | null;
+}
+
+/** Answer of ``POST …/evidence/delete``. */
+export interface EvidenceDeleted {
+  deleted: number;
+}
+
+/** ``GET /api/learners/{lid}/evidence``: newest first. */
+export interface EvidencePage {
+  items: Evidence[];
+  /** cursor of the next page; None = no more */
+  next?: string | null;
+}
+
+/** The playback summary of one connection, folded from its ``pos`` stream when it ends. */
+export interface EvidencePlay {
+  /** ULID (26 Crockford base-32 characters, time-ordered) */
+  id: string;
+  learner_id: string;
+  ts: number;
+  /** chat session */
+  session_id?: string | null;
+  /** lesson connection; with kind and ref the idempotency key */
+  conn?: string | null;
+  /** poll id (check), turn number (ask), "play", "study" or the evidence id (self) */
+  ref: string;
+  lesson_id?: string | null;
+  /** library question; None when it could not be found */
+  question_id?: number | null;
+  subject?: Subject | null;
+  topics?: EvidenceTopic[];
+  /** graded kinds only (check, self) */
+  quality?: number | null;
+  kind: "play";
+  /** stanza ids reached, in lesson order */
+  seen?: string[];
+  furthest?: string | null;
+  finished?: boolean;
+  /** jumps back to an earlier stanza */
+  replays?: number;
+  /** stanzas jumped over */
+  skipped?: string[];
+  /** the read stanza was skipped; None = the lesson has none */
+  read_skipped?: boolean | null;
+  /** the last pos.rate */
+  rate?: number | null;
+  /** audible time */
+  listen_ms?: number;
+}
+
+/** The learner's own rating at the end of a lesson or in the library. */
+export interface EvidenceSelf {
+  /** ULID (26 Crockford base-32 characters, time-ordered) */
+  id: string;
+  learner_id: string;
+  ts: number;
+  /** chat session */
+  session_id?: string | null;
+  /** lesson connection; with kind and ref the idempotency key */
+  conn?: string | null;
+  /** poll id (check), turn number (ask), "play", "study" or the evidence id (self) */
+  ref: string;
+  lesson_id?: string | null;
+  /** library question; None when it could not be found */
+  question_id?: number | null;
+  subject?: Subject | null;
+  topics?: EvidenceTopic[];
+  /** graded kinds only (check, self) */
+  quality?: number | null;
+  kind: "self";
+  value: SelfValue;
+}
+
+/** A lesson started playing after ``greet``. */
+export interface EvidenceStudy {
+  /** ULID (26 Crockford base-32 characters, time-ordered) */
+  id: string;
+  learner_id: string;
+  ts: number;
+  /** chat session */
+  session_id?: string | null;
+  /** lesson connection; with kind and ref the idempotency key */
+  conn?: string | null;
+  /** poll id (check), turn number (ask), "play", "study" or the evidence id (self) */
+  ref: string;
+  lesson_id?: string | null;
+  /** library question; None when it could not be found */
+  question_id?: number | null;
+  subject?: Subject | null;
+  topics?: EvidenceTopic[];
+  /** graded kinds only (check, self) */
+  quality?: number | null;
+  kind: "study";
+  paper_id?: string | null;
+  /** the question is in 「零散题目」 (asked in the chat, not from a paper) */
+  loose?: boolean;
+}
+
+/** A topic of the question, snapshotted from the library's tags when the evidence was written (§3.4). */
+export interface EvidenceTopic {
+  topic_id: string;
+  weight: number;
 }
 
 /**
@@ -1037,6 +1339,10 @@ export interface Greet {
   t: "greet";
   lesson_id: string;
   caps: ClientCaps;
+  /** v1.0: id of the page's current learner (lt.learner); absent or unknown = the default learner */
+  learner?: string | null;
+  /** v1.0: the chat session the lesson was opened from (finds the question via sessions.question_id); absent = looked up by lesson_id */
+  chat?: string | null;
 }
 
 export interface Halt {
@@ -1188,6 +1494,102 @@ export interface LayoutLine {
 export interface LayoutRequest {
   /** drop the header name lines and paint them white (§3.3 step 4) */
   redact?: boolean;
+}
+
+/** ``GET /api/learners`` item. Ids are ``lr`` + 12 hex digits. */
+export interface Learner {
+  id: string;
+  /** display name, only for switching */
+  name: string;
+  /** the learner created on first start (「我」); it cannot be deleted and owns sessions without a learner */
+  default?: boolean;
+  profile?: LearnerProfile;
+  prefs?: LearnerPrefs;
+  settings?: LearnerSettings;
+  created_at: number;
+  updated_at: number;
+}
+
+/** ``POST /api/learners``. */
+export interface LearnerCreate {
+  name: string;
+}
+
+/**
+ * ``GET /api/learners/{lid}/export`` and ``POST …/import``: everything about one learner. Only files written by
+ * this project are imported (``v`` checked, every row validated).
+ */
+export interface LearnerExport {
+  v: 1;
+  exported_at: number;
+  learner: Learner;
+  /** oldest first */
+  evidence?: Evidence[];
+  topics?: TopicStatRecord[];
+  entries?: MemoryEntry[];
+  runs?: ConsolidateRun[];
+}
+
+/** ``GET /api/learners/{lid}/overview``: the 「概况」 tab and the home card. */
+export interface LearnerOverview {
+  counts?: OverviewCounts;
+  weak?: TopicStat[];
+  due?: TopicStat[];
+  recent?: RecentStudy[];
+  adjustments?: Adjustment[];
+}
+
+/** ``PATCH /api/learners/{lid}``: each given part replaces the stored one as a whole. */
+export interface LearnerPatch {
+  name?: string | null;
+  profile?: LearnerProfile | null;
+  prefs?: LearnerPrefs | null;
+  settings?: LearnerSettings | null;
+}
+
+/**
+ * Playback preferences, one set per learner (§5.3); they replace the browser-wide ``lt.pref.*``. ``None`` =
+ * the page's default.
+ */
+export interface LearnerPrefs {
+  /** playback rate */
+  speed?: number | null;
+  /** play the read stanza (题目朗读) first */
+  read_first?: boolean | null;
+  volume?: number | null;
+  /** factor on a poll's wait_ms (the page caps the result at 90 s) */
+  poll_wait_scale?: number | null;
+}
+
+/**
+ * What the learner tells about themself (§4.4). Every field may be empty. There is no age, school or name: the
+ * display name of a ``Learner`` never reaches a prompt.
+ */
+export interface LearnerProfile {
+  /** school year, from a fixed list in the page ("高二") */
+  grade?: string | null;
+  /** empty = not limited */
+  subjects?: Subject[];
+  /** textbook edition */
+  textbook?: string | null;
+  goal?: string | null;
+  style?: LearnerStyle | null;
+  /** language of explanations, "zh" */
+  lang?: string | null;
+}
+
+/** Recording and memory switches (§0, §6.2, §7.2). */
+export interface LearnerSettings {
+  /** keep the words of a question in ask evidence (「记住我问过的原话」) */
+  keep_words?: boolean;
+  /** 「暂停记录」: no evidence is written at all */
+  paused?: boolean;
+  /** automatic consolidation; None = on when a task or lesson writer model is configured */
+  auto_consolidate?: boolean | null;
+  /** evidence older than this is folded into the stats and deleted; None = kept for ever */
+  retention_days?: 30 | 90 | 365 | null;
+  /** daily spend cap of consolidation; None = 0.5 yuan, or 100 000 wtok for a model without a price */
+  daily_cap?: Cost | null;
 }
 
 export interface Lesson {
@@ -1435,6 +1837,46 @@ export interface MaterialDetail {
   index: AnchorIndex;
   /** the text-only anchor digest shown to the model, §4.5 */
   summary: string;
+}
+
+/** Add an entry. ``refs`` use the syntax ``ev:<evidence id>``, ``topic:<topic id>`` or ``user``. */
+export interface MemoryAdd {
+  op: "add";
+  section: EntrySection;
+  text: string;
+  refs: string[];
+}
+
+/** Delete a model entry. */
+export interface MemoryDelete {
+  op: "delete";
+  target_id: string;
+  reason?: string;
+}
+
+/** Replace a model entry's text and citations. */
+export interface MemoryEdit {
+  op: "edit";
+  target_id: string;
+  new_text: string;
+  new_refs: string[];
+}
+
+/** One memory entry (§4.3). ``GET /api/learners/{lid}/entries`` item. */
+export interface MemoryEntry {
+  /** m_<ULID> */
+  id: string;
+  section: EntrySection;
+  text: string;
+  source: EntrySource;
+  /** rule entries: the template key, stable across refreshes */
+  rule_key?: string | null;
+  refs?: EntryRef[];
+  status?: EntryStatus;
+  /** model entries: the run that last wrote it */
+  run_id?: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 /** ``mode AR``: the inheritance mode the problem text states. */
@@ -2021,6 +2463,17 @@ export interface OpWipe {
   k: "wipe";
   /** the `#tag` of the block it removes (without #) */
   tag: string;
+}
+
+export interface OverviewCounts {
+  evidence?: number;
+  /** questions studied */
+  questions?: number;
+  /** lessons started */
+  lessons?: number;
+  graded?: number;
+  /** active entries */
+  entries?: number;
 }
 
 export interface Page {
@@ -2621,6 +3074,8 @@ export interface Pos {
   /** audible ms inside utt; v0.6: never includes the user's sync offset (syncMs) */
   ms: number;
   state: PlayState;
+  /** v1.0: current playback rate (1.25 = 1.25×); only for the play summary */
+  rate?: number | null;
 }
 
 /** Questions of a paper by badge; ``queued`` includes paused ones. */
@@ -2712,6 +3167,11 @@ export interface Preset {
   voice_adapter?: string | null;
   /** a line shown under the form (Chinese) */
   hint?: string | null;
+}
+
+/** ``GET /api/learners/{lid}/primer``: the card shown before a lesson (§5.2); 204 when there is nothing. */
+export interface Primer {
+  lines: string[];
 }
 
 /** One question found in a probed picture: its material (cropped, in the materials store, no paper). */
@@ -3108,6 +3568,24 @@ export interface ReadyStream {
   tts: boolean;
 }
 
+/** A recently studied question; ``finished`` false = 「上次没听完的课」. */
+export interface RecentStudy {
+  question_id?: number | null;
+  lesson_id?: string | null;
+  ts: number;
+  finished?: boolean;
+}
+
+/** ``GET /api/learners/{lid}/recommend`` item (§5.4). */
+export interface Recommendation {
+  question: QuestionSummary;
+  score: number;
+  /** why, one line each */
+  reasons: string[];
+  /** cost of preparing its lesson; None when the lesson is ready */
+  estimate?: Cost | null;
+}
+
 /**
  * The student's answer to a poll (v0.6, §3.4): spoken (final transcript), typed, or a tapped option. While
  * ``polling`` the page sends this instead of ``ask`` / ``typed``. The server judges it and answers
@@ -3258,6 +3736,13 @@ export interface SectionInfo {
   label: string;
   qtype?: QType | null;
   score_each?: number | null;
+}
+
+/** ``POST /api/learners/{lid}/evidence``: a self rating. At least one of the two ids. */
+export interface SelfReport {
+  question_id?: number | null;
+  lesson_id?: string | null;
+  value: SelfValue;
 }
 
 /** Another question that is the same (shares the lesson) or near (variant), v0.9b (§4.6). */
@@ -3490,6 +3975,52 @@ export interface TopicNode {
   kinds?: TopicKind[];
   /** questions under this node (with its subtree) that have the tag and are not user-removed; null = not counted */
   count?: number | null;
+}
+
+/** ``GET /api/learners/{lid}/topics`` item: one topic's stats (§4.2). */
+export interface TopicStat {
+  topic_id: string;
+  /** from the library's topic tree; the id when unknown */
+  name: string;
+  subject?: Subject | null;
+  /** questions studied */
+  studied?: number;
+  lessons?: number;
+  listen_ms?: number;
+  /** graded evidence (check, self): 「依据 n 条」; below 3 「还说不准」 */
+  graded?: number;
+  /** None without graded evidence */
+  mastery?: number | null;
+  /** forgetting risk */
+  risk?: number | null;
+  /** next review */
+  due_at?: number | null;
+  asks_30d?: number;
+  replays_30d?: number;
+  /** polls skipped */
+  skips?: number;
+  last_ts?: number | null;
+  state: TopicState;
+}
+
+/** A whole ``topic_stats`` row, for export / import (it holds the folded counts, which evidence cannot rebuild). */
+export interface TopicStatRecord {
+  topic_id: string;
+  studied?: number;
+  lessons?: number;
+  listen_ms?: number;
+  graded?: number;
+  mastery?: number | null;
+  stability?: number | null;
+  difficulty?: number | null;
+  risk?: number | null;
+  due_at?: number | null;
+  asks_30d?: number;
+  replays_30d?: number;
+  skips?: number;
+  last_ts?: number | null;
+  /** counts and review state folded from evidence that the retention period deleted */
+  base?: Record<string, number | null>;
 }
 
 /**

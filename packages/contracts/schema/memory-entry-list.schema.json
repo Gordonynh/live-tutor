@@ -1,0 +1,157 @@
+{
+  "$defs": {
+    "EntryRef": {
+      "additionalProperties": false,
+      "description": "One citation of an entry, shown as a superscript that opens the evidence.",
+      "properties": {
+        "days_ago": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "age of the cited evidence in whole days",
+          "title": "Days Ago"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "evidence id (ev) or topic id (topic); None for user",
+          "title": "Id"
+        },
+        "kind": {
+          "enum": [
+            "ev",
+            "topic",
+            "user"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "description": "display text filled by the tutor (time, paper and number, stanza, result)",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "EntryRef",
+      "type": "object"
+    },
+    "MemoryEntry": {
+      "additionalProperties": false,
+      "description": "One memory entry (§4.3). ``GET /api/learners/{lid}/entries`` item.",
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "description": "m_<ULID>",
+          "title": "Id",
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "$ref": "#/$defs/EntryRef"
+          },
+          "title": "Refs",
+          "type": "array"
+        },
+        "rule_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "rule entries: the template key, stable across refreshes",
+          "title": "Rule Key"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "model entries: the run that last wrote it",
+          "title": "Run Id"
+        },
+        "section": {
+          "enum": [
+            "goals",
+            "style",
+            "habits",
+            "stuck"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "user",
+            "rule",
+            "model"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "default": "active",
+          "enum": [
+            "active",
+            "hidden",
+            "orphan"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "section",
+        "text",
+        "source",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryEntry",
+      "type": "object"
+    }
+  },
+  "items": {
+    "$ref": "#/$defs/MemoryEntry"
+  },
+  "type": "array"
+}

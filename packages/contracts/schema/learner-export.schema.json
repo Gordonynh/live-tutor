@@ -1,0 +1,1871 @@
+{
+  "$defs": {
+    "ConsolidateRun": {
+      "additionalProperties": false,
+      "description": "A consolidation run (§6): ``POST …/consolidate``, ``GET …/runs`` item. The newest 50 are kept.",
+      "properties": {
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "ops": {
+          "description": "the applied batch (empty unless done)",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "add": "#/$defs/MemoryAdd",
+                "delete": "#/$defs/MemoryDelete",
+                "edit": "#/$defs/MemoryEdit"
+              },
+              "propertyName": "op"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/MemoryAdd"
+              },
+              {
+                "$ref": "#/$defs/MemoryEdit"
+              },
+              {
+                "$ref": "#/$defs/MemoryDelete"
+              }
+            ]
+          },
+          "title": "Ops",
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "reason code of a failure or cancellation",
+          "title": "Reason"
+        },
+        "seq_from": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "evidence seq range read (exclusive from, inclusive to)",
+          "title": "Seq From"
+        },
+        "seq_to": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seq To"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "number"
+        },
+        "status": {
+          "description": "state of a consolidation run (§6): queued, running, done, failed (the batch was rejected twice or the model failed; no entry changed), cancelled",
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "started_at"
+      ],
+      "title": "ConsolidateRun",
+      "type": "object"
+    },
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "EntryRef": {
+      "additionalProperties": false,
+      "description": "One citation of an entry, shown as a superscript that opens the evidence.",
+      "properties": {
+        "days_ago": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "age of the cited evidence in whole days",
+          "title": "Days Ago"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "evidence id (ev) or topic id (topic); None for user",
+          "title": "Id"
+        },
+        "kind": {
+          "enum": [
+            "ev",
+            "topic",
+            "user"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "description": "display text filled by the tutor (time, paper and number, stanza, result)",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "EntryRef",
+      "type": "object"
+    },
+    "EvidenceAsk": {
+      "additionalProperties": false,
+      "description": "A question settled by ``ruling.commit``.",
+      "properties": {
+        "answer_by": {
+          "anyOf": [
+            {
+              "enum": [
+                "qa",
+                "model",
+                "fallback"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answer By"
+        },
+        "conn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lesson connection; with kind and ref the idempotency key",
+          "title": "Conn"
+        },
+        "id": {
+          "description": "ULID (26 Crockford base-32 characters, time-ordered)",
+          "title": "Id",
+          "type": "string"
+        },
+        "in_poll": {
+          "default": false,
+          "description": "asked while a poll waited",
+          "title": "In Poll",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "ask",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_id": {
+          "title": "Learner Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "mode": {
+          "enum": [
+            "voice",
+            "typed"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "graded kinds only (check, self)",
+          "title": "Quality"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library question; None when it could not be found",
+          "title": "Question Id"
+        },
+        "ref": {
+          "description": "poll id (check), turn number (ask), \"play\", \"study\" or the evidence id (self)",
+          "title": "Ref",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat session",
+          "title": "Session Id"
+        },
+        "stanza": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stanza"
+        },
+        "stanza_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "read",
+                "idea",
+                "solve",
+                "verify",
+                "recap"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stanza Kind"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/$defs/EvidenceTopic"
+          },
+          "maxItems": 5,
+          "title": "Topics",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        },
+        "turn": {
+          "minimum": 0,
+          "title": "Turn",
+          "type": "integer"
+        },
+        "words": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "what was asked; None when keep_words is off or the chat session was deleted",
+          "title": "Words"
+        }
+      },
+      "required": [
+        "id",
+        "learner_id",
+        "ts",
+        "ref",
+        "kind",
+        "turn",
+        "mode"
+      ],
+      "title": "EvidenceAsk",
+      "type": "object"
+    },
+    "EvidenceCheck": {
+      "additionalProperties": false,
+      "description": "The end of a poll. ``quality`` (§3.2): right at try 1 = 1.0, right at try 2 = 0.6, reveal = 0.0, timeout =\n0.1, skipped = None.",
+      "properties": {
+        "answer_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "from the end of the question to the answer",
+          "title": "Answer Ms"
+        },
+        "conn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lesson connection; with kind and ref the idempotency key",
+          "title": "Conn"
+        },
+        "id": {
+          "description": "ULID (26 Crockford base-32 characters, time-ordered)",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "check",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_id": {
+          "title": "Learner Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "outcome": {
+          "enum": [
+            "right",
+            "reveal",
+            "timeout",
+            "skipped"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "pick": {
+          "anyOf": [
+            {
+              "maxLength": 4,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "letter of the chosen option; the text of an answer is never kept",
+          "title": "Pick"
+        },
+        "poll_id": {
+          "title": "Poll Id",
+          "type": "string"
+        },
+        "poll_kind": {
+          "enum": [
+            "open",
+            "choice"
+          ],
+          "title": "Poll Kind",
+          "type": "string"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "graded kinds only (check, self)",
+          "title": "Quality"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library question; None when it could not be found",
+          "title": "Question Id"
+        },
+        "ref": {
+          "description": "poll id (check), turn number (ask), \"play\", \"study\" or the evidence id (self)",
+          "title": "Ref",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat session",
+          "title": "Session Id"
+        },
+        "stanza": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stanza"
+        },
+        "stanza_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "read",
+                "idea",
+                "solve",
+                "verify",
+                "recap"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stanza Kind"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/$defs/EvidenceTopic"
+          },
+          "maxItems": 5,
+          "title": "Topics",
+          "type": "array"
+        },
+        "tries": {
+          "description": "tries taken (right) or made",
+          "minimum": 0,
+          "title": "Tries",
+          "type": "integer"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "learner_id",
+        "ts",
+        "ref",
+        "kind",
+        "poll_id",
+        "poll_kind",
+        "outcome",
+        "tries"
+      ],
+      "title": "EvidenceCheck",
+      "type": "object"
+    },
+    "EvidencePlay": {
+      "additionalProperties": false,
+      "description": "The playback summary of one connection, folded from its ``pos`` stream when it ends.",
+      "properties": {
+        "conn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lesson connection; with kind and ref the idempotency key",
+          "title": "Conn"
+        },
+        "finished": {
+          "default": false,
+          "title": "Finished",
+          "type": "boolean"
+        },
+        "furthest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Furthest"
+        },
+        "id": {
+          "description": "ULID (26 Crockford base-32 characters, time-ordered)",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "play",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_id": {
+          "title": "Learner Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "listen_ms": {
+          "default": 0,
+          "description": "audible time",
+          "minimum": 0,
+          "title": "Listen Ms",
+          "type": "integer"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "graded kinds only (check, self)",
+          "title": "Quality"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library question; None when it could not be found",
+          "title": "Question Id"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 4,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the last pos.rate",
+          "title": "Rate"
+        },
+        "read_skipped": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the read stanza was skipped; None = the lesson has none",
+          "title": "Read Skipped"
+        },
+        "ref": {
+          "description": "poll id (check), turn number (ask), \"play\", \"study\" or the evidence id (self)",
+          "title": "Ref",
+          "type": "string"
+        },
+        "replays": {
+          "default": 0,
+          "description": "jumps back to an earlier stanza",
+          "minimum": 0,
+          "title": "Replays",
+          "type": "integer"
+        },
+        "seen": {
+          "description": "stanza ids reached, in lesson order",
+          "items": {
+            "type": "string"
+          },
+          "title": "Seen",
+          "type": "array"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat session",
+          "title": "Session Id"
+        },
+        "skipped": {
+          "description": "stanzas jumped over",
+          "items": {
+            "type": "string"
+          },
+          "title": "Skipped",
+          "type": "array"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/$defs/EvidenceTopic"
+          },
+          "maxItems": 5,
+          "title": "Topics",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "learner_id",
+        "ts",
+        "ref",
+        "kind"
+      ],
+      "title": "EvidencePlay",
+      "type": "object"
+    },
+    "EvidenceSelf": {
+      "additionalProperties": false,
+      "description": "The learner's own rating at the end of a lesson or in the library.",
+      "properties": {
+        "conn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lesson connection; with kind and ref the idempotency key",
+          "title": "Conn"
+        },
+        "id": {
+          "description": "ULID (26 Crockford base-32 characters, time-ordered)",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "self",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_id": {
+          "title": "Learner Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "graded kinds only (check, self)",
+          "title": "Quality"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library question; None when it could not be found",
+          "title": "Question Id"
+        },
+        "ref": {
+          "description": "poll id (check), turn number (ask), \"play\", \"study\" or the evidence id (self)",
+          "title": "Ref",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat session",
+          "title": "Session Id"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/$defs/EvidenceTopic"
+          },
+          "maxItems": 5,
+          "title": "Topics",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        },
+        "value": {
+          "enum": [
+            "understood",
+            "unsure",
+            "known"
+          ],
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "learner_id",
+        "ts",
+        "ref",
+        "kind",
+        "value"
+      ],
+      "title": "EvidenceSelf",
+      "type": "object"
+    },
+    "EvidenceStudy": {
+      "additionalProperties": false,
+      "description": "A lesson started playing after ``greet``.",
+      "properties": {
+        "conn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "lesson connection; with kind and ref the idempotency key",
+          "title": "Conn"
+        },
+        "id": {
+          "description": "ULID (26 Crockford base-32 characters, time-ordered)",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "study",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_id": {
+          "title": "Learner Id",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "loose": {
+          "default": false,
+          "description": "the question is in 「零散题目」 (asked in the chat, not from a paper)",
+          "title": "Loose",
+          "type": "boolean"
+        },
+        "paper_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paper Id"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "graded kinds only (check, self)",
+          "title": "Quality"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library question; None when it could not be found",
+          "title": "Question Id"
+        },
+        "ref": {
+          "description": "poll id (check), turn number (ask), \"play\", \"study\" or the evidence id (self)",
+          "title": "Ref",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "chat session",
+          "title": "Session Id"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/$defs/EvidenceTopic"
+          },
+          "maxItems": 5,
+          "title": "Topics",
+          "type": "array"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "learner_id",
+        "ts",
+        "ref",
+        "kind"
+      ],
+      "title": "EvidenceStudy",
+      "type": "object"
+    },
+    "EvidenceTopic": {
+      "additionalProperties": false,
+      "description": "A topic of the question, snapshotted from the library's tags when the evidence was written (§3.4).",
+      "properties": {
+        "topic_id": {
+          "title": "Topic Id",
+          "type": "string"
+        },
+        "weight": {
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Weight",
+          "type": "number"
+        }
+      },
+      "required": [
+        "topic_id",
+        "weight"
+      ],
+      "title": "EvidenceTopic",
+      "type": "object"
+    },
+    "Learner": {
+      "additionalProperties": false,
+      "description": "``GET /api/learners`` item. Ids are ``lr`` + 12 hex digits.",
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "default": {
+          "default": false,
+          "description": "the learner created on first start (「我」); it cannot be deleted and owns sessions without a learner",
+          "title": "Default",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "description": "display name, only for switching",
+          "maxLength": 20,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "prefs": {
+          "$ref": "#/$defs/LearnerPrefs"
+        },
+        "profile": {
+          "$ref": "#/$defs/LearnerProfile"
+        },
+        "settings": {
+          "$ref": "#/$defs/LearnerSettings"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "Learner",
+      "type": "object"
+    },
+    "LearnerPrefs": {
+      "additionalProperties": false,
+      "description": "Playback preferences, one set per learner (§5.3); they replace the browser-wide ``lt.pref.*``. ``None`` =\nthe page's default.",
+      "properties": {
+        "poll_wait_scale": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "factor on a poll's wait_ms (the page caps the result at 90 s)",
+          "title": "Poll Wait Scale"
+        },
+        "read_first": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "play the read stanza (题目朗读) first",
+          "title": "Read First"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 4,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "playback rate",
+          "title": "Speed"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Volume"
+        }
+      },
+      "title": "LearnerPrefs",
+      "type": "object"
+    },
+    "LearnerProfile": {
+      "additionalProperties": false,
+      "description": "What the learner tells about themself (§4.4). Every field may be empty. There is no age, school or name: the\ndisplay name of a ``Learner`` never reaches a prompt.",
+      "properties": {
+        "goal": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Goal"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "maxLength": 20,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "school year, from a fixed list in the page (\"高二\")",
+          "title": "Grade"
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "language of explanations, \"zh\"",
+          "title": "Lang"
+        },
+        "style": {
+          "anyOf": [
+            {
+              "enum": [
+                "idea_first",
+                "step_by_step",
+                "brief"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Style"
+        },
+        "subjects": {
+          "description": "empty = not limited",
+          "items": {
+            "enum": [
+              "math",
+              "physics",
+              "chem",
+              "bio",
+              "chinese",
+              "english",
+              "history",
+              "geo",
+              "politics",
+              "other"
+            ],
+            "type": "string"
+          },
+          "title": "Subjects",
+          "type": "array"
+        },
+        "textbook": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "textbook edition",
+          "title": "Textbook"
+        }
+      },
+      "title": "LearnerProfile",
+      "type": "object"
+    },
+    "LearnerSettings": {
+      "additionalProperties": false,
+      "description": "Recording and memory switches (§0, §6.2, §7.2).",
+      "properties": {
+        "auto_consolidate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "automatic consolidation; None = on when a task or lesson writer model is configured",
+          "title": "Auto Consolidate"
+        },
+        "daily_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "daily spend cap of consolidation; None = 0.5 yuan, or 100 000 wtok for a model without a price"
+        },
+        "keep_words": {
+          "default": true,
+          "description": "keep the words of a question in ask evidence (「记住我问过的原话」)",
+          "title": "Keep Words",
+          "type": "boolean"
+        },
+        "paused": {
+          "default": false,
+          "description": "「暂停记录」: no evidence is written at all",
+          "title": "Paused",
+          "type": "boolean"
+        },
+        "retention_days": {
+          "anyOf": [
+            {
+              "enum": [
+                30,
+                90,
+                365
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 365,
+          "description": "evidence older than this is folded into the stats and deleted; None = kept for ever",
+          "title": "Retention Days"
+        }
+      },
+      "title": "LearnerSettings",
+      "type": "object"
+    },
+    "MemoryAdd": {
+      "additionalProperties": false,
+      "description": "Add an entry. ``refs`` use the syntax ``ev:<evidence id>``, ``topic:<topic id>`` or ``user``.",
+      "properties": {
+        "op": {
+          "const": "add",
+          "title": "Op",
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Refs",
+          "type": "array"
+        },
+        "section": {
+          "enum": [
+            "goals",
+            "style",
+            "habits",
+            "stuck"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "section",
+        "text",
+        "refs"
+      ],
+      "title": "MemoryAdd",
+      "type": "object"
+    },
+    "MemoryDelete": {
+      "additionalProperties": false,
+      "description": "Delete a model entry.",
+      "properties": {
+        "op": {
+          "const": "delete",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Reason",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "target_id"
+      ],
+      "title": "MemoryDelete",
+      "type": "object"
+    },
+    "MemoryEdit": {
+      "additionalProperties": false,
+      "description": "Replace a model entry's text and citations.",
+      "properties": {
+        "new_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "New Refs",
+          "type": "array"
+        },
+        "new_text": {
+          "maxLength": 120,
+          "title": "New Text",
+          "type": "string"
+        },
+        "op": {
+          "const": "edit",
+          "title": "Op",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "target_id",
+        "new_text",
+        "new_refs"
+      ],
+      "title": "MemoryEdit",
+      "type": "object"
+    },
+    "MemoryEntry": {
+      "additionalProperties": false,
+      "description": "One memory entry (§4.3). ``GET /api/learners/{lid}/entries`` item.",
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "number"
+        },
+        "id": {
+          "description": "m_<ULID>",
+          "title": "Id",
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "$ref": "#/$defs/EntryRef"
+          },
+          "title": "Refs",
+          "type": "array"
+        },
+        "rule_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "rule entries: the template key, stable across refreshes",
+          "title": "Rule Key"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "model entries: the run that last wrote it",
+          "title": "Run Id"
+        },
+        "section": {
+          "enum": [
+            "goals",
+            "style",
+            "habits",
+            "stuck"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "user",
+            "rule",
+            "model"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "default": "active",
+          "enum": [
+            "active",
+            "hidden",
+            "orphan"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "section",
+        "text",
+        "source",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemoryEntry",
+      "type": "object"
+    },
+    "TopicStatRecord": {
+      "additionalProperties": false,
+      "description": "A whole ``topic_stats`` row, for export / import (it holds the folded counts, which evidence cannot rebuild).",
+      "properties": {
+        "asks_30d": {
+          "default": 0,
+          "title": "Asks 30D",
+          "type": "integer"
+        },
+        "base": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "counts and review state folded from evidence that the retention period deleted",
+          "title": "Base",
+          "type": "object"
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Difficulty"
+        },
+        "due_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Due At"
+        },
+        "graded": {
+          "default": 0,
+          "title": "Graded",
+          "type": "integer"
+        },
+        "last_ts": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Ts"
+        },
+        "lessons": {
+          "default": 0,
+          "title": "Lessons",
+          "type": "integer"
+        },
+        "listen_ms": {
+          "default": 0,
+          "title": "Listen Ms",
+          "type": "integer"
+        },
+        "mastery": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mastery"
+        },
+        "replays_30d": {
+          "default": 0,
+          "title": "Replays 30D",
+          "type": "integer"
+        },
+        "risk": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Risk"
+        },
+        "skips": {
+          "default": 0,
+          "title": "Skips",
+          "type": "integer"
+        },
+        "stability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stability"
+        },
+        "studied": {
+          "default": 0,
+          "title": "Studied",
+          "type": "integer"
+        },
+        "topic_id": {
+          "title": "Topic Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic_id"
+      ],
+      "title": "TopicStatRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/learners/{lid}/export`` and ``POST …/import``: everything about one learner. Only files written by\nthis project are imported (``v`` checked, every row validated).",
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/MemoryEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "evidence": {
+      "description": "oldest first",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "ask": "#/$defs/EvidenceAsk",
+            "check": "#/$defs/EvidenceCheck",
+            "play": "#/$defs/EvidencePlay",
+            "self": "#/$defs/EvidenceSelf",
+            "study": "#/$defs/EvidenceStudy"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/EvidenceStudy"
+          },
+          {
+            "$ref": "#/$defs/EvidencePlay"
+          },
+          {
+            "$ref": "#/$defs/EvidenceAsk"
+          },
+          {
+            "$ref": "#/$defs/EvidenceCheck"
+          },
+          {
+            "$ref": "#/$defs/EvidenceSelf"
+          }
+        ]
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "exported_at": {
+      "title": "Exported At",
+      "type": "number"
+    },
+    "learner": {
+      "$ref": "#/$defs/Learner"
+    },
+    "runs": {
+      "items": {
+        "$ref": "#/$defs/ConsolidateRun"
+      },
+      "title": "Runs",
+      "type": "array"
+    },
+    "topics": {
+      "items": {
+        "$ref": "#/$defs/TopicStatRecord"
+      },
+      "title": "Topics",
+      "type": "array"
+    },
+    "v": {
+      "const": 1,
+      "title": "V",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "v",
+    "exported_at",
+    "learner"
+  ],
+  "title": "LearnerExport",
+  "type": "object"
+}

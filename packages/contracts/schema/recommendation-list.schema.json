@@ -1,0 +1,381 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "QuestionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "title": "QuestionOption",
+      "type": "object"
+    },
+    "QuestionSummary": {
+      "additionalProperties": false,
+      "description": "A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``).",
+      "properties": {
+        "answer_known": {
+          "default": false,
+          "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",
+          "title": "Answer Known",
+          "type": "boolean"
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the user's value, else the estimate; 1 易 2 中 3 难",
+          "title": "Difficulty"
+        },
+        "difficulty_set": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」)",
+          "title": "Difficulty Set"
+        },
+        "excerpt": {
+          "description": "the start of the question text, at most 120 characters",
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "has_figure": {
+          "default": false,
+          "title": "Has Figure",
+          "type": "boolean"
+        },
+        "hl": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "search only: [start, end) character ranges of the query pieces inside ``excerpt`` (code points of the original text; the page wraps them in <mark>); null without ``find``",
+          "title": "Hl"
+        },
+        "id": {
+          "description": "library id; never reused after a delete",
+          "title": "Id",
+          "type": "integer"
+        },
+        "label": {
+          "description": "printed number, \"17\"",
+          "title": "Label",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "question material; null for pasted text (text-only)",
+          "title": "Material Id"
+        },
+        "options": {
+          "description": "choice questions: shown in the row",
+          "items": {
+            "$ref": "#/$defs/QuestionOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "ord": {
+          "description": "from 0, paper order",
+          "title": "Ord",
+          "type": "integer"
+        },
+        "paper_id": {
+          "title": "Paper Id",
+          "type": "string"
+        },
+        "paper_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "title of the paper, for search results that mix papers (a paper view leaves it null; QuestionDetail has paper_title)",
+          "title": "Paper Name"
+        },
+        "prep": {
+          "enum": [
+            "none",
+            "queued",
+            "paused",
+            "running",
+            "ready",
+            "failed"
+          ],
+          "title": "Prep",
+          "type": "string"
+        },
+        "prep_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "failed: LessonState.reason",
+          "title": "Prep Reason"
+        },
+        "qtype": {
+          "enum": [
+            "choice",
+            "multi",
+            "blank",
+            "answer",
+            "judge",
+            "other"
+          ],
+          "title": "Qtype",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "section_ord": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Ord"
+        },
+        "similar": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "number of near questions (kind near) in the library; null = not computed",
+          "title": "Similar"
+        },
+        "thumb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URL of the question material image, /api/materials/{material_id}/pages/0.png; null without a material",
+          "title": "Thumb"
+        },
+        "topics": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TopicTag"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "topic tags, strongest first; null = not loaded",
+          "title": "Topics"
+        }
+      },
+      "required": [
+        "id",
+        "paper_id",
+        "ord",
+        "label",
+        "qtype",
+        "excerpt",
+        "prep"
+      ],
+      "title": "QuestionSummary",
+      "type": "object"
+    },
+    "Recommendation": {
+      "additionalProperties": false,
+      "description": "``GET /api/learners/{lid}/recommend`` item (§5.4).",
+      "properties": {
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "cost of preparing its lesson; None when the lesson is ready"
+        },
+        "question": {
+          "$ref": "#/$defs/QuestionSummary"
+        },
+        "reasons": {
+          "description": "why, one line each",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Reasons",
+          "type": "array"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "question",
+        "score",
+        "reasons"
+      ],
+      "title": "Recommendation",
+      "type": "object"
+    },
+    "TopicTag": {
+      "additionalProperties": false,
+      "description": "A topic on a question (v0.9b). ``name`` is the leaf's Chinese name; a free tag harvested from a card whose\nmethod name matched no leaf has ``id`` = ``free:<name>``.",
+      "properties": {
+        "id": {
+          "description": "topic id, \"math.solid.dihedral\"",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "card",
+            "model",
+            "user"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source"
+      ],
+      "title": "TopicTag",
+      "type": "object"
+    }
+  },
+  "items": {
+    "$ref": "#/$defs/Recommendation"
+  },
+  "type": "array"
+}

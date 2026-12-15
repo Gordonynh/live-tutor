@@ -52,6 +52,15 @@ rows are added whenever code is copied (v0.4: docs/handoff/V04.md §4).
 | `services/tutor/tutor/prep/harness/review.py` | `deeptutor/agents/math_animator/pipeline.py`, `deeptutor/services/model_selection/task_agent.py` | structure only: a review stage whose findings are recorded and never acted on (`_record_only_review`); small calls on a fast task model |
 | `services/tutor/tutor/prep/harness/retry.py` | `deeptutor/agents/math_animator/retry_manager.py` | structure only: bounded repair loop fed with the checker's errors, non-retryable failures told apart first |
 | `services/tutor/tutor/prep/harness/session.py` | `deeptutor/capabilities/solve/session.py`, `deeptutor/capabilities/solve/tools.py` | structure only: committed plan, completion gate per step, replan budget given by code |
+| `services/tutor/tutor/learner/ids.py` | `deeptutor/services/memory/ids.py` | ULID-style time-ordered ids and `m_` entry ids, copied unchanged (v1.0; learner, evidence and run ids added) |
+| `services/tutor/tutor/learner/mastery.py` | `deeptutor/learning/mastery.py` | `compute_mastery`, copied unchanged (v1.0, WP10-B) |
+| `services/tutor/tutor/learner/retention.py` | `deeptutor/learning/scheduler.py`, `deeptutor/learning/models.py` | `SpacedRepetitionScheduler` (`schedule_review`, `retrievability`, `forgetting_risk`, `replay`, `_resolved_quality`) and `RepetitionState`; one knowledge type with intervals 1, 3, 7, 14, 30 days, dataclasses instead of pydantic, no debug mode (v1.0, WP10-B) |
+| `services/tutor/tutor/learner/ops.py` | `deeptutor/services/memory/ops.py` | add / edit / delete ops, whole-batch validation before applying, edit-delete conflicts rejecting the batch; citation syntax and length limits changed (v1.0, WP10-C) |
+| `services/tutor/tutor/learner/document.py` | `deeptutor/services/memory/document.py` | Markdown export / import of entries with footnote citations and `<!--m_…-->` anchors (v1.0, WP10-C) |
+| `services/tutor/tutor/learner/guards.py` | `deeptutor/services/memory/consolidator/guards.py` | the Chinese absolute-wording list and the per-run budget; words that judge the person added (v1.0, WP10-C) |
+| `services/tutor/tutor/learner/runs.py` | `deeptutor/services/memory/consolidator/runs.py` | one run per learner at a time, cancellation; no event replay (v1.0, WP10-C) |
+| `services/tutor/tutor/learner/recall.py` | `deeptutor/services/memory/recall.py` | read-only timestamps given as days ago, label length caps (v1.0, WP10-D) |
+| `services/tutor/tutor/learner/profile.py` | `deeptutor/multi_user/learner_profile.py` | `normalize_profile` checks (length, control characters) and the untrusted-data opening line of `prompt_block`; other fields, no age (v1.0, WP10-C) |
 
 DeepTutor's own `THIRD_PARTY_NOTICES.md` lists three third-party sources (CSSwitch, MIT —
 Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinking-orbs, MIT —

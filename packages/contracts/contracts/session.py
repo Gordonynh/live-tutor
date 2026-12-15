@@ -21,6 +21,11 @@ frames with an 8-byte big-endian header (``stream`` u32, ``sample0`` u32) and PC
 estimate) and ``live.sealed`` (the last frame of the stream was sent; the real length). Only a sentence that was
 compiled and vetted is ever voiced: never a model token. A page or server without these keeps the v0.7 behaviour
 (whole-sentence audio files).
+
+v1.0 (docs/V10-ARCH.md §8.2; handoff docs/handoff/V10-0.md): three optional fields for the learner record. Up
+``greet.learner`` (the page's current learner id) and ``greet.chat`` (the chat session the lesson was opened from, to
+find the question), ``pos.rate`` (the playback rate, for the play summary). Absent: the default learner, no question;
+a v0.9 page keeps working and its frames keep their bytes.
 """
 
 from __future__ import annotations
@@ -120,6 +125,12 @@ class Greet(Model):
     t: Literal["greet"]
     lesson_id: str
     caps: ClientCaps
+    learner: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                description="v1.0: id of the page's current learner (lt.learner); absent or unknown = "
+                                            "the default learner")
+    chat: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                             description="v1.0: the chat session the lesson was opened from (finds the question via "
+                                         "sessions.question_id); absent = looked up by lesson_id")
 
 
 class CapsUpdate(Model):
@@ -141,6 +152,8 @@ class Pos(Model):
     utt: str | None
     ms: int = Field(description="audible ms inside utt; v0.6: never includes the user's sync offset (syncMs)")
     state: PlayState
+    rate: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, le=4,
+                               description="v1.0: current playback rate (1.25 = 1.25×); only for the play summary")
 
 
 class BargeOnset(Model):

@@ -1,0 +1,315 @@
+{
+  "$defs": {
+    "Adjustment": {
+      "additionalProperties": false,
+      "description": "A playback adjustment the tutor made or suggests (§5.3), shown with its reason and a switch.",
+      "properties": {
+        "because": {
+          "description": "「因为…」",
+          "title": "Because",
+          "type": "string"
+        },
+        "key": {
+          "description": "read_first, poll_wait, …",
+          "title": "Key",
+          "type": "string"
+        },
+        "on": {
+          "title": "On",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "what it does",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "text",
+        "because",
+        "on"
+      ],
+      "title": "Adjustment",
+      "type": "object"
+    },
+    "OverviewCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "default": 0,
+          "description": "active entries",
+          "minimum": 0,
+          "title": "Entries",
+          "type": "integer"
+        },
+        "evidence": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Evidence",
+          "type": "integer"
+        },
+        "graded": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Graded",
+          "type": "integer"
+        },
+        "lessons": {
+          "default": 0,
+          "description": "lessons started",
+          "minimum": 0,
+          "title": "Lessons",
+          "type": "integer"
+        },
+        "questions": {
+          "default": 0,
+          "description": "questions studied",
+          "minimum": 0,
+          "title": "Questions",
+          "type": "integer"
+        }
+      },
+      "title": "OverviewCounts",
+      "type": "object"
+    },
+    "RecentStudy": {
+      "additionalProperties": false,
+      "description": "A recently studied question; ``finished`` false = 「上次没听完的课」.",
+      "properties": {
+        "finished": {
+          "default": false,
+          "title": "Finished",
+          "type": "boolean"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lesson Id"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Id"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ts"
+      ],
+      "title": "RecentStudy",
+      "type": "object"
+    },
+    "TopicStat": {
+      "additionalProperties": false,
+      "description": "``GET /api/learners/{lid}/topics`` item: one topic's stats (§4.2).",
+      "properties": {
+        "asks_30d": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Asks 30D",
+          "type": "integer"
+        },
+        "due_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "next review",
+          "title": "Due At"
+        },
+        "graded": {
+          "default": 0,
+          "description": "graded evidence (check, self): 「依据 n 条」; below 3 「还说不准」",
+          "minimum": 0,
+          "title": "Graded",
+          "type": "integer"
+        },
+        "last_ts": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Ts"
+        },
+        "lessons": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Lessons",
+          "type": "integer"
+        },
+        "listen_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Listen Ms",
+          "type": "integer"
+        },
+        "mastery": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None without graded evidence",
+          "title": "Mastery"
+        },
+        "name": {
+          "description": "from the library's topic tree; the id when unknown",
+          "title": "Name",
+          "type": "string"
+        },
+        "replays_30d": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Replays 30D",
+          "type": "integer"
+        },
+        "risk": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "forgetting risk",
+          "title": "Risk"
+        },
+        "skips": {
+          "default": 0,
+          "description": "polls skipped",
+          "minimum": 0,
+          "title": "Skips",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "weak",
+            "maybe_weak",
+            "due",
+            "ok",
+            "mastered"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "studied": {
+          "default": 0,
+          "description": "questions studied",
+          "minimum": 0,
+          "title": "Studied",
+          "type": "integer"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "enum": [
+                "math",
+                "physics",
+                "chem",
+                "bio",
+                "chinese",
+                "english",
+                "history",
+                "geo",
+                "politics",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "topic_id": {
+          "title": "Topic Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic_id",
+        "name",
+        "state"
+      ],
+      "title": "TopicStat",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/learners/{lid}/overview``: the 「概况」 tab and the home card.",
+  "properties": {
+    "adjustments": {
+      "items": {
+        "$ref": "#/$defs/Adjustment"
+      },
+      "title": "Adjustments",
+      "type": "array"
+    },
+    "counts": {
+      "$ref": "#/$defs/OverviewCounts"
+    },
+    "due": {
+      "items": {
+        "$ref": "#/$defs/TopicStat"
+      },
+      "title": "Due",
+      "type": "array"
+    },
+    "recent": {
+      "items": {
+        "$ref": "#/$defs/RecentStudy"
+      },
+      "title": "Recent",
+      "type": "array"
+    },
+    "weak": {
+      "items": {
+        "$ref": "#/$defs/TopicStat"
+      },
+      "title": "Weak",
+      "type": "array"
+    }
+  },
+  "title": "LearnerOverview",
+  "type": "object"
+}

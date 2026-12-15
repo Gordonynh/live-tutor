@@ -149,6 +149,32 @@
         "caps": {
           "$ref": "#/$defs/ClientCaps"
         },
+        "chat": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.0: the chat session the lesson was opened from (finds the question via sessions.question_id); absent = looked up by lesson_id",
+          "title": "Chat"
+        },
+        "learner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.0: id of the page's current learner (lt.learner); absent or unknown = the default learner",
+          "title": "Learner"
+        },
         "lesson_id": {
           "title": "Lesson Id",
           "type": "string"
@@ -244,6 +270,21 @@
           "description": "audible ms inside utt; v0.6: never includes the user's sync offset (syncMs)",
           "title": "Ms",
           "type": "integer"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 4,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.0: current playback rate (1.25 = 1.25×); only for the play summary",
+          "title": "Rate"
         },
         "stanza": {
           "anyOf": [

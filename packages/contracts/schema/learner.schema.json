@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "LearnerPrefs": {
+      "additionalProperties": false,
+      "description": "Playback preferences, one set per learner (§5.3); they replace the browser-wide ``lt.pref.*``. ``None`` =\nthe page's default.",
+      "properties": {
+        "poll_wait_scale": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "factor on a poll's wait_ms (the page caps the result at 90 s)",
+          "title": "Poll Wait Scale"
+        },
+        "read_first": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "play the read stanza (题目朗读) first",
+          "title": "Read First"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 4,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "playback rate",
+          "title": "Speed"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Volume"
+        }
+      },
+      "title": "LearnerPrefs",
+      "type": "object"
+    },
+    "LearnerProfile": {
+      "additionalProperties": false,
+      "description": "What the learner tells about themself (§4.4). Every field may be empty. There is no age, school or name: the\ndisplay name of a ``Learner`` never reaches a prompt.",
+      "properties": {
+        "goal": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Goal"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "maxLength": 20,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "school year, from a fixed list in the page (\"高二\")",
+          "title": "Grade"
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "language of explanations, \"zh\"",
+          "title": "Lang"
+        },
+        "style": {
+          "anyOf": [
+            {
+              "enum": [
+                "idea_first",
+                "step_by_step",
+                "brief"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Style"
+        },
+        "subjects": {
+          "description": "empty = not limited",
+          "items": {
+            "enum": [
+              "math",
+              "physics",
+              "chem",
+              "bio",
+              "chinese",
+              "english",
+              "history",
+              "geo",
+              "politics",
+              "other"
+            ],
+            "type": "string"
+          },
+          "title": "Subjects",
+          "type": "array"
+        },
+        "textbook": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "textbook edition",
+          "title": "Textbook"
+        }
+      },
+      "title": "LearnerProfile",
+      "type": "object"
+    },
+    "LearnerSettings": {
+      "additionalProperties": false,
+      "description": "Recording and memory switches (§0, §6.2, §7.2).",
+      "properties": {
+        "auto_consolidate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "automatic consolidation; None = on when a task or lesson writer model is configured",
+          "title": "Auto Consolidate"
+        },
+        "daily_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "daily spend cap of consolidation; None = 0.5 yuan, or 100 000 wtok for a model without a price"
+        },
+        "keep_words": {
+          "default": true,
+          "description": "keep the words of a question in ask evidence (「记住我问过的原话」)",
+          "title": "Keep Words",
+          "type": "boolean"
+        },
+        "paused": {
+          "default": false,
+          "description": "「暂停记录」: no evidence is written at all",
+          "title": "Paused",
+          "type": "boolean"
+        },
+        "retention_days": {
+          "anyOf": [
+            {
+              "enum": [
+                30,
+                90,
+                365
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 365,
+          "description": "evidence older than this is folded into the stats and deleted; None = kept for ever",
+          "title": "Retention Days"
+        }
+      },
+      "title": "LearnerSettings",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``GET /api/learners`` item. Ids are ``lr`` + 12 hex digits.",
+  "properties": {
+    "created_at": {
+      "title": "Created At",
+      "type": "number"
+    },
+    "default": {
+      "default": false,
+      "description": "the learner created on first start (「我」); it cannot be deleted and owns sessions without a learner",
+      "title": "Default",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "description": "display name, only for switching",
+      "maxLength": 20,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "prefs": {
+      "$ref": "#/$defs/LearnerPrefs"
+    },
+    "profile": {
+      "$ref": "#/$defs/LearnerProfile"
+    },
+    "settings": {
+      "$ref": "#/$defs/LearnerSettings"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "number"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "Learner",
+  "type": "object"
+}

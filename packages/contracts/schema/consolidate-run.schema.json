@@ -1,0 +1,250 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "description": "An amount in yuan or in weighted tokens (see ``CostUnit``). Costs of different units are never added.",
+      "properties": {
+        "amount": {
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "cny",
+            "wtok"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "MemoryAdd": {
+      "additionalProperties": false,
+      "description": "Add an entry. ``refs`` use the syntax ``ev:<evidence id>``, ``topic:<topic id>`` or ``user``.",
+      "properties": {
+        "op": {
+          "const": "add",
+          "title": "Op",
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Refs",
+          "type": "array"
+        },
+        "section": {
+          "enum": [
+            "goals",
+            "style",
+            "habits",
+            "stuck"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 120,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "section",
+        "text",
+        "refs"
+      ],
+      "title": "MemoryAdd",
+      "type": "object"
+    },
+    "MemoryDelete": {
+      "additionalProperties": false,
+      "description": "Delete a model entry.",
+      "properties": {
+        "op": {
+          "const": "delete",
+          "title": "Op",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Reason",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "target_id"
+      ],
+      "title": "MemoryDelete",
+      "type": "object"
+    },
+    "MemoryEdit": {
+      "additionalProperties": false,
+      "description": "Replace a model entry's text and citations.",
+      "properties": {
+        "new_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "New Refs",
+          "type": "array"
+        },
+        "new_text": {
+          "maxLength": 120,
+          "title": "New Text",
+          "type": "string"
+        },
+        "op": {
+          "const": "edit",
+          "title": "Op",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "target_id",
+        "new_text",
+        "new_refs"
+      ],
+      "title": "MemoryEdit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A consolidation run (§6): ``POST …/consolidate``, ``GET …/runs`` item. The newest 50 are kept.",
+  "properties": {
+    "cost": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cost"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "ops": {
+      "description": "the applied batch (empty unless done)",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "add": "#/$defs/MemoryAdd",
+            "delete": "#/$defs/MemoryDelete",
+            "edit": "#/$defs/MemoryEdit"
+          },
+          "propertyName": "op"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/MemoryAdd"
+          },
+          {
+            "$ref": "#/$defs/MemoryEdit"
+          },
+          {
+            "$ref": "#/$defs/MemoryDelete"
+          }
+        ]
+      },
+      "title": "Ops",
+      "type": "array"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "reason code of a failure or cancellation",
+      "title": "Reason"
+    },
+    "seq_from": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "evidence seq range read (exclusive from, inclusive to)",
+      "title": "Seq From"
+    },
+    "seq_to": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Seq To"
+    },
+    "started_at": {
+      "title": "Started At",
+      "type": "number"
+    },
+    "status": {
+      "description": "state of a consolidation run (§6): queued, running, done, failed (the batch was rejected twice or the model failed; no entry changed), cancelled",
+      "enum": [
+        "queued",
+        "running",
+        "done",
+        "failed",
+        "cancelled"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "status",
+    "started_at"
+  ],
+  "title": "ConsolidateRun",
+  "type": "object"
+}

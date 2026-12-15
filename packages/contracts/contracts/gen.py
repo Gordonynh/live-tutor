@@ -15,7 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.json_schema import models_json_schema
 
 import contracts as c
-from contracts import anchor, common, kernel, lesson, library, rest, session, settings
+from contracts import anchor, common, kernel, learner, lesson, library, rest, session, settings
 
 PKG = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = PKG / "schema"
@@ -78,6 +78,15 @@ ROOTS: dict[str, Any] = {
     "queue-state": c.QueueState,
     "queue-patch": c.QueuePatch,
     "queue-cancel": c.QueueCancel,
+    # v1.0 learner profile and memory (docs/V10-ARCH.md §8.3; WP10-0)
+    "learner": c.Learner,
+    "learner-overview": c.LearnerOverview,
+    "topic-stat-list": list[c.TopicStat],
+    "evidence-page": c.EvidencePage,
+    "memory-entry-list": list[c.MemoryEntry],
+    "consolidate-run": c.ConsolidateRun,
+    "recommendation-list": list[c.Recommendation],
+    "learner-export": c.LearnerExport,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -134,11 +143,24 @@ ALIASES: dict[str, Any] = {
     "CostUnit": c.CostUnit,
     "QueuePauseReason": c.QueuePauseReason,
     "PrepJobState": c.PrepJobState,
+    "LearnerStyle": c.LearnerStyle,
+    "EvidenceKind": c.EvidenceKind,
+    "CheckOutcome": c.CheckOutcome,
+    "AskAnswerBy": c.AskAnswerBy,
+    "SelfValue": c.SelfValue,
+    "TopicState": c.TopicState,
+    "EntrySection": c.EntrySection,
+    "EntrySource": c.EntrySource,
+    "EntryStatus": c.EntryStatus,
+    "EntryRefKind": c.EntryRefKind,
+    "ConsolidateStatus": c.ConsolidateStatus,
     "Term": c.Term,
     "FactKind": c.FactKind,
     "AnyFig": c.AnyFig,
     "AnyScene": c.AnyScene,
     "Op": c.Op,
+    "Evidence": c.Evidence,
+    "MemoryOp": c.MemoryOp,
     "UpMsg": c.UpMsg,
     "DownMsg": c.DownMsg,
 }
@@ -240,9 +262,12 @@ def build() -> dict[Path, str]:
         f"export const PAPER_MAX_BYTES = {c.PAPER_MAX_BYTES};\n"
         f"export const PAPER_MAX_PAGES = {c.PAPER_MAX_PAGES};\n"
         f"export const REVIEW_BELOW = {c.REVIEW_BELOW};\n"
-        f"export const ASSIST_CONFIDENCE = {c.ASSIST_CONFIDENCE};\n",
+        f"export const ASSIST_CONFIDENCE = {c.ASSIST_CONFIDENCE};\n"
+        f"export const WORDS_MAX = {c.WORDS_MAX};\n"
+        f"export const ENTRY_TEXT_MAX = {c.ENTRY_TEXT_MAX};\n"
+        f"export const LEARNER_NAME_MAX = {c.LEARNER_NAME_MAX};\n",
     ]
-    for mod in (common, lesson, anchor, kernel, session, rest, settings, library):
+    for mod in (common, lesson, anchor, kernel, session, rest, settings, library, learner):
         body = (mod.__doc__ or "").strip().replace("*/", "* /")
         parts.append(f"/*\n{mod.__name__}\n\n{body}\n*/\n")
     for name, tp in ALIASES.items():
