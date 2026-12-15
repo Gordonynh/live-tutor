@@ -12,8 +12,8 @@
 //
 // v1.0b: 「现在整理」 against the protocol mock (`scripts/py python -m tutor.testing.provider_mock --port 7871
 // --scenario cube,series`; LT_E2E_MOCK_URL / LT_E2E_MOCK_FROM_TUTOR as in v04-flow.spec.ts): disabled with 「需要在设置里配
-// 一个模型」 → a mock connection on the `task` role → the run adds one model entry citing the lesson's self rating →
-// deleting that evidence marks it 「依据已删」 → 「保留」 makes it the learner's own. The connection, the role and the
+// 一个模型」 → a mock connection on the `task` role → the run adds one model entry citing the learner's evidence →
+// deleting the evidence marks it 「依据已删」 → 「保留」 makes it the learner's own. The connection, the role and the
 // learner's data are put back afterwards.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { Learner, QuestionDetail, QuestionPage, TopicStat } from '@lt/contracts';
@@ -121,7 +121,8 @@ test('learner: evidence, topics, delete, a second learner with its own sessions 
     await page.locator('[data-tab="settings"]').click();
     await page.getByLabel('语速').selectOption('1.25');
     await expect.poll(async () => ((await (await request.get('/api/learners')).json()) as Learner[])[0]!.prefs?.speed).toBe(1.25);
-    expect(await page.evaluate(() => localStorage.getItem('lt.pref.speed'))).toBe('1.25');
+    // the page writes its local copy when the PATCH answers, which may be just after the server has it
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('lt.pref.speed'))).toBe('1.25');
     await page.getByRole('textbox', { name: '新学习者的名字' }).fill('小明');
     await page.getByTestId('add-learner').click();
     const sw = page.getByTestId('learner-switch');
@@ -199,8 +200,8 @@ test('learner: 现在整理 with the protocol mock → a model entry → 依据�
     await expect(go).toBeDisabled();
     await expect(page.getByTestId('consolidate-why')).toHaveText('整理好了：1 处改动。');
 
-    // ---- its evidence deleted → 「依据已删」 → 保留: the learner's own
-    expect((await request.post(`/api/learners/${me.id}/evidence/delete`, { data: { question_id: q.id } })).ok()).toBe(true);
+    // ---- its evidence deleted (all of this learner's: the pool may hold rows of other lessons) → 「依据已删」 → 保留
+    expect((await request.post(`/api/learners/${me.id}/evidence/delete`, { data: { after: 0 } })).ok()).toBe(true);
     await page.reload();
     const orphan = page.locator('[data-section="habits"] .lr-entry.orphan');
     await expect(orphan).toHaveCount(1);
