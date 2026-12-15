@@ -113,6 +113,12 @@ provider cache entry the first stanza wrote is read), then ``qa@v6`` rendered as
 of ``qa@v5`` (output format, 讲法) word for word, a first paragraph saying which sections of the system prompt are for
 the stanzas and do not apply this time, and the task line last (``QA_TASK``). No inputs; it carries the qa marker.
 ``LT_PREP_QA_SHARED=off`` sends the ``qa@v5`` layout again.
+
+v1.0 (docs/V10-ARCH.md §5.1, WP10-D): ``live@v3`` (role ``answerer``) is ``live@v2`` word for word plus one section on
+the user message's optional ``<learner>`` block (``tutor.learner.recall``): untrusted data that only adjusts how the
+answer is told, never a fact to say, never a reason to give a poll's answer, a past stuck point mentioned only when
+the student asks about that place. Same inputs and marker; ``live@v2`` stays readable. ``live`` is not a writing
+prompt (``pipeline.CACHE_PROMPTS``): no learner data ever reaches prep.
 """
 
 from __future__ import annotations
@@ -137,7 +143,7 @@ MARKERS = {
     "dual": "第二次独立读题",
     "script": "这一步写**呈现层**",
     "repair": "没有通过编译",
-    "live": "讲到一半",  # live@v1 and live@v2 (v0.6)
+    "live": "讲到一半",  # live@v1, live@v2 (v0.6) and live@v3 (v1.0)
     "stanza": "这一步只写一段讲稿",  # prep harness (docs/PREP-HARNESS.md §4.2)
     "qa": "这一步只写问答分支",
     "analyze": "这一步只读题",  # prep harness step A (docs/PREP-HARNESS.md §3)
