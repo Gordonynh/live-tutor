@@ -75,8 +75,8 @@ export async function loadLesson(id: string, onStatus: (s: LessonStatus) => void
   }
 }
 
-export async function createLesson(input: { text?: string; file?: File }): Promise<{ lessonId: string; materialId: string | null }> {
-  let materialId: string | null = null;
+export async function createLesson(input: { text?: string; file?: File; materialId?: string }): Promise<{ lessonId: string; materialId: string | null }> {
+  let materialId: string | null = input.materialId ?? null;
   if (input.file) {
     const form = new FormData();
     form.append('file', input.file);

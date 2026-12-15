@@ -1,8 +1,8 @@
 // Papers and multi-question photos sent from the chat (paperHint.ts, importFiles.ts), against mocked /api/library.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ImportBatch, ImportItem, PaperDetail } from '@lt/contracts';
+import type { ImportBatch, ImportItem, ProbeResult } from '@lt/contracts';
 import { batch, detail, mockFetch, question, type Call } from '../library/testkit';
-import { confidentMulti, importFiles, importSummary, probePhoto } from './importFiles';
+import { confidentMulti, importAndPrep, importFiles, importSummary, probePhoto } from './importFiles';
 import { looksLikePaper, pdfPagesIn } from './paperHint';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -66,72 +66,76 @@ describe('importFiles', () => {
 });
 
 describe('probePhoto', () => {
-  const split = (n: number, conf = 0.9): PaperDetail =>
-    detail({
-      paper: { ...detail().paper, id: 'pp0000000000aa', title: 'IMG_2031' },
-      questions: Array.from({ length: n }, (_, i) => question(i + 1, { paper_id: 'pp0000000000aa', ord: i })),
-      pages: [{ n: 0, w: 1000, h: 1400, status: 'done', confidence: conf }],
-    });
-  function api(paperDetail: PaperDetail, over: { states?: ImportItem['state'][]; dup?: boolean } = {}): Call[] {
-    const states = [...(over.states ?? ['running', 'done'])];
-    return mockFetch([
-      ['POST', /\/imports$/, () => ({ json: batch() })],
-      ['POST', /\/files$/, () => ({ json: over.dup ? item({ state: 'duplicate', duplicate_of: 'pp0000000000aa' }) : item() })],
-      ['POST', /\/start$/, () => ({ json: batch({ status: 'running' }) })],
-      ['GET', /\/imports\/ib000000000001$/, () => ({ json: batch({ items: [item({ state: states.length > 1 ? states.shift()! : states[0]!, paper_id: 'pp0000000000aa' })] }) })],
-      ['GET', /\/papers\/pp0000000000aa$/, () => ({ json: paperDetail })],
-      ['DELETE', /\/papers\/pp0000000000aa$/, () => ({ status: 204 })],
-      ['POST', /\/cancel$/, () => ({ json: batch({ status: 'cancelled' }) })],
-    ]);
-  }
+  const probe = (n: number, over: Partial<ProbeResult> = {}): ProbeResult => ({
+    questions: Array.from({ length: n }, (_, i) => ({ label: String(i + 1), text: `第${i + 1}题`, material_id: `m00000000000${i}`, thumb: `/api/materials/m00000000000${i}/pages/0.png`, confidence: 0.95 })),
+    pages: 1,
+    confidence: 0.9,
+    ...over,
+  });
+  const api = (r: ProbeResult | number): Call[] => mockFetch([['POST', /\/api\/library\/probe$/, () => (typeof r === 'number' ? { status: r, json: { detail: 'x' } } : { json: r })]]);
 
-  it('3 confident questions: the photo stays and the questions come back in paper order', async () => {
-    const calls = api(split(3));
+  it('3 confident questions: one call, no paper, the questions in order', async () => {
+    const calls = api(probe(3));
     const r = await probePhoto(file('IMG.png', 'image/png'));
     expect(r.kind).toBe('multi');
     if (r.kind !== 'multi') return;
-    expect(r).toMatchObject({ paperId: 'pp0000000000aa', title: 'IMG_2031', created: true });
-    expect(r.questions.map((q) => q.id)).toEqual([1, 2, 3]);
-    expect(calls[0]!.body).toEqual({ options: { redact_names: true, photos: 'each' } });
-    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    expect(r.questions.map((q) => q.label)).toEqual(['1', '2', '3']);
+    expect(calls).toHaveLength(1); // no import batch, nothing to delete afterwards
+    expect(calls[0]!.url).toMatch(/\/api\/library\/probe$/);
+    expect((calls[0]!.body as FormData).get('file')).toBeInstanceOf(File);
   });
 
-  it('one question, or a doubtful split: the probe paper is deleted again and the chat goes on as before', async () => {
-    let calls = api(split(1));
+  it('one question, a doubtful split, or a question that could not be cropped is just `single`', async () => {
+    api(probe(1));
     expect((await probePhoto(file('IMG.png', 'image/png'))).kind).toBe('single');
-    expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/papers/pp0000000000aa'))).toBe(true);
-    calls = api(split(3, 0.5));
+    api(probe(3, { confidence: 0.5 }));
     expect((await probePhoto(file('IMG.png', 'image/png'))).kind).toBe('single');
-    expect(calls.some((c) => c.method === 'DELETE')).toBe(true);
+    const bad = probe(3);
+    bad.questions[1]!.material_id = null;
+    api(bad);
+    expect((await probePhoto(file('IMG.png', 'image/png'))).kind).toBe('single');
   });
 
-  it('a photo already in the library is probed without importing it again, and is never deleted', async () => {
-    const calls = api(split(3), { dup: true });
-    const r = await probePhoto(file('IMG.png', 'image/png'));
-    expect(r).toMatchObject({ kind: 'multi', created: false });
-    expect(calls.some((c) => c.url.endsWith('/start'))).toBe(false);
-    api(split(1), { dup: true });
-    const calls2 = api(split(1), { dup: true });
-    expect((await probePhoto(file('IMG.png', 'image/png'))).kind).toBe('single');
-    expect(calls2.some((c) => c.method === 'DELETE')).toBe(false);
-  });
-
-  it('a failed or too slow import, or no library API, is just `single`', async () => {
-    api(split(3), { states: ['running', 'failed'] });
+  it('a failed probe, or no library API, is `single`', async () => {
+    api(502);
     expect((await probePhoto(file('a.png', 'image/png'))).kind).toBe('single');
-    const calls = api(split(3), { states: ['running'] });
-    let t = 0;
-    expect((await probePhoto(file('a.png', 'image/png'), 1000, () => (t += 600))).kind).toBe('single');
-    expect(calls.some((c) => c.url.endsWith('/cancel'))).toBe(true);
     mockFetch([]);
     expect((await probePhoto(file('a.png', 'image/png'))).kind).toBe('single');
   });
 
-  it('confidentMulti wants 2+ questions and every page split with ≥ 0.8', () => {
-    expect(confidentMulti(split(2))).toBe(true);
-    expect(confidentMulti(split(1))).toBe(false);
-    expect(confidentMulti(split(2, 0.79))).toBe(false);
-    expect(confidentMulti({ ...split(2), pages: [{ n: 0, w: 1, h: 1, status: 'failed' }] })).toBe(false);
-    expect(confidentMulti({ ...split(2), pages: [{ n: 0, w: 1, h: 1, status: 'done' }] })).toBe(false);
+  it('confidentMulti wants 2+ questions, all cropped, and a split with ≥ 0.8', () => {
+    expect(confidentMulti(probe(2))).toBe(true);
+    expect(confidentMulti(probe(1))).toBe(false);
+    expect(confidentMulti(probe(2, { confidence: 0.79 }))).toBe(false);
+    expect(confidentMulti(probe(2, { confidence: null }))).toBe(false);
+  });
+});
+
+describe('importAndPrep (「都要」)', () => {
+  it('imports the photo as a paper, waits for it, queues its questions', async () => {
+    const states: ImportItem['state'][] = ['running', 'done'];
+    const calls = mockFetch([
+      ['POST', /\/imports$/, () => ({ json: batch() })],
+      ['POST', /\/files$/, () => ({ json: item() })],
+      ['POST', /\/start$/, () => ({ json: batch({ status: 'running' }) })],
+      ['GET', /\/imports\/ib000000000001$/, () => ({ json: batch({ items: [item({ state: states.length > 1 ? states.shift()! : states[0]!, paper_id: 'pp0000000000aa' })] }) })],
+      ['GET', /\/papers\/pp0000000000aa$/, () => ({ json: detail({ questions: [question(1), question(2), question(3)] }) })],
+      ['POST', /\/prep$/, () => ({ json: { batch_id: 'pb000000000001', queued: 3, reused: 0, skipped: 0, cap: null } })],
+    ]);
+    const r = await importAndPrep(file('IMG.png', 'image/png'));
+    expect(r).toEqual({ questions: 3, queued: 3 });
+    expect(calls.find((c) => c.url.endsWith('/prep'))!.body).toMatchObject({ paper_id: 'pp0000000000aa', only_missing: true });
+  });
+
+  it('too slow: null, and nothing is queued', async () => {
+    const calls = mockFetch([
+      ['POST', /\/imports$/, () => ({ json: batch() })],
+      ['POST', /\/files$/, () => ({ json: item() })],
+      ['POST', /\/start$/, () => ({ json: batch({ status: 'running' }) })],
+      ['GET', /\/imports\/ib000000000001$/, () => ({ json: batch({ items: [item({ state: 'running' })] }) })],
+    ]);
+    let t = 0;
+    expect(await importAndPrep(file('a.png', 'image/png'), 1000, () => (t += 600))).toBeNull();
+    expect(calls.some((c) => c.url.endsWith('/prep'))).toBe(false);
   });
 });

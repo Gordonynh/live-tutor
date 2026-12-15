@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import type { ImportBatch, ImportItem, PaperDetail, PrepEstimate, QueueState } from '@lt/contracts';
+import type { ImportBatch, ImportItem, PaperDetail, PaperList, PrepEstimate, ProbeResult, QueueState } from '@lt/contracts';
 import { dropSessions, remember } from './chat';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -298,43 +298,47 @@ test('B: the chat box takes 2 files → 这像是试卷 → 导入题库 → the
   expect(errors).toEqual([]);
 });
 
-test('C: a photo with several questions → 讲哪一道 → the 2nd → a session on that question’s own material', async ({ page, request }) => {
+test('C: a photo with several questions → 讲哪一道 → the 2nd → a session on that question’s own material (no paper stored)', async ({ page, request }) => {
   test.setTimeout(420_000);
   const s = chosen as Sample;
   const photo = s.photos[0]!;
+  const papersBefore = ((await (await request.get('/api/library/papers?limit=100')).json()) as PaperList).items.length;
   await page.goto('/?voice=local&mic=0');
   await page.locator('input[type=file]').setInputFiles(photo);
   await expect(page.getByTestId('paper-hint')).toHaveCount(0); // one photo is not 「一份试卷」
-  const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/library/imports');
+  const imports: string[] = [];
+  const probes: string[] = [];
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === 'POST' && path === '/api/library/imports') imports.push(path);
+    if (r.method() === 'POST' && path === '/api/library/probe') probes.push(path);
+  });
+  const probed = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/library/probe');
   await page.getByRole('button', { name: '开始备课' }).click();
-  const bid = ((await (await created).json()) as ImportBatch).id;
   await expect(page.getByTestId('probing')).toBeVisible();
+  const found = (await (await probed).json()) as ProbeResult;
   const picker = page.getByTestId('photo-picker');
   await expect(picker).toBeVisible({ timeout: 120_000 });
   await expect(picker.locator('strong')).toHaveText(/这张图里有 \d+ 道题，讲哪一道？/);
   const items = picker.getByTestId('picker-q');
   const n = await items.count();
   expect(n).toBeGreaterThanOrEqual(2);
+  expect(n).toBe(found.questions.length);
   await expect(items.first().locator('img')).toBeVisible();
-
-  // the photo's paper (made by the probe, or the one it already was)
-  const batch = (await (await request.get(`/api/library/imports/${bid}`)).json()) as ImportBatch;
-  const pid = batch.items[0]?.paper_id ?? batch.items[0]?.duplicate_of;
-  expect(pid).toBeTruthy();
-  made.add(pid!);
-  const detail = (await (await request.get(`/api/library/papers/${pid}`)).json()) as PaperDetail;
-  const qs = [...detail.questions].sort((a, b) => a.ord - b.ord);
-  expect(qs).toHaveLength(n);
-  const second = qs[1]!;
+  expect(probes).toHaveLength(1);
+  expect(imports).toEqual([]); // the probe stores no paper: no import batch was made for it
+  const papersAfter = ((await (await request.get('/api/library/papers?limit=100')).json()) as PaperList).items.length;
+  expect(papersAfter).toBe(papersBefore);
+  const second = found.questions[1]!;
   expect(second.material_id).toBeTruthy();
 
   const lessonsStarted: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/lessons') lessonsStarted.push(r.postData() ?? '');
   });
-  const opened = page.waitForResponse((r) => r.request().method() === 'POST' && /\/api\/library\/questions\/\d+\/open$/.test(r.url()));
+  const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sessions');
   await items.nth(1).click();
-  const session = ((await (await opened).json()) as { session_id: string }).session_id;
+  const session = ((await (await created).json()) as { id: string }).id;
   remember(session);
   await expect(page).toHaveURL(new RegExp(`[?&]s=${session}`));
 

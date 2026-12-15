@@ -34,7 +34,12 @@ export const sessionsApi = {
 };
 
 /** A new problem: upload (photo / PDF), start its prep, open a session for it. */
-export async function sendProblem(input: { text?: string; file?: File }): Promise<ChatSession> {
+export async function sendProblem(input: { text?: string; file?: File; materialId?: string }): Promise<ChatSession> {
+  if (input.materialId) {
+    // a material the server already holds (one question the photo probe cropped): prep it, then the session
+    const { lessonId } = await createLesson({ materialId: input.materialId });
+    return sessionsApi.create({ lesson_id: lessonId, text: null, material_id: input.materialId });
+  }
   const text = input.file ? undefined : input.text?.trim();
   const { lessonId, materialId } = await createLesson(input.file ? { file: input.file } : { text });
   return sessionsApi.create({ lesson_id: lessonId, text: text ?? null, material_id: materialId });

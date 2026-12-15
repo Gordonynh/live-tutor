@@ -271,11 +271,21 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   // ---------------------------------------------------------------- the lesson panel
   const checkLesson = useCallback(async (): Promise<void> => {
     const pn = panelRef.current;
-    if (!pn?.lessonId || pn.phase !== 'card') return;
+    if (!pn || pn.phase !== 'card') return;
     const seq = openSeq.current;
-    const s = await lessonStatus(pn.lessonId);
+    let lessonId = pn.lessonId;
+    if (!lessonId) {
+      // the queue held the lesson back (paused, daily cap): it is attached to the question once its job starts
+      const d = await libraryApi.question(pn.q.id).catch(() => null);
+      if (seq !== openSeq.current || !d) return;
+      patchQuestion(pn.q.id, { prep: d.prep, lesson_id: d.lesson_id ?? null, prep_reason: d.prep_reason ?? null });
+      if (!d.lesson_id) return;
+      lessonId = d.lesson_id;
+      setPanel((p) => (p && p.q.id === pn.q.id ? { ...p, lessonId } : p));
+    }
+    const s = await lessonStatus(lessonId);
     if (seq !== openSeq.current || !s) return;
-    patchQuestion(pn.q.id, { prep: prepOf(s.status), lesson_id: pn.lessonId, prep_reason: s.reason ?? null });
+    patchQuestion(pn.q.id, { prep: prepOf(s.status), lesson_id: lessonId, prep_reason: s.reason ?? null });
     if (s.status === 'ready') {
       const soon = pn.gesture && Date.now() - pn.openedAt < AUTOPLAY_WINDOW_MS;
       setPanel((p) => (p && p.q.id === pn.q.id ? (soon ? { ...p, phase: 'lesson', status: 'ready', autoplay: true } : { ...p, status: 'ready' }) : p));
@@ -301,7 +311,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
         const o = await openQuestion(q, opts.retry);
         if (seq !== openSeq.current) return;
         const st = o.lesson?.status;
-        patchQuestion(q.id, { lesson_id: o.lesson_id, prep: prepOf(st) === 'none' ? 'running' : prepOf(st), prep_reason: o.lesson?.reason ?? null });
+        patchQuestion(q.id, { lesson_id: o.lesson_id, prep: st ? prepOf(st) : o.lesson_id ? 'running' : 'queued', prep_reason: o.lesson?.reason ?? null });
         onSessionsRef.current?.();
         const base = { lessonId: o.lesson_id, sessionId: o.session_id };
         if (st === 'ready') setPanel((p) => p && { ...p, ...base, phase: 'lesson', status: 'ready', autoplay: opts.gesture });

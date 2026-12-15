@@ -188,7 +188,9 @@ function csp(): Plugin {
   };
 }
 
-// web 5273; /api and /ws are proxied to the tutor service on 7860.
+// web 5273; /api and /ws are proxied to the tutor service on 7860. A second, separate stack (e2e on its own data
+// directory) sets LT_WEB_PORT and LT_TUTOR_URL (docs/DEVELOPMENT.md).
+const tutorUrl = (process.env.LT_TUTOR_URL ?? 'http://127.0.0.1:7860').replace(/\/$/, '');
 export default defineConfig({
   plugins: [react(), csp(), fixtures(), voiceModels()],
   // the Silero worker imports onnxruntime-web on demand: code-splitting inside a worker needs ES format
@@ -199,7 +201,7 @@ export default defineConfig({
   resolve: { alias: [mathjaxFontAlias] },
   server: {
     host: '127.0.0.1',
-    port: 5273,
+    port: Number(process.env.LT_WEB_PORT ?? 5273),
     strictPort: true,
     // FIX6 #3: the dev server may read the web app, the workspace packages and node_modules only: never data/
     // (server lessons with poll keys, salted audio names), never a lesson script (`.bs`), never secrets
@@ -208,8 +210,8 @@ export default defineConfig({
       deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/*.bs', '**/fixtures/scripts/**'],
     },
     proxy: {
-      '/api': { target: 'http://127.0.0.1:7860', changeOrigin: true },
-      '/ws': { target: 'ws://127.0.0.1:7860', ws: true },
+      '/api': { target: tutorUrl, changeOrigin: true },
+      '/ws': { target: tutorUrl.replace(/^http/, 'ws'), ws: true },
     },
   },
   test: {

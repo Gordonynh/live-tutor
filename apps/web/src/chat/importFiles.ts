@@ -2,15 +2,14 @@
 // (docs/V09-ARCH.md §7.6; the import calls are the ones of the library's import dialog).
 //
 // `importFiles`: the files as one import batch (each PDF a paper, the photos one paper in file-name order), started.
-// `probePhoto`: one photo as a throwaway paper of its own, to see how many questions the deterministic split finds in
-// it (v0.9a ingest has no 「just count」 call: TODO backend, a `POST /api/library/probe` that splits without storing).
-// With 2 or more questions on a confident split (every page ≥ 0.8) the photo stays in the library and the page asks
-// which question to explain; with fewer, the probe paper is deleted again and the chat sends the photo as before.
-import type { ImportBatch, ImportItem, PaperDetail, QuestionSummary } from '@lt/contracts';
+// `probePhoto`: `POST /api/library/probe` splits one photo and answers with its questions (a crop each) without storing
+// a paper. With 2 or more questions on a confident split (≥ 0.8) the page asks which question to explain; with fewer
+// the chat sends the photo as before. `importAndPrep` is 「都要」: the photo becomes a paper and is queued.
+import type { ImportBatch, ImportItem, ProbeQuestion, ProbeResult } from '@lt/contracts';
 import { classify, libraryApi, naturalCompare } from '../library/api';
 
 export const MIN_SPLIT_CONFIDENCE = 0.8;
-export const PROBE_TIMEOUT_MS = 20_000;
+export const IMPORT_TIMEOUT_MS = 90_000;
 const POLL_MS = 600;
 
 export interface Imported {
@@ -65,49 +64,47 @@ export function importSummary(b: ImportBatch): { running: boolean; text: string;
   return { running, text: parts.filter(Boolean).join('，'), papers, questions };
 }
 
-export type Probe =
-  | { kind: 'multi'; paperId: string; title: string; questions: QuestionSummary[]; created: boolean }
-  | { kind: 'single' };
+export type Probe = { kind: 'multi'; questions: ProbeQuestion[] } | { kind: 'single' };
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** The probe's verdict on a split paper: several questions, all pages split with confidence. */
-export function confidentMulti(d: Pick<PaperDetail, 'questions' | 'pages'>): boolean {
-  return d.questions.length >= 2 && d.pages.length > 0 && d.pages.every((p) => p.status === 'done' && (p.confidence ?? 0) >= MIN_SPLIT_CONFIDENCE);
+/** The probe's verdict on a split picture: several questions, each with its crop, the split sure of itself. */
+export function confidentMulti(r: Pick<ProbeResult, 'questions' | 'confidence'>): boolean {
+  return r.questions.length >= 2 && r.questions.every((q) => !!q.material_id) && (r.confidence ?? 0) >= MIN_SPLIT_CONFIDENCE;
 }
 
-/** Imports one photo as a paper of its own and reads how it was split; never throws (any failure is `single`). */
-export async function probePhoto(file: File, timeoutMs = PROBE_TIMEOUT_MS, now: () => number = Date.now): Promise<Probe> {
-  let batchId: string | null = null;
+/** Asks `POST /api/library/probe` how many questions one photo holds (nothing is stored but the question crops); never
+ * throws (any failure, or a single question, is `single`: the chat sends the photo as before). */
+export async function probePhoto(file: File): Promise<Probe> {
   try {
-    const batch = await libraryApi.createImport({ redact_names: true, photos: 'each' });
-    batchId = batch.id;
-    const item = await libraryApi.uploadFile(batch.id, file);
-    let paperId = item.state === 'duplicate' ? (item.duplicate_of ?? null) : null;
-    const created = !paperId;
-    if (!paperId) {
-      await libraryApi.startImport(batch.id);
-      const until = now() + timeoutMs;
-      for (;;) {
-        const b = await libraryApi.getImport(batch.id);
-        const it = b.items.find((x) => x.ord === item.ord);
-        if (it && (it.state === 'done' || it.state === 'partial') && it.paper_id) {
-          paperId = it.paper_id;
-          break;
-        }
-        if (!it || it.state === 'failed' || it.state === 'cancelled' || it.state === 'duplicate' || now() > until) {
-          void libraryApi.cancelImport(batch.id).catch(() => {});
-          return { kind: 'single' };
-        }
-        await sleep(POLL_MS);
-      }
-    }
-    const d = await libraryApi.paper(paperId);
-    if (confidentMulti(d)) return { kind: 'multi', paperId, title: d.paper.title, questions: [...d.questions].sort((a, b) => a.ord - b.ord), created };
-    if (created) void libraryApi.removePaper(paperId).catch(() => {});
-    return { kind: 'single' };
+    const r = await libraryApi.probe(file);
+    return confidentMulti(r) ? { kind: 'multi', questions: r.questions } : { kind: 'single' };
   } catch {
-    if (batchId) void libraryApi.cancelImport(batchId).catch(() => {});
     return { kind: 'single' };
   }
+}
+
+/** 「都要」: the photo into the library as a paper of its own, then its questions queued for prep. Returns how many
+ * lessons were queued (null: the import did not finish in time; the paper is in the library and can be prepared there). */
+export async function importAndPrep(file: File, timeoutMs = IMPORT_TIMEOUT_MS, now: () => number = Date.now): Promise<{ questions: number; queued: number } | null> {
+  const batch = await libraryApi.createImport({ redact_names: true, photos: 'each' });
+  const item = await libraryApi.uploadFile(batch.id, file);
+  let paperId = item.state === 'duplicate' ? (item.duplicate_of ?? null) : null;
+  if (!paperId) {
+    await libraryApi.startImport(batch.id);
+    const until = now() + timeoutMs;
+    for (;;) {
+      const b = await libraryApi.getImport(batch.id);
+      const it = b.items.find((x) => x.ord === item.ord);
+      if (it && (it.state === 'done' || it.state === 'partial') && it.paper_id) {
+        paperId = it.paper_id;
+        break;
+      }
+      if (!it || it.state === 'failed' || it.state === 'cancelled' || now() > until) return null;
+      await sleep(POLL_MS);
+    }
+  }
+  const detail = await libraryApi.paper(paperId);
+  const queued = await libraryApi.prep({ paper_id: paperId, only_missing: true, force: false }).catch(() => null);
+  return { questions: detail.questions.length, queued: queued?.queued ?? 0 };
 }

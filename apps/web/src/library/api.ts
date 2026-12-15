@@ -2,10 +2,10 @@
 // docs/handoff/V09-0.md). Plain fetch calls; errors are LessonFailed like the rest of the page (`not_found` for a 404,
 // `http_<status>` otherwise, `service_unavailable` when nothing answers).
 //
-// Opening a question in v0.9a is three calls (§9.1): the page starts the lesson itself (`POST /api/lessons` with the
-// question material, as the chat does for a sent problem), attaches it (`POST …/questions/{id}/link`), then asks for the
-// question's chat session (`POST …/questions/{id}/open`, made on the first open). v0.9b folds the first two into
-// `/open` and the prep queue.
+// Opening a question (v0.9b, §9.1) is one call: `POST …/questions/{id}/open` makes the question's chat session (on the
+// first open) and, when it has no lesson, queues its prep first in line; the session follows the lesson when the job
+// starts. (v0.9a had the page start the lesson itself and `/link` it; `startLesson` and `link` stay for the chat's
+// photo picker and for servers without the queue.)
 import type {
   ImportBatch,
   ImportItem,
@@ -19,6 +19,7 @@ import type {
   PrepEstimate,
   PrepQueued,
   PrepRequest,
+  ProbeResult,
   QType,
   QuestionDetail,
   QuestionOpen,
@@ -75,6 +76,12 @@ export const libraryApi = {
   patchPaper: (pid: string, body: PaperPatch): Promise<PaperSummary> => call<PaperSummary>(paperAt(pid), json('PATCH', body)),
   removePaper: (pid: string): Promise<void> => call<void>(paperAt(pid), { method: 'DELETE' }),
   question: (id: number): Promise<QuestionDetail> => call<QuestionDetail>(questionAt(id)),
+  /** v0.9b: how one photo splits, without a paper being stored (`POST /probe`). */
+  probe: (file: File): Promise<ProbeResult> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return call<ProbeResult>(`${BASE}/probe`, { method: 'POST', body: form });
+  },
   open: (id: number): Promise<QuestionOpen> => call<QuestionOpen>(`${questionAt(id)}/open`, { method: 'POST' }),
   /** v0.9b: search and filters (`find`, …), one page (WP9-E). */
   questions: (q: QuestionQuery): Promise<QuestionPage> => call<QuestionPage>(`${BASE}/questions?${queryString(q)}`),
@@ -138,25 +145,24 @@ export async function startLesson(q: Pick<QuestionSummary, 'id' | 'material_id'>
 
 export interface Opened {
   session_id: string;
-  lesson_id: string;
-  /** the lesson's status right after opening (null: could not be read) */
+  /** null while the queue holds the lesson back (paused, or the daily cap): the question says 排队中 / 已暂停 */
+  lesson_id: string | null;
+  /** the lesson's status right after opening (null: no lesson yet, or it could not be read) */
   lesson: LessonState | null;
 }
 
 /**
- * Opens a question (§9.1, v0.9a): a question without a lesson gets one started and linked first, then its chat
- * session. A failed lesson is not started again by opening (it shows why, with 「重新备课」 = `retry`). Returns the
- * session, the lesson and the lesson's status.
+ * Opens a question (§9.1, v0.9b): one call. `POST …/open` makes the question's chat session and, when it has no
+ * lesson, puts its prep first in the queue (priority 0) and starts it; the session follows the lesson once the job
+ * starts. A failed lesson is not started again by opening: 「重新备课」 (`retry`) asks the queue to redo it first
+ * (`POST /prep {force}`; the open that follows moves it to the front). Returns the session, the
+ * lesson (null while the queue holds it back) and its status.
  */
 export async function openQuestion(q: Pick<QuestionSummary, 'id' | 'material_id' | 'lesson_id' | 'prep'>, retry = false): Promise<Opened> {
-  let lessonId = q.lesson_id ?? null;
-  if (!lessonId || retry || q.prep === 'none') {
-    lessonId = await startLesson(q);
-    await libraryApi.link(q.id, lessonId);
-  }
+  if (retry) await libraryApi.prep({ question_ids: [q.id], only_missing: false, force: true });
   const opened = await libraryApi.open(q.id);
-  const id = opened.lesson_id ?? lessonId;
-  return { session_id: opened.session_id, lesson_id: id, lesson: await lessonStatus(id) };
+  const id = opened.lesson_id ?? q.lesson_id ?? null;
+  return { session_id: opened.session_id, lesson_id: id, lesson: id ? await lessonStatus(id) : null };
 }
 
 export function errorText(e: unknown): string {

@@ -336,16 +336,15 @@ def test_same_priority_is_first_in_first_out(data):
     run(go())
 
 
-def test_open_returns_none_while_the_queue_is_paused_and_the_question_says_so(data):
+def test_open_starts_the_lesson_although_the_batch_is_paused_but_not_a_failed_retry(data):
     async def go():
         env = Env(data)
         await env.start()
         (q,) = env.paper(1)
         env.queue.patch(QueuePatch(paused=True))
-        assert await env.queue.open_question(q) is None
-        assert env.badge(q) == "paused" and env.fake.started == []
-        env.queue.patch(QueuePatch(paused=False))
-        await env.sched()
+        assert await env.queue.open_question(q) == env.lid(q)  # a gesture of the user's: the pause holds the batch
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         assert env.fake.started == [env.lid(q)]
         await env.settle()
         assert env.badge(q) == "ready"

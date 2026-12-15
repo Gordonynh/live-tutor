@@ -529,10 +529,21 @@ class PrepQueue:
         self._announce([(qid, lid)])
         self.wake()
         await self.schedule()
+        if self.paused:  # 「现在就听」 is a gesture of the user's, as a chat problem is: a pause holds the batch, not this
+            await self._start_now(lid)
         self.publish()
         return lid if self.lessons.get(lid) is not None else None
 
     # ================================================================== scheduler
+
+    async def _start_now(self, lesson_id: str) -> None:
+        """Start the priority 0 row of ``lesson_id`` although the queue is paused (never a row that is waiting out a
+        failure: its ``reason`` is set, and starting it again is what the pause is there to stop)."""
+        assert self._lock is not None
+        async with self._lock:
+            row = self._live_row(lesson_id, "queued")
+            if row is not None and row["priority"] <= NOW and not row.get("reason"):
+                await self._start(row, self.clock())
 
     async def schedule(self) -> None:
         """Start whatever may start now (one pass; the loop calls it, so do the routes and the tests)."""

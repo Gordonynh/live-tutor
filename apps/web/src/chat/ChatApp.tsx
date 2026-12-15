@@ -7,7 +7,7 @@
 // a session that becomes ready while it is not open gets the 可以听了 mark and counts in the tab title. Nothing plays by
 // itself: the lesson starts when the student clicks 「开始听课」.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, QuestionSummary } from '@lt/contracts';
+import type { ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, ProbeQuestion } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
 import { LessonFailed } from '../lessonSource';
 import { Logo } from '../Logo';
@@ -16,10 +16,10 @@ import { sendProblem, sessionsApi } from './api';
 import { AskComposer, ProblemComposer } from './Composer';
 import { Sidebar } from './Sidebar';
 import { ImportCard, PhotoPicker, Thread } from './Thread';
-import { importFiles, importSummary, probePhoto } from './importFiles';
+import { importAndPrep, importFiles, importSummary, probePhoto } from './importFiles';
 import { GENERAL_HINT, SAMPLES } from './samples';
 import { LibraryView } from '../library/LibraryView';
-import { errorText, isLibraryPath, libraryApi, openQuestion, routeUrl } from '../library/api';
+import { errorText, isLibraryPath, libraryApi, routeUrl } from '../library/api';
 import './chat.css';
 import '../library/library.css';
 
@@ -61,12 +61,8 @@ interface Panel {
 
 /** a photo that came out as several questions (§7.6) */
 interface PickerState {
-  paperId: string;
-  title: string;
-  questions: QuestionSummary[];
+  questions: ProbeQuestion[];
   file: File;
-  /** the probe made the paper (and removes it again unless the photo is kept) */
-  created: boolean;
 }
 /** what a paper sent from the chat leaves on the home page */
 type Card = { kind: 'import'; batch: ImportBatch; skipped: string[] } | { kind: 'queued'; text: string };
@@ -275,7 +271,7 @@ export function ChatApp() {
         const probe = await probePhoto(input.file).finally(() => setProbing(false));
         if (probe.kind === 'multi') {
           setPickerError('');
-          setPicker({ paperId: probe.paperId, title: probe.title, questions: probe.questions, file: input.file, created: probe.created });
+          setPicker({ questions: probe.questions, file: input.file });
           return;
         }
       }
@@ -287,20 +283,19 @@ export function ChatApp() {
     }
   };
 
-  /** the probe paper goes again when the photo is not kept in the library */
-  const dropProbe = (p: PickerState): void => {
-    if (p.created) void libraryApi.removePaper(p.paperId).catch(() => {});
-  };
-  const pickQuestion = async (q: QuestionSummary): Promise<void> => {
+  const pickQuestion = async (q: ProbeQuestion): Promise<void> => {
     setPickerBusy(true);
     setPickerError('');
     try {
-      const o = await openQuestion(q);
+      // only that question's crop is prepared, as a chat problem of its own (nothing of the photo's paper is stored)
+      const s = await sendProblem({ materialId: q.material_id! });
+      statuses.current.set(s.id, s.status);
+      setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
       setPicker(null);
+      go(s.id);
       void refresh();
-      go(o.session_id);
     } catch (err) {
-      setPickerError(errorText(err));
+      setPickerError(sendError(err));
     } finally {
       setPickerBusy(false);
     }
@@ -310,9 +305,17 @@ export function ChatApp() {
     setPickerBusy(true);
     setPickerError('');
     try {
-      const q = await libraryApi.prep({ paper_id: picker.paperId, only_missing: true, force: false }).catch(() => null);
-      setCard({ kind: 'queued', text: q ? `已把这 ${picker.questions.length} 道题放进题库${q.queued ? `，${q.queued} 节课排队备课` : '，它们都已经有课了'}。` : `已把这 ${picker.questions.length} 道题放进题库。备课队列还没有开启，可以在题库里逐道打开。` });
+      const r = await importAndPrep(picker.file);
+      const n = picker.questions.length;
+      setCard({
+        kind: 'queued',
+        text: r
+          ? `已把这 ${r.questions || n} 道题放进题库${r.queued ? `，${r.queued} 节课排队备课` : '，它们都已经有课了'}。`
+          : `已把这张图放进题库（${n} 道题），导入还没读完；稍后在题库里选中备课。`,
+      });
       setPicker(null);
+    } catch (err) {
+      setPickerError(errorText(err));
     } finally {
       setPickerBusy(false);
     }
@@ -323,7 +326,6 @@ export function ChatApp() {
     setPickerBusy(true);
     setPickerError('');
     try {
-      dropProbe(p);
       setPicker(null);
       await sendNow({ file: p.file });
     } catch (err) {
@@ -332,10 +334,7 @@ export function ChatApp() {
       setPickerBusy(false);
     }
   };
-  const cancelPicker = (): void => {
-    if (picker) dropProbe(picker);
-    setPicker(null);
-  };
+  const cancelPicker = (): void => setPicker(null);
 
   // a paper (several files, a long PDF): into the library, with a card for its progress (§7.6)
   const importPaper = async (files: File[]): Promise<void> => {
@@ -494,11 +493,11 @@ export function ChatApp() {
                 )}
                 {picker && (
                   <PhotoPicker
-                    questions={picker.questions.map((q) => ({ id: q.id, label: q.label, thumb: q.thumb, excerpt: q.excerpt }))}
+                    questions={picker.questions.map((q, i) => ({ id: i, label: q.label, thumb: q.thumb, excerpt: q.text.slice(0, 60) }))}
                     busy={pickerBusy}
                     error={pickerError}
                     onPick={(pq) => {
-                      const q = picker.questions.find((x) => x.id === pq.id);
+                      const q = picker.questions[pq.id];
                       if (q) void pickQuestion(q);
                     }}
                     onAll={() => void pickAll()}
