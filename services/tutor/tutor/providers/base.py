@@ -38,6 +38,8 @@ REQUEST_ROLE: dict[str, Role] = {
     # docs/PREP-HARNESS.md §4.1: small extraction / review calls; ``task`` falls back to lesson_writer (hub)
     "analyze": "task",
     "review": "task",
+    # v1.0 (docs/V10-ARCH.md §6.1): the optional memory consolidation, one small call per run
+    "memory": "task",
 }
 
 # Retry policy copied from DeepTutor's LLMProvider: transient failures only, 1 / 2 / 4 s.

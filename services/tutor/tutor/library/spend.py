@@ -13,6 +13,11 @@ The ledger is ``spend`` (migration 0003: one row per day, scope and ref, ``amoun
 ``prep_jobs.cost_json``. The estimate for a batch is the median of the last ``HISTORY`` finished jobs of the current
 unit that called a model (a job answered from the lesson cache costs nothing and is left out), 0.3 yuan or 100000 wtok
 when there is no history. Nothing here logs question text.
+
+v1.0 (docs/V10-ARCH.md §6.3; WP10-C): scope ``memory`` (ref = learner id) is the optional memory consolidation, priced
+at the ``task`` model; its own daily cap per learner (``LearnerSettings.daily_cap``) defaults to
+``DEFAULT_MEMORY_CAP`` (0.5 yuan or 100 000 wtok) and is read with ``scope_total``. Its spend also counts in the
+day total of the prep cap.
 """
 
 from __future__ import annotations
@@ -36,7 +41,8 @@ DEFAULT_PER_LESSON = {"cny": 0.3, "wtok": 100_000.0}
 DEFAULT_DAILY_CAP = {"cny": 30.0, "wtok": 5_000_000.0}
 BATCH_CAP_FACTOR = 1.5  # a batch may spend 1.5 × its estimate
 OUT_WEIGHT, CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT = 5.0, 0.1, 1.25
-SCOPES = ("job", "split", "tag", "vision")
+SCOPES = ("job", "split", "tag", "vision", "memory")
+DEFAULT_MEMORY_CAP = {"cny": 0.5, "wtok": 100_000.0}  # per learner and day (v1.0)
 
 UsageT = Mapping[str, int | float]
 
@@ -159,6 +165,17 @@ class Spend:
         with self.db.connect() as conn:
             row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM spend WHERE day = ? AND unit = ?",
                                (day, unit or self.unit)).fetchone()
+        return float(row["s"])
+
+    def scope_total(self, scope: str, unit: str, ref: str | None = None, now: float | None = None) -> float:
+        """Today's spend of one scope (and one ref) in ``unit`` (v1.0: ``memory`` per learner)."""
+        day = local_day(self.clock() if now is None else now)
+        sql, args = "SELECT COALESCE(SUM(amount), 0) AS s FROM spend WHERE day = ? AND unit = ? AND scope = ?", \
+            [day, unit, scope]
+        if ref is not None:
+            sql, args = sql + " AND ref = ?", args + [str(ref)]
+        with self.db.connect() as conn:
+            row = conn.execute(sql, args).fetchone()
         return float(row["s"])
 
     def today(self, now: float | None = None) -> Cost:
