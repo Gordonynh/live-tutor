@@ -81,6 +81,28 @@ class _Conn:
     ctx: tuple[str, QuestionInfo] | None = None  # resolved in the writer: learner id, question
 
 
+@dataclass(frozen=True)
+class ConnView:
+    """A copy of one lesson connection as the sink saw it at ``greet`` (for readers outside the sink: the live
+    answerer's ``<learner>`` block and the consolidation's "lesson open" check)."""
+
+    session: str
+    key: str  # the evidence conn (a reconnect within REUSE_S keeps the previous one)
+    learner: str | None  # greet.learner as sent, unresolved
+    chat: str | None
+    lesson_id: str
+    closed: bool
+
+
+@dataclass(frozen=True)
+class SinkActivity:
+    """``connections``: every connection the sink still tracks; ``ended``: ``(learner as sent, ended at)`` of each
+    recently ended connection (within REUSE_S)."""
+
+    connections: tuple[ConnView, ...]
+    ended: tuple[tuple[str | None, float], ...]
+
+
 def _clean_words(text: str | None) -> str | None:
     """``as_data`` of the live answerer when it is there (angle brackets to full width, no control characters, ≤ 300);
     the same rules inline otherwise."""
@@ -169,6 +191,21 @@ class EvidenceSink:
         except Exception as e:  # noqa: BLE001
             log.warning("learner sink: play failed (%s)", type(e).__name__)
         self._put("play", conn, fields)
+
+    # ------------------------------------------------------------------ read side (any thread)
+
+    def connection(self, session: str) -> ConnView | None:
+        """The connection of lesson session ``session``, or None when the sink never saw its ``greet``."""
+        with self._cv:
+            c = self._conns.get(session)
+            return None if c is None else ConnView(session, c.key, c.learner, c.chat, c.lesson_id, c.closed)
+
+    def activity(self) -> SinkActivity:
+        """All tracked connections and the recently ended ones, read under one lock."""
+        with self._cv:
+            conns = tuple(ConnView(s, c.key, c.learner, c.chat, c.lesson_id, c.closed) for s, c in self._conns.items())
+            ended = tuple((reuse[0] or None, at) for reuse, (_key, at) in self._ended.items())
+        return SinkActivity(conns, ended)
 
     # ------------------------------------------------------------------ control
 

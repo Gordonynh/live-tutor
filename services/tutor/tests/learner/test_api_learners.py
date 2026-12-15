@@ -183,3 +183,25 @@ def test_the_stats_package_is_mounted_with_its_hooks(app, client):
     with learners.db.connect() as conn:
         got = {r[0] for r in conn.execute("SELECT topic_id FROM topic_stats WHERE learner_id = ?", (lid,))}
     assert got == {"math.solid.dihedral", "math.solid.perp"}
+
+
+def test_live_answers_get_the_learner_recall(tmp_path, monkeypatch):
+    """v1.0 integration (V10-D §4): ``brain_factory`` gets a ``LearnerRecall`` whose learner comes from the sink."""
+    import tutor.app as app_mod
+    from tutor.learner.recall import LearnerRecall
+
+    seen: dict = {}
+    real = app_mod.brain_factory
+
+    def spy(*a, **kw):
+        seen.update(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(app_mod, "brain_factory", spy)
+    app = create_app(load_settings(data_dir=tmp_path / "data", tts="silent"), lambda: None)
+    recall = seen.get("learner")
+    assert isinstance(recall, LearnerRecall) and recall.db is app.state.learners.db
+    sink = app.state.learner_sink
+    sink.study("c9", lesson_id="p01", learner=app.state.learners.default_id(), chat=None, ts=1.0)
+    assert recall.who("c9").learner == app.state.learners.default_id()
+    sink.close()

@@ -50,6 +50,16 @@ def _err(status: int, reason: str, message: str | None = None) -> HTTPException:
 
 
 def build_memory_router(mount: Any) -> APIRouter:
+    cons = consolidator(mount)
+    service = getattr(mount, "service", None)
+    if service is not None:
+        service.on_change.append(cons.on_change)
+    return memory_router(mount.db, cons, question_info=cons.question_info, auto=True)
+
+
+def consolidator(mount: Any) -> Consolidator:
+    """The ``Consolidator`` of a ``LearnerMount`` (also ``python -m tutor.learner consolidate`` with a partial one):
+    the model of the ``task`` role, ``Spend`` on the library's db, live lessons from the sink."""
     hub = getattr(mount, "hub", None)
     settings = getattr(mount, "settings", None)
     lib = getattr(mount, "library", None)
@@ -78,12 +88,9 @@ def build_memory_router(mount: Any) -> APIRouter:
         spend = Spend(lib.db, current_price=price)
     service = getattr(mount, "service", None)
     resolve = service.resolve if service is not None else (lambda lid: lid or "")
-    cons = Consolidator(mount.db, model=model, spend=spend, price=price,
+    return Consolidator(mount.db, model=model, spend=spend, price=price,
                         lessons=sink_lessons(getattr(mount, "sink", None), resolve),
                         question_info=library_info(getattr(lib, "db", None)))
-    if service is not None:
-        service.on_change.append(cons.on_change)
-    return memory_router(mount.db, cons, question_info=cons.question_info, auto=True)
 
 
 def memory_router(db: Any, cons: Consolidator, *, question_info: Any = None, auto: bool = False,

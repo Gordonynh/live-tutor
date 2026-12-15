@@ -158,9 +158,9 @@ def test_the_model_is_never_shown_a_poll_block(root):
     assert cut.count("stanza ") == src.count("stanza ") and cut.count("qa ") == src.count("qa ")
 
 
-def test_live_v2_is_registered():
+def test_live_v3_is_registered():
     p = prompt("live")
-    assert p.id == "live@v2" and p.role == "answerer" and "mode" in p.inputs
+    assert p.id == "live@v3" and p.role == "answerer" and "mode" in p.inputs
     assert MARKERS["live"] in p.body and not [m for k, m in MARKERS.items() if k != "live" and m in p.body]
     assert MARKERS["live"] in prompt("live", 1).body  # the scripted mock models key on it for both versions
     assert "二十个字" in p.body and "% let t = F.be" in p.body and "绝不说出这道小题的答案" in p.body

@@ -24,6 +24,7 @@ from tutor.learner.db import LearnerDB
 from tutor.learner.digest import REQUEST_TOKENS, tokens
 from tutor.learner.learners import EvidenceChange
 from tutor.modelport import FakeModel
+from tutor.providers import REQUEST_ROLE
 
 NOW = 1_800_000_000.0
 TOPIC = "math.solid.dihedral"
@@ -122,7 +123,7 @@ def test_a_good_batch_is_applied_with_citations_in_the_pool(env):
     assert done.status == "done" and len(fake.calls) == 1, done.reason
     req = fake.calls[0]
     assert MARKER in req.system and req.prompt == "memory@v1" and req.max_tokens == 800
-    assert req.role in ("memory", "analyze")
+    assert req.role == "memory" and REQUEST_ROLE[req.role] == "task"  # ModelRequest.role accepts it (v1.0)
     pool = set(pool_of(req))
     with db.connect() as conn:
         rows = conn.execute("SELECT * FROM entries WHERE learner_id = ? AND source = 'model'", (lid,)).fetchall()
@@ -356,3 +357,38 @@ def test_real_spend_scope(tmp_path: Path):
     assert "memory" in SCOPES and DEFAULT_MEMORY_CAP == {"cny": 0.5, "wtok": 100_000.0}
     assert spend.scope_total("memory", "wtok", ref="lr1") == 300.0
     assert spend.scope_total("memory", "wtok") == 305.0 and spend.day_total("wtok") == 1305.0
+
+
+def test_the_cli_estimates_and_runs_one_consolidation(env, tmp_path, capsys):
+    """v1.0 integration: ``python -m tutor.learner consolidate [--estimate]`` (scripted model, no billing)."""
+    from tutor.learner import cli
+
+    db, lid, _user, model = env
+    fake = FakeModel(lambda req: good(req, model))
+
+    def build(_db, _data_dir):
+        return Consolidator(db, model=lambda: fake, spend=Ledger(), clock=lambda: NOW)
+
+    assert cli.main(["--data-dir", str(tmp_path), "consolidate", "--estimate"], build=build) == 0
+    out = capsys.readouterr().out
+    assert f"learner {lid}" in out and "allowed True" in out and "new_evidence 18" in out and not fake.calls
+    assert cli.main(["--data-dir", str(tmp_path), "consolidate", "--learner", lid], build=build) == 0
+    out = capsys.readouterr().out
+    assert "status done" in out and "ops 4" in out and len(fake.calls) == 1
+    assert "二面角" not in out and "思路" not in out  # ids and numbers only
+    assert cli.main(["--data-dir", str(tmp_path), "consolidate"], build=build) == 0
+    assert "reason no_new_evidence" in capsys.readouterr().out and len(fake.calls) == 1
+
+
+def test_the_cli_builds_its_consolidator_without_a_model(tmp_path, capsys):
+    """Without providers configured the CLI's own consolidator refuses with ``no_model`` (no request is made)."""
+    from tutor.learner import cli
+
+    data = tmp_path / "data"
+    data.mkdir()
+    db = LearnerDB(data / "learner.db")
+    db.ensure()
+    with db.connect() as conn:
+        lesson(conn, db.default_learner_id(), 0)
+    assert cli.main(["--data-dir", str(data), "consolidate", "--estimate"]) == 0  # never a request, even if it could
+    assert "reason no_model" in capsys.readouterr().out

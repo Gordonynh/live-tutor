@@ -315,15 +315,16 @@ class Who:
 
 
 def who_from_sink(sink: Any) -> Callable[[str], Who | None]:
-    """Read a session's learner from WP10-A's ``EvidenceSink`` (its per-connection record made at ``greet``)."""
+    """Read a session's learner from WP10-A's ``EvidenceSink.connection`` (its record made at ``greet``)."""
 
     def who(session: str) -> Who | None:
-        conns = getattr(sink, "_conns", None)
-        c = conns.get(session) if isinstance(conns, dict) else None
+        try:
+            c = sink.connection(session)
+        except Exception:  # noqa: BLE001 - no sink, or not an EvidenceSink: the default learner
+            return None
         if c is None:
             return None
-        return Who(learner=getattr(c, "learner", None), chat=getattr(c, "chat", None),
-                   conn=getattr(c, "key", None) or session)
+        return Who(learner=c.learner, chat=c.chat, conn=c.key or session)
 
     return who
 

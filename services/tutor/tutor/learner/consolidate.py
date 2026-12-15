@@ -100,21 +100,18 @@ MESSAGES = {
 
 
 def sink_lessons(sink: Any, resolve: Callable[[str | None], str]) -> Callable[[str], tuple[bool, float | None]]:
-    """``lid → (a lesson connection is live, when the newest one ended)`` from the evidence sink's connection table
-    (WP10-A ``EvidenceSink``); ``(False, None)`` without a sink."""
+    """``lid → (a lesson connection is live, when the newest one ended)`` from the evidence sink's
+    ``activity()`` (WP10-A ``EvidenceSink``); ``(False, None)`` without a sink."""
 
     def state(lid: str) -> tuple[bool, float | None]:
         if sink is None:
             return False, None
         try:
-            with sink._cv:  # noqa: SLF001 - the sink keeps its connections under this lock
-                conns = list(sink._conns.values())  # noqa: SLF001
-                ended = list(sink._ended.items())  # noqa: SLF001
+            act = sink.activity()
         except Exception:  # noqa: BLE001
             return False, None
-        live = any(not c.closed and resolve(c.learner) == lid for c in conns)
-        last = max((at for (learner, _chat, _lesson), (_key, at) in ended if resolve(learner or None) == lid),
-                   default=None)
+        live = any(not c.closed and resolve(c.learner) == lid for c in act.connections)
+        last = max((at for learner, at in act.ended if resolve(learner or None) == lid), default=None)
         return live, last
 
     return state

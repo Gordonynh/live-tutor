@@ -3,19 +3,26 @@
     python -m tutor.learner rebuild                 # every learner's topic stats and rule entries, from the evidence
     python -m tutor.learner rebuild --learner ID    # one learner
     python -m tutor.learner stats [--learner ID]    # counts per learner: evidence, topics, graded, states, entries
+    python -m tutor.learner consolidate [--learner ID] [--estimate]
+                                                    # v1.0 §6: one model consolidation of the memory entries (the
+                                                    # ``task`` model of data/settings; billed), or only its estimate
 
 ``--data-dir`` points at another data directory (default: the tutor's, ``LT_DATA_DIR`` or ``./data``). Output is
 ``name value`` lines with ids and numbers only: no topic names, no words, no entry text. ``rebuild`` may run while
-tutor is up (one transaction per learner, SQLite's lock and busy timeout).
+tutor is up (one transaction per learner, SQLite's lock and busy timeout). ``consolidate`` prints the estimate or the
+run's status, reason code and counts; it does not check for a live lesson in a running tutor (no sink here), and the
+tutor's own runs (``/consolidate``) are not seen, so do not run both at once.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from . import stats
 from .db import DB_NAME, LearnerDB
@@ -55,7 +62,35 @@ def counts(db: LearnerDB, lid: str | None = None) -> list[tuple[str, dict[str, i
     return out
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def consolidate(cons: Any, lid: str, *, estimate_only: bool = False) -> dict[str, Any]:
+    """Estimate, then (unless ``estimate_only`` or not allowed) run one consolidation for ``lid`` and wait for it."""
+    est = cons.estimate(lid)
+    out: dict[str, Any] = {"new_evidence": est.new_evidence, "allowed": est.allowed, "reason": est.reason,
+                           "cost": f"{est.cost.amount} {est.cost.unit}" if est.cost is not None else None}
+    if estimate_only or not est.allowed:
+        return out
+    run = asyncio.run(cons.run(lid))
+    out.update(status=run.status, reason=run.reason, ops=len(run.ops or []), run=run.id)
+    return out
+
+
+def _consolidator(db: LearnerDB, data_dir: Path) -> Any:
+    from types import SimpleNamespace
+
+    from ..library.db import DB_NAME as LIBRARY_DB, LibraryDB
+    from ..prep.config import load_settings
+    from ..providers import ProviderHub
+    from .api_memory import consolidator
+
+    settings = load_settings(data_dir=data_dir)
+    lib = data_dir / LIBRARY_DB
+    library = SimpleNamespace(db=LibraryDB(lib)) if lib.is_file() else None
+    return consolidator(SimpleNamespace(db=db, hub=ProviderHub.from_settings(settings), settings=settings,
+                                        library=library, service=None, sink=None))
+
+
+def main(argv: Sequence[str] | None = None, *, build: Callable[[LearnerDB, Path], Any] | None = None) -> int:
+    """``build``: the ``Consolidator`` for ``consolidate`` (tests pass one on a scripted model)."""
     ap = argparse.ArgumentParser(prog="python -m tutor.learner", description="learner stats maintenance")
     ap.add_argument("--data-dir", help="data directory (default: the tutor's)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -63,6 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     rb.add_argument("--learner", help="only this learner id")
     st = sub.add_parser("stats", help="counts per learner")
     st.add_argument("--learner", help="only this learner id")
+    co = sub.add_parser("consolidate", help="one model consolidation of the memory entries (billed)")
+    co.add_argument("--learner", help="this learner id (default: every learner)")
+    co.add_argument("--estimate", action="store_true", help="only print what it would cost")
     args = ap.parse_args(argv)
 
     if args.data_dir:
@@ -71,6 +109,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ..prep.config import load_settings
         data_dir = load_settings().data_dir
     db = LearnerDB(data_dir / DB_NAME)
+    if args.cmd == "consolidate":
+        cons = (build or _consolidator)(db, data_dir)
+        for lid in _learners(db, args.learner):
+            print(f"learner {lid}")
+            for k, v in consolidate(cons, lid, estimate_only=args.estimate).items():
+                print(f"  {k} {v}")
+        return 0
     if args.cmd == "rebuild":
         for k, v in rebuild(db, args.learner).items():
             print(f"{k} {v}")

@@ -90,8 +90,8 @@ def test_the_prompt_files_load_and_check_their_placeholders():
     # prep harness phase 4 (item 23): review@v1 (step F, record-only remarks on each pushed stanza)
     # 圆柱、圆锥 (2026-12): fig@v6, scheme@v8, script@v8 (solids of revolution and their lateral nets); the old files stay
     # §11 item 28: fig@v7, scheme@v9, stanza@v8 (cone nets: the arc gives the central angle, no lateral area)
-    latest = {"fig": 7, "script": 8, "repair": 2, "scheme": 9, "dual": 1, "live": 2, "vision": 1, "analyze": 1,
-              "review": 1}  # v0.6: live@v2
+    latest = {"fig": 7, "script": 8, "repair": 2, "scheme": 9, "dual": 1, "live": 3, "vision": 1, "analyze": 1,
+              "review": 1}  # v0.6: live@v2; v1.0: live@v3 (the <learner> block)
     for name, v in latest.items():
         p = prompt(name)
         assert p.id == f"{name}@v{v}" and p.body.strip()

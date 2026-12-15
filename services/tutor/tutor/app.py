@@ -16,6 +16,7 @@ from .learner import DB_NAME as LEARNER_DB, LearnerDB
 from .learner.api import LearnerMount, build_learner_router, mount_extras
 from .learner.evidence import QuestionLookup
 from .learner.learners import LearnerService
+from .learner.recall import LearnerRecall, who_from_sink
 from .learner.retention_policy import RetentionClock
 from .learner.sink import EvidenceSink
 from .library.api import LibraryService, build_library_router
@@ -128,7 +129,10 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
             engine.append(load_tts(settings.tts, settings.tts_voice, settings.data_dir / "cache" / "tts"))
         return engine[0]
 
-    brains = brain_factory(store.lesson, hub, settings.lessons_dir, clips, tts=answer_tts)
+    # v1.0 (docs/V10-ARCH.md §5.1; WP10-D): model answers carry the <learner> block of the session's learner (read
+    # from learner.db per answer; the learner comes from the sink's record of the connection's greet)
+    recall = LearnerRecall(learners.db, who=who_from_sink(sink), lookup=learners.lookup)
+    brains = brain_factory(store.lesson, hub, settings.lessons_dir, clips, tts=answer_tts, learner=recall)
     # WS /ws/session; its answer audio goes with it. v0.8: a page with caps.tts = "stream" gets the live answers'
     # audio streamed when the brain's engine can stream (LiveBrain.stream_tts: the tts role on an OpenAI-compatible
     # connection; edge-tts and silent stay whole-sentence)

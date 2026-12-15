@@ -97,3 +97,29 @@ def test_memory_sink_records_calls():
     m = MemorySink()
     lesson(m)
     assert [c[0] for c in m.calls] == ["study", "ask", "check", "play"]
+
+
+def test_the_read_side_copies_connections_for_recall_and_consolidation(service):
+    """v1.0 integration: ``connection`` / ``activity`` are the public view of the connection table that the live
+    answerer's ``<learner>`` block (``recall.who_from_sink``) and the consolidation's lesson check
+    (``consolidate.sink_lessons``) read."""
+    from tutor.learner.consolidate import sink_lessons
+    from tutor.learner.recall import Who, who_from_sink
+
+    sink = EvidenceSink(service)
+    lid = service.default_id()
+    sink.study("c1", lesson_id="p01", learner=lid, chat="s_abc123", ts=1.0)
+    view = sink.connection("c1")
+    assert view is not None and (view.key, view.learner, view.lesson_id, view.closed) == ("c1", lid, "p01", False)
+    assert sink.connection("nope") is None
+    assert who_from_sink(sink)("c1") == Who(learner=lid, chat=view.chat, conn="c1")
+    assert who_from_sink(sink)("nope") is None
+    state = sink_lessons(sink, service.resolve)
+    assert state(lid) == (True, None)
+    sink.play("c1", seen=[], furthest=None, finished=False, replays=0, skipped=[], read_skipped=None, rate=None,
+              listen_ms=0, ts=2.0)
+    act = sink.activity()
+    assert [(c.session, c.closed) for c in act.connections] in ([("c1", True)], [])  # the writer may have dropped it
+    live, ended = state(lid)
+    assert live is False and ended is not None and [lr for lr, _ in act.ended] == [lid]
+    sink.close()

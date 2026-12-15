@@ -27,8 +27,9 @@ class Msg(BaseModel):
 
 class ModelRequest(BaseModel):
     # v0.4 adds "vision" (read a problem image); the prep harness (docs/PREP-HARNESS.md §4.1) adds "analyze" and
-    # "review", small calls served by the ``task`` provider role. Provider role: tutor.providers.REQUEST_ROLE.
-    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review"]
+    # "review", small calls served by the ``task`` provider role; v1.0 adds "memory" (the optional consolidation of
+    # learner memory, docs/V10-ARCH.md §6.1, also ``task``). Provider role: tutor.providers.REQUEST_ROLE.
+    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory"]
     system: str
     messages: list[Msg]
     max_tokens: int = 4096
