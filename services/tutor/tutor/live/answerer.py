@@ -50,6 +50,17 @@ v0.8 streamed voice (docs/V05-ARCH.md §5.7, §6.7; WP8-A):
   baked sentence with ``audio`` null; the session takes the stream by the sentence id, sends ``live.utt{stream}``,
   the binary frames, ``live.times``, ``live.sealed`` (``tutor.voice.session``). Otherwise the sentence is voiced
   whole (``voice``), as in v0.7. A stream that fails before its first audio is voiced whole by its ``fallback``.
+
+v1.0 the learner (docs/V10-ARCH.md §5.1; WP10-D), prompt ``live@v3``:
+
+* **The ``<learner>`` block.** ``LiveAnswerer(learner=...)`` takes a callable ``(ctx, leaks) -> str | None``
+  (``tutor.learner.recall.LearnerRecall``); ``request`` puts what it returns right before ``<recent>``. It is the only
+  way learner data reaches a prompt (prep never sees it: ``pipeline.CACHE_PROMPTS`` has no ``live``). ``leaks`` is
+  this module's poll guard over the polls still pending (``vetlive.poll_leak``), so no line of the block states a
+  pending poll's answer. Without a learner, or when building the block fails (logged by exception type only), the
+  user message is byte for byte the one without it. The block is in the user message only: the compiler, the number
+  check, the strict rules, the poll guard of the sentences and the fallback never read it, so the same model reply
+  gives the same sentences with or without it.
 """
 
 from __future__ import annotations
@@ -61,6 +72,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -68,7 +80,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from contracts import AnchorIndex, KernelResult, Lesson, Material, MaterialDetail, TtsPort, Utt
+from contracts import AnchorIndex, KernelResult, Lesson, Material, MaterialDetail, Poll, TtsPort, Utt
 from contracts.ports import StreamTtsPort, TtsChunk
 
 from ..prep.materials import MaterialBundle, MaterialSource, text_material
@@ -121,6 +133,32 @@ def as_data(text: str, limit: int = MAX_QUESTION_CHARS) -> str:
     text = _CONTROL.sub("", text).replace("<", "＜").replace(">", "＞").strip()
     text = " ".join(line.strip().lstrip("!@") for line in text.splitlines() if line.strip())
     return text[:limit]
+LEARNER_MAX_CHARS = 600  # tutor.learner.recall.MAX_CHARS (V10-ARCH §5.1)
+_MINUS = str.maketrans({"\u2212": "-", "\ufe63": "-", "\uff0d": "-"})
+LearnerBlock = Callable[[Any, "Callable[[str], bool] | None"], "str | None"]
+"""v1.0: ``(ctx, leaks) -> "<learner>…</learner>" | None``; ``leaks(line)`` is True when a line states the answer of
+a pending poll (``tutor.learner.recall.LearnerRecall.block``)."""
+
+
+def learner_leak(polls: Sequence[Poll]) -> Callable[[str], bool]:
+    """The poll guard for one line of the ``<learner>`` block (v1.0): True when it states a pending poll's answer, read
+    as narration (Chinese readings, the right option's letter: ``poll_leak``) and as a formula (digits, ``-1``,
+    ``\\frac{2}{5}``: a learner's typed words write numbers the way a formula does)."""
+    from boardscript.poll import utt_states
+
+    polls = list(polls)
+
+    def leaks(text: str) -> bool:
+        # as a formula: every non-ASCII character becomes a separator, so 「根是 -1 吗」 reads -1, not a subtraction
+        tex = "".join(c if c.isascii() else "=" for c in unicodedata.normalize("NFKC", text).translate(_MINUS))
+        if any(utt_states({"say": text, "ops": [{"k": "math", "tex": tex}]}, p) for p in polls):
+            return True
+        utt = Utt(id="learner", say=text, audio=None, dur=0, timing="interp", times=[], ops=[])
+        return poll_leak(utt, polls) is not None
+
+    return leaks
+
+
 _NEXT = object()  # stream marker: a line starting with ">" has begun
 _END = object()  # end of a voice stream (LiveStreams)
 _COMPILE = threading.Lock()  # one compile at a time: the warm-up and a first answer share the kernel's work
@@ -411,8 +449,9 @@ class LiveAnswerer:
     student's question on the board at the top of each answer (``jot quote``)."""
 
     def __init__(self, lesson: Lesson, folder: Path | None, *, toolchain: Callable[[], Toolchain] = shared_toolchain,
-                 quote: bool = False):
+                 quote: bool = False, learner: LearnerBlock | None = None):
         self.lesson = lesson
+        self.learner = learner  # v1.0: the <learner> block of the session (None: no block)
         self.folder = folder
         self._toolchain = toolchain
         self.quote = quote
@@ -486,7 +525,8 @@ class LiveAnswerer:
             f"<brief>\n{self._brief(stanza)}\n</brief>\n\n"
             f"<board>\n" + ("\n".join(board) if board else "（板面上还没有东西）") + "\n</board>\n\n"
             f"<poll>\n{self._poll_state(ctx)}\n</poll>\n\n"
-            f"<recent>\n{recent}\n</recent>\n\n"
+            + (f"{block}\n\n" if (block := self._learner_block(ctx)) else "")
+            + f"<recent>\n{recent}\n</recent>\n\n"
             f"<last>\n{self.last_reason or '（没有）'}\n</last>\n\n"
             f"<question>\n{as_data(question)}\n</question>\n\n"
             "请用一到三句回答，第一句不超过二十个字：只输出 `%` 演算行（可选，放在最前面）、`> ` 讲稿行和 `@n` 动作行；"
@@ -494,6 +534,22 @@ class LiveAnswerer:
         )
         return ChatRequest(model=r.binding.model, system=system, messages=(ChatMsg(role="user", text=user),),
                            max_tokens=LIVE_MAX_TOKENS, effort=r.binding.effort or "low", timeout_s=TOTAL_S)
+
+    def _learner_block(self, ctx: Any) -> str | None:
+        """v1.0: the ``<learner>`` block, its lines checked against the polls still pending; None without one."""
+        if self.learner is None:
+            return None
+        try:
+            pending = pending_polls(self.lesson, getattr(ctx, "stanza", None), getattr(ctx, "poll", None),
+                                    tuple(getattr(ctx, "closed", None) or ()))
+            block = self.learner(ctx, learner_leak(pending) if pending else None)
+        except Exception as e:  # noqa: BLE001 - an answer without the block is still an answer
+            log.info("live: learner block failed (%s)", type(e).__name__)
+            return None
+        if (not block or not block.startswith("<learner>\n") or not block.endswith("\n</learner>")
+                or block.count("<") != 2 or block.count(">") != 2 or len(block) > LEARNER_MAX_CHARS):
+            return None  # one block, nothing inside it that looks like a tag (recall.render guarantees it)
+        return block
 
     def _brief(self, stanza: str | None) -> str:
         st = next((s for s in self.lesson.stanzas if s.id == stanza), None)

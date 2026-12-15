@@ -17,6 +17,11 @@ branch (ids ``qa._fallback.u<n>``), which is how the session knows to send ``not
 yields only ``Utt``. ``voice(utt, session)`` voices the session's fixed poll sentence (``unclear``) with the same
 engine and clips as a model answer; ``tts_degraded`` tells the session that engine has gone silent.
 ``brain_factory`` turns the question quote on (``quote=True``); a ``LiveBrain`` built directly has it off.
+
+v1.0 (docs/V10-ARCH.md §5.1; WP10-D): ``brain_factory(..., learner=...)`` / ``LiveBrain(learner=...)`` hand the
+session's ``<learner>`` block maker (``tutor.learner.recall.LearnerRecall``) to the model answerer; it is called only
+when a model answers (never for a prepared branch, never without an ``answerer`` role), with the ``AskContext``
+(``session`` tells whose lesson it is). Everything else in the chain is unchanged.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from contracts import Lesson, TtsPort, Utt
 
 from ..providers.base import ProviderError, ResolvedRole
 from ..voice.clips import SessionClips
-from .answerer import Fallback, LiveAnswerer
+from .answerer import Fallback, LearnerBlock, LiveAnswerer
 from .brain import FALLBACK, QaBrain, lexicon
 from .vetlive import pending_polls, poll_leak
 
@@ -53,19 +58,20 @@ class LiveBrain(QaBrain):
     def __init__(self, lesson: Lesson, hub: Any = None, package_dir: Path | None = None,
                  clips: SessionClips | None = None, *, tts: TtsPort | Callable[[], TtsPort | None] | None = None,
                  answerer: LiveAnswerer | None = None, quote: bool = False,
-                 source: Callable[[], Lesson | None] | None = None) -> None:
+                 source: Callable[[], Lesson | None] | None = None, learner: LearnerBlock | None = None) -> None:
         super().__init__(lesson)
         # FIX6 #2: where the lesson comes from (the store); a lesson still being prepared grows while it plays, and
         # ``refresh`` picks up what has been pushed since (and the ready lesson at the end)
         self._source = source
         self._own_live = answerer is None
         self._quote = quote
+        self._learner = learner  # v1.0: the <learner> block maker of model answers
         self.hub = hub
         self.package_dir = package_dir  # data/lessons/<id>/: script.bs, kernel.json, material.json, meta.json
         self.clips = clips  # where the audio of model answers goes (Utt.audio = clips.put(...))
         self.tts = tts
         self.turn = 0
-        self.live = answerer or LiveAnswerer(lesson, package_dir, quote=quote)
+        self.live = answerer or LiveAnswerer(lesson, package_dir, quote=quote, learner=learner)
         self._neutral: list[Utt] | None = None  # the voiced neutral fallback of this session
         if self._answerer() is not None:
             try:  # compile the lesson once in the background, so the first answer is not the slow one
@@ -89,7 +95,7 @@ class LiveBrain(QaBrain):
         self.lexicon = lexicon(latest)
         if self._own_live:
             old = self.live
-            self.live = LiveAnswerer(latest, self.package_dir, quote=self._quote)
+            self.live = LiveAnswerer(latest, self.package_dir, quote=self._quote, learner=self._learner)
             self.live.said, self.live.last_reason = old.said, old.last_reason
         else:
             self.live.lesson = latest
@@ -286,10 +292,12 @@ class LiveBrain(QaBrain):
 def brain_factory(lessons: Callable[[str], Lesson | None], hub: Any = None, lessons_dir: Path | None = None,
                   clips: SessionClips | None = None, *,
                   tts: TtsPort | Callable[[], TtsPort | None] | None | str = "auto",
-                  quote: bool = True) -> Callable[[str], LiveBrain]:
+                  quote: bool = True, learner: LearnerBlock | None = None) -> Callable[[str], LiveBrain]:
     """``tts``: the engine for model answers when the hub has no tts role. ``"auto"`` (default) builds
     v0.3's engine from the environment (``LT_TTS``: edge-tts or silent) the first time it is needed.
-    ``quote`` (v0.6): model answers start with the student's question on the board (``jot quote``)."""
+    ``quote`` (v0.6): model answers start with the student's question on the board (``jot quote``).
+    ``learner`` (v1.0): the ``<learner>`` block maker of model answers, shared by every session
+    (``LearnerRecall(db, who=who_from_sink(sink), lookup=...)``); None = no block."""
     if tts == "auto":
         tts = _settings_tts
 
@@ -298,7 +306,7 @@ def brain_factory(lessons: Callable[[str], Lesson | None], hub: Any = None, less
         if lesson is None:
             raise LookupError(lesson_id)
         return LiveBrain(lesson, hub, lessons_dir / lesson_id if lessons_dir else None, clips, tts=tts,  # type: ignore[arg-type]
-                         quote=quote, source=lambda: lessons(lesson_id))
+                         quote=quote, source=lambda: lessons(lesson_id), learner=learner)
 
     return make
 
