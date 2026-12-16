@@ -3,7 +3,9 @@
 ``CalcScene``, ``LineScene``, ``DiagramScene``, v0.8 ``PlaneScene``); the presentation layer as the small dataclasses
 below.
 v0.6 (docs/handoff/V06-A.md): ``PollBlock`` / ``Opt`` (``poll`` blocks), the verbs ``swap`` / ``wipe`` / ``page``
-(``Action``), and the calc block of a live answer's ``% `` lines (``FigBlock.live`` / ``FigBlock.imports``)."""
+(``Action``), and the calc block of a live answer's ``% `` lines (``FigBlock.live`` / ``FigBlock.imports``).
+v1.1 (docs/V11-ARCH.md §3, §4.2): a live answer's drawing lines (``% on F``, ``% fig Y …``) and the lines they wrote
+into a figure (``FigBlock.live_lines``)."""
 
 from __future__ import annotations
 
@@ -141,8 +143,12 @@ class FigBlock:
     scene: SceneT
     line: int
     seg_lines: dict[str, int] = field(default_factory=dict)  # solid3d only
-    live: str | None = None  # v0.6: id of the qa branch whose `% ` lines made this calc block (named LIVE_FIG)
+    # v0.6: id of the qa branch whose `% ` lines made this calc block (named LIVE_FIG); v1.1: also of the new figure Y
+    live: str | None = None
     imports: list[CalcImport] = field(default_factory=list)  # v0.6, live calc block only
+    # v1.1: line numbers of the statements a live answer drew into this figure (`% on F` under a lesson figure, every
+    # statement of the new figure `Y`); their asks are free of rule 6 and their lines are the answer's own
+    live_lines: list[int] = field(default_factory=list)
 
 
 @dataclass

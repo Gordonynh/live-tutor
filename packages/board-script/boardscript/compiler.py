@@ -41,6 +41,12 @@ relation marks (``mark P.rt(A,H,B)`` …) use the same kernel checks as solid3d 
 name may be used in the function bodies. ``pic gen := 图注`` makes an ``OpPic`` with ``gen`` when the compile option
 ``pic_gen`` is on (default off: the line is dropped with a warning, so a model that writes one is not sent back to
 repair); at most ``PIC_GEN_MAX`` per lesson, stanzas only.
+
+v1.1 (docs/V11-ARCH.md §4.3): drawing in a live answer. The asks a live answer drew (``FigBlock.live_lines``: under
+``% on F`` or in the new figure ``Y``) are free of rule 6, those of the calc block ``Z`` are not; every other rule is
+unchanged. A plane2d figure that begins with ``flat F BDE …`` is checked by ``plane.flat_pts`` and folded by
+``plane.flat_fold`` (next to ``_fold_net``); both are looked up on ``boardscript.plane`` at compile time
+(``_plane_hook``), and while that module has none the line is reported as not supported.
 """
 
 from __future__ import annotations
@@ -305,6 +311,14 @@ def _nfkc(s: str) -> str:
     return unicodedata.normalize("NFKC", s)
 
 
+def _plane_hook(name: str):
+    """``plane.flat_pts`` / ``plane.flat_fold`` (v1.1, written by WP11-2 in ``boardscript/plane.py``), or None while
+    that module has no such function. Looked up at every call, so a ``plane.py`` that brings them needs no change
+    here."""
+    fn = getattr(planes, name, None)
+    return fn if callable(fn) else None
+
+
 @dataclass
 class _Fig:
     block: FigBlock
@@ -504,6 +518,9 @@ class _Compiler:
         if sc.kind == "plane2d" and getattr(sc, "net", None) is not None:  # 2026-12: an unfolded net of a solid
             sc = self._fold_net(sc)
             fb = replace(fb, scene=sc)  # marks (rule 3) re-solve the scene the kernel saw
+        elif sc.kind == "plane2d" and getattr(sc, "flat", None) is not None:  # v1.1: points of a solid laid flat
+            sc = _plane_hook("flat_fold")(self, sc)  # present: _plane_ok has checked
+            fb = replace(fb, scene=sc)
         try:
             res = self.kernel.evaluate(sc)
         except Exception as e:  # KernelError lives in the kernel package; only its .line is used
@@ -563,8 +580,23 @@ class _Compiler:
         n0 = len(self.diags)
         {"solid3d": self._solid_ok, "plot2d": self._plot_ok, "chem": self._chem_ok,
          "pedigree": self._ped_ok, "mol3d": self._mol_ok, "calc": self._calc_ok, "line1d": self._line_ok,
-         "diagram": self._diagram_ok, "plane2d": lambda b: planes.check_scene(self, b)}[fb.scene.kind](fb)
+         "diagram": self._diagram_ok, "plane2d": self._plane_ok}[fb.scene.kind](fb)
         return len(self.diags) == n0
+
+    def _plane_ok(self, fb: FigBlock) -> None:
+        """plane2d: ``plane.check_scene``; v1.1, a ``flat`` line first: ``plane.flat_pts`` checks its points against
+        the solid figure (it reports and returns None when they are not F's, not coplanar or collinear, or a param has
+        no value), and only then the rest of the block is checked."""
+        flat = getattr(fb.scene, "flat", None)
+        if flat is not None:
+            flat_pts = _plane_hook("flat_pts")
+            if flat_pts is None or _plane_hook("flat_fold") is None:
+                self.err(flat.line, None, "flat 这一版还不支持（编译器里没有摊平立体图的功能）；另画平面图请改用 net 展开图，"
+                                          "或者在课里的图上接着画")
+                return
+            if flat_pts(self, flat, flat.line) is None:
+                return
+        planes.check_scene(self, fb)
 
     def _calc_ok(self, fb: FigBlock) -> None:
         """calc (V05-ARCH §2.3.1): statements count from their line on. A name is a ``var``, a ``let``, an
@@ -1073,8 +1105,9 @@ class _Compiler:
             for chk in sc.checks:
                 used.add(chk.name)
                 scan(chk.expr)
+            drawn = set(fig.block.live_lines)  # v1.1: what a live answer drew is a figure's quantity, not a claim
             for ask in sc.asks:
-                if ask.name not in used:
+                if ask.name not in used and ask.line not in drawn:
                     self.err(ask.line, 6, f"ask {ask.name} 没有被引用过；请在讲稿或板书里用 {{={sc.name}.{ask.name}}}，或者删掉它")
 
     # ------------------------------------------------------------ utterances

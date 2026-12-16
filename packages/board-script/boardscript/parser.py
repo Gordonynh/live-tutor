@@ -193,6 +193,24 @@ KIND_HEADS = {  # model-layer statements per figure kind, in the order they are 
                 "check"),
 }
 MODEL_HEADS = {head for heads in KIND_HEADS.values() for head in heads}
+
+# ---- drawing in a live answer (v1.1, docs/V11-ARCH.md §3): header lines inside the `% ` block of a `qa live<k>`
+# branch. `% on F` adds statements to the lesson figure F, `% fig Y <kind>` draws a new figure named Y, `% calc` goes
+# back to the calc block Z (the lines before any header are Z's, as in v0.6). None of this enters KIND_HEADS:
+# cheatsheet("model") is built from it, and the prep prompts must not change.
+LIVE_QA_RE = re.compile(r"live\d+")  # the id of a live answer's qa branch (the pattern of general.is_live_qa)
+LIVE_NEW = "Y"  # name of the figure a live answer draws anew (reserved like LIVE_FIG)
+LIVE_HEADERS = ("on", "fig", "calc")
+LIVE_ADD_HEADS = {  # statements a live answer may add to a lesson figure (§3.2) or write after the first line of Y
+    "solid3d": ("let", "seg", "ask", "prove"),
+    "plane2d": ("let", "seg", "line", "tri", "poly", "circ", "angle", "ask", "prove"),
+}
+LIVE_NEW_KINDS = {"plane2d": ("flat", "net"), "solid3d": ("solid",)}  # kind of Y -> the statement Y begins with (§3.3)
+LIVE_ONLY_HEADS = {"plane2d": ("flat",)}  # statements parsed only in a live drawing block (§3.4)
+LIVE_BLOCK_MAX = 20  # `% ` lines of one answer, header and calc lines included (§3.5)
+LIVE_DRAW_MAX = 16  # drawing statements of one answer (headers not counted)
+LIVE_FIG_MAX = 10  # drawing statements under one header
+LIVE_NAME_RE = re.compile(r"z[A-Za-z0-9_]*")  # names of the asks / proves a live answer draws
 # the statement a fig block cannot do without ("a 或 b": one of them)
 REQUIRED = {"solid3d": "solid", "plot2d": "func", "chem": "rxn", "pedigree": "ind", "mol3d": "mol", "calc": "ask",
             "line1d": "from 或 span", "diagram": " 或 ".join(DIAGRAM_ITEMS), "plane2d": "pt 或 net"}
@@ -1487,13 +1505,146 @@ def fold_imports(fb: FigBlock, facts: Mapping[str, Fact]) -> CalcScene:
     return sc.model_copy(update={"lets": [*lets, *sc.lets]})
 
 
+_LOST = "lost"  # drawing-block target after a bad header: its statements are skipped, not reported one by one
+FLAT_USAGE = "flat 要写成「flat <立体图名> <多边形的顶点连写> [同一平面上的点 …] [参数=值]」，如 flat F BDE O"
+
+
 def _live_line(line: str, no: int, sec: Section | None, state: dict, figs: list[dict]) -> None:
-    """One ``% <calc statement>`` line. ``state`` holds the live calc block (``fig``, made by the first line) and
-    the qa branch that owns it (``owner``)."""
+    """One ``% `` line of a qa branch. v0.6: a calc statement of the live calc block ``Z`` (made by its first statement).
+    v1.1 (docs/V11-ARCH.md §3): in a ``qa live<k>`` branch, also the header lines ``% on F`` / ``% fig Y <kind>`` /
+    ``% calc`` and the drawing statements under the first two. The lines form one block, before the first sentence or
+    (beginning with a header line) right after it; ``state`` holds the block: ``owner`` (the qa branch), ``start``,
+    ``last`` (line of the last ``% `` line), ``lines`` / ``draw`` / ``per`` (counts), ``heads`` (headers seen),
+    ``target`` (None = Z, a figure dict, or ``_LOST``) and ``fig`` (Z once made)."""
     if sec is None or sec.kind != "qa":
         raise _Bad("% 行只能写在临场回答（qa 分支）里")
-    if sec.says:
-        raise _Bad("% 行要写在这个 qa 分支的第一句讲稿（>）前面")
+    stmt = line[1:].strip()
+    head, _, rest = stmt.partition(" ")
+    rest = rest.split(" #")[0].split("\t#")[0].strip()
+    live_qa = bool(LIVE_QA_RE.fullmatch(sec.id))
+    header = head in LIVE_HEADERS
+    if state.get("owner") not in (None, sec.id):
+        if (sec.id, state["owner"]) in state.setdefault("refused", set()):
+            return  # reported at this branch's first `% ` line
+        state["refused"].add((sec.id, state["owner"]))
+        raise _Bad(f"只有一个 qa 分支能写 % 行（qa {state['owner']} 已经写了）")
+    if state.get("dead"):
+        return  # the block is misplaced: reported once, at its first line
+    if header and not live_qa:
+        raise _Bad(f"「% {head}」是现场回答画图用的头行，只能写在 qa live<k> 里，备课的 qa 分支不能写")
+    if state.get("start") is None:
+        if sec.says and not (live_qa and header and len(sec.says) == 1):
+            if live_qa:
+                state.update(owner=sec.id, dead=True)  # v1.1: one report, not one per line (v0.6: every line)
+            where = "，或者以头行（% on / % fig / % calc）开头、紧跟在第一句后面" if live_qa else ""
+            raise _Bad(f"% 行要写在这个 qa 分支的第一句讲稿（>）前面{where}")
+        state.update(owner=sec.id, start=no, last=no, lines=0, draw=0, per=0, heads=set(), target=None)
+    elif state["last"] != state.get("prev"):
+        state["dead"] = True
+        raise _Bad("% 行要写成连续的一块，中间不能夹讲稿行或动作行")
+    else:
+        state["last"] = no
+    if live_qa:
+        state["lines"] += 1
+        if state["lines"] > LIVE_BLOCK_MAX:
+            if state["lines"] == LIVE_BLOCK_MAX + 1:
+                raise _Bad(f"% 块最多 {LIVE_BLOCK_MAX} 行（头行、演算行、画图语句都算）；画不下就少画，或者不画")
+            return
+    if header:
+        _live_header(head, rest, no, sec, state, figs)
+        return
+    target = state["target"]
+    if target is _LOST:
+        return
+    if target is None:
+        _live_calc(head, rest, no, sec, state, figs)
+        return
+    state["draw"] += 1
+    state["per"] += 1
+    if state["draw"] > LIVE_DRAW_MAX:
+        if state["draw"] == LIVE_DRAW_MAX + 1:
+            raise _Bad(f"一个回答的画图语句合计最多 {LIVE_DRAW_MAX} 行")
+        return
+    if state["per"] > LIVE_FIG_MAX:
+        if state["per"] == LIVE_FIG_MAX + 1:
+            raise _Bad(f"一张图的画图语句最多 {LIVE_FIG_MAX} 行")
+        return
+    target["live_lines"].append(no)
+    try:
+        _live_draw(head, rest, no, target, first=state["per"] == 1)
+    except _Bad:
+        target["bad"].add(head)  # reported already; do not also report "Y needs its first line"
+        raise
+
+
+def _live_header(head: str, rest: str, no: int, sec: Section, state: dict, figs: list[dict]) -> None:
+    """``% on F`` / ``% fig Y <kind>`` / ``% calc``: where the following ``% `` lines go."""
+    if head in state["heads"]:
+        what = {"on": "只能接着画一张图", "fig": "只能另画一张图", "calc": "演算行写在一处"}[head]
+        state["target"] = _LOST
+        raise _Bad(f"「% {head}」在一个回答里只能写一次（{what}）")
+    state["heads"].add(head)
+    state["per"] = 0
+    if head == "calc":
+        state["target"] = None
+        if rest:
+            raise _Bad("% calc 单独一行，后面不写东西（之后的 % 行回到现算块 Z）")
+        return
+    state["target"] = _LOST
+    if head == "on":
+        if not IDENT_RE.fullmatch(rest):
+            raise _Bad("% on 后面写课里的一张图的名字，如「% on F」")
+        target = next((f for f in figs if f["name"] == rest and not f.get("live")), None)
+        if target is None:
+            raise _Bad(f"课里没有图「{rest}」；% on 只能在课里已有的图上接着画")
+        if target["kind"] not in LIVE_ADD_HEADS:
+            raise _Bad(f"图「{rest}」是 {target['kind']}，现场回答只能在 {'、'.join(LIVE_ADD_HEADS)} 的图上接着画")
+        target.setdefault("live_lines", [])
+        state["target"] = target
+        return
+    words = rest.split()
+    if len(words) != 2:
+        forms = "或".join(f"「% fig {LIVE_NEW} {k}」" for k in LIVE_NEW_KINDS)
+        raise _Bad(f"另画一张图写成{forms}")
+    name, kind = words
+    if name != LIVE_NEW:
+        raise _Bad(f"另画的图名字固定是 {LIVE_NEW}，而不是「{name}」")
+    if kind not in LIVE_NEW_KINDS:
+        raise _Bad(f"另画的图只能是 {'、'.join(LIVE_NEW_KINDS)}，不能是「{kind}」")
+    if any(f["name"] == LIVE_NEW for f in figs):
+        raise _Bad(f"课里已经有图「{LIVE_NEW}」，这节课的回答不能另画")
+    new = _new_fig(LIVE_NEW, kind, no)
+    new.update(live=sec.id, live_lines=[])
+    z = next((i for i, f in enumerate(figs) if f["name"] == LIVE_FIG and f.get("live")), None)
+    figs.insert(len(figs) if z is None else z, new)  # before Z: `% let t = Y.zbe` takes a fact of Y
+    state["target"] = new
+
+
+def _live_draw(head: str, rest: str, no: int, fig: dict, first: bool) -> None:
+    """A drawing statement under ``% on F`` (a lesson figure, §3.2) or ``% fig Y <kind>`` (§3.3)."""
+    kind, new = fig["kind"], bool(fig.get("live"))
+    if new and first:
+        if head not in LIVE_NEW_KINDS[kind]:
+            begin = " 或 ".join(LIVE_NEW_KINDS[kind])
+            why = "（形状由立体图给出）" if kind == "plane2d" else "（立体模板）"
+            raise _Bad(f"另画的 {kind} 图第一条语句是 {begin}{why}，而不是「{head[:20]}」")
+    elif head not in LIVE_ADD_HEADS[kind]:
+        allowed = " ".join(LIVE_ADD_HEADS[kind])
+        if new:
+            raise _Bad(f"另画的 {kind} 图里，第一条语句之后只能写 {allowed}，不能写「{head[:20]}」")
+        raise _Bad(f"在课里的 {kind} 图上接着画只能写 {allowed}，不能写「{head[:20]}」（课里的图不能改形状和坐标系）")
+    if head in ("ask", "prove"):
+        name = rest.partition("=")[0].strip()
+        if not LIVE_NAME_RE.fullmatch(name):
+            raise _Bad(f"现场回答里新的 {head} 名字以 z 开头（如 zom、zc1），而不是「{name[:20]}」")
+    if head in LIVE_ONLY_HEADS.get(kind, ()):
+        _plane_flat(rest, no, fig)
+    else:
+        _model_line(head, rest, no, fig)
+
+
+def _live_calc(head: str, rest: str, no: int, sec: Section, state: dict, figs: list[dict]) -> None:
+    """A calc statement of the live calc block ``Z`` (v0.6), made by its first statement."""
     live = state.get("fig")
     if live is None:
         if any(f["name"] == LIVE_FIG for f in figs):
@@ -1502,12 +1653,7 @@ def _live_line(line: str, no: int, sec: Section | None, state: dict, figs: list[
                 "aux": {"names": set(), "funcs": set(), "items": set(), "labels": 0, "imports": []},
                 "asks": [], "proves": [], "checks": [], "vars": [], "funcs": [], "lets": [], "live": sec.id}
         figs.append(live)
-        state.update(fig=live, owner=sec.id)
-    elif state["owner"] != sec.id:
-        raise _Bad(f"只有一个 qa 分支能写 % 行（qa {state['owner']} 已经写了）")
-    stmt = line[1:].strip()
-    head, _, rest = stmt.partition(" ")
-    rest = rest.split(" #")[0].split("\t#")[0].strip()
+        state["fig"] = live
     try:
         if head not in KIND_HEADS["calc"]:
             raise _Bad(f"% 后面写一条 calc 语句：{' / '.join(KIND_HEADS['calc'])}，而不是「{head[:20]}」")
@@ -1526,7 +1672,66 @@ def _live_line(line: str, no: int, sec: Section | None, state: dict, figs: list[
         raise
 
 
+def _plane_flat(rest: str, no: int, fig: dict) -> None:
+    """``flat F BDE [O …] [h=sqrt(2)] [h=W.hc]`` (v1.1, §3.4; live drawing blocks only): points of the solid figure
+    ``F`` laid flat in their true shape — a polygon (three or more vertices in order) and single points in its plane —
+    and values for the solid's params, as for ``net``. Whether the points are F's, coplanar and not collinear is the
+    compiler's (``plane.flat_pts``); the isometry is the kernel's."""
+    if fig.get("flat") is not None:
+        raise _Bad("一张图只能有一行 flat")
+    if fig["pts"] or fig["axes"] or fig["net"] is not None:
+        raise _Bad("flat 与 pt、axes、net 不能在同一张图里")
+    words = rest.split()
+    if len(words) < 2 or not IDENT_RE.fullmatch(words[0]):
+        raise _Bad(FLAT_USAGE)
+    poly = split_points(words[1])
+    if poly is None or len(poly) < 3 or len(set(poly)) != len(poly) or any(p.endswith("'") for p in poly):
+        raise _Bad(f"flat 的多边形是三个以上不同的顶点连写（立体图里的点名，不带撇），而不是「{words[1]}」；{FLAT_USAGE}")
+    extra: list[str] = []
+    given: dict[str, str] = {}
+    for w in words[2:]:
+        if "=" in w:
+            key, _, val = w.partition("=")
+            if not NAME_RE.fullmatch(key) or not val:
+                raise _Bad(f"flat 的参数要写成「名字=值」（值里不要空格），而不是「{w}」")
+            if key in given:
+                raise _Bad(f"flat 的参数「{key}=」写了两次")
+            if FACT_REF_RE.fullmatch(val) and ":" not in val:
+                given[key] = val
+            else:
+                given[key] = _scalar(_tree("m_expr", val).children[0], FUNC_FNS)
+            continue
+        if given:
+            raise _Bad("flat 的参数（名字=值）写在所有的点后面")
+        if not POINT_RE.fullmatch(w) or w.endswith("'"):
+            raise _Bad(f"flat 的多边形后面是同一平面上的单个点，一个一个写（如 flat F BDE O M），而不是「{w}」")
+        if w in poly or w in extra:
+            raise _Bad(f"点 {w} 在 flat 里写了两次")
+        extra.append(w)
+    fig["aux"]["names"].update(poly + extra)
+    fig["aux"]["items"].add("".join(poly))
+    fig["flat"] = {"solid": words[0], "poly": poly, "extra": extra, "given": given, "line": no}
+
+
 # ---------------------------------------------------------------- file
+
+
+def _new_fig(name: str, kind: str, no: int) -> dict:
+    """The dict a fig block is collected in (validated into its scene when the file is read)."""
+    fig = {"name": name, "kind": kind, "line": no, "seg_lines": {}, "bad": set(), "once": set(),
+           "aux": {"names": set(), "funcs": set(), "items": set(), "labels": 0}}
+    if kind in _FACT_KINDS:
+        fig.update({"asks": [], "proves": [], "checks": []})
+    fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
+                "plot2d": {"funcs": [], "span": None, "lets": [], "sliders": []},
+                "chem": {"rxn": None},
+                "pedigree": {"alleles": ["A", "a"], "inds": [], "mates": [], "mode": None, "lets": []},
+                "mol3d": {"mols": []},
+                "calc": {"vars": [], "funcs": [], "lets": []},
+                "line1d": {"sets": [], "pts": []},
+                "diagram": {"pts": [], "items": []},
+                "plane2d": {"axes": False, "pts": [], "lets": [], "items": [], "net": None}}[kind])
+    return fig
 
 
 def parse(text: str) -> Script:
@@ -1541,7 +1746,9 @@ def parse(text: str) -> Script:
     poll: PollBlock | None = None  # v0.6: the open poll block
     poll_last: Say | None = None  # its last sentence, of any group (action lines attach to it)
     lost_poll = False  # the last `poll` header was bad: its lines are skipped
-    live: dict = {}  # v0.6: the calc block of the `% ` lines ("fig") and the qa branch that wrote them ("owner")
+    live: dict = {}  # v0.6: the calc block of the `% ` lines ("fig") and the qa branch that wrote them ("owner"); v1.1:
+    # the drawing block's state (see _live_line) and "prev", the line number of the line before the current one
+    last_no = 0
 
     def close_poll() -> None:
         nonlocal poll, poll_last, lost_poll
@@ -1553,6 +1760,7 @@ def parse(text: str) -> Script:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        live["prev"], last_no = last_no, no
         head, _, rest = line.partition(" ")
         rest = rest.strip()
         body = sec is not None or poll is not None or lost_poll or bool(script.polls)
@@ -1645,19 +1853,7 @@ def parse(text: str) -> Script:
                     raise _Bad(f"只支持 {'、'.join(sorted(FIG_KINDS))}，不支持「{kind}」")
                 if any(f["name"] == name for f in figs):
                     raise _Bad(f"图「{name}」重复定义")
-                fig = {"name": str(name), "kind": str(kind), "line": no, "seg_lines": {}, "bad": set(), "once": set(),
-                       "aux": {"names": set(), "funcs": set(), "items": set(), "labels": 0}}
-                if kind in _FACT_KINDS:
-                    fig.update({"asks": [], "proves": [], "checks": []})
-                fig.update({"solid3d": {"solid": None, "params": [], "lets": [], "segs": []},
-                            "plot2d": {"funcs": [], "span": None, "lets": [], "sliders": []},
-                            "chem": {"rxn": None},
-                            "pedigree": {"alleles": ["A", "a"], "inds": [], "mates": [], "mode": None, "lets": []},
-                            "mol3d": {"mols": []},
-                            "calc": {"vars": [], "funcs": [], "lets": []},
-                            "line1d": {"sets": [], "pts": []},
-                            "diagram": {"pts": [], "items": []},
-                            "plane2d": {"axes": False, "pts": [], "lets": [], "items": [], "net": None}}[fig["kind"]])
+                fig = _new_fig(str(name), str(kind), no)
                 figs.append(fig)
                 lost_fig = False
             elif head in MODEL_HEADS:
@@ -1695,16 +1891,22 @@ def parse(text: str) -> Script:
     for f in figs:
         line, seg_lines, bad = f.pop("line"), f.pop("seg_lines"), f.pop("bad")
         owner, imports = f.pop("live", None), f["aux"].get("imports", [])
+        live_lines = f.pop("live_lines", [])
         f.pop("once"), f.pop("aux")
         need = REQUIRED[f["kind"]]
         alts = need.split(" 或 ")
-        if not any(f[_REQUIRED_KEY.get(h, h)] for h in alts):
-            if not bad & set(alts):
+        if not any(f[_REQUIRED_KEY.get(h, h)] for h in alts) and not f.get("flat"):
+            if owner and f["kind"] != "calc":  # v1.1: the figure Y of a live answer
+                if not bad:
+                    first = " 或 ".join(LIVE_NEW_KINDS[f["kind"]])
+                    diags.append(Diag(line, None, f"另画的图 {f['name']} 下面要先写一行 {first}"))
+            elif not bad & set(alts):
                 what = "% 行里至少要有一条 ask（现算的量）" if owner else f"图「{f['name']}」缺少 {need} 行"
                 diags.append(Diag(line, None, what))
             continue
         if not diags:
-            script.figs.append(FigBlock(_SCENE.validate_python(f), line, seg_lines, live=owner, imports=imports))
+            script.figs.append(FigBlock(_SCENE.validate_python(f), line, seg_lines, live=owner, imports=imports,
+                                        live_lines=live_lines))
     if diags:
         raise ScriptError(diags)
     return script
