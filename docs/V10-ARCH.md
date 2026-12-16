@@ -394,6 +394,7 @@ POST   /{lid}/runs/{rid}/cancel            → ConsolidateRun
 
 GET    /{lid}/recommend?limit=3            → Recommendation[]{question: QuestionSummary, score, reasons}
 GET    /{lid}/primer?lesson_id&question_id → Primer{lines} | 204
+GET    /{lid}/lesson-mastery?lesson_id&question_id → LessonMastery{question_id, topics, mastered, all_mastered}   （V10-FIX1，§5.3 段落栏的标记）
 
 GET    /{lid}/export                       → LearnerExport（JSON；?format=md 给 Markdown）
 POST   /{lid}/import                       LearnerExport → Learner
@@ -637,7 +638,7 @@ v1.0a（WP10-0、A、B、E 的 v1.0a 部分、F）与 v1.0b（C、D、E 的「�
 | 4 | 通过 | 1 万条合成证据增量 = 重建逐字段相等，全量重建 0.11 秒；删计分证据后考点重算、规则条目更新、只靠它的条目变 `orphan`（V10-B §4） |
 | 5 | 通过 | `test_recommend.py`（V10-B §4、§6） |
 | 6 | 通过 | 无模型：路由全部可用，预估与整理回 `no_model`，「现在整理」灰掉并写「需要在设置里配一个模型。」（单测与 e2e）；模型 mock 0 次调用 |
-| 7 | 通过（有一处 v0.9 留下的例外） | 单测部分见 V10-A §4；e2e 之后对自己栈的扫描见 15.4：应用日志干净、库文件 600；uvicorn 访问日志里有题库与会话的搜索词 |
+| 7 | 通过 | 单测部分见 V10-A §4；e2e 之后对自己栈的扫描见 15.4：应用日志干净、库文件 600；当时 uvicorn 访问日志里有题库与会话的搜索词，V10-FIX1 起访问日志不带查询串（15.6） |
 | 8 | 通过 | e2e `learner.spec.ts` 第一条（干净的栈上整跑通过，见 15.4） |
 | 9 | 通过 | 两个差别很大、到处写着哨兵串的学习者各备同一道题：所有提示词的渲染输入与请求里没有哨兵、`lesson_key` 与课 id 相同；`tutor/prep/` 下没有模块导入 `tutor.learner`（V10-D §5）。另见下面的课程缓存核对 |
 | 10 | 通过 | `test_recall.py` 42 个：块 ≤ 600 字，30 条注入串放进原话、条目、档案、考点名都只以清洗后的形式出现在一对标签内，检查题等待中不含答案槽的值 |
@@ -671,7 +672,7 @@ v1.0a（WP10-0、A、B、E 的 v1.0a 部分、F）与 v1.0b（C、D、E 的「�
 - **统计与推荐**（V10-B §3、§6）：`maybe_weak` 改成按每节课的提问率（≥ 2 次且 ≥ 1.5 × 近 30 天的课数）；「会过又答不上」判 `due` 不判 `weak`；推荐改成缺口优先、每 4 节 1 节复习、最近 2 节的主考点减半、加分改乘法；读函数在统计过期时会先重建（写库）；`studied` 折叠后可能多算。
 - **条目与整理**（V10-C §4）：引用池含摘要里每道题的考点；`model` 条目上限 30（已超时只许不增的批次）；模型不能引 `user`；`lesson_open` 对手动整理只看有没有在线的课堂连接，自动还要求最后一个连接结束 ≥ 60 秒；「距上次 ≥ 20 小时」按上一次**开始**算，不论成败；没有分词器，token 按「非 ASCII 1 个、ASCII 2 字符 1 个」保守估；整理花费也计入题库备课队列的全机每日总额。
 - **问答带画像**（V10-D §6）：档案只取年级和讲法偏好；块里不写题名，只有考点名；每次模型问答读一次 `learner.db`（本机 1 ms 量级）。
-- **网页**（V10-E §2）：段落栏的「已掌握，可跳过」没做（课程包没有段与考点的对应）；自评只带 `lesson_id`（共用的课由 tutor 按会话补题号，见 15.1）；`read_first` 调整只在开着「先读一遍题目」时问；拒绝过的调整记在本浏览器。
+- **网页**（V10-E §2）：段落栏的「已掌握，可跳过」v1.0 时没做，V10-FIX1 补上（按题的考点整体判断，只标小结段，见 15.6）；自评只带 `lesson_id`（共用的课由 tutor 按会话补题号，见 15.1）；`read_first` 调整只在开着「先读一遍题目」时问；拒绝过的调整记在本浏览器。
 - **评测**（V10-F §3）：证据直接经 `LearnerService.write`（模拟时间），没走 sink 的队列；慢测试在 `pnpm test` 里跑（约 4 分钟）。
 
 ### 15.4 实测
@@ -688,7 +689,7 @@ v1.0a（WP10-0、A、B、E 的 v1.0a 部分、F）与 v1.0b（C、D、E 的「�
 
 新加的 2 条是 `learner.spec.ts`（验收 8，和「现在整理」走通协议模拟服务：灰掉 → 配上 `task` → 1 条整理条目 → 依据删掉 → 「依据已删」→「保留」）；修好之后在同一套栈上 `--repeat-each 4` 8 / 8 过（修之前第 3 遍会因为「本地偏好比服务端晚一点写好」偶发失败，测试改成等它）。聊天、题库的现有 e2e 都没改，照常过。
 
-**隐私（验收 7、§7.3）**：整套 e2e 之后扫描自己栈的日志（tutor、ingest、vite、协议模拟服务）和数据目录：tutor 自己的日志只有启动信息和 3 行 TTS 原因码，没有提问原话、记忆条目、档案文字、题目文字、学习者名字（逐条找过 e2e 用到的提问句、条目句、「小明」、「还不太懂」、题干片段）；ingest 日志没有汉字。`learner.db`、`library.db`、`sessions.db` 都是 600。**但是** uvicorn 自己的访问日志（`INFO: … "GET …"`）带着 URL 的查询串，题库搜索的 `find=二面角` 和会话搜索的 `q=…` 会以百分号编码出现在里面——这是 v0.9 就有的（不是 `/api/learners` 的路由：它们的 URL 里只有 id），V09-ARCH §16 说「没有搜索词」时没有解码这些行。要避免就用 `--no-access-log` 起 tutor，或者把搜索改成 POST；本版没有改。
+**隐私（验收 7、§7.3）**：整套 e2e 之后扫描自己栈的日志（tutor、ingest、vite、协议模拟服务）和数据目录：tutor 自己的日志只有启动信息和 3 行 TTS 原因码，没有提问原话、记忆条目、档案文字、题目文字、学习者名字（逐条找过 e2e 用到的提问句、条目句、「小明」、「还不太懂」、题干片段）；ingest 日志没有汉字。`learner.db`、`library.db`、`sessions.db` 都是 600。**但是** uvicorn 自己的访问日志（`INFO: … "GET …"`）带着 URL 的查询串，题库搜索的 `find=二面角` 和会话搜索的 `q=…` 会以百分号编码出现在里面——这是 v0.9 就有的（不是 `/api/learners` 的路由：它们的 URL 里只有 id），V09-ARCH §16 说「没有搜索词」时没有解码这些行。要避免就用 `--no-access-log` 起 tutor，或者把搜索改成 POST；本版没有改。**V10-FIX1 已修**：tutor 和 ingest 在 uvicorn 的访问日志与 WebSocket 握手行上去掉查询串（15.6）。
 
 ### 15.5 缺口
 
@@ -696,8 +697,17 @@ v1.0a（WP10-0、A、B、E 的 v1.0a 部分、F）与 v1.0b（C、D、E 的「�
 - **评测只有合成学习者**，且 M1 / M2 是按改过的门槛过的（见 15.2）；真实使用时只能靠「概况」页的本机数字（§10.4）看有没有用。
 - **课堂里的证据在 e2e 里没有走到**：`?voice=local` 的页面不开会话 WebSocket，e2e 的证据只有课末自评；`study / ask / check / play` 的写入只由 `test_session_evidence.py` 覆盖。
 - **几个学习者不是安全边界**：切换不设密码，`X-Learner` 不是认证（README、DEPLOY 已写）。
-- **保留期**只在 sink 写过证据后的空闲时检查；`reindex --learner`（按新标签重算历史证据，§3.4）和「检查题对到小问的考点」没做（V10-A §5）。
-- **段落栏「已掌握，可跳过」**没做（V10-E §2）。
-- **uvicorn 的访问日志带查询串**：题库搜索词、会话搜索词会出现在里面（v0.9 起就这样，见 15.4）；没有改，DEPLOY 写了用 `--no-access-log`。
+- **保留期**只在 sink 写过证据后的空闲时检查；「检查题对到小问的考点」没做（V10-A §5）。（`reindex`、段落栏「已掌握，可跳过」、访问日志的查询串由 V10-FIX1 补上，见 15.6。）
+- **按考点重算不动折叠的计数**：`reindex` 只能改还在的证据；保留期折进 `topic_stats.base_json` 的计数留在原来的考点下。
+- **「已掌握，可跳过」只看整道题**：课的段没有自己的考点，题的全部计分考点（权重 ≥ 0.5）都「掌握」时才标，只标小结段；几道题共用一节课（按课找不到唯一的题）时不标。
 - 命令行 `consolidate` 看不到运行中的 tutor 的课堂连接，手动用时要先停 tutor 或确认没在上课。
 - `test_db.py::test_concurrent_first_opens_make_one_default` 在机器很忙时会打出一条 `database is locked` 的线程警告（测试本身通过），WP10-F 交接里也记过。
+
+### 15.6 v1.0 修补（V10-FIX1，2026-12-16）
+
+提交 `1178353`（代码与测试）和本节所在的文档提交；细节在 [`docs/handoff/V10-FIX1.md`](handoff/V10-FIX1.md)。`pnpm test` 退出码 0：主环境 pytest 7781 过、5 跳过，ingest 204 过，vitest board-runtime 619、web 839 过，名表 0 命中。
+
+- **访问日志不带查询串**：`tutor/accesslog.py`（ingest 有一份相同的 `ingest/accesslog.py`，测试比对两份代码）在 `uvicorn.access` 和 `uvicorn.error` 上装一个过滤器，把请求行、WebSocket 握手行里路径参数 `?` 之后的部分去掉；方法、路径、状态码不变。`create_app` 与 `ingest.app` 导入时安装，uvicorn 在导入 app 之前配好日志（`--reload` 的子进程也是），所以 `pnpm dev` 和 DEPLOY 的命令都生效。`LT_ACCESS_LOG_QUERY=1` 保留查询串（排查用）。路径段里没有用户文字（只有生成的 id、哈希、文件名），整段保留。测试经 uvicorn 自己的 h11 协议跑真实请求。
+- **段落栏「已掌握，可跳过」**（§5.3）：新路由 `GET /api/learners/{lid}/lesson-mastery?lesson_id&question_id` → `LessonMastery {question_id, topics, mastered, all_mastered}`。课的段没有考点，按 §3.4「对不上就给全题的考点」，题的考点（与证据同样快照，权重 ≥ 0.5 的计分考点）就是每一段的考点；全部是 `mastered` 时，页面给小结段（标题含「小结 / 总结 / 回顾」，与 `stanza_kinds` 同一读法，两边的测试用同一张金样表）加一个安静的「已掌握，可跳过」；点它照常跳到那一段，课本身不变；没有学习者、没有数据、找不到唯一的题时不标。
+- **`python -m tutor.learner reindex [--learner ID]`**（§3.4）：按题库现在的标签重算每条带题号的证据的考点快照（`snapshot`：权重 > 0、user > card > rule > model、最多 5 个），不同才改 `topics_json`、`subject` 和 `evidence_topic`，然后 `stats.rebuild`（考点统计、规则条目、`orphan`）；每个学习者一个事务。设计写的 `reindex --learner` 是题库 `reindex` 的一个开关的意思也说得通，题库的命令行这次没动（另一个包在改 `library/`），放在学习者的命令行里。测试：重算后的统计、证据、规则条目与「同样的证据按新标签逐条增量写入」逐字段相等；第二次运行什么都不写；题已不在题库里的证据保持原样。
+
