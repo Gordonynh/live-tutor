@@ -87,6 +87,17 @@ v1.1 drawing (docs/V11-ARCH.md §3, §4, §5, §8; WP11-4), prompt ``live@v4``:
   again, the model rewrites from the block on, drawing is optional); a drawing that fails after the re-ask is dropped
   and the rest is compiled without it (``_fallback`` only when a sentence cannot do without it). An answer that ended
   without its drawing leaves ``draw`` in ``<last>``. Logs carry reason codes, counts and milliseconds only.
+
+V11-FIX1 (docs/V11-ARCH.md §15 items 1–2; ``live@v3`` and ``live@v4`` alike, it is answerer logic):
+
+* **Re-ask after the acknowledgement for every fixable reason.** Only the first sentence went out and anything in
+  ``REASK`` fails (number, relation, compile, vet, calc, sanitize, too_long, poll, draw…): the ``%`` block failed →
+  ``reask_continue`` as in v1.1; a later sentence failed → ``reask_next``: everything written so far and the diagnostics,
+  the model goes on from the second sentence; the block that passed (calc lines, drawing, figures not sent yet) is kept
+  and must not be written again (v3: calc lines that failed are dropped). Still one re-ask per answer, within ``TOTAL_S``.
+* **Drop a bad later sentence quietly.** A fixable failure once two sentences or more went out (the acknowledgement
+  and one more) drops that sentence and ends the answer: no ``_fallback``, no ``notice model_fallback``. ``trimmed``
+  keeps the reason (``<last>`` gets its code; ``LiveBrain`` logs ``trimmed``); nothing of the text is logged.
 """
 
 from __future__ import annotations
@@ -494,6 +505,11 @@ class _Run:
     sent: int = 0
     done: list[Sentence] = field(default_factory=list)  # v1.1: the sentences compiled so far (kept forms)
     block_end: int = 0  # v1.1: len(lines) after the last line of the % block (what a continue re-ask repeats)
+    # V11-FIX1: the % block as it stood when the request ended (a re-ask from the second sentence keeps it)
+    calc: list[str] = field(default_factory=list)
+    draw: list[str] = field(default_factory=list)
+    state: str = "none"  # none | open | closed
+    figs: list[LiveFig] | None = None  # solved and not sent yet (None: not solved)
 
 
 class LiveAnswerer:
@@ -516,6 +532,7 @@ class LiveAnswerer:
         self.reasks = 0  # v0.6: re-asks so far (measurement)
         self._base: dict[str, KernelResult] | None = None  # v1.1: the lesson's own kernel results (warm-up compile)
         self._dropped = False  # v1.1: this answer went on without its drawing
+        self.trimmed: str | None = None  # V11-FIX1: reason of a later sentence dropped quietly (answer ended there)
 
     def package(self) -> Package | None:
         with self._lock:
@@ -545,8 +562,14 @@ class LiveAnswerer:
 
     def close_turn(self, reason: str) -> None:
         """Remember how the last answer ended (``ok`` or a Fallback reason) for the next prompt. v1.1: an answer that
-        went on without its drawing leaves ``draw``."""
-        self.last_reason = ("draw" if self._dropped else None) if reason == "ok" else LAST_CODE.get(reason)
+        went on without its drawing leaves ``draw``. V11-FIX1: an answer whose last sentence was dropped (``trimmed``)
+        leaves that sentence's code."""
+        if reason != "ok":
+            self.last_reason = LAST_CODE.get(reason)
+        elif self.trimmed:
+            self.last_reason = LAST_CODE.get(self.trimmed)
+        else:
+            self.last_reason = "draw" if self._dropped else None
 
     def drawing(self) -> bool:
         """v1.1: this answerer asks with live@v4: the page can show live figures and the lesson has a figure an
@@ -568,7 +591,8 @@ class LiveAnswerer:
                       entities=entity_list(pkg.results))
         if p.version >= 4:  # live@v4: the drawing texts of live.drawing
             values.update(mode=dr.LIVE_MODE_V4[pkg.tier], rules=dr.rules_v4(pkg.tier),
-                          drawsheet=dr.drawsheet(dr.drawable(self.lesson), dr.can_draw_new(self.lesson)))
+                          drawsheet=dr.drawsheet(dr.drawable(self.lesson), dr.can_draw_new(self.lesson),
+                                                   dr.has_round(self.lesson)))
         elif "mode" in p.inputs:
             values["mode"] = LIVE_MODE[pkg.tier]
         else:  # live@v1 (pinned by a test or a rollback): the v0.4 inputs
@@ -657,6 +681,27 @@ class LiveAnswerer:
         fix = (f"<diagnostics>\n{diags}\n</diagnostics>\n\n"
                "上面回答里的 `%` 块没有通过检查。第一句已经说给学生听了，不要重复；从 `%` 块开始重写，后面接一到两句讲稿；"
                "不画图也可以。只输出 `%` 块、`> ` 讲稿行和 `@n` 动作行；改不好就只输出 !fallback。")
+        said = "\n".join(lines).strip() or "（空）"
+        return replace(req, messages=(*req.messages, ChatMsg(role="assistant", text=said), ChatMsg(role="user", text=fix)))
+
+    def reask_next(self, req: ChatRequest, lines: Sequence[str], e: Fallback, *, block: str) -> ChatRequest:
+        """V11-FIX1 (§15 item 1): something after the first sentence failed for a reason other than the ``%`` block,
+        and only the first sentence went out. The request once more with everything written so far and the
+        diagnostics; the model goes on from the second sentence. ``block``: ``kept`` (the ``%`` block / calc lines
+        passed and stay), ``dropped`` (v3: the calc lines failed and are gone), ``none`` (there was none)."""
+        diags = "\n".join(f"- {d}" for d in e.diagnostics[:8])
+        v4 = self.drawing()
+        if block == "kept":
+            remark = ("`%` 块已经通过检查，照样保留（可以接着引用里面画的和算的东西），不要再写 `%` 行；" if v4 else
+                    "`%` 演算行已经通过检查，照样保留（可以接着引用 `{=Z.…}`），不要再写 `%` 行；")
+        elif block == "dropped":
+            remark = "`%` 演算行没有通过检查，已经去掉：不要再写 `%` 行，也不要引用 `{=Z.…}`；"
+        else:
+            remark = "需要的话可以先写 `%` 块（演算或画图，可以不画），再接讲稿；" if v4 else ""
+        what = "`%` 块、`> ` 讲稿行和 `@n` 动作行" if v4 and block == "none" else "`> ` 讲稿行和 `@n` 动作行"
+        fix = (f"<diagnostics>\n{diags}\n</diagnostics>\n\n"
+               f"上面回答第一句之后的部分没有通过检查，没有播出。第一句已经说给学生听了，不要重复；{remark}"
+               f"从第二句开始重写一到两句讲稿。只输出 {what}；改不好就只输出 !fallback。")
         said = "\n".join(lines).strip() or "（空）"
         return replace(req, messages=(*req.messages, ChatMsg(role="assistant", text=said), ChatMsg(role="user", text=fix)))
 
@@ -829,34 +874,66 @@ class LiveAnswerer:
         being compiled and voiced. v0.6: a fixable failure before the first sentence asks once more with
         diagnostics (``REASK``), within the same overall time limit. v1.1: ``LiveFig`` items come right before the
         first sentence citing their figure; a drawing that fails once only the first sentence went out asks once more
-        to go on from the ``%`` block (``reask_continue``); after a re-ask a failing drawing is dropped."""
+        to go on from the ``%`` block (``reask_continue``); after a re-ask a failing drawing is dropped. V11-FIX1: any
+        other fixable failure after the first sentence asks once more to go on from the second sentence
+        (``reask_next``); after two sentences a fixable failure ends the answer quietly (``_trim``)."""
         pkg = self.package()
         quote = quote_line(question, pkg.tier if pkg else "exact") if self.quote else None
         at = (getattr(ctx, "stanza", None), getattr(ctx, "poll", None), tuple(getattr(ctx, "closed", None) or ()))
         end = asyncio.get_running_loop().time() + TOTAL_S
         self._dropped = False
+        self.trimmed = None
         run = _Run()
         retry: ChatRequest | None = None
-        done: list[Sentence] = []
+        again = _Run()
         try:
             async for item in self._attempt(chat, req, turn, tts, put, end, run, quote, at):
                 yield item
         except Fallback as e:
+            if self._trim(turn, run, e):
+                return
             if e.reason not in REASK or not e.diagnostics:
                 raise
             if not run.sent:
                 retry = self.reask(req, run.lines, e)
                 log.info("live turn %d: re-ask with diagnostics (%s)", turn, e.reason)
-            elif run.sent == 1 and e.reason in dr.DRAW_REASONS:
+            elif run.sent == 1 and self.drawing() and (e.reason in dr.DRAW_REASONS or e.reason == "calc"
+                                                       or run.state == "open"):
+                # the % block itself failed: the model rewrites it (drawing optional) and goes on
                 retry = self.reask_continue(req, run.lines[:run.block_end], e)
-                done = list(run.done)
+                again = _Run(done=list(run.done))
                 log.info("live turn %d: re-ask to go on from the %% block (%s)", turn, e.reason)
+            elif run.sent == 1:
+                # V11-FIX1: a later sentence failed; the block (if any) passed and is kept, the model goes on from
+                # the second sentence. v3's calc lines that failed are dropped (v3 has no % line after a sentence).
+                bad_calc = e.reason == "calc" and bool(run.calc)
+                block = "dropped" if bad_calc else ("kept" if run.calc or run.state != "none" else "none")
+                retry = self.reask_next(req, run.lines, e, block=block)
+                again = _Run(done=list(run.done), calc=[] if bad_calc else list(run.calc), draw=list(run.draw),
+                             state=run.state, figs=run.figs)
+                log.info("live turn %d: re-ask to go on from the second sentence (%s)", turn, e.reason)
             else:
                 raise
             self.reasks += 1
         if retry is not None:
-            async for item in self._attempt(chat, retry, turn, tts, put, end, _Run(done=done), quote, at, lenient=True):
-                yield item
+            try:
+                async for item in self._attempt(chat, retry, turn, tts, put, end, again, quote, at, lenient=True):
+                    yield item
+            except Fallback as e:
+                if not self._trim(turn, again, e):
+                    raise
+
+    def _trim(self, turn: int, run: _Run, e: Fallback) -> bool:
+        """V11-FIX1 (§15 item 1): a fixable failure once the acknowledgement and at least one more sentence went out.
+        The failing sentence (and anything after it) is dropped and the answer ends there, without ``_fallback``:
+        what went out compiled on its own (each sentence is compiled with only the ones before it), and a figure is
+        sent right before the first sentence citing it, so one only a dropped sentence cites is never sent. The
+        reason is kept in ``trimmed`` (``<last>`` gets its code); the log has the code only."""
+        if len(run.done) < 2 or e.reason not in REASK:
+            return False
+        self.trimmed = e.reason
+        log.info("live turn %d: later sentence dropped, answer ends (%s)", turn, e.reason)
+        return True
 
     async def _attempt(self, chat: Any, req: ChatRequest, turn: int, tts: TtsPort | None,
                        put: Callable[[str, bytes, str], str | None], end: float, run: _Run,
@@ -890,16 +967,23 @@ class LiveAnswerer:
         task = asyncio.create_task(produce())
         loop = asyncio.get_running_loop()
         done = run.done
-        calc: list[str] = []
-        draw: list[str] = []  # v1.1: header and statement lines of the drawing, in the model's order
+        # V11-FIX1: a re-ask from the second sentence starts with the block that passed (run.calc / draw / state)
+        calc: list[str] = list(run.calc)
+        draw: list[str] = list(run.draw)  # v1.1: header and statement lines of the drawing, in the model's order
         section: str | None = None  # v1.1: the header the next % line is under (None: the calc block)
-        state = "none"  # v1.1: the % block: none | open | closed
+        state = run.state  # v1.1: the % block: none | open | closed
         lines_in_block = 0
         solve: asyncio.Task[list[LiveFig]] | None = None
-        figs: list[LiveFig] | None = None  # what the drawing sends, once solved; sent as sentences cite them
+        figs: list[LiveFig] | None = run.figs  # what the drawing sends, once solved; sent as sentences cite them
+        if draw and figs is None:  # kept but not solved yet (the request ended first): solve it again (cache hit)
+            solve = asyncio.create_task(asyncio.to_thread(self.presolve, turn, list(done), list(draw), list(calc), at))
+            solve.add_done_callback(lambda t: t.cancelled() or t.exception())
         given = strict.given_numbers(self._pkg.problem if self._pkg else "")
         pending: Sentence | None = None
         first = True
+        # V11-FIX1: a continue re-ask that writes a sentence already sent again: skip it and its actions
+        repeat = {_said(s.say) for s in done}
+        skipping = False
 
         def close_block() -> None:
             nonlocal state, solve
@@ -921,7 +1005,7 @@ class LiveAnswerer:
                     log.info("live turn %d: drawing dropped (%s)", turn, e.reason)
                     self._dropped = True
                     solve, figs, draw = None, None, []
-            use = draw if solve is not None else []
+            use = draw if solve is not None or figs is not None else []
             utt = await self._finish(turn, done, sent, tts, put, calc, quote, at, use)
             out: list[Utt | LiveFig] = []
             if figs:
@@ -964,6 +1048,12 @@ class LiveAnswerer:
                 kind = classify(item)
                 if kind == "skip":
                     continue
+                if kind == "say" and pending is None and _said(item) in repeat:
+                    skipping = True
+                    continue
+                if skipping and kind == "act":
+                    continue
+                skipping = False
                 if kind == "bad":
                     raise Fallback("sanitize", [f"「{item.strip()[:80]}」：这一行不是 % 演算行、> 讲稿行或 @n 动作行（动词只许 "
                                                 f"{' / '.join(QA_VERBS)}）"])
@@ -1040,6 +1130,9 @@ class LiveAnswerer:
             task.cancel()
             if solve is not None and not solve.done():
                 solve.cancel()
+            # V11-FIX1: the block as it stands, for a re-ask that keeps it (figs: solved, not sent)
+            run.calc, run.draw, run.state = list(calc), list(draw), state
+            run.figs = figs
 
     async def _finish(self, turn: int, done: list[Sentence], sent: Sentence, tts: TtsPort | None,
                       put: Callable[[str, bytes, str], str | None], calc: Sequence[str] = (),
@@ -1070,6 +1163,12 @@ class LiveAnswerer:
                            compiled_at if compiled_at is not None else time.monotonic())
         job.utt = await asyncio.to_thread(boardscript.bake_utt, utt)
         return job.utt
+
+
+def _said(line: str) -> str:
+    """The words of a ``> …`` line (V11-FIX1: to know a sentence already sent when a re-ask writes it again)."""
+    m = _SAY.match(line.strip())
+    return m.group(1).strip() if m else line.strip()
 
 
 def _for_model(diags: Sequence[str], text: Sequence[str]) -> list[str]:

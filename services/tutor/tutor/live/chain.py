@@ -28,6 +28,9 @@ v1.1 (docs/V11-ARCH.md §6.2, §8.1; WP11-4): ``brain_factory``'s ``make`` reads
 ``LiveAnswerer`` (``draw``: live@v4 when the lesson has a figure to draw on, else live@v3). ``LiveBrain.draw`` is a
 settable bool, so the session's own hook (it sets a brain's ``draw`` after the factory) agrees. ``answer`` passes the
 answerer's ``LiveFig`` items on as they come (they are not sentences: not in what the turn said, not counted).
+
+V11-FIX1 (docs/V11-ARCH.md §15): an answer whose later sentence the answerer dropped (``LiveAnswerer.trimmed``) ends
+without ``_fallback`` (so no ``notice model_fallback``); the turn's log line says ``trimmed`` instead of ``ok``.
 """
 
 from __future__ import annotations
@@ -263,7 +266,8 @@ class LiveBrain(QaBrain):
                 yield utt
         self.live.said.append("".join(sent))
         self.live.close_turn(reason)
-        log.info("live turn %d: model %s, %d sentences, %s", turn, r.label, len(sent), reason)
+        trimmed = reason == "ok" and bool(getattr(self.live, "trimmed", None))
+        log.info("live turn %d: model %s, %d sentences, %s", turn, r.label, len(sent), "trimmed" if trimmed else reason)
 
     # ---------------------------------------------------------------- session hooks (v0.6, V06-D §3)
 

@@ -7,11 +7,11 @@ never changes:
 * ``rules_v4(tier)``: ``RULES`` / ``RULES_GENERAL`` with rule 1 sparing what the ``%`` drawing lines draw, made with
   ``str.replace`` (``_swap`` raises when the original text is gone, so a change in ``__init__.py`` turns a test red
   instead of silently dropping the exception);
-* ``drawsheet(kinds)``: the drawing cheat sheet: lines picked out of ``cheatsheet("model")`` (solid3d templates,
-  constructors and measures, the plane2d net line, point names), one plane2d vocabulary line built from the parser's
-  sets, and the live-only lines (headers, what each kind may add, ``flat``, the names ``Y`` / ``z…``, the limits).
-  Without a lesson figure ``Y`` the new-figure lines are there; with one (the parser refuses a second ``Y``) they are
-  left out.
+* ``drawsheet(kinds, new, round)``: the drawing cheat sheet: the solid3d constructor / measure line picked out of
+  ``cheatsheet("model")`` (the template lines too, only when a new solid3d is offered), one plane2d vocabulary line
+  built from the parser's sets, and the live-only lines (headers, what each kind may add, ``flat``, a short ``net``,
+  the names ``Y`` / ``z…``, the limits, one example). Without a lesson figure ``Y`` the new-figure lines are there; with
+  one (the parser refuses a second ``Y``) they are left out. V11-FIX1 cut it to what the lesson can use (§15 item 2).
 
 What a drawing sends to the page (§4.4): ``live_figs`` compares the figure the answer drew on (compiled anew, with a new
 camera) with the lesson's own result: every old point at exactly the same coordinates (plane2d: also the same box,
@@ -74,12 +74,21 @@ def can_draw_new(lesson: Lesson) -> bool:
     return LIVE_NEW not in lesson.figs
 
 
-_SHEET_PICKS = ("  solid3d 模板", "  圆柱 / 圆锥 / 圆台", "  solid3d 构造子", "  plane2d 展开图", "  点名")
+_SHEET_PICKS = ("  solid3d 模板", "  圆柱 / 圆锥 / 圆台", "  solid3d 构造子")
 
 
-def drawsheet(kinds: Mapping[str, str], new: bool = True) -> str:
+def has_round(lesson: Lesson) -> bool:
+    """V11-FIX1: a figure the answer may draw on is a cylinder, cone or frustum (the drawsheet adds their lines)."""
+    return any(fig.kind == "solid3d" and getattr(fig, "round", None) is not None for fig in lesson.figs.values())
+
+
+def drawsheet(kinds: Mapping[str, str], new: bool = True, round: bool = False) -> str:
     """The drawing cheat sheet of live@v4 (§8.2). ``kinds``: the lesson figures an answer may draw on; ``new``: a
-    new figure ``Y`` is possible."""
+    new figure ``Y`` is possible; ``round``: one of them is a cylinder / cone / frustum.
+
+    V11-FIX1 (§15 item 2): only what this lesson can use. A new ``plane2d`` (``flat`` / ``net``) when the lesson has a
+    solid; a new ``solid3d`` only when it has none (a plane2d lesson, §5.3), so the template lines go out with it; the
+    ``net`` line short, its round-body part only for a round solid; one example."""
     from boardscript import parser as p
 
     if not kinds:
@@ -88,48 +97,52 @@ def drawsheet(kinds: Mapping[str, str], new: bool = True) -> str:
     solid = [n for n, k in kinds.items() if k == "solid3d"]
     plane = [n for n, k in kinds.items() if k == "plane2d"]
     new_plane = new and bool(solid)  # flat / net need a solid of the lesson
+    new_solid = new and not solid  # a second solid beside the lesson's would not help; without one it is the way
     Y = p.LIVE_NEW
     out = [
-        "【现场画图】画图行也是 % 行，和演算行写在同一个 % 块里，用头行分段（头行本身也以 % 开头），每种头最多一次：",
-        "  % on F：在课里的图 F 上接着画；能接着画的图：" + "、".join(f"{n}（{k}）" for n, k in kinds.items()),
+        "【现场画图】画图行也是 % 行，和演算行放在同一个 % 块里，用头行分段（头行也以 % 开头，每种头最多一次）：",
+        "  % on F：在课里的图 F 上接着画（能接着画的图：" + "、".join(f"{n}（{k}）" for n, k in kinds.items()) + "）；"
+        + "；".join(f"接着画 {k} 只能写：" + " ".join(p.LIVE_ADD_HEADS[k]) for k in DRAW_KINDS if k in kinds.values()),
     ]
-    if new:
-        out.append(f"  % fig {Y} plane2d 或 % fig {Y} solid3d：另画一张新图，名字固定是 {Y}")
-    out += [
-        "  % calc：回到当场演算块 Z（写在任何头行之前的 % 行也是演算行）",
-        "  " + "；".join(f"接着画 {k} 只能写：" + " ".join(p.LIVE_ADD_HEADS[k]) for k in DRAW_KINDS if k in kinds.values())
-        + "；不能写 solid param check pt axes net curve（课里的图不能改形状、坐标系）",
-    ]
-    if new:
-        first = []
-        if new_plane:
-            first.append(f"另画 plane2d：第一条必须是 flat 或 net（形状由课里的立体图给出），之后只能写 "
-                         + " ".join(p.LIVE_ADD_HEADS["plane2d"]))
-        first.append("另画 solid3d：第一条是 solid <模板> …（参数里的数也只能是 0、1 和题目原文里的数），之后只能写 "
-                     + " ".join(p.LIVE_ADD_HEADS["solid3d"]))
-        out.append("  " + "；".join(first) + "；一个回答最多另画一张")
-        if new_plane:
-            out.append("  flat F BDE O：把立体图 F 里共面的点按真实形状摊到平面上（截面、某一个面）：第一串点是多边形的顶点"
-                       "（三个以上、按顺序、共面、不共线），后面单独写的点也要在这个平面上；长度、角度和立体图里完全相等；"
-                       f"多边形是一项（{Y}.BDE），它的边算线段；F 有 param 时要给值（flat F BDE h=sqrt(2)）")
-    out += [
-        f"  新的 ask / prove 名字以 z 开头（zom、zc1），新点不能和图里已有的点同名；画图块里的 ask 可以不被讲稿引用",
-        f"  限额：% 块最多 {p.LIVE_BLOCK_MAX} 行（头行、演算行都算），画图语句合计最多 {p.LIVE_DRAW_MAX} 行，"
-        f"一张图最多 {p.LIVE_FIG_MAX} 行",
-        "  引用画好的东西：F.M、F.OM、F.rt(M,O,C)、{=F.zom}、{?F.zc1}"
-        + (f"、{Y}.all、{Y}.EO、{Y}.ang(B,E,D)、{{?{Y}.zc2}}；% calc 里可以 % let t = {Y}.zbe" if new else ""),
-    ]
+    if new_plane:
+        out.append(f"  % fig {Y} plane2d：另画一张平面图（名字固定 {Y}，最多一张），第一条是 flat 或 net，之后只能写 "
+                   + " ".join(p.LIVE_ADD_HEADS["plane2d"]))
+    if new_solid:
+        out.append(f"  % fig {Y} solid3d：另画一个小立体图（名字固定 {Y}，最多一张），第一条是 solid <模板> …（参数里的数"
+                   "也只能是 0、1 和题目原文里的数），之后只能写 " + " ".join(p.LIVE_ADD_HEADS["solid3d"]))
+    out.append("  % calc：回到演算块 Z（写在任何头行之前的 % 行也是演算行）")
+    if new_plane:
+        out += [
+            "  flat F BDE O：把立体图 F 里共面的点按真实形状摊平（截面、某一个面）：先写多边形的顶点（三个以上、按顺序、"
+            f"共面、不共线），再写同一平面上的单点；长度、角度与 F 完全相等；多边形是一项 {Y}.BDE，它的边算线段",
+            "  net F EBC ECD：展开图（表面上的最短路程）：F 的面按展开顺序写，相邻两面共一条棱，转下来的点加撇（D'，再转"
+            "一次 D''）；之后照常 seg BD'、ask zbd = len(B, D')"
+            + ("；圆柱、圆锥、圆台的侧面写 net F side PA（剪开的母线：圆锥 PA，圆柱、圆台 AA1），剪开处的点出现两次（A、A'）"
+               if round else ""),
+            "  F 有 param 时 flat / net 要给值（flat F BDE h=sqrt(2)，或 calc 的事实 h=W.hc）",
+        ]
     picks = [line for line in cheatsheet("model").splitlines() if line.startswith(_SHEET_PICKS)]
-    if not solid and not new:
-        picks = [line for line in picks if line.startswith("  点名")]
-    if not new_plane:
-        picks = [line for line in picks if not line.startswith("  plane2d 展开图")]
+    if not new_solid:  # the templates are for a new solid only
+        picks = [line for line in picks if line.startswith("  solid3d 构造子")]
+    if not solid and not new_solid:
+        picks = []
     out += picks
+    if round and solid:
+        out.append("  圆柱 / 圆锥 / 圆台：轴、母线、半径不写 seg 也能 show；度量 lateral(body) 侧面积、area(body) 表面积、"
+                   "volume(body)、slant(body) 母线长、arc(A, B) 劣弧长")
     if plane or new_plane:
         out.append("  plane2d 语句：let M = <构造子>(…)，构造子：" + j(p.PLANE_CONSTRUCTORS)
                    + "；seg AB、line AB、tri ABC、poly ABCD、circ c1 = circle(O, A) 或 circle(O; r=…)、angle t P V Q [right]；"
                    "度量（ask）：" + j(p.PLANE_MEASURES) + "；关系（prove）：" + j(p.PLANE_PREDICATES))
-    out += ["  例子（推荐的位置：承接句后面）：", *("  " + line for line in (EXAMPLE_NEW if new_plane else EXAMPLE_ON))]
+    out += [
+        "  两个点名连写是线段（OM、BD'）",  # no-duplicate names and the z… names: the body of live@v4 says them
+        f"  限额：% 块最多 {p.LIVE_BLOCK_MAX} 行（头行、演算行都算），画图语句合计最多 {p.LIVE_DRAW_MAX} 行，"
+        f"一张图最多 {p.LIVE_FIG_MAX} 行",
+        "  引用画好的东西：F.M、F.OM、F.rt(M,O,C)、{=F.zom}、{?F.zc1}"
+        + (f"、{Y}.all、{Y}.EO、{Y}.ang(B,E,D)、{{?{Y}.zc2}}；% calc 里可以 % let t = {Y}.zbe" if new else ""),
+        "  例子（推荐的位置：承接句后面）：",
+        *("  " + line for line in (EXAMPLE_NEW if new_plane else EXAMPLE_ON)),
+    ]
     return "\n".join(out)
 
 
@@ -266,4 +279,4 @@ def poll_problems(figs: Sequence[LiveFig], pending: Sequence[Poll]) -> list[str]
 
 
 __all__ = ["DRAW_BUDGET_S", "DRAW_KINDS", "DRAW_REASONS", "LIVE_MODE_V4", "can_draw_new", "cites", "drawable",
-           "drawsheet", "header", "live_figs", "poll_problems", "rules_v4", "targets"]
+           "drawsheet", "has_round", "header", "live_figs", "poll_problems", "rules_v4", "targets"]

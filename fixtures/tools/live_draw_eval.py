@@ -24,9 +24,9 @@ named by ``poll.slot``), the way the session passes the poll being answered.
 
 Measured per question and prompt version (``v4`` = ``draw=True``, ``v3`` = the v1.0 prompt, for the §11 gates):
 drew (a ``live.fig`` came out), drew on the first try, figures (on / new), re-asks, the reason code (``ok`` or why it
-stopped), fallback, dropped drawing, sentences, ms to the first compiled sentence (the acknowledgement) and to the first
-figure, output tokens, cost, a pending-poll leak in what came out (``poll_leak`` / ``labels_state``, and the question's
-``forbid`` texts), whether a qa branch would have taken the question (``match_qa``; such a question never reaches the
+stopped; ``trimmed``: a later sentence was dropped and the answer ended without a fallback), fallback, dropped
+drawing, sentences, ms to the first compiled sentence (the acknowledgement) and to the first figure, output tokens,
+cost, a pending-poll leak in what came out (``poll_leak`` / ``labels_state``, and the question's ``forbid`` texts), whether a qa branch would have taken the question (``match_qa``; such a question never reaches the
 model in the app). Written to ``.results/live-draw-<date>[-n]/results.csv`` (untracked) with ``answers.jsonl`` next to
 it: the model's raw lines of every request (drawing lines included) for the human three-grade review of §11. The
 terminal gets numbers and codes only.
@@ -222,6 +222,8 @@ async def ask_one(q: dict[str, Any], prompt: str, hub: Any, role: Any, data: Pat
     except ProviderError as e:
         row.reason, row.fallback = f"provider_{e.code}", True
     row.total_ms = (time.perf_counter() - t0) * 1000
+    if not row.fallback and getattr(a, "trimmed", None):  # V11-FIX1: a later sentence dropped, no fallback
+        row.reason = "trimmed"
     row.reasks = a.reasks
     row.dropped = bool(getattr(a, "_dropped", False))
     row.drew = row.figs_on + row.figs_new > 0

@@ -200,11 +200,15 @@ async def test_one_re_ask_with_diagnostics_can_fix_the_answer(p01):
     assert b.live.reasks == 1 and b.live.last_reason is None
 
 
-async def test_no_re_ask_once_a_sentence_went_out_or_when_the_model_declines(p01):
+async def test_one_re_ask_after_the_first_sentence_and_none_when_the_model_declines(p01):
+    # V11-FIX1 (§15 item 1): only the first sentence went out, so the second one's failure asks once more to go on
+    # from the second sentence (before: no re-ask once a sentence went out). The same reply again fails again: the
+    # answer stops there (one re-ask per answer) and the fallback plays; the repeated first sentence is not said twice.
     b = brain(p01, "> 先看 BE，它的长是{=F.be}。\n> 所以 BD 等于 9。\n")
     got = await utts(b)
     assert [u.say for u in got] == ["先看 BE，它的长是三分之二倍根号六。", NEUTRAL_FALLBACK]
-    assert len(b.hub.chat.calls) == 1 and b.live.last_reason == "number"
+    assert len(b.hub.chat.calls) == 2 and b.live.last_reason == "number"
+    assert "第一句已经说给学生听了，不要重复" in b.hub.chat.calls[1].messages[-1].text
     declined = brain(p01, "!fallback\n")
     assert fell_back(await utts(declined)) and len(declined.hub.chat.calls) == 1
 
