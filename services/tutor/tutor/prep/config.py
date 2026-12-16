@@ -69,6 +69,20 @@ def prep_engine(value: str | None) -> str:
     return v if v in PREP_ENGINES else "harness+fallback"
 
 
+EXEMPLAR_ENV = "LT_PREP_EXEMPLARS"
+EXEMPLAR_MODES = ("off", "stanza", "all")
+
+
+def exemplar_mode(value: str | None = None) -> str:
+    """``LT_PREP_EXEMPLARS`` normalised (docs/V12-ARCH.md §0 decisions 2, 8, §13): ``off`` (default until the experiment
+    decides, §14), ``stanza`` (an exemplar lesson in the stanza / qa shared prefix) or ``all`` (also the fig and outline
+    blocks). ``value`` None reads the environment now (the prep reads it per lesson, like ``LT_PREP_REVIEW``); unset or
+    unknown is ``off``."""
+    v = (os.environ.get(EXEMPLAR_ENV) if value is None else value) or ""
+    v = v.strip().lower()
+    return v if v in EXEMPLAR_MODES else "off"
+
+
 def load_settings(**overrides) -> Settings:
     root = repo_root()
     env = {**_dev_env(root), **os.environ}

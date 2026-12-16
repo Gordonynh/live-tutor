@@ -44,10 +44,12 @@ _STANZA = re.compile(r"^(stanza)\s+(\S+)")
 
 
 def shared_prefix(head: str, fig_src: str, tier: str, results: dict[str, KernelResult], scheme: LessonScheme,
-                  extra: str = "") -> str:
-    """Part 2 of every D / E request of one lesson (the legacy script request's user turn without its last line)."""
+                  extra: str = "", exemplars: str = "") -> str:
+    """Part 2 of every D / E request of one lesson (the legacy script request's user turn without its last line).
+    ``exemplars``: the rendered ``<exemplars>`` block (docs/V12-ARCH.md §6.3), first, then a blank line; "" leaves the
+    prefix byte for byte as it was (§8). ``HarnessRun._request`` and ``_unit_key`` pass the same string."""
     plan = json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, indent=1)
-    return (f"{head}\n\n<model_layer>\n{finish(fig_src, tier, None).strip()}\n</model_layer>\n\n"
+    return (f"{exemplars}\n\n" if exemplars else "") + (f"{head}\n\n<model_layer>\n{finish(fig_src, tier, None).strip()}\n</model_layer>\n\n"
             f"<kernel_facts>\n{facts_table(results)}\n</kernel_facts>\n\n<entities>\n{entity_list(results)}\n</entities>\n\n"
             f"<scheme>\n{plan}\n</scheme>{extra}")
 

@@ -14,7 +14,7 @@ from contracts import TtsPort, TtsResult
 from ..modelport import ReplayModel, load_model
 from ..modelport.provider import ProviderModel, ReplayFirst
 from ..providers import ProviderHub
-from .config import Settings
+from .config import Settings, exemplar_mode
 from .materials import MaterialSource
 from .pipeline import PrepDeps
 from .toolchain import load_toolchain
@@ -84,4 +84,18 @@ def default_deps(settings: Settings, tts: str | None = None, hub: ProviderHub | 
         examples_dir=settings.root / "fixtures" / "scripts",
         engine=settings.prep_engine,
         step_cache=StepCache(cache / "prep", settings.lesson_ttl_days),
+        exemplars=library_exemplars(settings),
     )
+
+
+def library_exemplars(settings: Settings) -> object | None:
+    """docs/V12-ARCH.md §9.3: the question library's exemplar index (``LibraryExemplars``) as ``PrepDeps.exemplars``
+    while ``LT_PREP_EXEMPLARS`` is not ``off`` and ``library.db`` exists (never created here); else None. Imported
+    here, not at module level: prep does not import the library package."""
+    if exemplar_mode() == "off":
+        return None
+    from ..library.db import DB_NAME
+    from ..library.exemplars import LibraryExemplars
+
+    db = settings.data_dir / DB_NAME
+    return LibraryExemplars(db, settings.lessons_dir) if db.is_file() else None

@@ -281,6 +281,8 @@ class Outcome:
     harness: dict | None = None  # the prep harness's summary for meta.json (docs/PREP-HARNESS.md), None for legacy
     card: ProblemCard | None = None  # the prep harness's step A card (the lesson folder's card.json), None without one
     review: Any = None  # the prep harness's step F (``harness.review.Reviewer``): finished before meta.json, or None
+    # the prep harness's meta.json ``exemplars`` record (docs/V12-ARCH.md §7.4: ids, numbers, state); None = none written
+    exemplars: dict | None = None
 
 
 def closing(written: Written) -> tuple[str, str | None]:
@@ -309,7 +311,8 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
                          examples_dir: Path, emit: Callable[..., None], on_unit: OnUnit,
                          reading: str | None = None, timeout_s: float | None = None,
                          run: Callable[..., "_Run"] | None = None, card: str | None = None,
-                         card_figure: str | None = None, no_layer: NoLayer | None = None) -> Outcome:
+                         card_figure: str | None = None, no_layer: NoLayer | None = None, exemplars: Any = None,
+                         exemplar_fig: str = "", exemplar_outline: str = "") -> Outcome:
     """``generate.write_unknown`` with the script step streamed (see the module docstring). Raises what
     ``write_unknown`` raises (StepFailed, ModelNotConfigured, ProviderError, asyncio.TimeoutError); StepFailed with
     step "script" when not even the first streamed stanza passes. ``run``: what writes the stanzas once fig and scheme
@@ -317,11 +320,14 @@ async def write_streamed(model: ModelPort, toolchain: Toolchain, bundle: Materia
     ``card`` / ``card_figure``: the prep harness's ProblemCard (step A) as text and its figure kind, for fig@v4 and
     scheme@v6; None = today's requests. ``no_layer``: what writes the general tier without a model layer
     (``!unsupported``, a template that kept failing): default ``generate.write_general`` in one piece; the prep harness
-    passes its own (``harness/general.py``: a general model layer and its second reading before any stanza)."""
+    passes its own (``harness/general.py``: a general model layer and its second reading before any stanza).
+    ``exemplars`` / ``exemplar_fig`` / ``exemplar_outline``: the prep harness's exemplar plan and the fig / outline blocks
+    (docs/V12-ARCH.md §6.3), kept on the ``_Job``; the defaults leave every request as it was."""
     run_cls = run or _Run
     job = _Job(model, toolchain, bundle, problem, Path(examples_dir), emit,
                generate._problem_block(problem, bundle, reading), timeout_s or STEP_TIMEOUT_S,
-               card=card, card_figure=card_figure)
+               card=card, card_figure=card_figure, exemplar_fig=exemplar_fig, exemplar_outline=exemplar_outline,
+               exemplars=exemplars)
     guess = job.guess()
     fig_req = job.fig_request()
     try:

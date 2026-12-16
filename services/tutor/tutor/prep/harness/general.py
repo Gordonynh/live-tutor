@@ -56,11 +56,12 @@ _EXPECTED = (StepFailed, ProviderError, ModelNotConfigured, BudgetSpent, asyncio
 
 def layer_request(job: generate._Job) -> ModelRequest:
     """Step L: the fig request with the calc example and ``GENERAL_LAYER`` as its last line (accounted as ``fig``,
-    unit ``general``)."""
+    unit ``general``); the fig exemplar block (``LT_PREP_EXEMPLARS=all``) where the fig request has it."""
     p = prompt("fig")
     system = p.render(cheatsheet=cheatsheet("model"), rules=RULES,
                       example=example(job.examples_dir, "calc", figs_only=True), card_rules=card_rules("fig", job.card))
-    req = job.request(p.id, system, f"{job.head}{card_block(job.card)}\n\n{GENERAL_LAYER}")
+    req = job.request(p.id, system,
+                      f"{job.head}{card_block(job.card)}{generate.exemplar_part(job.exemplar_fig)}\n\n{GENERAL_LAYER}")
     return req.model_copy(update={"step": "fig", "unit": "general"})
 
 

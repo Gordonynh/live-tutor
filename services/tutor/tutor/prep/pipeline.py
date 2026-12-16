@@ -81,7 +81,7 @@ from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
 from . import generate, reading, stream
 from .causes import repair_causes
-from .config import repo_root
+from .config import exemplar_mode, repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
 from .prompts import HERE as PROMPTS_DIR
 from .store import JOB_FILE
@@ -140,6 +140,10 @@ class PrepDeps:
     # docs/PREP-HARNESS.md §7, phase 3: the harness's step artifact cache (``harness.cache.StepCache``,
     # ``<data>/cache/prep``); None = none (tests, the eval tool)
     step_cache: Any = None
+    # docs/V12-ARCH.md §9.3 (WP12-5): where exemplar lessons come from (``prep.exemplars.ExemplarSource``: the app's
+    # ``LibraryExemplars``, the eval's ``FolderExemplars``); used by the harness only while ``LT_PREP_EXEMPLARS`` is
+    # ``stanza`` / ``all`` (read per lesson); None = no exemplars
+    exemplars: Any = None
 
 
 def writer_of(model: ModelPort, problem: str, hint: str | None) -> ModelPort:
@@ -829,10 +833,13 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
         if engine == "harness":
             from .harness import write_harnessed
 
+            mode = exemplar_mode()  # docs/V12-ARCH.md §0 decision 8: off (the default) retrieves nothing
             try:
                 outcome = await write_harnessed(writer, deps.toolchain, bundle, problem, examples_dir=examples,
                                                 emit=lambda status, progress, **kw: emit(status, progress, **kw),
-                                                on_unit=on_unit, reading=photo, step_cache=deps.step_cache)
+                                                on_unit=on_unit, reading=photo, step_cache=deps.step_cache,
+                                                exemplars=deps.exemplars if mode != "off" else None,
+                                                exemplar_mode=mode, lesson_id=pub.lesson_id)
             except (generate.StepFailed, asyncio.TimeoutError, ModelNotConfigured, ProviderError, PrepFailed):
                 raise
             except Exception:  # a bug in the harness, not a check that failed (docs/PREP-HARNESS.md §6)
@@ -895,6 +902,8 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
             meta["engine"] = engine  # docs/PREP-HARNESS.md §9 (legacy also when harness+fallback fell back)
             if outcome.harness is not None:
                 meta["harness"] = outcome.harness
+            if engine == "harness" and outcome.exemplars is not None:  # §7.4: ids, numbers and state only
+                meta["exemplars"] = outcome.exemplars
             extra["meta.json"] = json.dumps(meta, ensure_ascii=False)
             if outcome.card is not None:  # step A's card (quotes the problem, like material.json; never in meta or logs)
                 extra["card.json"] = outcome.card.model_dump_json(exclude_none=True)

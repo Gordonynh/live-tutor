@@ -405,6 +405,12 @@ async def read_photo(model: ModelPort, images: list[tuple[bytes, str]], ocr_text
         return None
 
 
+def exemplar_part(block: str) -> str:
+    """An ``<exemplars>`` block as it goes into a fig / scheme request after ``head + card_block`` ("" for none, so the
+    request is byte for byte today's; docs/V12-ARCH.md §6.3, §8)."""
+    return f"\n\n{block}" if block else ""
+
+
 @dataclass
 class _Job:
     """What every step of one lesson shares."""
@@ -429,6 +435,13 @@ class _Job:
     # deterministic fixes made before a check outside the stanzas (scheme.tidy_scheme: ``scheme:<kind>`` → count);
     # the harness adds them to ``harness.normalized``
     normalized: dict[str, int] = field(default_factory=dict)
+    # docs/V12-ARCH.md §6.3 (LT_PREP_EXEMPLARS=all): the rendered ``<exemplars>`` blocks of the fig request (after
+    # ``head + card_block``) and of the scheme request (before ``<model_layer>``); "" = none, the requests are today's
+    exemplar_fig: str = ""
+    exemplar_outline: str = ""
+    # the prep harness's exemplar plan (``harness.pipeline.ExemplarUse``): ``HarnessRun`` takes the stanza / qa block
+    # from it once the tier and the model layer are known (§3.4 second stage); None = no exemplars
+    exemplars: Any = None
 
     def say(self, status: str, progress: PrepProgress) -> None:
         if progress.step == "repair":  # a repair round asked, whatever the step ends with
@@ -466,7 +479,8 @@ class _Job:
                           example=example(self.examples_dir, self.guess(), figs_only=True),
                           card_rules=card_rules("fig", self.card))
         self.used("fig")
-        return self.request(p.id, system, f"{self.head}{card_block(self.card)}\n\n请写出这道题的 lesson、use 和 fig 块。")
+        return self.request(p.id, system, f"{self.head}{card_block(self.card)}{exemplar_part(self.exemplar_fig)}"
+                                          "\n\n请写出这道题的 lesson、use 和 fig 块。")
 
 
 async def write_unknown(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
@@ -579,7 +593,7 @@ async def write_scheme(job: _Job, fig_src: str, results: dict[str, KernelResult]
     p = prompt("scheme")
     net = net_keys(fig_src)  # 展开图: read / idea parts may not cite it
     req = job.request(p.id, p.render(tier_hint=TIER_HINT[tier], card_rules=card_rules("scheme", job.card)), (
-        f"{job.head}{card_block(job.card)}\n\n<model_layer>\n{fig_src.strip()}\n</model_layer>\n\n<kernel_facts>\n{facts_table(results)}\n"
+        f"{job.head}{card_block(job.card)}{exemplar_part(job.exemplar_outline)}\n\n<model_layer>\n{fig_src.strip()}\n</model_layer>\n\n<kernel_facts>\n{facts_table(results)}\n"
         "</kernel_facts>\n\n请写出这节课的课纲（只输出 JSON）。"), max_tokens=SCHEME_MAX_TOKENS)
     job.used("scheme")
     try:

@@ -44,6 +44,13 @@ written stanza by stanza too: one more fig request for a general model layer (ca
 the scheme and before the first stanza; without one the stanzas are written against an empty model layer. A dropped
 scheme, or a crash before the first stanza, writes that lesson in one piece as before.
 
+v1.2 (docs/V12-ARCH.md §3.4, §6.3, §7.4; ``LT_PREP_EXEMPLARS``, default off): with an ``ExemplarSource`` and the
+switch on, the first retrieval stage runs after step A (``ExemplarUse.start``; ``all`` also cuts the fig and outline
+blocks for fig and scheme), the second once the tier and the model layer are known (``HarnessRun`` builds the stanza /
+qa block before its first request: the same string goes to ``_request`` and ``_unit_key``). ``Outcome.exemplars`` is the
+meta.json record. Switch off or no source: nothing is retrieved and every request is as before. A retrieval error never
+fails the prep: that lesson has no exemplar (record state ``error``).
+
 Nothing here logs problem, script or answer text.
 """
 
@@ -54,6 +61,7 @@ import logging
 import os
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -92,6 +100,75 @@ def early_stanza(env: Mapping[str, str] | None = None) -> bool:
     return v not in ("0", "off", "no", "false")
 
 
+@dataclass
+class ExemplarUse:
+    """One lesson's exemplars (docs/V12-ARCH.md §3.4, §6.3, §7.4): the source, the switch (``stanza`` / ``all``), the
+    first-stage plan and the picks of each step. Ids and numbers only are logged or recorded."""
+
+    source: Any
+    mode: str
+    exclude: str | None = None  # the id of the lesson being prepared (``force`` re-prep: it is the closest)
+    plan: Any = None  # retrieve.ExemplarPlan, None until ``start`` (or when retrieval failed)
+    fig: Any = None  # retrieve.ExemplarPick of the fig block (``all``)
+    outline: list[Any] = field(default_factory=list)  # picks of the outline block (``all``)
+    stanza: Any = None  # the pick of the stanza / qa block (the last ``HarnessRun`` built)
+    failed: str | None = None  # the exception type name when retrieval failed
+
+    def start(self, problem: str, card: Any) -> None:
+        """§3.4 first stage (after step A, before fig); ``all``: the fig and outline picks too. Never raises."""
+        from ..exemplars import retrieve as rt
+        from ..exemplars.features import query_features
+
+        try:
+            self.plan = rt.first_stage(self.source, query_features(problem, card), exclude=self.exclude)
+            if self.mode == "all":
+                self.fig = rt.fig_pick(self.source, self.plan)
+                self.outline = rt.outline_picks(self.source, self.plan)
+        except Exception as e:  # noqa: BLE001 - an index problem never fails the prep: no exemplar this time
+            self._fail(e)
+
+    def _fail(self, e: BaseException) -> None:
+        log.warning("exemplars: retrieval failed (%s), none used", type(e).__name__)
+        self.failed = type(e).__name__
+        self.plan, self.fig, self.outline, self.stanza = None, None, [], None
+
+    def block(self, step: str) -> str:
+        """The rendered block of ``fig`` / ``outline`` ("" for none)."""
+        from ..exemplars import retrieve as rt
+
+        picks = [self.fig] if step == "fig" and self.fig is not None else (self.outline if step == "outline" else [])
+        return rt.block(picks) if picks else ""
+
+    def stanza_block(self, tier: str, fig_src: str | None) -> str:
+        """§3.4 second stage for the writer about to be built (its tier and model layer; ``fig_src`` None: no scheme,
+        the legacy request, no block). The pick replaces an earlier writer's. Never raises."""
+        from ..exemplars import retrieve as rt
+
+        self.stanza = None
+        if self.plan is None or fig_src is None:
+            return ""
+        try:
+            self.stanza = rt.stanza_pick(self.source, self.plan, tier=tier, fig_src=fig_src)
+        except Exception as e:  # noqa: BLE001
+            self._fail(e)
+            return ""
+        return rt.block([self.stanza]) if self.stanza is not None else ""
+
+    def picks(self) -> list[Any]:
+        return [p for p in (self.fig, *self.outline, self.stanza) if p is not None]
+
+    def record(self) -> dict[str, Any]:
+        """meta.json ``exemplars`` (§7.4)."""
+        from ..exemplars import retrieve as rt
+
+        out = rt.record(self.plan, self.picks(), mode=self.mode)
+        if self.failed is not None:
+            out.update(state="error", error=self.failed)
+        log.info("exemplars: %s, %d candidates, picks %s", out["state"], out["candidates"],
+                 " ".join(f"{p.step}:{p.lesson_id}:{p.score}:{p.chars}" for p in self.picks()) or "none")
+        return out
+
+
 def _safe(diags: list[str]) -> list[str]:
     return [d for d in diags if not ("poll" in d or "[规则P" in d)]
 
@@ -119,6 +196,9 @@ class HarnessRun(stream._Run):
         self.asks: list[str] = []  # the model layer's asks rule 6 needs a slot for (stanza@v2 lists the ones left)
         self.calls = {"stanza": 0, "qa": 0}
         self.normalized: Counter[str] = Counter()  # deterministic fixes made before checks (normalize.py)
+        # docs/V12-ARCH.md §3.4 second stage, §6.3: the stanza / qa exemplar block ("" = none), before the first request
+        use: ExemplarUse | None = getattr(job, "exemplars", None)
+        self.exemplars = use.stanza_block(tier, fig_src if scheme is not None else None) if use is not None else ""
         super().__init__(job, tier, fig_src, results, scheme, ex, extra, dual, keep_figs, on_unit)
         self._pushed: Any = None  # the compiled lesson the last stanza was pushed with (step F reads it)
         inner = self.on_unit
@@ -141,7 +221,8 @@ class HarnessRun(stream._Run):
         self.stanza_system = sp.render(**values)
         # qa@v6: the stanza system prompt, byte for byte (its own instructions go after the shared prefix)
         self.qa_system = self.stanza_system if self.qa_shared else qp.render(**values)
-        self.prefix = st.shared_prefix(job.head, self.fig_src, self.tier, self.results, self.scheme, self.extra)
+        self.prefix = st.shared_prefix(job.head, self.fig_src, self.tier, self.results, self.scheme, self.extra,
+                                       self.exemplars)
         self.asks = st.asks_of(self.fig_src)
         job.prompts["stanza"], job.prompts["qa"] = sp.id, qp.id
         self._qa_req = qa_mod.qa_request(self.qa_system, self.prefix, timeout_s=self.budget.timeout("qa"),
@@ -166,7 +247,8 @@ class HarnessRun(stream._Run):
         parts = self.scheme.parts
         at = next((i for i, p in enumerate(parts) if p.id == part.id), len(parts))
         cut = self.scheme.model_copy(update={"parts": parts[:at + 1]})
-        prefix = st.shared_prefix(self.job.head, self.fig_src, self.tier, self.results, cut, self.extra)
+        prefix = st.shared_prefix(self.job.head, self.fig_src, self.tier, self.results, cut, self.extra,
+                                  self.exemplars)
         prev = self.accepted[-1] if self.accepted else None
         task = st.stanza_task(part, prev, self.accepted, scheme=self.scheme, results=self.results, asks=self.asks)
         return self.cache.key("stanza", prompt("stanza").id, self._label(), f"{st.EFFORT}/{st.STANZA_MAX_TOKENS}",
@@ -442,12 +524,15 @@ class HarnessRun(stream._Run):
 async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: MaterialBundle, problem: str, *,
                           examples_dir: Path, emit: Callable[..., None], on_unit: stream.OnUnit,
                           reading: str | None = None, budget: PrepBudget | None = None,
-                          step_cache: StepCache | None = None) -> stream.Outcome:
+                          step_cache: StepCache | None = None, exemplars: Any = None, exemplar_mode: str = "off",
+                          lesson_id: str | None = None) -> stream.Outcome:
     """Same arguments, result and exceptions as ``stream.write_streamed``; the prep's budget (``LT_PREP_BUDGET``) applies
     to every model call. Running out before any stanza passed is a ``StepFailed`` (script_error). Step A (``analyze``)
     runs first when ``analyze.enabled``: its card goes to fig and scheme, its summary to ``harness.card`` and the card
     itself to ``Outcome.card`` (the lesson folder's ``card.json``); without a card the prep is phase 1's. ``step_cache``
-    (phase 3, ``cache.py``): stanzas and qa branches that passed in an earlier prep are reused instead of asked."""
+    (phase 3, ``cache.py``): stanzas and qa branches that passed in an earlier prep are reused instead of asked.
+    ``exemplars`` (an ``ExemplarSource``) with ``exemplar_mode`` ``stanza`` / ``all`` (docs/V12-ARCH.md): exemplar
+    lessons retrieved after step A (``lesson_id`` is never its own exemplar), the record in ``Outcome.exemplars``."""
     budget = budget or PrepBudget.from_env()
     meter = Meter(budget)
     bm = BudgetedModel(model, meter)
@@ -457,6 +542,10 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
         found = await an.analyze(bm, generate._problem_block(problem, bundle, reading), problem, bundle, emit=emit,
                                  timeout_s=budget.timeout("analyze"))
     card = found.card if found is not None else None
+    use: ExemplarUse | None = None
+    if exemplars is not None and exemplar_mode in ("stanza", "all"):
+        use = ExemplarUse(exemplars, exemplar_mode, exclude=lesson_id)
+        await asyncio.to_thread(use.start, problem, card)  # the index may read packages and recompile (first use)
     # step F (phase 4): remarks on each pushed stanza, record-only, beside the writing
     review = Reviewer(bm, meter, timeout_s=budget.timeout("review")) if rv.enabled(model) else None
 
@@ -472,7 +561,9 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
                                               on_unit=on_unit, reading=reading, timeout_s=budget.timeout("fig"), run=run,
                                               card=an.card_text(card) if card is not None else None,
                                               card_figure=card.figure if card is not None else None,
-                                              no_layer=general.write_no_layer)
+                                              no_layer=general.write_no_layer, exemplars=use,
+                                              exemplar_fig=use.block("fig") if use is not None else "",
+                                              exemplar_outline=use.block("outline") if use is not None else "")
     except BudgetSpent as e:
         if review is not None:
             review.cancel()
@@ -486,6 +577,8 @@ async def write_harnessed(model: ModelPort, toolchain: Toolchain, bundle: Materi
     if outcome.harness is None:  # written in one piece (the general tier without a model layer and without a scheme)
         outcome.harness = {"one_piece": True}
     outcome.harness.setdefault("budget", meter.summary())
+    if use is not None:
+        outcome.exemplars = use.record()
     if found is not None:
         outcome.harness["card"] = found.summary(_fig_src(outcome.written.script))
         outcome.card = card
@@ -498,4 +591,4 @@ def _fig_src(script: str) -> str:
     return generate.fig_part(script) if script else ""
 
 
-__all__ = ["ENGINE", "HarnessRun", "write_harnessed"]
+__all__ = ["ENGINE", "ExemplarUse", "HarnessRun", "write_harnessed"]
