@@ -5,6 +5,10 @@
     python -m tutor.library reindex --check    # report inconsistencies, change nothing (exit 1 when there are some)
     python -m tutor.library stats              # counts of papers, questions, lessons, tags, similar, queue, spend
     python -m tutor.library export-truth <pid> [-o FILE] [--force]   # a proofread split as split_score.py ground truth
+    python -m tutor.library exemplars reindex [--check]              # rebuild the exemplar index (docs/V12-ARCH.md §9)
+    python -m tutor.library exemplars pin|ban|unmark <lesson id>    # the teacher's marks (reindex never touches them)
+    python -m tutor.library exemplars dependents <lesson id> [--forget --yes]   # lessons that used it as an exemplar
+    python -m tutor.library exemplars stats                          # rows by state / reason, marks, how picks spread
 
 ``--data-dir`` points at another data directory (default: the tutor's, ``LT_DATA_DIR`` or ``./data``). Every number is
 printed as ``name value``; nothing prints a title, a question or a file name. Teacher-made tags (``source = 'user'``,
@@ -279,6 +283,40 @@ def _print(values: dict) -> None:
         print(f"{k} {v}")
 
 
+def _exemplars(args: argparse.Namespace, db: LibraryDB, lessons: Path) -> int:
+    """``exemplars`` subcommands (WP12-3). Prints ``name value`` lines and lesson ids only."""
+    from . import exemplars
+
+    if args.ex_cmd == "reindex":
+        started = time.time()
+        report = exemplars.reindex(db, lessons, check=args.ex_check)
+        _print(report)
+        print(f"seconds {time.time() - started:.1f}")
+        return 1 if args.ex_check and (report["added"] or report["removed"] or report["changed"]) else 0
+    if args.ex_cmd in ("pin", "ban", "unmark"):
+        try:
+            row = exemplars.set_mark(db, lessons, args.lesson, None if args.ex_cmd == "unmark" else args.ex_cmd)
+        except ValueError as e:
+            print(f"exemplars: {e}", file=sys.stderr)
+            return 2
+        _print({"lesson": args.lesson, "mark": "none" if args.ex_cmd == "unmark" else args.ex_cmd,
+                "state": row.state if row is not None else "not_indexed", "why": (row.why if row else None) or "-"})
+        return 0
+    if args.ex_cmd == "dependents":
+        ids = exemplars.dependents(lessons, args.lesson)
+        for lid in ids:
+            print(f"dependent {lid}")
+        print(f"dependents {len(ids)}")
+        if args.forget:
+            if not args.yes:
+                print("forget: nothing deleted; add --yes to delete their cache.json", file=sys.stderr)
+                return 2
+            print(f"forgotten {exemplars.forget(lessons, ids)}")
+        return 0
+    _print(exemplars.stats(db, lessons))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m tutor.library", description="question library maintenance")
     ap.add_argument("--data-dir", help="data directory (default: the tutor's)")
@@ -291,6 +329,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     ex.add_argument("paper", help="paper id (pp…)")
     ex.add_argument("-o", "--out", help="output file (default fixtures/papers/real/<pid>.truth.json)")
     ex.add_argument("--force", action="store_true", help="export although the split was not proofread")
+    exm = sub.add_parser("exemplars", help="the exemplar index (docs/V12-ARCH.md §9)")
+    exs = exm.add_subparsers(dest="ex_cmd", required=True)
+    exr = exs.add_parser("reindex", help="rebuild the exemplars table (marks are kept)")
+    exr.add_argument("--check", dest="ex_check", action="store_true", help="count the differences, change nothing")
+    for name, text in (("pin", "prefer this lesson as an exemplar (depth 0)"), ("ban", "never use it as an exemplar"),
+                       ("unmark", "remove a pin or ban")):
+        exs.add_parser(name, help=text).add_argument("lesson", help="lesson id (l…)")
+    exd = exs.add_parser("dependents", help="lessons whose meta.json picks name this lesson")
+    exd.add_argument("lesson", help="lesson id (l…)")
+    exd.add_argument("--forget", action="store_true", help="delete their cache.json: they are prepared again on open")
+    exd.add_argument("--yes", action="store_true", help="confirm --forget")
+    exs.add_parser("stats", help="counts")
     args = ap.parse_args(argv)
 
     if args.data_dir:
@@ -304,6 +354,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.cmd == "stats":
         _print(stats(db))
         return 0
+    if args.cmd == "exemplars":
+        return _exemplars(args, db, lessons)
     if args.cmd == "export-truth":
         try:
             path = export_truth(db, data_dir, args.paper, Path(args.out) if args.out else None, force=args.force)

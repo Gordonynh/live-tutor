@@ -54,7 +54,7 @@ from contracts.library import (Cost, PrepEstimate, PrepQueued, PrepRequest, Queu
 
 from ..prep.runner import CANCELLED, JobEnd, PrepRunner
 from ..prep.store import LESSON_ID, lesson_id_for
-from . import answers, cards, dedup, search
+from . import answers, cards, dedup, exemplars, search
 from .spend import BATCH_CAP_FACTOR, Spend, day_start, local_day
 
 log = logging.getLogger("tutor.library")
@@ -716,6 +716,7 @@ class PrepQueue:
         self.spend.add("job", str(row["id"]), cost, now)
         self._harvest_cards(row["lesson_id"])
         self._check_answers(row["lesson_id"])
+        exemplars.consider_soon(self.db, self.runner.store.dir, row["lesson_id"])  # V12 §9.2: background, never raises
 
     def _harvest_cards(self, lesson_id: str) -> None:
         """The lesson is ready: its card's method names become topic tags of its questions (WP9-F ``cards``), then the
