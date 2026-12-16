@@ -37,6 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 # third-party projects in plain English and is not a specification, so it is left out.
 ROOTS = ["apps", "packages", "services", "fixtures", "scripts", "config", "docs/V02-ARCH.md", "docs/V03-ARCH.md",
          "docs/V04-ARCH.md", "docs/V05-ARCH.md", "docs/V09-ARCH.md", "docs/V10-ARCH.md", "docs/V11-ARCH.md",
+         "docs/V12-ARCH.md",
          "docs/GLOSSARY-V05.md", ".env.example", "README.md", "docs/MVP-ARCH.md", "docs/handoff"]
 SKIP_DIRS = {"node_modules", "dist", "build", ".venv", "__pycache__", ".pytest_cache", ".vite",
              "test-results", "playwright-report", ".results", "__screenshots__", ".git"}

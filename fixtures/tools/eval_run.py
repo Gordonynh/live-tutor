@@ -55,20 +55,46 @@ off (or on, even on the writer's model) to compare. Phase 4: every case reports 
 sums them into a "review remarks … cross-stanza repeats" line. The old-vs-new comparison on five problems (manual, billable):
 
     scripts/py python fixtures/tools/eval_run.py --real --engine both --no-live --case g01 --case g02 --case g04 --case g07 --case g10
+
+v1.2 (docs/V12-ARCH.md §10, WP12-0), for the upstream-frozen paired exemplar experiment; without these flags a run and its
+JSON are as before (new per-case fields aside):
+
+``--answer-cache DIR``   the response cache of ``ProviderModel`` in DIR (off by default: nothing is cached, also with
+                         ``--real``). Every request is written there; with ``--mock`` the connection gets a fixed id so a
+                         second mock run has the same labels (the label is part of the key). Live answers are never cached.
+``--replay-steps a,b``   only these steps (``analyze``, ``fig``, ``scheme``, ``dual``…: the accounting step of each request)
+                         read the answer cache; every step still writes it. Without it every step reads. Needs
+                         ``--answer-cache``. ``cache_hits`` per case counts the requests answered from the cache (they cost
+                         nothing and are not provider calls).
+``--exemplars DIR|none`` ``none``: the control arm, ``LT_PREP_EXEMPLARS=off`` while the run lasts. DIR: a folder of lesson
+                         packages (e.g. ``<--keep of R0>/harness/lessons``) given to the pipeline as ``PrepDeps.exemplars =
+                         FolderExemplars(DIR)`` with ``LT_PREP_EXEMPLARS=<--exemplar-steps>`` (``stanza``, default, or
+                         ``all``). Until the pipeline side exists (WP12-2 / WP12-5) DIR is refused (exit 2), never ignored.
+``--budget-usd X``       no new case is opened once the estimated cost so far (``--price``, all steps, cache hits free)
+                         reaches X; the case running when it is reached finishes. Skipped cases are listed under ``budget``.
+
+Per case, new: ``cache_hits`` (step -> requests answered from the answer cache), ``unit_first_pass`` (harness: stanzas,
+stanzas without a repair round, their ratio), ``exemplars`` (``meta.json``'s record: state, mode, picks ids and numbers)
+and ``copy_ratio`` (share of the lesson's spoken clauses of at least 8 characters, read as ``teaching._plain``, that one of
+its exemplars says word for word; None without exemplars). ``fixtures/tools/exemplar_ab.py`` compares the result files.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import dataclasses
 import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
@@ -87,6 +113,10 @@ MOCK_MODEL = "claude-opus-5-5"  # a model the provider mock lists (any of its An
 TOOL_VERSION = 1
 # asked when a case has no ``heard`` line: a plain follow-up any lesson can take (fixed text, never the student's)
 DEFAULT_QUESTION = "这一步为什么这样做？"
+MOCK_CONN_ID = "conn-evalmock"  # --mock with --answer-cache: a fixed connection id, so labels (and cache keys) repeat
+EXEMPLAR_ENV = "LT_PREP_EXEMPLARS"  # docs/V12-ARCH.md §13: off | stanza | all
+EXEMPLAR_STEPS = ("stanza", "all")
+COPY_MIN = 8  # copy_ratio: clauses of at least this many plain characters (docs/V12-ARCH.md §10.4)
 
 
 def _vet_report():
@@ -164,6 +194,14 @@ class CaseRun:
     # every model request of the case in order: step, unit (stanza id), start and length in ms from the start of the
     # prep (docs/PREP-HARNESS.md §11 item 30: which requests ran one after another before the first stanza)
     timeline: list[dict[str, Any]] = field(default_factory=list)
+    # v1.2 (docs/V12-ARCH.md §10.4): step -> requests answered from the answer cache (--answer-cache), not provider calls
+    cache_hits: dict[str, int] = field(default_factory=dict)
+    # harness: {"units": stanzas asked, "first_pass": stanzas without a repair round, "rate"}; None without stanza rows
+    unit_first_pass: dict[str, Any] | None = None
+    # meta.json ``exemplars`` (state, mode, picks: ids and numbers only); empty when the pipeline wrote none
+    exemplars: dict[str, Any] = field(default_factory=dict)
+    # share of the lesson's spoken clauses (>= COPY_MIN plain characters) said word for word by one of its exemplars
+    copy_ratio: float | None = None
 
     @property
     def passed(self) -> bool:
@@ -192,13 +230,14 @@ def _step_of(req: Any) -> str:
     return classify(req.system, req.messages)
 
 
-def _timed_model(hub: Any) -> Any:
-    """A ``ProviderModel`` (no response cache) that counts requests, repair rounds and time per step."""
+def _timed_model(hub: Any, cache_dir: Path | None = None, read_steps: frozenset[str] | None = None) -> Any:
+    """A ``ProviderModel`` that counts requests, repair rounds and time per step. No response cache unless
+    ``cache_dir`` (``--answer-cache``); ``read_steps`` (``--replay-steps``): only these steps read it."""
     from tutor.modelport.provider import ProviderModel
 
     class TimedModel(ProviderModel):
         def __init__(self) -> None:
-            super().__init__(hub, cache_dir=None)
+            super().__init__(hub, cache_dir=cache_dir, read_steps=read_steps)
             self.calls: Counter[str] = Counter()
             self.repairs: Counter[str] = Counter()
             self.ms: Counter[str] = Counter()
@@ -383,22 +422,179 @@ def unit_repairs(rows: list[dict[str, Any]]) -> dict[str, int]:
     return dict(out)
 
 
+def cache_hits(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Step -> requests answered from the answer cache (``result == "cached"``)."""
+    return dict(Counter(str(r.get("step")) for r in rows if r.get("result") == "cached"))
+
+
+def unit_first_pass(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Stanzas asked (``step == "stanza"`` rows with a unit) and how many of them never had a repair round."""
+    units = {str(r["unit"]) for r in rows if r.get("step") == "stanza" and r.get("unit")}
+    if not units:
+        return None
+    repaired = {str(r["unit"]) for r in rows if r.get("step") == "stanza" and r.get("unit") and r.get("repair")}
+    first = len(units - repaired)
+    return {"units": len(units), "first_pass": first, "rate": round(first / len(units), 3)}
+
+
+_CLAUSE = re.compile(r"[。！？!?；;，,：:\n]")
+_CUE = re.compile(r"@\d+")
+
+
+def spoken_clauses(src: str) -> list[str]:
+    """The spoken clauses (``> `` lines, cue marks dropped, split at sentence and clause marks) of a script, read as
+    ``teaching._plain``, that have at least ``COPY_MIN`` characters."""
+    from tutor.prep.teaching import _plain
+
+    out = []
+    for line in src.splitlines():
+        s = line.strip()
+        if not s.startswith(">"):
+            continue
+        for part in _CLAUSE.split(_CUE.sub("", s[1:])):
+            p = _plain(part)
+            if len(p) >= COPY_MIN:
+                out.append(p)
+    return out
+
+
+def copy_ratio(src: str, exemplars: list[str]) -> float | None:
+    """Share of ``src``'s spoken clauses that one of the ``exemplars`` scripts says word for word; None without
+    exemplars or without clauses."""
+    if not exemplars:
+        return None
+    mine = spoken_clauses(src)
+    if not mine:
+        return None
+    theirs = {c for e in exemplars for c in spoken_clauses(e)}
+    return round(sum(c in theirs for c in mine) / len(mine), 3)
+
+
+def pick_ids(record: dict[str, Any]) -> list[str]:
+    """Lesson ids of every pick of a ``meta.json`` ``exemplars`` record (any step), in order, once each."""
+    picks = record.get("picks") or {}
+    rows = [p for step in (picks.values() if isinstance(picks, dict) else [picks]) for p in (step or [])]
+    ids = [p.get("id") if isinstance(p, dict) else (p[1] if isinstance(p, (list, tuple)) and len(p) > 1 else None)
+           for p in rows]
+    return list(dict.fromkeys(str(i) for i in ids if i))
+
+
+# ---------------------------------------------------------------- v1.2: exemplars, answer cache, budget
+
+
+@dataclass
+class ExemplarArm:
+    """What ``--exemplars`` hands to the pipeline: ``PrepDeps`` fields and the environment while the run lasts."""
+
+    mode: str  # off | stanza | all
+    pack: Path | None = None
+    deps: dict[str, Any] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict)
+
+    def head(self) -> dict[str, Any]:
+        return {"mode": self.mode, "pack": self.pack.name if self.pack else None}  # the folder's name, not its path
+
+
+class ExemplarsUnavailable(RuntimeError):
+    """``--exemplars DIR`` before the pipeline side (WP12-2 ``FolderExemplars``, WP12-5 ``PrepDeps.exemplars``) exists."""
+
+
+def exemplar_arm(spec: str | None, steps: str = "stanza") -> ExemplarArm | None:
+    """``--exemplars``: None (flag absent: nothing is touched), ``none`` (``LT_PREP_EXEMPLARS=off``) or a folder of
+    lesson packages (``PrepDeps.exemplars = FolderExemplars(DIR)``, ``LT_PREP_EXEMPLARS=<steps>``)."""
+    if spec is None:
+        return None
+    if spec == "none":
+        return ExemplarArm("off", env={EXEMPLAR_ENV: "off"})
+    pack = Path(spec)
+    if not pack.is_dir():
+        raise ExemplarsUnavailable(f"--exemplars {spec}: no such folder")
+    from tutor.prep.pipeline import PrepDeps
+
+    try:
+        from tutor.prep.exemplars import FolderExemplars  # type: ignore[attr-defined]
+    except ImportError:
+        try:
+            from tutor.prep.exemplars.source import FolderExemplars  # type: ignore[no-redef]
+        except ImportError:
+            FolderExemplars = None  # noqa: N806
+    if FolderExemplars is None or "exemplars" not in {f.name for f in dataclasses.fields(PrepDeps)}:
+        raise ExemplarsUnavailable("--exemplars DIR needs the pipeline side of docs/V12-ARCH.md (FolderExemplars, "
+                                   "PrepDeps.exemplars: WP12-2, WP12-5), not there yet; only --exemplars none works")
+    return ExemplarArm(steps, pack, deps={"exemplars": FolderExemplars(pack)}, env={EXEMPLAR_ENV: steps})
+
+
+@contextlib.contextmanager
+def _env(values: dict[str, str]) -> Iterator[None]:
+    """Set environment variables for the run, then put the old values back."""
+    old = {k: os.environ.get(k) for k in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+@contextlib.contextmanager
+def _fixed_conn_id(on: bool) -> Iterator[None]:
+    """--mock with --answer-cache: the hub names its connection ``MOCK_CONN_ID`` instead of a random id."""
+    if not on:
+        yield
+        return
+    from tutor.providers import store
+
+    real = store.new_conn_id
+    store.new_conn_id = lambda taken: MOCK_CONN_ID if MOCK_CONN_ID not in taken else real(taken)
+    try:
+        yield
+    finally:
+        store.new_conn_id = real
+
+
+class Budget:
+    """``--budget-usd``: estimated spend so far; no new case is opened once it reaches ``usd`` (None: no cap)."""
+
+    def __init__(self, usd: float | None = None) -> None:
+        self.usd, self.spent, self.skipped = usd, 0.0, []
+
+    def open(self, case_id: str, engine: str | None) -> bool:
+        if self.usd is not None and self.spent >= self.usd:
+            self.skipped.append({"case": case_id, "engine": engine})
+            return False
+        return True
+
+    def add(self, run: "CaseRun") -> None:
+        self.spent += float(getattr(run, "spent_usd", 0.0) or 0.0)
+
+    def head(self) -> dict[str, Any]:
+        if self.usd is None:
+            return {}
+        return {"budget": {"usd": self.usd, "spent_usd": round(self.spent, 4), "skipped": list(self.skipped)}}
+
+
 async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, live: bool = True,
                    on_request: Callable[[Any], None] | None = None, engine: str | None = None,
-                   price: tuple[float, float, float, float] = PRICE) -> CaseRun:
+                   price: tuple[float, float, float, float] = PRICE, answer_cache: Path | None = None,
+                   replay_steps: frozenset[str] | None = None, arm: ExemplarArm | None = None) -> CaseRun:
     """Prepare one case through ``hub`` (whatever its connection serves) and measure it. ``engine``: prepare it while
-    it plays with that writer (legacy | harness); None writes it in one piece."""
+    it plays with that writer (legacy | harness); None writes it in one piece. ``answer_cache`` / ``replay_steps`` /
+    ``arm``: ``--answer-cache`` / ``--replay-steps`` / ``--exemplars`` (docs/V12-ARCH.md §10)."""
     from tutor.prep.pipeline import PrepDeps, prepare
     from tutor.prep.toolchain import load_toolchain
     from tutor.tts import SilentTts
 
     vr = _vet_report()
-    model = _timed_model(hub)
+    model = _timed_model(hub, answer_cache, replay_steps)
     lessons = data_dir / "lessons"
     lessons.mkdir(parents=True, exist_ok=True)
     deps = PrepDeps(model=model, toolchain=load_toolchain(), tts=SilentTts(),
                     materials=vr._offline_materials(lessons), lessons_dir=lessons, package_meta=True,
-                    examples_dir=ROOT / "fixtures" / "scripts", stream=engine is not None, engine=engine or "legacy")
+                    examples_dir=ROOT / "fixtures" / "scripts", stream=engine is not None, engine=engine or "legacy",
+                    **(arm.deps if arm else {}))
     out = CaseRun(case.id, case.topic, engine=engine)
     if on_request is not None:
         on_request(case)
@@ -422,6 +618,14 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
             out.normalized = dict(harness.get("normalized") or {})
             out.card = dict(harness.get("card") or {})
             out.review = dict(harness.get("review") or {})
+        if isinstance(meta.get("exemplars"), dict):
+            out.exemplars = dict(meta["exemplars"])
+            ids = pick_ids(out.exemplars)
+            pack = arm.pack if arm else None
+            srcs = [(pack / i / "script.bs").read_text(encoding="utf-8") for i in ids
+                    if pack is not None and (pack / i / "script.bs").is_file()]
+            if ids and (folder / "script.bs").is_file():
+                out.copy_ratio = copy_ratio((folder / "script.bs").read_text(encoding="utf-8"), srcs)
     if final.status == "ready" and (folder / "lesson.json").is_file():
         rep = vr.report_package(folder)
         _, kernel, _, _ = vr.load_package(folder)
@@ -440,8 +644,12 @@ async def run_case(case: Any, hub: Any, data_dir: Path, *, voice: Any = None, li
     out.timeline = model.take_timeline()
     rows, out.teaching_diags = model.take_rows()
     out.repair_causes = repair_causes(rows)
+    out.cache_hits = cache_hits(rows)
+    out.unit_first_pass = unit_first_pass(rows)
+    tokens, usd = cost(rows, price)
+    out.spent_usd = usd  # --budget-usd (not a field: not in the JSON; with an engine it is cost_usd)
     if engine is not None:
-        out.tokens, out.cost_usd = cost(rows, price)
+        out.tokens, out.cost_usd = tokens, usd
         out.step_tokens = step_tokens(rows)
         out.unit_repairs = unit_repairs(rows)
     return out
@@ -462,7 +670,9 @@ def _cases(ids: list[str] | None) -> list[Any]:
 
 async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live: bool = True,
                    engines: tuple[str | None, ...] = (None,),
-                   price: tuple[float, float, float, float] = PRICE) -> tuple[list[CaseRun], dict[str, Any]]:
+                   price: tuple[float, float, float, float] = PRICE, answer_cache: Path | None = None,
+                   replay_steps: frozenset[str] | None = None, arm: ExemplarArm | None = None,
+                   budget: Budget | None = None) -> tuple[list[CaseRun], dict[str, Any]]:
     """Every case against ``provider_mock`` through a real ProviderHub (temporary settings file)."""
     from contracts import ConnectionIn, RoleAssign, RoleBinding
     from tutor.providers import ProviderHub
@@ -470,13 +680,16 @@ async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live:
     from tutor.testing.scenarios_v05 import from_case
 
     cases = _cases(ids)
+    budget = budget or Budget()
     srv = MockServer().start()
     runs: list[CaseRun] = []
     try:
         with tempfile.TemporaryDirectory(prefix="lt-eval-") as tmp:
             base = Path(keep) if keep else Path(tmp)
             hub = ProviderHub(Path(tmp) / "settings" / "providers.json", env={})
-            conn = hub.upsert(None, ConnectionIn(name="mock", kind="anthropic", base_url=srv.anthropic_base, api_key=KEY))
+            with _fixed_conn_id(answer_cache is not None):
+                conn = hub.upsert(None, ConnectionIn(name="mock", kind="anthropic", base_url=srv.anthropic_base,
+                                                     api_key=KEY))
             await hub.detect(conn.id)
             hub.assign([RoleAssign(role=role, binding=RoleBinding(connection=conn.id, model=MOCK_MODEL))
                         for role in ("lesson_writer", "answerer")])
@@ -489,14 +702,29 @@ async def run_mock(ids: list[str] | None = None, keep: Path | None = None, live:
             try:
                 for engine in engines:
                     for case in cases:
+                        if not budget.open(case.id, engine):
+                            continue
                         runs.append(await run_case(case, hub, base / (engine or "one-piece"), live=live, on_request=serve,
-                                                   engine=engine, price=price))
+                                                   engine=engine, price=price, answer_cache=answer_cache,
+                                                   replay_steps=replay_steps, arm=arm))
+                        budget.add(runs[-1])
                         srv.cfg.log.clear()
             finally:
                 await hub.aclose()
     finally:
         srv.stop()
-    return runs, {"mode": "mock", **labels}
+    return runs, {"mode": "mock", **labels, **_head(answer_cache, replay_steps, arm, budget)}
+
+
+def _head(answer_cache: Path | None, replay_steps: frozenset[str] | None, arm: ExemplarArm | None,
+          budget: Budget) -> dict[str, Any]:
+    """The v1.2 settings of a run, only those given (no paths: folder names at most)."""
+    out: dict[str, Any] = {}
+    if answer_cache is not None:
+        out["answer_cache"] = {"replay_steps": sorted(replay_steps) if replay_steps is not None else "all"}
+    if arm is not None:
+        out["exemplars"] = arm.head()
+    return {**out, **budget.head()}
 
 
 def _labels(hub: Any) -> dict[str, Any]:
@@ -512,7 +740,9 @@ def _labels(hub: Any) -> dict[str, Any]:
 
 async def run_real(ids: list[str] | None = None, keep: Path | None = None, live: bool = True, voice: bool = False,
                    settings: Any = None, env: dict[str, str] | None = None, engines: tuple[str | None, ...] = (None,),
-                   price: tuple[float, float, float, float] = PRICE) -> tuple[list[CaseRun], dict[str, Any]]:
+                   price: tuple[float, float, float, float] = PRICE, answer_cache: Path | None = None,
+                   replay_steps: frozenset[str] | None = None, arm: ExemplarArm | None = None,
+                   budget: Budget | None = None) -> tuple[list[CaseRun], dict[str, Any]]:
     """Every case with the configured provider. ``settings``: the app's ``Settings`` (default ``load_settings()``);
     ``env``: the environment the hub reads role overrides from (default the process environment, as in the app).
     Tests pass both, pointing at a settings file of their own that only knows the provider mock."""
@@ -520,6 +750,7 @@ async def run_real(ids: list[str] | None = None, keep: Path | None = None, live:
     from tutor.providers import ProviderHub
 
     cases = _cases(ids)
+    budget = budget or Budget()
     settings = settings or load_settings()
     hub = ProviderHub.from_settings(settings) if env is None else ProviderHub(settings.providers_file, env=env)
     runs: list[CaseRun] = []
@@ -534,11 +765,15 @@ async def run_real(ids: list[str] | None = None, keep: Path | None = None, live:
             base = Path(keep) if keep else Path(tmp)
             for engine in engines:
                 for case in cases:
+                    if not budget.open(case.id, engine):
+                        continue
                     runs.append(await run_case(case, hub, base / (engine or "one-piece"), voice=tts, live=live,
-                                               engine=engine, price=price))
+                                               engine=engine, price=price, answer_cache=answer_cache,
+                                               replay_steps=replay_steps, arm=arm))
+                    budget.add(runs[-1])
     finally:
         await hub.aclose()
-    return runs, {"mode": "real", "voice": voice, **labels}
+    return runs, {"mode": "real", "voice": voice, **labels, **_head(answer_cache, replay_steps, arm, budget)}
 
 
 # ---------------------------------------------------------------- totals and output
@@ -623,7 +858,21 @@ def summary(runs: list[CaseRun]) -> dict[str, Any]:
         "repair_causes": causes_total(runs),
         "cross_repeat": sum(r.cross_repeat for r in runs),  # phase 4: [讲法] 跨段重复 warnings (recorded only)
         "prompt_versions": prompt_versions(runs),
+        # v1.2 (docs/V12-ARCH.md §10.4)
+        "unit_first_pass": first_pass_total(runs),
+        "exemplars_used": sum(r.exemplars.get("state") == "used" for r in runs),
+        "copy_ratio_max": max((r.copy_ratio for r in runs if r.copy_ratio is not None), default=None),
+        "cache_hits": dict(sum((Counter(r.cache_hits) for r in runs), Counter())),
     }
+
+
+def first_pass_total(runs: list[CaseRun]) -> dict[str, Any] | None:
+    """Pooled stanza first-pass rate: stanzas without a repair round / all stanzas, over the runs that have any."""
+    got = [r.unit_first_pass for r in runs if r.unit_first_pass]
+    if not got:
+        return None
+    units, first = sum(g["units"] for g in got), sum(g["first_pass"] for g in got)
+    return {"units": units, "first_pass": first, "rate": round(first / units, 3) if units else None}
 
 
 def prompt_versions(runs: list[CaseRun]) -> dict[str, list[str]]:
@@ -703,6 +952,18 @@ def text_table(data: dict[str, Any]) -> str:
                     f"{es.get('reviews_ok', 0)}/{es.get('reviews_asked', 0)} reviews"
                     + (f" (no remarks: {top_causes(es['review_why'])})" if es.get("review_why") else "")
                     + f"  cross-stanza repeats {es.get('cross_repeat', 0)}")
+    fp = s.get("unit_first_pass")
+    if fp or s.get("cache_hits") or data.get("exemplars") or data.get("budget"):
+        copy = s.get("copy_ratio_max")
+        line = (f"stanza first pass {fp['first_pass']}/{fp['units']}" if fp else "stanza first pass -")
+        line += f"  answer cache hits {sum((s.get('cache_hits') or {}).values())}"
+        if data.get("exemplars"):
+            line += (f"  exemplars {data['exemplars']['mode']} used {s.get('exemplars_used', 0)}/{s['cases']}"
+                     f"  copy max {'-' if copy is None else f'{100 * copy:.0f}%'}")
+        if data.get("budget"):
+            b = data["budget"]
+            line += f"  budget ${b['spent_usd']:.3f} of ${b['usd']:.3f}, skipped {len(b['skipped'])}"
+        rows.append(line)
     mixed = {k: v for k, v in (s.get("prompt_versions") or {}).items() if len(v) > 1}
     if mixed:
         rows.append("prompts changed during the run: " + "  ".join(f"{k} {'/'.join(v)}" for k, v in mixed.items()))
@@ -736,6 +997,16 @@ def main(argv: list[str] | None = None, *, settings: Any = None, env: dict[str, 
                     help="prepare while playing with this writer (both: each case with each, plus a comparison)")
     ap.add_argument("--price", default=",".join(f"{p:g}" for p in PRICE),
                     help="USD per million tokens: input,output,cache_read,cache_write (default %(default)s)")
+    ap.add_argument("--answer-cache", type=Path, metavar="DIR",
+                    help="v1.2: cache model answers in DIR (every step writes; see --replay-steps for reads)")
+    ap.add_argument("--replay-steps", metavar="a,b",
+                    help="v1.2: only these steps read the answer cache (e.g. analyze,fig,scheme,dual); needs --answer-cache")
+    ap.add_argument("--exemplars", metavar="DIR|none",
+                    help="v1.2: none = control arm (LT_PREP_EXEMPLARS=off); DIR = exemplar lesson packages for the pipeline")
+    ap.add_argument("--exemplar-steps", choices=EXEMPLAR_STEPS,
+                    help="v1.2: with --exemplars DIR, which requests get an exemplar block (default stanza)")
+    ap.add_argument("--budget-usd", type=float, metavar="X",
+                    help="v1.2: open no new case once the estimated cost (--price) reaches X; the running case finishes")
     args = ap.parse_args(argv)
     engines: tuple[str | None, ...] = ENGINES if args.engine == "both" else ((args.engine,) if args.engine else (None,))
     try:
@@ -743,18 +1014,40 @@ def main(argv: list[str] | None = None, *, settings: Any = None, env: dict[str, 
         assert len(price) == 4
     except (ValueError, AssertionError):
         ap.error("--price wants four numbers: input,output,cache_read,cache_write")
+    replay: frozenset[str] | None = None
+    if args.replay_steps is not None:
+        if args.answer_cache is None:
+            ap.error("--replay-steps needs --answer-cache")
+        replay = frozenset(x.strip() for x in args.replay_steps.split(",") if x.strip())
+        unknown = sorted(replay - set(STEPS) - {"vision"})
+        if unknown:
+            ap.error(f"--replay-steps: unknown step {', '.join(unknown)}; steps are {', '.join(STEPS)}")
+    if args.exemplar_steps and (args.exemplars is None or args.exemplars == "none"):
+        ap.error("--exemplar-steps needs --exemplars DIR")
+    if args.budget_usd is not None and args.budget_usd < 0:
+        ap.error("--budget-usd wants a number >= 0")
+    try:
+        arm = exemplar_arm(args.exemplars, args.exemplar_steps or "stanza")
+    except ExemplarsUnavailable as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    budget = Budget(args.budget_usd)
+    v12 = {"answer_cache": args.answer_cache, "replay_steps": replay, "arm": arm, "budget": budget}
 
     if args.real:
         if os.environ.get("CI"):
             print("--real is manual only (CI is set): it calls a billable provider and is never part of acceptance.",
                   file=sys.stderr)
             return 2
-        runs, head = asyncio.run(run_real(args.case, args.keep, live=not args.no_live, voice=args.voice,
-                                         settings=settings, env=env, engines=engines, price=price))
+        with _env(arm.env if arm else {}):
+            runs, head = asyncio.run(run_real(args.case, args.keep, live=not args.no_live, voice=args.voice,
+                                             settings=settings, env=env, engines=engines, price=price, **v12))
     else:
         if args.voice:
             ap.error("--voice needs --real")
-        runs, head = asyncio.run(run_mock(args.case, args.keep, live=not args.no_live, engines=engines, price=price))
+        with _env(arm.env if arm else {}):
+            runs, head = asyncio.run(run_mock(args.case, args.keep, live=not args.no_live, engines=engines, price=price,
+                                             **v12))
     data = report(runs, head)
     text = json.dumps(data, ensure_ascii=False, indent=1)
     print(text if args.json else text_table(data))

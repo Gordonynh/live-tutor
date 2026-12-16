@@ -11,7 +11,9 @@ its ``code`` to ``LessonState.reason`` (docs/V04-ARCH.md §2.7). Responses are c
 (``role="live"``) are never cached. A request with images (``role="vision"``) keys on the sha256 of each image,
 never on the image itself, so reading the same photo again gives the same text and the steps after it hit their
 cache too. Streamed requests (``script@v2`` while the lesson plays) use the same cache: a hit replays the stored
-answer line by line, a miss is stored once the stream has ended normally.
+answer line by line, a miss is stored once the stream has ended normally. ``read_steps`` (docs/V12-ARCH.md §10.3, the
+eval's ``--replay-steps``): only requests of these accounting steps (``step_of``) read the cache, every step still writes
+it; None (the default) reads every step, as before.
 
 Provider prompt caching: lesson-writing requests (``script`` / ``model`` / ``repair``) ask the client to mark the
 system prompt and the first user turn (``ChatRequest.cache_prefix = 1``), so a step's repair rounds and the next
@@ -34,7 +36,7 @@ import logging
 import asyncio
 import os
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -133,9 +135,11 @@ class ProviderModel:
 
     two_step = True  # the prep pipeline writes an unknown problem in two steps with this model (§4.3)
 
-    def __init__(self, hub: Any, cache_dir: Path | None = None) -> None:
+    def __init__(self, hub: Any, cache_dir: Path | None = None, *, read_steps: Iterable[str] | None = None) -> None:
         self.hub = hub
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        # None: every step reads the response cache; a set: only these steps (``step_of``) read it, all still write
+        self.read_steps: frozenset[str] | None = None if read_steps is None else frozenset(read_steps)
         self.on_call: Callable[[dict[str, Any]], None] | None = None  # every accounting row (eval_run's cost table)
 
     @property
@@ -198,6 +202,10 @@ class ProviderModel:
         key = hashlib.sha256(f"{label}\n{req.prompt or ''}\n{body}".encode()).hexdigest()
         return self.cache_dir / f"{key}.txt"
 
+    def _reads(self, req: ModelRequest) -> bool:
+        """May this request be answered from the cache (``read_steps``)?"""
+        return self.read_steps is None or step_of(req) in self.read_steps
+
     # ---------------------------------------------------------------- ModelPort
 
     @staticmethod
@@ -226,7 +234,7 @@ class ProviderModel:
         t0 = time.perf_counter()
         r, client, creq = self._target(req, usage)
         path = self._cache_path(r.label, req)
-        if path is not None and path.is_file():
+        if path is not None and self._reads(req) and path.is_file():
             log.info("model %s %s: cached", r.label, req.prompt or req.role)
             add_usage({}, hit=True)
             self._row(req, r.label, usage, "cached", t0)
@@ -255,7 +263,7 @@ class ProviderModel:
         t0 = time.perf_counter()
         r, client, creq = self._target(req, usage)
         path = self._cache_path(r.label, req)
-        if path is not None and path.is_file():
+        if path is not None and self._reads(req) and path.is_file():
             log.info("model %s %s: cached (streamed)", r.label, req.prompt or req.role)
             add_usage({}, hit=True)
             self._row(req, r.label, usage, "cached", t0)

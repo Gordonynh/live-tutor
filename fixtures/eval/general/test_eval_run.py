@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -238,3 +239,213 @@ def test_review_remarks_and_cross_stanza_repeats_per_engine_are_reported():
     assert "[harness] review remarks 4 (skip×3 unclear×1) from 10/11 reviews (no remarks: json×1)  cross-stanza repeats 1" in table
     assert "[legacy] review remarks 0 (none) from 0/0 reviews  cross-stanza repeats 2" in table
     assert ER._step_of(SimpleNamespace(role="review", prompt="review@v1", system="")) == "review"
+
+
+# ---------------------------------------------------------------- v1.2 (docs/V12-ARCH.md §10, WP12-0)
+
+UPSTREAM = ("analyze", "fig", "scheme", "dual")
+
+
+def _run(tmp_path: Path, name: str, *flags: str) -> tuple[int, dict]:
+    out = tmp_path / f"{name}.json"
+    code = ER.main(["--mock", "--json", "--out", str(out), *flags])
+    return code, json.loads(out.read_text(encoding="utf-8"))
+
+
+@pytest.mark.slow
+def test_replay_steps_answer_upstream_from_the_cache_and_ask_the_stanzas_again(tmp_path):
+    cache = tmp_path / "answers"
+    base = ("--case", "g01", "--case", "g04", "--engine", "harness", "--no-live", "--answer-cache", str(cache))
+    code, first = _run(tmp_path, "r0", *base)
+    assert code == 0 and first["answer_cache"] == {"replay_steps": "all"}
+    assert all(c["cache_hits"] == {} for c in first["cases"])  # an empty cache: every request went out
+    code, second = _run(tmp_path, "r1", *base, "--replay-steps", ",".join(UPSTREAM))
+    assert code == 0 and second["answer_cache"] == {"replay_steps": sorted(UPSTREAM)}
+    assert second["roles"]["lesson_writer"]["model"] == f"{ER.MOCK_CONN_ID}:{ER.MOCK_MODEL}"
+    for c in second["cases"]:
+        assert c["status"] == "ready" and c["passed"], c["id"]
+        for step in UPSTREAM:  # every request of these steps came from the cache: 0 provider calls
+            assert c["calls"][step] >= 1 and c["cache_hits"].get(step) == c["calls"][step], (c["id"], step)
+            assert sum(c["step_tokens"].get(step, {}).values()) == 0
+        assert c["calls"]["stanza"] > 0 and "stanza" not in c["cache_hits"] and "qa" not in c["cache_hits"]
+        assert c["unit_first_pass"] == {"units": c["calls"]["stanza"], "first_pass": c["calls"]["stanza"], "rate": 1.0}
+    assert second["summary"]["cache_hits"] == {s: sum(c["calls"][s] for c in second["cases"]) for s in UPSTREAM}
+    # without --replay-steps every step reads: now the stanzas come from the cache too
+    _, third = _run(tmp_path, "r2", *base)
+    assert all(c["cache_hits"].get("stanza") == c["calls"]["stanza"] for c in third["cases"])
+
+
+@pytest.mark.slow
+def test_budget_stops_opening_cases_once_reached(tmp_path):
+    code, data = _run(tmp_path, "b", "--case", "g01", "--case", "g02", "--case", "g04", "--engine", "harness",
+                      "--no-live", "--budget-usd", "0.0001")
+    assert code == 0 and [c["id"] for c in data["cases"]] == ["g01"]  # the first case ran to the end
+    assert data["cases"][0]["status"] == "ready"
+    b = data["budget"]
+    assert b["usd"] == 0.0001 and b["spent_usd"] == data["cases"][0]["cost_usd"] > 0
+    assert b["skipped"] == [{"case": "g02", "engine": "harness"}, {"case": "g04", "engine": "harness"}]
+    _, roomy = _run(tmp_path, "b2", "--case", "g01", "--no-live", "--budget-usd", "50")
+    assert [c["id"] for c in roomy["cases"]] == ["g01"] and roomy["budget"]["skipped"] == []
+    assert "budget $" in ER.text_table(roomy)
+
+
+def test_exemplars_none_is_the_control_arm(tmp_path, monkeypatch):
+    monkeypatch.delenv(ER.EXEMPLAR_ENV, raising=False)
+    seen: list[str | None] = []
+    real = ER.run_case
+
+    async def spy(*a, **kw):
+        seen.append(os.environ.get(ER.EXEMPLAR_ENV))
+        assert kw["arm"].deps == {}
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(ER, "run_case", spy)
+    code, data = _run(tmp_path, "none", "--case", "g01", "--no-live", "--exemplars", "none")
+    assert code == 0 and seen == ["off"] and data["exemplars"] == {"mode": "off", "pack": None}
+    assert ER.EXEMPLAR_ENV not in os.environ  # put back after the run
+    assert data["cases"][0]["exemplars"] == {} and data["cases"][0]["copy_ratio"] is None
+
+
+def test_exemplar_folder_needs_the_pipeline_side(tmp_path, capsys):
+    from dataclasses import fields
+
+    from tutor.prep.pipeline import PrepDeps
+
+    if "exemplars" in {f.name for f in fields(PrepDeps)}:
+        pytest.skip("PrepDeps.exemplars exists (WP12-5): covered by the pipeline's own tests")
+    (tmp_path / "pack").mkdir()
+    assert ER.main(["--mock", "--case", "g01", "--no-live", "--exemplars", str(tmp_path / "pack")]) == 2
+    assert "only --exemplars none works" in capsys.readouterr().err
+    assert ER.main(["--mock", "--exemplars", str(tmp_path / "missing")]) == 2
+
+
+@pytest.mark.parametrize("argv", [
+    ["--replay-steps", "fig"],  # needs --answer-cache
+    ["--answer-cache", "x", "--replay-steps", "fig,nope"],
+    ["--exemplar-steps", "stanza"],  # needs --exemplars DIR
+    ["--exemplars", "none", "--exemplar-steps", "all"],
+    ["--budget-usd", "-1"],
+])
+def test_v12_flag_errors(argv):
+    with pytest.raises(SystemExit):
+        ER.main(["--mock", *argv])
+
+
+def test_unit_first_pass_and_cache_hits_from_rows():
+    rows = [{"step": "fig", "result": "cached"}, {"step": "stanza", "unit": "b1", "repair": False, "result": "ok"},
+            {"step": "stanza", "unit": "b2", "repair": False, "result": "ok"},
+            {"step": "stanza", "unit": "b2", "repair": True, "result": "ok"},
+            {"step": "stanza", "unit": "b3", "repair": False, "result": "cached"},
+            {"step": "qa", "unit": None, "repair": True, "result": "ok"}]
+    assert ER.unit_first_pass(rows) == {"units": 3, "first_pass": 2, "rate": 0.667}
+    assert ER.unit_first_pass([{"step": "fig"}]) is None
+    assert ER.cache_hits(rows) == {"fig": 1, "stanza": 1}
+    runs = [ER.CaseRun("g01", "数列", unit_first_pass={"units": 3, "first_pass": 2, "rate": 0.667}),
+            ER.CaseRun("g02", "数列", unit_first_pass={"units": 5, "first_pass": 5, "rate": 1.0}), ER.CaseRun("g03", "x")]
+    assert ER.first_pass_total(runs) == {"units": 8, "first_pass": 7, "rate": 0.875}
+
+
+def test_copy_ratio_counts_clauses_said_word_for_word():
+    p08 = (ROOT / "fixtures" / "scripts" / "p08.bs").read_text(encoding="utf-8")
+    p09 = (ROOT / "fixtures" / "scripts" / "p09.bs").read_text(encoding="utf-8")
+    clauses = ER.spoken_clauses(p08)
+    assert clauses and all(len(c) >= ER.COPY_MIN for c in clauses) and not any("@" in c for c in clauses)
+    assert ER.copy_ratio(p08, [p08]) == 1.0
+    assert ER.copy_ratio(p08, []) is None
+    assert ER.copy_ratio(p08, [p09]) < 0.15
+    mine = "> @1首项是二，公差是三，所以第十项是二十九。\n> 这句话例课里没有说过的呀。"
+    theirs = "> 首项是二，@2公差是三，所以第十项是二十九！"
+    assert ER.copy_ratio(mine, [theirs]) == 0.5  # 「所以第十项是二十九」 copied, 「这句话例课里没有说过的呀」 not
+    assert ER.pick_ids({"picks": {"stanza": [{"id": "g02", "score": 3}], "fig": [], "outline": [{"id": "g02"}, {"id": "g05"}]}}) \
+        == ["g02", "g05"]
+
+
+# ---------------------------------------------------------------- exemplar_ab.py
+
+
+def _ab():
+    name = "_lt_exemplar_ab"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "fixtures" / "tools" / "exemplar_ab.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+AB = _ab()
+
+
+def _case(cid: str, units: int, first: int, stanza_rep: int, *, copy: float | None = None, used: bool = False,
+          first_ms: float = 1000.0) -> dict:
+    return {"id": cid, "engine": "harness", "status": "ready", "answer_hit": True, "passed": True,
+            "unit_first_pass": {"units": units, "first_pass": first, "rate": first / units},
+            "repairs": {"stanza": stanza_rep, "qa": 0}, "vet": {"ok": 9, "open": 1}, "teaching_diags": 0,
+            "repair_causes": {}, "first_unit_ms": first_ms, "copy_ratio": copy,
+            "exemplars": {"state": "used"} if used else {},
+            "step_tokens": {"stanza": {"input_tokens": 1000, "output_tokens": 1000, "cache_read_tokens": 0,
+                                       "cache_write_tokens": 0}}}
+
+
+def _file(path: Path, mode: str | None, cases: list[dict]) -> Path:
+    data = {"tool": "eval_run", "version": 1, "mode": "real", "cases": cases}
+    if mode is not None:
+        data["exemplars"] = {"mode": mode, "pack": "lessons" if mode != "off" else None}
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_exemplar_ab_constant_effect_has_a_point_interval(tmp_path, capsys):
+    ctl = _file(tmp_path / "r0.json", None, [_case("g01", 4, 2, 2), _case("g02", 4, 2, 2)])
+    ex = _file(tmp_path / "r1.json", "stanza", [_case("g01", 4, 4, 0, copy=0.05, used=True),
+                                                _case("g02", 4, 4, 0, copy=0.1, used=True)])
+    out_path = tmp_path / "ab.json"
+    assert AB.main([str(ctl), str(ex), "--json", "--out", str(out_path)]) == 0
+    out = json.loads(out_path.read_text(encoding="utf-8"))
+    assert out["files"] == {"control": ["r0.json"], "exemplar": ["r1.json"]}
+    c, e, p = out["arms"]["control"], out["arms"]["exemplar"], out["paired"]
+    assert (c["units"], c["first_pass"], c["first_pass_rate"], c["sq_repairs_per_case"]) == (8, 4, 0.5, 2.0)
+    assert (e["first_pass_rate"], e["sq_repairs_per_case"], e["covered"], e["copy_ratio_max"]) == (1.0, 0.0, 2, 0.1)
+    assert p["cases"] == ["g01", "g02"] and p["first_pass_diff"] == 0.5 and p["first_pass_ci"] == [0.5, 0.5]
+    assert p["sq_repairs_diff"] == -2.0 and p["sq_repairs_ci"] == [-2.0, -2.0]
+    assert all(g["ok"] is True for g in out["guards"]) and out["verdict"] == "pass"
+    assert "verdict: pass" in AB.text_table(out)
+
+
+def test_exemplar_ab_mixed_effect_interval_and_verdicts():
+    ctl = [{"tool": "eval_run", "cases": [_case("g01", 4, 2, 2), _case("g02", 4, 2, 2)]}]
+    ex = [{"tool": "eval_run", "exemplars": {"mode": "stanza"},
+           "cases": [_case("g01", 4, 2, 2), _case("g02", 4, 4, 0)]}]
+    out = AB.compare(ctl, ex)
+    p = out["paired"]
+    # resampled diffs are 0 (g01 twice), 0.25 or 0.5 (g02 twice), each case drawn with probability 1/2
+    assert p["first_pass_diff"] == 0.25 and p["first_pass_ci"] == [0.0, 0.5]
+    assert p["sq_repairs_diff"] == -1.0 and p["sq_repairs_ci"] == [-2.0, 0.0]
+    assert out["verdict"] == "pass" and AB.compare(ctl, ex) == out  # same files, same interval
+    # a small gain is not a pass
+    even = [{"tool": "eval_run", "cases": [_case("g01", 20, 10, 10), _case("g02", 20, 10, 10)]}]
+    small = [{"tool": "eval_run", "cases": [_case("g01", 20, 11, 9), _case("g02", 20, 10, 10)]}]
+    assert AB.compare(even, small)["paired"]["first_pass_diff"] == 0.025
+    assert AB.compare(even, small)["verdict"] == "uncertain"
+    # a guard that fails makes it harmful, whatever the gain
+    copied = [{"tool": "eval_run", "cases": [_case("g01", 4, 4, 0, copy=0.2), _case("g02", 4, 4, 0)]}]
+    bad = AB.compare(ctl, copied)
+    assert bad["verdict"] == "harmful" and [g["guard"] for g in bad["guards"] if g["ok"] is False] == ["copy_ratio"]
+    slow = [{"tool": "eval_run", "cases": [_case("g01", 4, 4, 0, first_ms=3000), _case("g02", 4, 4, 0, first_ms=3000)]}]
+    assert [g["guard"] for g in AB.compare(ctl, slow)["guards"] if g["ok"] is False] == ["first_stanza_p50"]
+
+
+def test_exemplar_ab_pools_rounds_and_reports_unpaired_cases(tmp_path):
+    r0 = _file(tmp_path / "r0.json", "off", [_case("g01", 4, 2, 2), _case("g02", 4, 2, 2)])
+    r3 = _file(tmp_path / "r3.json", "off", [_case("g01", 4, 4, 0), _case("g02", 4, 4, 0)])
+    r1 = _file(tmp_path / "r1.json", "stanza", [_case("g01", 4, 4, 0), _case("g05", 4, 4, 0)])
+    out = AB.compare([AB.load(r0), AB.load(r3)], [AB.load(r1)])
+    assert out["arms"]["control"]["rounds"] == 2 and out["arms"]["control"]["first_pass_rate"] == 0.75
+    assert out["paired"]["cases"] == ["g01"] and out["paired"]["only_control"] == ["g02"]
+    assert out["paired"]["only_exemplar"] == ["g05"]
+    assert out["paired"]["first_pass_diff"] == 0.25  # g01: 8/8 vs 6/8
+    with pytest.raises(SystemExit):
+        AB.main([str(r0)])  # one file is not a comparison
+    with pytest.raises(SystemExit):
+        AB.main([str(r0), str(r3)])  # no exemplar arm
