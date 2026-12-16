@@ -112,7 +112,7 @@ pnpm dev           # 起三个进程
 ### 不用真实密钥试一遍模型流程
 
 ```bash
-scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series
+scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series,live_draw
 ```
 
 这是协议模拟服务，同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 `lt-mock-key`。在设置页添加「其他 OpenAI 兼容地址」`http://127.0.0.1:7871/openai/v1` 和「Anthropic 兼容网关」`http://127.0.0.1:7871/anthropic`，密钥都填 `lt-mock-key`；写课选 `claude-opus-5-5`，回答选 `deepseek-chat`，语音合成选 `tts-1`（音色 `alloy`），识别选 `whisper-1`。然后在首页粘贴「在正方体 ABCD-A1B1C1D1 中，棱长为 2。求直线 A1C 与平面 ABCD 所成角的正切值。」（模板题）或「已知等差数列 {a_n} 中，a_1=2，公差 d=3。求 a_10 及前 10 项和 S_10。」（非模板题，走通用档）。模拟服务的语音是静音。
