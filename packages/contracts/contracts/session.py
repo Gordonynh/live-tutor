@@ -26,6 +26,12 @@ v1.0 (docs/V10-ARCH.md §8.2; handoff docs/handoff/V10-0.md): three optional fie
 ``greet.learner`` (the page's current learner id) and ``greet.chat`` (the chat session the lesson was opened from, to
 find the question), ``pos.rate`` (the playback rate, for the play summary). Absent: the default learner, no question;
 a v0.9 page keeps working and its frames keep their bytes.
+
+v1.1 (docs/V11-ARCH.md §6; handoff docs/handoff/V11-0.md): drawing in live answers. Up ``ClientCaps.draw`` (the page
+can show figures drawn in an answer; absent = it cannot, and the server keeps the v1.0 answers); down ``live.fig``
+(``LiveFig``): a new figure drawn in the answer (``fig``) or what the answer added to a lesson figure (``add``:
+``SolidAdd`` / ``PlaneAdd``), sent before the first sentence that uses it. A v1.0 page never sends ``caps.draw``, so
+it never gets ``live.fig`` and sees the v1.0 sequence of messages.
 """
 
 from __future__ import annotations
@@ -33,10 +39,10 @@ from __future__ import annotations
 import struct
 from typing import Annotated, Literal, Union
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from .common import Model
-from .lesson import TimeSpan, Utt
+from .common import Model, Vec3
+from .lesson import AnyFig, PlaneItem, PlanePoint, TimeSpan, Utt
 
 PlayState = Literal["playing", "paused", "answering", "polling"]
 """What the page is doing. v0.6 adds ``polling``: a poll's question has been played and the page waits for the
@@ -119,6 +125,10 @@ class ClientCaps(Model):
         default=None, exclude_if=lambda v: v is None,
         description="v0.8: stream = the page can play a live answer's audio as binary frames (ring buffer); the server "
                     "streams only then (ready.stream.tts). Absent = whole-sentence audio files only (v0.7 pages)")
+    draw: bool = Field(
+        default=False, exclude_if=lambda v: v is False,
+        description="v1.1: the page can show figures drawn in a live answer (live.fig); only then may the model draw "
+                    "(live@v4). Absent = it cannot (v1.0 pages): no live.fig is ever sent")
 
 
 class Greet(Model):
@@ -364,6 +374,48 @@ class LiveSealed(Model):
     dur: int = Field(ge=0, description="ms of audio in the stream")
 
 
+class SolidAdd(Model):
+    """v1.1: what a live answer added to a ``solid3d`` figure of the lesson: only new points and new segments. The
+    lesson's points, faces, camera and segments are unchanged (the server checked that every old point kept its
+    coordinates); the page merges this into its own copy of the figure for the answer only."""
+
+    kind: Literal["solid3d"]
+    pts: dict[str, Vec3] = Field(description="new points, in the coordinates of the lesson's figure")
+    segs: dict[str, tuple[str, str]] = Field(description="new segments: name -> [point, point]")
+
+
+class PlaneAdd(Model):
+    """v1.1: what a live answer added to a ``plane2d`` figure of the lesson: only new points and new items, in the
+    figure's own box (its ``w``, ``h``, ``scale`` and ``window`` are unchanged)."""
+
+    kind: Literal["plane2d"]
+    pts: dict[str, PlanePoint] = Field(description="new points")
+    items: dict[str, PlaneItem] = Field(description="new items, in declaration order")
+
+
+class LiveFig(Model):
+    """v1.1 ``live.fig``: a figure of a live answer, sent through the same queue as the sentences and before the
+    first ``live.utt`` that uses it. Exactly one of ``fig`` (a new figure, the whole of it) and ``add`` (additions to a
+    lesson figure) is set. Idempotent by ``(turn, name)``: a second one replaces the first. The page drops one whose
+    turn is lower than the current one, and drops all of them when the answer ends or is cancelled."""
+
+    t: Literal["live.fig"]
+    turn: int | None = Field(default=None, exclude_if=lambda v: v is None,
+                             description="the turn of the answer (ruling.turn, as live.utt.turn); filled by the session")
+    name: str = Field(description='"Y" for the new figure, or the name of the lesson figure the answer drew on ("F")')
+    fig: AnyFig | None = Field(default=None, exclude_if=lambda v: v is None,
+                               description="new figure: the whole figure (solid3d or plane2d); absent with add")
+    add: Annotated[Union[SolidAdd, PlaneAdd], Field(discriminator="kind")] | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="drawing on a lesson figure: the new entities only; absent with fig")
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "LiveFig":
+        if (self.fig is None) == (self.add is None):
+            raise ValueError("live.fig carries exactly one of fig and add")
+        return self
+
+
 class ResumeAt(Model):
     stanza: str
     utt: str
@@ -423,5 +475,5 @@ class ErrorMsg(Model):
 
 
 DownMsg = Annotated[Union[Ready, AsrFinal, Ruling, LiveUtt, TurnEnd, ErrorMsg, PollResult, TutorState, Notice,
-                          AsrPartial, LiveTimes, LiveSealed],
+                          AsrPartial, LiveTimes, LiveSealed, LiveFig],
                     Field(discriminator="t")]

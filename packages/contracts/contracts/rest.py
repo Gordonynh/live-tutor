@@ -3,17 +3,21 @@
 v0.6 (docs/V05-ARCH.md §3.5, §7.3; handoff docs/handoff/V06-A.md): the prep event stream gains the named SSE event
 ``stanza.ready`` (``StanzaReady``), sent while the lesson is still being prepared; ``GET /api/lessons/{id}`` and
 every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`` / ``Poll.reveal`` removed;
-``GET /api/lessons/{id}/speed/{x}`` returns the ``Lesson`` voiced for speed x (404 when there is none)."""
+``GET /api/lessons/{id}/speed/{x}`` returns the ``Lesson`` voiced for speed x (404 when there is none).
+
+v1.1 (docs/V11-ARCH.md §7; handoff docs/handoff/V11-0.md): an answer that drew figures is saved with a static board
+(``AnswerBoard``) in ``ChatMessageCreate.board`` and read back in ``ChatMessage.board``; absent otherwise, so a
+message without it keeps its v1.0 bytes."""
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal, Union
 
 from pydantic import Field
 
 from .anchor import AnchorIndex
 from .common import Model
-from .lesson import Lesson, Material
+from .lesson import AnyFig, Lesson, Material, OpFigMark, OpFigMeas, OpFigPulse, OpFigShow
 
 LessonStatus = Literal["ocr", "model", "script", "tts", "ready", "failed"]
 
@@ -106,6 +110,29 @@ class StanzaReady(Model):
 
 ChatStatus = Literal["preparing", "ready", "failed", "missing"]
 
+ANSWER_BOARD_MAX_BYTES = 64 * 1024  # the server drops a board whose JSON is larger and keeps only the text (V11 §7)
+
+FigOp = Annotated[Union[OpFigShow, OpFigPulse, OpFigMark, OpFigMeas], Field(discriminator="k")]
+
+
+class AnswerFig(Model):
+    """v1.1: one figure a live answer drew, as it stood when the answer ended."""
+
+    fig: AnyFig = Field(description="the figure: the new one whole, or the page's copy of the lesson figure (labels "
+                                    "of unanswered polls removed) with the answer's additions merged in")
+    base: str | None = Field(description="the lesson figure the answer drew on (the key of this entry); null for the "
+                                         "new figure Y")
+    ops: list[FigOp] = Field(description="every fig.* op of the answer on this figure (show / pulse / mark / meas), in "
+                                         "order; the thread draws them all at progress 1")
+
+
+class AnswerBoard(Model):
+    """v1.1: the static board of one live answer that drew figures (docs/V11-ARCH.md §7), stored with the answer
+    message (``board_json``) and drawn as a card under it in the thread. No question text, no audio."""
+
+    v: Literal[1]
+    figs: dict[str, AnswerFig] = Field(description='figure name -> figure ("Y", "F"); only the figures the answer drew')
+
 
 class ChatSession(Model):
     """One row of ``GET /api/sessions``. ``status`` is read from the lesson (not stored): ``missing`` = the lesson
@@ -136,6 +163,8 @@ was asked aloud (its recognised text) and the answer is the one given to it; nev
     lesson_id: str | None = None
     spoken: bool = False
     created_at: float
+    board: AnswerBoard | None = Field(default=None, exclude_if=lambda v: v is None,
+                                      description="v1.1, answer only: the figures it drew; absent = none")
 
 
 class ChatSessionList(Model):
@@ -174,3 +203,6 @@ class ChatMessageCreate(Model):
     kind: Literal["ask", "answer"]
     text: str = Field(min_length=1, max_length=4000)
     spoken: bool = False
+    board: AnswerBoard | None = Field(default=None, exclude_if=lambda v: v is None,
+                                      description="v1.1, answer only: the figures it drew; the server drops it (and keeps "
+                                                  "the text) when its JSON is over ANSWER_BOARD_MAX_BYTES")

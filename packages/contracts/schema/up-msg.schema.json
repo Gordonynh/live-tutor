@@ -101,6 +101,12 @@
           "title": "Asr",
           "type": "string"
         },
+        "draw": {
+          "default": false,
+          "description": "v1.1: the page can show figures drawn in a live answer (live.fig); only then may the model draw (live@v4). Absent = it cannot (v1.0 pages): no live.fig is ever sent",
+          "title": "Draw",
+          "type": "boolean"
+        },
         "route": {
           "description": "audio route; v0.1 is always local",
           "enum": [

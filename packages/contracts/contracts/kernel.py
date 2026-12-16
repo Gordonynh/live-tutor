@@ -2,7 +2,8 @@
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
 docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4; v0.8 (handoff
 docs/handoff/V08-0.md): ``PlaneScene`` (``plane2d``), the plot2d slider (``PlotScene.sliders``) and units on
-calc ``let`` / ``var`` / ``check`` lines.
+calc ``let`` / ``var`` / ``check`` lines; v1.1 (handoff docs/handoff/V11-0.md): ``PlaneScene.flat`` (``FlatDecl``), the
+plane statement of live answers that lays points of a solid figure flat (docs/V11-ARCH.md §3.4).
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
 kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
@@ -463,6 +464,30 @@ class NetDecl(Model):
     line: int
 
 
+class FlatDecl(Model):
+    """``flat F BDE [O …] [h=sqrt(2)]`` (v1.1, docs/V11-ARCH.md §3.4): the first statement of a ``fig Y plane2d`` block
+    drawn in a live answer, never in a prepared script. The points of the solid figure ``F`` laid flat in their true
+    shape: ``poly`` is a polygon of three or more of F's points, in order, coplanar and not collinear; ``extra`` are
+    single points in the same plane, drawn as points. The kernel maps them by an isometry computed from F's exact
+    coordinates (``poly[0]`` at the origin, ``poly[1]`` on the positive x axis, ``poly[2]`` in the upper half plane), so
+    lengths and angles equal those of the solid. The polygon is one ``poly`` item named by its vertex run (``BDE``);
+    its edges count as segments. A scene with ``flat`` has no ``pts``, no ``axes`` and no ``net``.
+
+    The parser fills ``solid``, ``poly``, ``extra``, ``given`` and ``line``; before calling the kernel the compiler
+    checks the points against the solid (``plane.flat_pts``) and fills ``coords`` (the solid's exact coordinates of
+    every point of ``poly`` and ``extra``, SymPy ``str()``, the solid's ``param`` names left as symbols), as for
+    ``NetDecl``. ``given`` binds those params to exact scalar expressions; a param the coordinates use must be given."""
+
+    solid: str = Field(description="name of the solid3d figure the points belong to, e.g. F")
+    poly: list[str] = Field(description='the polygon\'s vertices in order, at least three: ["B", "D", "E"]')
+    extra: list[str] = Field(default_factory=list, description='single points in the polygon\'s plane: ["O"]')
+    given: dict[str, str] = Field(default_factory=dict, description='param -> exact scalar expression: {"h": "sqrt(2)"}')
+    coords: dict[str, tuple[str, str, str]] = Field(default_factory=dict,
+                                                    description="exact 3D coordinates of every point of poly and extra, "
+                                                                "filled by the compiler")
+    line: int
+
+
 class PlaneScene(Model):
     """``fig P plane2d`` (v0.8; TEACH §20.3, OPS §19.3 as adapted in docs/V05-ARCH.md §2.3): an exact plane
     construction. Statements are evaluated in source order (``line``): a ``let`` may use a circle declared above it
@@ -481,6 +506,10 @@ class PlaneScene(Model):
     net: NetDecl | None = Field(default=None, exclude_if=_absent,
                                 description="2026-12: an unfolded chain of faces of a solid figure (its vertices are free "
                                             "points, its faces poly items); absent = none")
+    flat: FlatDecl | None = Field(default=None, exclude_if=_absent,
+                                  description="v1.1, live answers only: points of a solid figure laid flat in their true "
+                                              "shape (the scene's only points besides built ones); absent = none, and a "
+                                              "scene without it keeps its exact bytes")
     asks: list[AskDecl]
     proves: list[ProveDecl]
     checks: list[CheckDecl]

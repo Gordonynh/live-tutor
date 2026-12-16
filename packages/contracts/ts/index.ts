@@ -185,7 +185,8 @@ Kernel contracts: a scene (parsed model layer of a ``.bs`` fig block) in, ``Kern
 out. MVP-ARCH §4.1, §7 (WP1 / WP2 boundary); v0.2 kinds: docs/V02-ARCH.md §2; v0.3 kinds:
 docs/V03-ARCH.md §2; v0.5 kinds and the vet layer: docs/V05-ARCH.md §2.3, §2.4; v0.8 (handoff
 docs/handoff/V08-0.md): ``PlaneScene`` (``plane2d``), the plot2d slider (``PlotScene.sliders``) and units on
-calc ``let`` / ``var`` / ``check`` lines.
+calc ``let`` / ``var`` / ``check`` lines; v1.1 (handoff docs/handoff/V11-0.md): ``PlaneScene.flat`` (``FlatDecl``), the
+plane statement of live answers that lays points of a solid figure flat (docs/V11-ARCH.md §3.4).
 
 One scene class per figure kind, told apart by ``kind``: ``Scene`` (``solid3d``, v0.1; the name is
 kept), ``PlotScene`` (``plot2d``), ``ChemScene`` (``chem``), ``PedScene`` (``pedigree``),
@@ -230,6 +231,12 @@ v1.0 (docs/V10-ARCH.md §8.2; handoff docs/handoff/V10-0.md): three optional fie
 ``greet.learner`` (the page's current learner id) and ``greet.chat`` (the chat session the lesson was opened from, to
 find the question), ``pos.rate`` (the playback rate, for the play summary). Absent: the default learner, no question;
 a v0.9 page keeps working and its frames keep their bytes.
+
+v1.1 (docs/V11-ARCH.md §6; handoff docs/handoff/V11-0.md): drawing in live answers. Up ``ClientCaps.draw`` (the page
+can show figures drawn in an answer; absent = it cannot, and the server keeps the v1.0 answers); down ``live.fig``
+(``LiveFig``): a new figure drawn in the answer (``fig``) or what the answer added to a lesson figure (``add``:
+``SolidAdd`` / ``PlaneAdd``), sent before the first sentence that uses it. A v1.0 page never sends ``caps.draw``, so
+it never gets ``live.fig`` and sees the v1.0 sequence of messages.
 */
 
 /*
@@ -241,6 +248,10 @@ v0.6 (docs/V05-ARCH.md §3.5, §7.3; handoff docs/handoff/V06-A.md): the prep ev
 ``stanza.ready`` (``StanzaReady``), sent while the lesson is still being prepared; ``GET /api/lessons/{id}`` and
 every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`` / ``Poll.reveal`` removed;
 ``GET /api/lessons/{id}/speed/{x}`` returns the ``Lesson`` voiced for speed x (404 when there is none).
+
+v1.1 (docs/V11-ARCH.md §7; handoff docs/handoff/V11-0.md): an answer that drew figures is saved with a static board
+(``AnswerBoard``) in ``ChatMessageCreate.board`` and read back in ``ChatMessage.board``; absent otherwise, so a
+message without it keeps its v1.0 bytes.
 */
 
 /*
@@ -448,7 +459,7 @@ export type MemoryOp = MemoryAdd | MemoryEdit | MemoryDelete;
 
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout | CapsUpdate | UtterOpen | UtterClose;
 
-export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed;
+export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed | LiveFig;
 
 /** A playback adjustment the tutor made or suggests (§5.3), shown with its reason and a switch. */
 export interface Adjustment {
@@ -495,6 +506,26 @@ export interface AnchorLine {
   conf: number;
   quad: Quad;
   chars: AnchorChar[];
+}
+
+/**
+ * v1.1: the static board of one live answer that drew figures (docs/V11-ARCH.md §7), stored with the answer
+ * message (``board_json``) and drawn as a card under it in the thread. No question text, no audio.
+ */
+export interface AnswerBoard {
+  v: 1;
+  /** figure name -> figure ("Y", "F"); only the figures the answer drew */
+  figs: Record<string, AnswerFig>;
+}
+
+/** v1.1: one figure a live answer drew, as it stood when the answer ended. */
+export interface AnswerFig {
+  /** the figure: the new one whole, or the page's copy of the lesson figure (labels of unanswered polls removed) with the answer's additions merged in */
+  fig: AnyFig;
+  /** the lesson figure the answer drew on (the key of this entry); null for the new figure Y */
+  base: string | null;
+  /** every fig.* op of the answer on this figure (show / pulse / mark / meas), in order; the thread draws them all at progress 1 */
+  ops: (OpFigShow | OpFigPulse | OpFigMark | OpFigMeas)[];
 }
 
 /** A question from the student: final Web Speech transcript, or typed text. */
@@ -646,6 +677,8 @@ export interface ChatMessage {
   lesson_id?: string | null;
   spoken?: boolean;
   created_at: number;
+  /** v1.1, answer only: the figures it drew; absent = none */
+  board?: AnswerBoard | null;
 }
 
 /**
@@ -657,6 +690,8 @@ export interface ChatMessageCreate {
   kind: "ask" | "answer";
   text: string;
   spoken?: boolean;
+  /** v1.1, answer only: the figures it drew; the server drops it (and keeps the text) when its JSON is over ANSWER_BOARD_MAX_BYTES */
+  board?: AnswerBoard | null;
 }
 
 /**
@@ -827,6 +862,8 @@ export interface ClientCaps {
   vad: "silero" | "rms" | "none";
   /** v0.8: stream = the page can play a live answer's audio as binary frames (ring buffer); the server streams only then (ready.stream.tts). Absent = whole-sentence audio files only (v0.7 pages) */
   tts?: "stream" | null;
+  /** v1.1: the page can show figures drawn in a live answer (live.fig); only then may the model draw (live@v4). Absent = it cannot (v1.0 pages): no live.fig is ever sent */
+  draw?: boolean;
 }
 
 /** Create / update a connection (``POST /api/settings/connections``, ``PUT …/{id}``). */
@@ -1322,6 +1359,34 @@ export interface FigTable {
 }
 
 /**
+ * ``flat F BDE [O …] [h=sqrt(2)]`` (v1.1, docs/V11-ARCH.md §3.4): the first statement of a ``fig Y plane2d`` block
+ * drawn in a live answer, never in a prepared script. The points of the solid figure ``F`` laid flat in their true
+ * shape: ``poly`` is a polygon of three or more of F's points, in order, coplanar and not collinear; ``extra`` are
+ * single points in the same plane, drawn as points. The kernel maps them by an isometry computed from F's exact
+ * coordinates (``poly[0]`` at the origin, ``poly[1]`` on the positive x axis, ``poly[2]`` in the upper half plane), so
+ * lengths and angles equal those of the solid. The polygon is one ``poly`` item named by its vertex run (``BDE``);
+ * its edges count as segments. A scene with ``flat`` has no ``pts``, no ``axes`` and no ``net``.
+ *
+ * The parser fills ``solid``, ``poly``, ``extra``, ``given`` and ``line``; before calling the kernel the compiler
+ * checks the points against the solid (``plane.flat_pts``) and fills ``coords`` (the solid's exact coordinates of
+ * every point of ``poly`` and ``extra``, SymPy ``str()``, the solid's ``param`` names left as symbols), as for
+ * ``NetDecl``. ``given`` binds those params to exact scalar expressions; a param the coordinates use must be given.
+ */
+export interface FlatDecl {
+  /** name of the solid3d figure the points belong to, e.g. F */
+  solid: string;
+  /** the polygon's vertices in order, at least three: ["B", "D", "E"] */
+  poly: string[];
+  /** single points in the polygon's plane: ["O"] */
+  extra?: string[];
+  /** param -> exact scalar expression: {"h": "sqrt(2)"} */
+  given?: Record<string, string>;
+  /** exact 3D coordinates of every point of poly and extra, filled by the compiler */
+  coords?: Record<string, [string, string, string]>;
+  line: number;
+}
+
+/**
  * ``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as
  * ``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``). In a calc block (v0.5):
  * ``func a(n) = 2 + 3*(n - 1)``, always a scalar expression.
@@ -1755,6 +1820,24 @@ export interface LineSetDecl {
   /** span: [ or ] → true; null for from */
   closed: [boolean, boolean] | null;
   line: number;
+}
+
+/**
+ * v1.1 ``live.fig``: a figure of a live answer, sent through the same queue as the sentences and before the
+ * first ``live.utt`` that uses it. Exactly one of ``fig`` (a new figure, the whole of it) and ``add`` (additions to a
+ * lesson figure) is set. Idempotent by ``(turn, name)``: a second one replaces the first. The page drops one whose
+ * turn is lower than the current one, and drops all of them when the answer ends or is cancelled.
+ */
+export interface LiveFig {
+  t: "live.fig";
+  /** the turn of the answer (ruling.turn, as live.utt.turn); filled by the session */
+  turn?: number | null;
+  /** "Y" for the new figure, or the name of the lesson figure the answer drew on ("F") */
+  name: string;
+  /** new figure: the whole figure (solid3d or plane2d); absent with add */
+  fig?: AnyFig | null;
+  /** drawing on a lesson figure: the new entities only; absent with fig */
+  add?: SolidAdd | PlaneAdd | null;
 }
 
 /**
@@ -2698,6 +2781,18 @@ export interface PicGen {
 }
 
 /**
+ * v1.1: what a live answer added to a ``plane2d`` figure of the lesson: only new points and new items, in the
+ * figure's own box (its ``w``, ``h``, ``scale`` and ``window`` are unchanged).
+ */
+export interface PlaneAdd {
+  kind: "plane2d";
+  /** new points */
+  pts: Record<string, PlanePoint>;
+  /** new items, in declaration order */
+  items: Record<string, PlaneItem>;
+}
+
+/**
  * ``fig P plane2d`` (v0.8, TEACH §20.3, OPS §19.3). One coordinate system for the whole construction: the maths
  * window (every point, the circles and the curve parts inside it, plus a margin) is scaled by one factor into at
  * most 520 × 360 board px; the scale is quantised to 0.01 and coordinates to 0.1 so the result is deterministic.
@@ -2836,6 +2931,8 @@ export interface PlaneScene {
   items: PlaneItemDecl[];
   /** 2026-12: an unfolded chain of faces of a solid figure (its vertices are free points, its faces poly items); absent = none */
   net?: NetDecl | null;
+  /** v1.1, live answers only: points of a solid figure laid flat in their true shape (the scene's only points besides built ones); absent = none, and a scene without it keeps its exact bytes */
+  flat?: FlatDecl | null;
   asks: AskDecl[];
   proves: ProveDecl[];
   checks: CheckDecl[];
@@ -3783,6 +3880,19 @@ export interface SliderDecl {
   /** the value the lesson is taught at (`= <value>` at the end of the line); absent = lo */
   default?: string | null;
   line: number;
+}
+
+/**
+ * v1.1: what a live answer added to a ``solid3d`` figure of the lesson: only new points and new segments. The
+ * lesson's points, faces, camera and segments are unchanged (the server checked that every old point kept its
+ * coordinates); the page merges this into its own copy of the figure for the answer only.
+ */
+export interface SolidAdd {
+  kind: "solid3d";
+  /** new points, in the coordinates of the lesson's figure */
+  pts: Record<string, Vec3>;
+  /** new segments: name -> [point, point] */
+  segs: Record<string, [string, string]>;
 }
 
 /**

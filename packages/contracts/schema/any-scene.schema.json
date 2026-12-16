@@ -656,6 +656,73 @@
       "title": "FactForm",
       "type": "object"
     },
+    "FlatDecl": {
+      "additionalProperties": false,
+      "description": "``flat F BDE [O …] [h=sqrt(2)]`` (v1.1, docs/V11-ARCH.md §3.4): the first statement of a ``fig Y plane2d`` block\ndrawn in a live answer, never in a prepared script. The points of the solid figure ``F`` laid flat in their true\nshape: ``poly`` is a polygon of three or more of F's points, in order, coplanar and not collinear; ``extra`` are\nsingle points in the same plane, drawn as points. The kernel maps them by an isometry computed from F's exact\ncoordinates (``poly[0]`` at the origin, ``poly[1]`` on the positive x axis, ``poly[2]`` in the upper half plane), so\nlengths and angles equal those of the solid. The polygon is one ``poly`` item named by its vertex run (``BDE``);\nits edges count as segments. A scene with ``flat`` has no ``pts``, no ``axes`` and no ``net``.\n\nThe parser fills ``solid``, ``poly``, ``extra``, ``given`` and ``line``; before calling the kernel the compiler\nchecks the points against the solid (``plane.flat_pts``) and fills ``coords`` (the solid's exact coordinates of\nevery point of ``poly`` and ``extra``, SymPy ``str()``, the solid's ``param`` names left as symbols), as for\n``NetDecl``. ``given`` binds those params to exact scalar expressions; a param the coordinates use must be given.",
+      "properties": {
+        "coords": {
+          "additionalProperties": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "description": "exact 3D coordinates of every point of poly and extra, filled by the compiler",
+          "title": "Coords",
+          "type": "object"
+        },
+        "extra": {
+          "description": "single points in the polygon's plane: [\"O\"]",
+          "items": {
+            "type": "string"
+          },
+          "title": "Extra",
+          "type": "array"
+        },
+        "given": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "param -> exact scalar expression: {\"h\": \"sqrt(2)\"}",
+          "title": "Given",
+          "type": "object"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "poly": {
+          "description": "the polygon's vertices in order, at least three: [\"B\", \"D\", \"E\"]",
+          "items": {
+            "type": "string"
+          },
+          "title": "Poly",
+          "type": "array"
+        },
+        "solid": {
+          "description": "name of the solid3d figure the points belong to, e.g. F",
+          "title": "Solid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "solid",
+        "poly",
+        "line"
+      ],
+      "title": "FlatDecl",
+      "type": "object"
+    },
     "FuncDecl": {
       "additionalProperties": false,
       "description": "``func f(x) = x^3 - 3*x + 1`` (``expr`` is the scalar expression, written back as\n``x**3-3*x+1``) or ``let g = deriv(f)`` (``expr`` is the ``Call``). In a calc block (v0.5):\n``func a(n) = 2 + 3*(n - 1)``, always a scalar expression.",
@@ -1478,6 +1545,18 @@
           },
           "title": "Checks",
           "type": "array"
+        },
+        "flat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlatDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.1, live answers only: points of a solid figure laid flat in their true shape (the scene's only points besides built ones); absent = none, and a scene without it keeps its exact bytes"
         },
         "items": {
           "items": {
