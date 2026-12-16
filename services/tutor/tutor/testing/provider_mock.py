@@ -55,7 +55,8 @@ Run by hand for the web page (non-default port, nothing else on it):
 (``tutor.testing.scenarios``) so the browser flow test can prepare and answer a new problem. Any
 scenario of ``tutor.testing.scenarios.SCENARIOS`` works (v0.5 adds ``series``, ``ineq``, …); a comma
 list serves several at once, each request going to the scenario whose problem it quotes, so one mock
-runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``).
+runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``; v1.1's ``v11-draw.spec.ts`` also wants
+``live_draw``, ``tutor.testing.scenarios_v11``, so ``cube,series,live_draw`` serves them all).
 """
 
 from __future__ import annotations
@@ -357,6 +358,23 @@ def make_app(cfg: MockConfig) -> FastAPI:
     async def calls():
         """Method and path of every request so far (a browser test asserts which APIs were used)."""
         return [{"method": e["method"], "path": e["path"], "auth_ok": e["auth_ok"]} for e in cfg.log]
+
+    @app.get("/_mock/prompts")
+    async def prompts():
+        """v1.1: the chat requests so far, each with the prompt it was rendered from when the system text names one in
+        full-width brackets (``（live@v4）`` → ``live@v4``) and its message count; no text (the browser test of
+        drawing in live answers asserts that a page without ``caps.draw`` is still asked with live@v3)."""
+        from .scenarios_v11 import messages
+
+        out = []
+        for e in cfg.log:
+            if not (e["path"].endswith("/v1/messages") or e["path"].endswith("/chat/completions")):
+                continue
+            body = e["body"] if isinstance(e["body"], dict) else {}
+            system, turns = messages(body)
+            m = re.search(r"（([a-z_]+@v\d+)）", system)
+            out.append({"path": e["path"], "prompt": m.group(1) if m else None, "messages": len(turns)})
+        return out
 
     # ------------------------------------------------------------------ Anthropic
 
@@ -880,6 +898,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m tutor.testing.provider_mock")
     ap.add_argument("--port", type=int, default=7871)
     from .scenarios import SCENARIOS, combined
+    from .scenarios_v11 import register as register_v11
+
+    register_v11(SCENARIOS)  # v1.1: live_draw (drawing in live answers on p01, apps/web/e2e/v11-draw.spec.ts)
 
     ap.add_argument("--scenario", metavar="NAME[,NAME…]",
                     help="scripted model answers and STT transcript (tutor.testing.scenarios): one of "
