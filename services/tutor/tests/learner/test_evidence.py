@@ -130,3 +130,15 @@ def test_page_filters_and_cursor(ldb):
         assert len(ev.page(conn, lid, topic="math.solid")[0]) == 5  # the id itself and its subtree
         assert len(ev.page(conn, lid, topic="math.sol")[0]) == 0
         assert [i.kind for i in ev.page(conn, lid, kind="ask", question=3)[0]] == ["ask"]
+
+
+def test_recap_stanzas_of_the_golden_lessons():
+    """The web page reads the recap stanzas off the titles the same way (``recapStanzas`` in
+    apps/web/src/lesson/SchemeRail.tsx, same table in its test): the scheme rail's 「已掌握，可跳过」 (v1.0 fix, §5.3)."""
+    from pathlib import Path
+
+    golden = Path(__file__).resolve().parents[4] / "fixtures" / "golden"
+    want = {"p01": [], "p03": [], "p06": [], "p08": ["b6"], "p09": ["b6"], "p10": ["b5"], "p11": ["b6"], "s08": []}
+    for name, ids in want.items():
+        lesson = Lesson.model_validate_json((golden / f"{name}.lesson.json").read_text())
+        assert sorted(k for k, v in ev.stanza_kinds(lesson).items() if v == "recap") == ids, name

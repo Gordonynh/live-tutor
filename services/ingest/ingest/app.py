@@ -36,6 +36,7 @@ from contracts import (CropResult, LayoutRequest, MaterialCreated, MaterialDetai
                        RasterRequest, RasterResult, SplitPlan, SplitQuestion, SplitRequest)
 from contracts.library import SplitEditApply
 
+from . import accesslog
 from . import edit as editor
 from . import index as indexer
 from . import paper
@@ -54,6 +55,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="live-tutor-ingest", lifespan=lifespan)
+accesslog.install()  # request lines without query strings (V10-ARCH §15)
 
 
 def store() -> Store:

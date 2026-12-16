@@ -6,8 +6,9 @@
 | GET    | /api/learners/{lid}/topics?subject               | TopicStat[]                             |
 | GET    | /api/learners/{lid}/recommend?limit=3            | Recommendation[] (empty on cold start)  |
 | GET    | /api/learners/{lid}/primer?lesson_id&question_id | Primer, or 204 when there is nothing    |
+| GET    | /api/learners/{lid}/lesson-mastery?lesson_id&question_id | LessonMastery (empty lists: no marker) |
 
-Errors (``detail = {reason, message}``): 404 ``no_learner``. All four only read (a stale learner's stats are rebuilt
+Errors (``detail = {reason, message}``): 404 ``no_learner``. All of them only read (a stale learner's stats are rebuilt
 first, ``stats.ensure_fresh``).
 
 ``build_stats_router(mount)`` is the factory WP10-A's ``tutor.learner.api.mount_extras`` calls with its
@@ -23,11 +24,12 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from contracts.learner import LearnerOverview, Primer, Recommendation, TopicStat
+from contracts.learner import LearnerOverview, LessonMastery, Primer, Recommendation, TopicStat
 from contracts.library import Cost
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from . import stats
+from .primer import lesson_mastery
 from .primer import primer as make_primer
 from .recommend import recommend as make_recommendations
 
@@ -94,6 +96,13 @@ def stats_router(db: Any, *, library: Any = None, per_lesson: Callable[[], Cost 
             known(conn, lid)
             card = make_primer(conn, library, lid, question_id=question_id, lesson_id=lesson_id, now=clock())
         return Response(status_code=204) if card is None else card
+
+    @router.get("/{lid}/lesson-mastery", response_model=LessonMastery)
+    def mastery(lid: str, lesson_id: str | None = None, question_id: int | None = None) -> LessonMastery:
+        """v1.0 fix (§5.3): the scheme rail's 「已掌握，可跳过」 marker on the recap stanzas."""
+        with db.connect() as conn:
+            known(conn, lid)
+            return lesson_mastery(conn, library, lid, question_id=question_id, lesson_id=lesson_id, now=clock())
 
     return router
 

@@ -10,6 +10,7 @@ from typing import Callable
 
 from fastapi import FastAPI
 
+from . import accesslog
 from .api import build_router
 from .guard import LocalOnly
 from .learner import DB_NAME as LEARNER_DB, LearnerDB
@@ -67,6 +68,7 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
                ingest: IngestClient | None = None) -> FastAPI:
     """``ingest``: the client of ingest's page-level routes for the question library (tests pass a fake)."""
     settings = settings or load_settings()
+    accesslog.install()  # uvicorn's request lines without query strings: search words travel there (V10-ARCH §15)
     hub = ProviderHub.from_settings(settings)  # v0.4 provider layer (docs/V04-ARCH.md §2)
     clips = SessionClips()  # v0.4: audio of live model answers, in memory
     get_deps = get_deps or cache(lambda: default_deps(settings, hub=hub))

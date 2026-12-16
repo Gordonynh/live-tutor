@@ -3,6 +3,8 @@
 //    template on the server); not voiced; shown only when the server has something to say; can be closed.
 //  - `SelfRate`: at the end of the lesson, 「听懂了」 / 「还不太懂」 write a `self` evidence; nothing asks again when the
 //    learner does not click.
+//  - `useLessonMastered`: v1.0 fix (§5.3), whether every topic of the lesson's question is mastered (`GET
+//    …/lesson-mastery`), for the scheme rail's 「已掌握，可跳过」; false without a learner, data or a single question.
 import { useEffect, useState } from 'react';
 import type { SelfValue } from '@lt/contracts';
 import { learnersApi, readLearnerId } from './api';
@@ -38,6 +40,26 @@ export function PrimerCard({ lessonId, questionId = null }: { lessonId: string; 
       </button>
     </aside>
   );
+}
+
+/** True when the learner has mastered every graded topic of the lesson's question; false until known, on any error,
+ * without a learner id and for the golden demo lessons. Asked once per lesson id. */
+export function useLessonMastered(lessonId: string, questionId: number | null = null): boolean {
+  const [mastered, setMastered] = useState(false);
+  useEffect(() => {
+    setMastered(false);
+    const lid = readLearnerId();
+    if (!lid || !lessonId || lessonId.startsWith('golden-')) return;
+    let dead = false;
+    learnersApi
+      .lessonMastery(lid, { lesson_id: lessonId, question_id: questionId })
+      .then((m) => !dead && setMastered(m.all_mastered === true && (m.topics?.length ?? 0) > 0))
+      .catch(() => !dead && setMastered(false));
+    return () => {
+      dead = true;
+    };
+  }, [lessonId, questionId]);
+  return mastered;
 }
 
 const CHOICES: [SelfValue, string][] = [

@@ -3,6 +3,10 @@
 // played is highlighted, earlier ones are ticked, and every stanza is a button that jumps there.
 // Progress is not a message of its own: it is the stanza of the playing position (glossary §1).
 //
+// v1.0 fix (docs/V10-ARCH.md §5.3): when every topic of the lesson's question is mastered by the learner (`mastered`,
+// from `GET /api/learners/{id}/lesson-mastery`), the recap stanzas get a quiet 「已掌握，可跳过」. Nothing is skipped and
+// the stanza still plays when clicked; without learner data there is no marker.
+//
 // Only model-written lessons carry a scheme (v0.5 writes one for every model-written lesson, both
 // tiers); the replayed hand-written lessons have neither `aim` nor briefs and keep the header buttons only.
 import { useEffect, useRef } from 'react';
@@ -14,6 +18,26 @@ export function hasScheme(lesson: Lesson | null): boolean {
 }
 
 export type PartState = 'done' | 'on' | 'todo';
+
+// The scheme kinds read off a stanza's title, in the order the tutor reads them (`tutor/learner/evidence.py`
+// `stanza_kinds`): the first group with a word in the title decides, `b0` is the reading.
+const KIND_WORDS: [string, string[]][] = [
+  ['read', ['读题', '审题']],
+  ['idea', ['思路', '分析']],
+  ['verify', ['检验', '验证']],
+  ['recap', ['小结', '总结', '回顾']],
+];
+
+/** Ids of the lesson's recap stanzas (小结 / 总结 / 回顾), the ones §5.3 marks when the topics are mastered. */
+export function recapStanzas(lesson: Lesson): Set<string> {
+  const out = new Set<string>();
+  for (const s of lesson.stanzas) {
+    if (s.id === 'b0') continue;
+    const kind = KIND_WORDS.find(([, words]) => words.some((w) => (s.title ?? '').includes(w)))?.[0];
+    if (kind === 'recap') out.add(s.id);
+  }
+  return out;
+}
 
 /**
  * Each stanza's state for the playing stanza `current` (null: before the first one). After the last
@@ -48,6 +72,8 @@ const CSS = `
 .scheme-rail .on .brief { -webkit-line-clamp: 2; }
 .scheme-rail .done .brief { color: #a7adba; }
 .scheme-rail .on .brief { color: var(--ink); opacity: 0.8; }
+/* v1.0 §5.3: quiet, after the title; the stanza still plays */
+.scheme-rail .mastered { margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11.5px; font-weight: 400; color: var(--muted); background: rgba(31, 42, 68, 0.05); white-space: nowrap; }
 `;
 
 const TICK = (
@@ -58,9 +84,23 @@ const TICK = (
 
 const STATE_TEXT: Record<PartState, string> = { done: '已讲过', on: '正在讲', todo: '还没讲' };
 
-export function SchemeRail({ lesson, current, ended, onJump }: { lesson: Lesson; current: string | null; ended: boolean; onJump: (stanzaId: string) => void }) {
+export function SchemeRail({
+  lesson,
+  current,
+  ended,
+  onJump,
+  mastered = false,
+}: {
+  lesson: Lesson;
+  current: string | null;
+  ended: boolean;
+  onJump: (stanzaId: string) => void;
+  /** every topic of the lesson's question is mastered: mark the recap stanzas */
+  mastered?: boolean;
+}) {
   const listRef = useRef<HTMLOListElement>(null);
   const states = partStates(lesson, current, ended);
+  const skippable = mastered ? recapStanzas(lesson) : null;
   const at = states.indexOf('on');
   const n = lesson.stanzas.length;
 
@@ -92,11 +132,24 @@ export function SchemeRail({ lesson, current, ended, onJump }: { lesson: Lesson;
         {lesson.stanzas.map((s, i) => {
           const st = states[i]!;
           const reached = states[i + 1] !== undefined && states[i + 1] !== 'todo';
+          const skip = !!skippable?.has(s.id);
           return (
             <li key={s.id} className={`${st}${reached ? ' reached' : ''}`} data-stanza={s.id} data-state={st}>
-              <button className={st} onClick={() => onJump(s.id)} aria-current={st === 'on' ? 'step' : undefined} title={`${STATE_TEXT[st]} · 点一下跳到这一段`}>
+              <button
+                className={st}
+                onClick={() => onJump(s.id)}
+                aria-current={st === 'on' ? 'step' : undefined}
+                title={`${STATE_TEXT[st]}${skip ? ' · 这节课的考点你已掌握，这一段可以跳过' : ''} · 点一下跳到这一段`}
+              >
                 <span className="dot">{st === 'done' && TICK}</span>
-                <span className="title">{s.title}</span>
+                <span className="title">
+                  {s.title}
+                  {skip && (
+                    <span className="mastered" data-testid="scheme-mastered">
+                      已掌握，可跳过
+                    </span>
+                  )}
+                </span>
                 {s.brief && <span className="brief">{s.brief}</span>}
               </button>
             </li>

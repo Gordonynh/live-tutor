@@ -1702,6 +1702,24 @@ export interface LessonCreated {
 }
 
 /**
+ * ``GET /api/learners/{lid}/lesson-mastery?lesson_id&question_id`` (v1.0 fix, §5.3): has the learner mastered what
+ * the lesson teaches? A lesson's stanzas carry no topics of their own; they all teach the question's topics (§3.4:
+ * the topics of the question, snapshotted like evidence). When every one of them is ``mastered``, the scheme rail
+ * marks the lesson's recap stanzas 「已掌握，可跳过」 (a quiet marker: nothing is skipped). Empty lists when the lesson
+ * has no single library question, the question no graded topic, or the learner no data.
+ */
+export interface LessonMastery {
+  /** the question the lesson was matched to; None when none */
+  question_id?: number | null;
+  /** the question's graded topics (weight >= 0.5) */
+  topics?: string[];
+  /** those of them in state mastered */
+  mastered?: string[];
+  /** topics is not empty and every one is mastered */
+  all_mastered?: boolean;
+}
+
+/**
  * The scheme of a model-written lesson (prompt scheme@v1, strict JSON; docs/V05-ARCH.md §3.2). The
  * checks that need the fact table (3–6 parts, every fact exists, every ask used, the five kinds of a solve
  * problem, a poll's answer not used before it) are done by the prep pipeline, not by this model.

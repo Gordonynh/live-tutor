@@ -8,7 +8,11 @@ question's topics and has not studied it.
     6 天前学过第 17 题（同考点）。
 
 The question is ``question_id``, else the one library question on ``lesson_id`` (none or several: no card).
-Evidence of the last ``CURRENT_S`` seconds is the lesson being opened and does not count as history."""
+Evidence of the last ``CURRENT_S`` seconds is the lesson being opened and does not count as history.
+
+``lesson_mastery`` (v1.0 fix, §5.3): whether every graded topic of the lesson's question is ``mastered``; the page then
+marks the recap stanzas of the scheme rail 「已掌握，可跳过」. The topics are the question's tags snapshotted the way
+evidence is (``evidence.snapshot``), so they are the ids the stats are kept under."""
 
 from __future__ import annotations
 
@@ -16,9 +20,10 @@ import sqlite3
 import time
 from typing import Any
 
-from contracts.learner import Primer
+from contracts.learner import LessonMastery, Primer
 
 from . import stats
+from .evidence import QuestionLookup
 from .retention import DAY
 
 MAX_TOPICS = 3
@@ -100,4 +105,22 @@ def primer(conn: sqlite3.Connection, store: Any, lid: str, *, question_id: int |
     return Primer(lines=lines[:4])
 
 
-__all__ = ["ago", "primer"]
+def lesson_mastery(conn: sqlite3.Connection, store: Any, lid: str, *, question_id: int | None = None,
+                   lesson_id: str | None = None, now: float | None = None) -> LessonMastery:
+    """``GET /lesson-mastery``. ``store``: the ``LibraryStore`` (None: empty). Never writes but a stale rebuild."""
+    now = time.time() if now is None else now
+    if store is None or (question_id is None and not lesson_id):
+        return LessonMastery()
+    info = QuestionLookup(store.db).find(question_id=question_id, lesson_id=lesson_id)
+    if info.question_id is None:
+        return LessonMastery()
+    topics = [t.topic_id for t in info.topics if t.weight >= stats.MASTERY_MIN_WEIGHT]
+    if not topics:
+        return LessonMastery(question_id=info.question_id)
+    stats.ensure_fresh(conn, lid, now=now)
+    mastered = [t for t in topics if (s := stats.topic_stat(conn, lid, t, now=now)) is not None and s.state == "mastered"]
+    return LessonMastery(question_id=info.question_id, topics=topics, mastered=mastered,
+                         all_mastered=len(mastered) == len(topics))
+
+
+__all__ = ["ago", "lesson_mastery", "primer"]

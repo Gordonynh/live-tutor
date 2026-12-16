@@ -22,7 +22,7 @@ import { qaCapture, type QaCapture } from './chat/qaCapture';
 import { hasPollVoice, type PageEvent, type PollVoice } from './voice/machine';
 import { readLearnerId } from './learner/api';
 import { pushPrefs, scaledWait } from './learner/prefs';
-import { PrimerCard, SelfRate } from './learner/Primer';
+import { PrimerCard, SelfRate, useLessonMastered } from './learner/Primer';
 import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBridge';
 
 type Load =
@@ -1181,6 +1181,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   const toSettings = load.phase === 'failed' && load.reason.startsWith('model_');
   // v0.5: model-written lessons carry a scheme (aim, briefs); replayed hand-written ones do not
   const withRail = hasScheme(lesson);
+  // v1.0 fix (§5.3): the learner has mastered the lesson's topics → the rail marks its recap stanzas (nothing skipped)
+  const mastered = useLessonMastered(id);
   const ended = state === 'ended' && !pollUi;
   const speedLocked = !ready;
 
@@ -1291,14 +1293,14 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         {embed ? (
           (lesson && withRail) || view.card !== 'none' ? (
             <section className="left">
-              {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
+              {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} mastered={mastered} />}
               {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
             </section>
           ) : null
         ) : (
           <section className="left">
             {/* v0.8 canvas: the outline and the chat; the problem itself is the first card on the board */}
-            {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} />}
+            {lesson && withRail && <SchemeRail lesson={lesson} current={railStanza} ended={state === 'ended'} onJump={(b) => playerRef.current?.seekStanza(b)} mastered={mastered} />}
             {view.card !== 'none' && <MicCard kind={view.card} onRetry={reopenMic} onClose={() => setCardClosed(true)} />}
             <div className="card chat">
               <div className="log" ref={logRef} role="log" aria-live="polite" aria-label="对话记录" data-testid="chat-log">

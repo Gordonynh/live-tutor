@@ -183,6 +183,7 @@ from .learner import (
     LearnerProfile,
     LearnerSettings,
     LearnerStyle,
+    LessonMastery,
     MemoryAdd,
     MemoryDelete,
     MemoryEdit,

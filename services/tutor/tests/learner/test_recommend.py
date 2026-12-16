@@ -299,3 +299,37 @@ def test_primer(ldb, lib):
     client = TestClient(app)
     assert client.get(f"/api/learners/{lid}/primer", params={"question_id": target}).json()["lines"] == card.lines
     assert client.get(f"/api/learners/{lid}/primer", params={"lesson_id": "nope"}).status_code == 204
+
+
+def test_lesson_mastery_for_the_scheme_rail(ldb, lib):
+    """v1.0 fix (§5.3): every graded topic of the lesson's question mastered → ``all_mastered`` (the page marks the
+    recap stanzas); one not mastered, a light tag only, no data, no single question → no marker."""
+    store, tags, _ = lib
+    lid = ldb.default_learner_id()
+    only = next(q for q, ts in tags.items() if {t for t, w in ts if w >= 0.5} == {MASTERED} and q % 3 == 1)  # ready
+    mixed = next(q for q, ts in tags.items() if {t for t, w in ts if w >= 0.5} == {MASTERED, WEAK})
+    light = next(q for q, ts in tags.items() if all(w < 0.5 for _, w in ts))
+    with store.db.connect() as lconn:
+        lesson = lconn.execute("SELECT lesson_id FROM questions WHERE id = ?", (only,)).fetchone()[0]
+    assert lesson
+    app = FastAPI()
+    app.include_router(stats_router(ldb, library=store, clock=lambda: NOW))
+    client = TestClient(app)
+    empty = client.get(f"/api/learners/{lid}/lesson-mastery", params={"lesson_id": lesson}).json()
+    assert empty == {"question_id": only, "topics": [MASTERED], "mastered": [], "all_mastered": False}  # no data
+    with ldb.connect() as conn:
+        history(conn, lid, tags)
+    got = client.get(f"/api/learners/{lid}/lesson-mastery", params={"lesson_id": lesson}).json()
+    assert got == {"question_id": only, "topics": [MASTERED], "mastered": [MASTERED], "all_mastered": True}
+    part = client.get(f"/api/learners/{lid}/lesson-mastery", params={"question_id": mixed}).json()
+    assert part["mastered"] == [MASTERED] and set(part["topics"]) == {MASTERED, WEAK} and not part["all_mastered"]
+    thin = client.get(f"/api/learners/{lid}/lesson-mastery", params={"question_id": light}).json()
+    assert thin == {"question_id": light, "topics": [], "mastered": [], "all_mastered": False}
+    for params in ({"lesson_id": "nope"}, {}):
+        assert client.get(f"/api/learners/{lid}/lesson-mastery", params=params).json() == {
+            "question_id": None, "topics": [], "mastered": [], "all_mastered": False}
+    bare = FastAPI()
+    bare.include_router(stats_router(ldb, library=None, clock=lambda: NOW))
+    assert TestClient(bare).get(f"/api/learners/{lid}/lesson-mastery", params={"question_id": only}).json()[
+        "all_mastered"] is False
+    assert client.get("/api/learners/lr000000000000/lesson-mastery").status_code == 404

@@ -440,6 +440,19 @@ class Primer(Model):
     lines: list[str] = Field(min_length=1, max_length=4)
 
 
+class LessonMastery(Model):
+    """``GET /api/learners/{lid}/lesson-mastery?lesson_id&question_id`` (v1.0 fix, §5.3): has the learner mastered what
+    the lesson teaches? A lesson's stanzas carry no topics of their own; they all teach the question's topics (§3.4:
+    the topics of the question, snapshotted like evidence). When every one of them is ``mastered``, the scheme rail
+    marks the lesson's recap stanzas 「已掌握，可跳过」 (a quiet marker: nothing is skipped). Empty lists when the lesson
+    has no single library question, the question no graded topic, or the learner no data."""
+
+    question_id: int | None = Field(None, description="the question the lesson was matched to; None when none")
+    topics: list[str] = Field(default_factory=list, description="the question's graded topics (weight >= 0.5)")
+    mastered: list[str] = Field(default_factory=list, description="those of them in state mastered")
+    all_mastered: bool = Field(False, description="topics is not empty and every one is mastered")
+
+
 class OverviewCounts(Model):
     evidence: int = Field(0, ge=0)
     questions: int = Field(0, ge=0, description="questions studied")

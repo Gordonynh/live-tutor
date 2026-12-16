@@ -24,6 +24,7 @@ import type {
   LearnerStyle,
   LearnerOverview,
   LearnerPatch,
+  LessonMastery,
   MemoryEntry,
   Primer,
   QuestionOpen,
@@ -185,6 +186,9 @@ export const learnersApi = {
   /** the pre-lesson card; null when there is nothing to say (204) */
   primer: (lid: string, q: { lesson_id?: string | null; question_id?: number | null }): Promise<Primer | null> =>
     call<Primer | undefined>(at(lid, `/primer${qs({ lesson_id: q.lesson_id, question_id: q.question_id })}`)).then((p) => (p && p.lines?.length ? p : null)),
+  /** v1.0 fix (§5.3): are all the lesson's topics mastered? (the scheme rail's 「已掌握，可跳过」 on the recap stanzas) */
+  lessonMastery: (lid: string, q: { lesson_id?: string | null; question_id?: number | null }): Promise<LessonMastery> =>
+    call<LessonMastery>(at(lid, `/lesson-mastery${qs({ lesson_id: q.lesson_id, question_id: q.question_id })}`)),
 
   exportUrl: (lid: string, format: 'json' | 'md' = 'json'): string => at(lid, format === 'md' ? '/export?format=md' : '/export'),
   importInto: (lid: string, data: LearnerExport): Promise<Learner> => call<Learner>(at(lid, '/import'), json('POST', data)),

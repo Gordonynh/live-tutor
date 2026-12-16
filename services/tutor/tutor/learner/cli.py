@@ -3,14 +3,17 @@
     python -m tutor.learner rebuild                 # every learner's topic stats and rule entries, from the evidence
     python -m tutor.learner rebuild --learner ID    # one learner
     python -m tutor.learner stats [--learner ID]    # counts per learner: evidence, topics, graded, states, entries
+    python -m tutor.learner reindex [--learner ID]  # §3.4: relabel the evidence with the library's current topic tags
+                                                    # (after questions were re-tagged), then rebuild the stats
     python -m tutor.learner consolidate [--learner ID] [--estimate]
                                                     # v1.0 §6: one model consolidation of the memory entries (the
                                                     # ``task`` model of data/settings; billed), or only its estimate
 
 ``--data-dir`` points at another data directory (default: the tutor's, ``LT_DATA_DIR`` or ``./data``). Output is
 ``name value`` lines with ids and numbers only: no topic names, no words, no entry text. ``rebuild`` may run while
-tutor is up (one transaction per learner, SQLite's lock and busy timeout). ``consolidate`` prints the estimate or the
-run's status, reason code and counts; it does not check for a live lesson in a running tutor (no sink here), and the
+tutor is up (one transaction per learner, SQLite's lock and busy timeout); so may ``reindex`` (``reindex.py``: rows
+whose question left the library keep their topics; a second run changes nothing). ``consolidate`` prints the
+estimate or the run's status, reason code and counts; it does not check for a live lesson in a running tutor (no sink here), and the
 tutor's own runs (``/consolidate``) are not seen, so do not run both at once.
 """
 
@@ -98,6 +101,8 @@ def main(argv: Sequence[str] | None = None, *, build: Callable[[LearnerDB, Path]
     rb.add_argument("--learner", help="only this learner id")
     st = sub.add_parser("stats", help="counts per learner")
     st.add_argument("--learner", help="only this learner id")
+    ri = sub.add_parser("reindex", help="relabel evidence with the library's current topic tags, then rebuild")
+    ri.add_argument("--learner", help="only this learner id")
     co = sub.add_parser("consolidate", help="one model consolidation of the memory entries (billed)")
     co.add_argument("--learner", help="this learner id (default: every learner)")
     co.add_argument("--estimate", action="store_true", help="only print what it would cost")
@@ -115,6 +120,16 @@ def main(argv: Sequence[str] | None = None, *, build: Callable[[LearnerDB, Path]
             print(f"learner {lid}")
             for k, v in consolidate(cons, lid, estimate_only=args.estimate).items():
                 print(f"  {k} {v}")
+        return 0
+    if args.cmd == "reindex":
+        from ..library.db import DB_NAME as LIBRARY_DB, LibraryDB
+        from .reindex import reindex
+
+        lib = data_dir / LIBRARY_DB
+        if not lib.is_file():
+            print("library none")
+        for k, v in reindex(db, LibraryDB(lib) if lib.is_file() else None, _learners(db, args.learner)).items():
+            print(f"{k} {v}")
         return 0
     if args.cmd == "rebuild":
         for k, v in rebuild(db, args.learner).items():
