@@ -83,7 +83,7 @@
 - [`docs/handoff/V07.md`](handoff/V07.md)：v0.7 联调结果、验收表（§9.3 的 1–8 与 §9.5）、回声仿真表、打断延迟、缺口，以及**真机外放回声测试要你做的事**；**与 V07-contracts、V07-A … V07-G 有出入时以它为准**。[`docs/AEC-RESULT.md`](AEC-RESULT.md)：外放实测的步骤和结果表（待填）。
 - [`docs/handoff/V08.md`](handoff/V08.md)：v0.8 联调结果、验收表（§9.4 与 §9.5）、实测数字（流式首音、plane2d、滑块、分页、量纲）、缺口和「v0.8 之后还剩什么」；**与 V08-0、V08-A … V08-I 有出入时以它为准**。
 - [`docs/handoff/CANVAS.md`](handoff/CANVAS.md)：v0.8 之后的画布板面（镜头怎么跟随、学生怎么拖和缩放、常数表）。[`docs/handoff/CHAT.md`](handoff/CHAT.md)：聊天式首页（会话侧栏、后台备课、课堂面板、`/api/sessions` 和 `data/sessions.db`）。
-- [`docs/V09-ARCH.md`](V09-ARCH.md)：v0.9 题库的规格（整卷导入与切题、题库与检索、批量备课队列、校对、模型辅助切题、答案对照）与 v0.9a、v0.9b 的落地状态（§15、§16）。[`docs/handoff/V09.md`](handoff/V09.md)：v0.9 整体的联调记录、规模实测和缺口；各包细节见 `docs/handoff/V09-0.md`、`V09-A.md` … `V09-K.md`（`V09-E0.md`、`V09-I0.md` 是 v0.9b、v0.9c 的契约）。
+- [`docs/V09-ARCH.md`](V09-ARCH.md)：v0.9 题库的规格（整卷导入与切题、题库与检索、批量备课队列、校对、模型辅助切题、答案对照）与 v0.9a、v0.9b、v0.9c 的落地状态（§15、§16、§17）。[`docs/handoff/V09.md`](handoff/V09.md)：v0.9 整体的联调记录、规模实测和缺口；各包细节见 `docs/handoff/V09-0.md`、`V09-A.md` … `V09-K.md`（`V09-E0.md`、`V09-I0.md` 是 v0.9b、v0.9c 的契约）。
 - [`docs/GITHUB-SURVEY.md`](GITHUB-SURVEY.md)：组件选型调研。
 
 ## 依赖与许可的变化

@@ -12,7 +12,7 @@
 - v0.8：右上角菜单里选颜色（跟随系统 / 浅色 / 深色，存在本机 `lt.pref.theme`）。带参数的函数图下面有滑块，拖动只在页面里换曲线（样例：`/?lesson=golden-s08`）。板面是可移动的画布：板书按栏往右排，镜头自动跟着写；拖动平移，ctrl/⌘ + 滚轮或触控板双指缩放，方向键平移、`+` / `-` 缩放、`0` 看全图；一动手就停止跟随，点「回到书写处」接着跟，「全图」看已写的全部。设置页「每件事用哪个模型」把 `tts` 指到 OpenAI 兼容的语音模型时，现场回答边合成边播（`&stream=0` 关掉，退回整句音频文件）；edge-tts 只出 MP3，仍是整句。设置页的「示意插图」开关缺省关。
 - 外放回声实测页：<http://127.0.0.1:5273/aec-test>（两台笔记本外放各测一遍，步骤和结果表在 [`docs/AEC-RESULT.md`](AEC-RESULT.md)；测出来之前 `vad` 不改默认）。
 - 在首页的输入框上传 `fixtures/golden/d1.png` … `d6.png`（照片 / PDF 按钮，或粘贴对应的题目文字），按回车或「开始备课」走一遍完整的备课流程：地址变成 `/?s=<会话 id>`，左栏多一个「备课中」的会话，会话里的课程卡片列出已经走过的备课步骤；这时可以去看别的会话或再发一道题，备好了左栏标「可以听了」、标签页标题前加 `(n)`，点卡片上的「开始听课」开讲。课堂开着时，输入框就是课堂的提问框，打字的问答存进会话。
-- 题库（v0.9）：左栏「新建」下面的「题库」，或直接开 <http://127.0.0.1:5273/library>（卷视图 `/library/<卷 id>`，`?q=<题 id>` 打开一道题的课堂面板，`?find=…` 是搜索与筛选，可以存书签）。拖进 `fixtures/papers/.gen/` 里生成的样卷（`scripts/py-ingest python fixtures/tools/make_papers.py`，见 [`fixtures/papers/README.md`](../fixtures/papers/README.md)）试导入；`s07-replay-math` 里有 p01 的原题，点开它走样例重放，不调模型。v0.9c：卷视图「校对切分」进校对模式（`←` `→` 换页，`J` `K` 换题，`M` 合并，`S` 拆开，`A` 标答案，`I` 忽略，`R` 涂掉，`⌘Z` 撤销，`Esc` 退出）；`s13-messy` 是故意编号混乱、低置信的样卷，用来试校对和模型辅助切题（模拟场景 `paper_split`、`paper_split_bad`）。有卷面答案的题备好课后，题库详情里显示「与卷面答案一致 / 不一致」（`questions.answer_check`，`tutor/library/answers.py`）。
+- 题库（v0.9）：左栏「新建」下面的「题库」，或直接开 <http://127.0.0.1:5273/library>（卷视图 `/library/<卷 id>`，`?q=<题 id>` 打开一道题的课堂面板，`?find=…` 是搜索与筛选，可以存书签）。拖进 `fixtures/papers/.gen/` 里生成的样卷（`scripts/py-ingest python fixtures/tools/make_papers.py`，见 [`fixtures/papers/README.md`](../fixtures/papers/README.md)）试导入；`s07-replay-math` 里有 p01 的原题，点开它走样例重放，不调模型。v0.9c：卷视图「校对切分」进校对模式（`←` `→` 换页，`J` `K` 换题，`↑` `↓` 选行（Shift 扩选），`M` 与下一题合并，`S` 从选中行拆开，`A` 标答案，`I` 忽略，`R` 拖框涂掉，`⌘Z` 撤销，`Esc` 退出；每个操作立刻存成一个修订，「保存」确认看过的页并退出；「让模型再切一次」要配 `vision` 模型）；`s13-messy` 是故意编号混乱、低置信的样卷，用来试校对和模型辅助切题（模拟场景 `paper_split`、`paper_split_bad`、`paper_tag`，见 `tutor/testing/scenarios_v09.py`）。有卷面答案的题备好课后，题目行上一致的打 ✓、不一致的标「与卷面答案不一致」，详情抽屉里同样显示（`questions.answer_check`，`tutor/library/answers.py`：以课的结论行为准）。
 - 上传别的题目：没有配置写课模型时，题目照常入库并显示，课程卡片显示「还没有接入大模型」和去设置页的链接；配置了以后由模型备课（卡片上显示第几步、第几轮修复）。只和样例差一个字母、一个数的题目也算别的题目（把 p05 的 `Aa` 改成 `aa`，答案就从 1/6 变成 1/3）：页面会说它和哪个样例很像、哪里不同，不会套用样例的讲解。
 
 ## 其他命令
@@ -20,14 +20,14 @@
 ```bash
 pnpm test                            # 名表检查 + 契约新鲜度 + 精确档金样（p01–p06 与 v0.6 时间基线逐字节比）+ p08/p09、p10/s08、p11 金样新鲜度 + 全部 pytest（两个环境，含 v0.5 的 12 道评测题）+ tsc + vitest
 scripts/py python scripts/check-names.py   # 只跑名表检查（见 docs/MVP-ARCH.md §11）
-pnpm test:e2e                        # Playwright（本机 Chrome），97 条（v0.8 的真栈用例要先 scripts/py tutor-prep p10 --tts silent、p11 同；v0.6 的验收 10 和 v0.7 的流式识别要先 scripts/py tutor-prep p03-poll --tts silent；v0.7 的假麦克风放 fixtures/audio 里本机 say 合成的成人语音，这些片段不入库，测试前自动在本机生成，只能在 macOS 上生成）；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series,live_draw（见下；v11-draw.spec.ts 要 live_draw），否则这些用例 skip
+pnpm test:e2e                        # Playwright（本机 Chrome），112 条（v0.8 的真栈用例要先 scripts/py tutor-prep p10 --tts silent、p11 同；v0.6 的验收 10 和 v0.7 的流式识别要先 scripts/py tutor-prep p03-poll --tts silent；v0.7 的假麦克风放 fixtures/audio 里本机 say 合成的成人语音，这些片段不入库，测试前自动在本机生成，只能在 macOS 上生成）；依赖后端的用例要先 pnpm dev 并备好六节课，模型流程（v04-flow.spec.ts、v05-general.spec.ts 的验收 10、settings.spec.ts 的真后端那条）还要先起协议模拟服务 --scenario cube,series,live_draw（见下；v11-draw.spec.ts 要 live_draw），否则这些用例 skip
 # 另起一套自己的栈跑 e2e（不碰开发用的 5273 / 7860 / 7862 和 data/）：临时数据目录 + 另外的端口
 #   LT_DATA_DIR=/tmp/lt-e2e LT_TTS=silent scripts/py-ingest uvicorn ingest.app:app --port 7962
 #   LT_DATA_DIR=/tmp/lt-e2e LT_TTS=silent LT_INGEST_URL=http://127.0.0.1:7962 scripts/py uvicorn tutor.app:app --port 7960
 #   LT_WEB_PORT=5373 LT_TUTOR_URL=http://127.0.0.1:7960 pnpm --filter web exec vite --bypass-lock
-#   LT_E2E_BASE_URL=http://127.0.0.1:5373 pnpm --filter web exec playwright test library library-b chat
+#   LT_E2E_BASE_URL=http://127.0.0.1:5373 pnpm --filter web exec playwright test library library-b library-review chat
 #   （要先 LT_DATA_DIR=/tmp/lt-e2e scripts/py tutor-prep p01 --tts silent 备好样例课，p02–p06 同）
-scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series,live_draw   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key；场景可以逗号连写，按题目原文分派（v0.5 的场景见 tutor/testing/scenarios_v05.py）
+scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,series,live_draw   # 协议模拟服务：同时扮演 Anthropic 和 OpenAI 兼容厂商，密钥只认 lt-mock-key；场景可以逗号连写，按题目原文分派（v0.5 的场景见 tutor/testing/scenarios_v05.py；v0.9c 的切题 / 打标场景 paper_split、paper_split_bad、paper_tag 按提示词分派，见 scenarios_v09.py）
 scripts/py python fixtures/tools/golden_check.py check      # 精确档回归：p01–p06 与 v0.6 时间基线逐字节相同；--mask-timing 去掉 Op.t / Op.dur 后与 v0.4 基线比（内容不变）；timing-diff 列出每个动作的时间变化
 scripts/py python fixtures/tools/vet_report.py run          # v0.5 评测：12 道通用档题过真实备课管道，统计已核验 / 未核验和讲稿里每个数的来路
 scripts/py python fixtures/tools/eval_run.py                # v0.8 评测：12 道题经 ProviderHub 对着进程内的 provider_mock 跑（--mock，缺省，进 CI）；--real 用你在设置页配的模型手动跑，结果写 .results/eval-<日期>.json（不入库），只有数字和原因码
