@@ -48,7 +48,9 @@ Caching (docs/handoff/CACHE.md):
 * **Lesson cache** (``lesson_key`` / ``reusable_lesson`` / ``remember_lesson``, used by ``POST /api/lessons``): a
   ready, complete lesson remembers the key it was made from (``<folder>/cache.json``): the problem (normalized text,
   or the material's file sha256), the digests of the writing prompts and the lesson_writer / vision models. The same
-  key again returns that lesson without any model call; ``force`` prepares it again.
+  key again returns that lesson without any model call; ``force`` prepares it again. v1.2 (docs/V12-ARCH.md §7): a
+  lesson written with exemplar lessons is remembered under the key with its picks (``exemplars``), the picks beside it;
+  a lookup recomputes that key from the stored picks (``stored_key``), never by retrieving again.
 * **Model answers** (``modelport.provider``): every model request is cached by its full content, so a prep whose
   fig / scheme requests are unchanged replays them and asks the model only from the first changed step.
 * **Step artifacts** (``harness.cache``, ``PrepDeps.step_cache``; harness only): the stanzas and qa branches that
@@ -421,11 +423,72 @@ def prompt_digests(names: tuple[str, ...] = CACHE_PROMPTS) -> dict[str, str]:
     return out
 
 
-def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None, engine: str = "legacy") -> str:
+def exemplar_basis(picks: Any) -> dict[str, Any] | None:
+    """``basis["exemplars"]`` of a lesson key (docs/V12-ARCH.md §7.1) from the picks ``[[step, lesson id, script
+    sha16], …]`` (fig, outline, stanza order, as ``exemplar_picks`` reads them): the newest ``exemplar.v*.md`` (id and
+    sha256[:16]) and the cut, read now; None without picks. The same dict as ``exemplars.retrieve.key_basis``."""
+    got = [[str(step), str(lid), str(sha)] for step, lid, sha in (picks or ())]
+    if not got:
+        return None
+    from .exemplars import retrieve
+
+    return {"prompt": retrieve.prompt_id(), "digest": retrieve.prompt_digest(), "cut": retrieve.CUT, "picks": got}
+
+
+def exemplar_picks(record: Any) -> list[list[str]]:
+    """The key picks of a meta.json ``exemplars`` record (§7.4): ``[[step, id, sha], …]`` by step (fig, outline,
+    stanza), each in rank order; [] for none or a record that is not one."""
+    picks = record.get("picks") if isinstance(record, dict) else None
+    if not isinstance(picks, dict):
+        return []
+    out: list[list[str]] = []
+    for step in ("fig", "outline", "stanza"):
+        for p in picks.get(step) or ():
+            if isinstance(p, dict) and isinstance(p.get("id"), str) and isinstance(p.get("sha"), str):
+                out.append([step, p["id"], p["sha"]])
+    return out
+
+
+def lesson_picks(folder: Path) -> list[list[str]]:
+    """The exemplar picks the package in ``folder`` was written with (its ``meta.json``); [] for none."""
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return exemplar_picks(meta.get("exemplars")) if isinstance(meta, dict) else []
+
+
+def stored_picks(folder: Path) -> list[list[str]]:
+    """The picks ``cache.json`` recorded with its key (``remember_lesson``); [] for none."""
+    try:
+        data = json.loads((folder / LESSON_CACHE_FILE).read_text(encoding="utf-8"))
+        picks = data.get("exemplars", {}).get("picks") if isinstance(data, dict) else None
+    except (OSError, ValueError, AttributeError):
+        return []
+    if not isinstance(picks, list):
+        return []
+    return [[str(x) for x in p] for p in picks if isinstance(p, list) and len(p) == 3]
+
+
+def stored_key(folder: Path, model: ModelPort, text: str | None, material_sha: str | None,
+               engine: str = "legacy") -> str | None:
+    """docs/V12-ARCH.md §7.2: the key of this request with the exemplar picks ``cache.json`` recorded (no retrieval:
+    the library may have changed since); None when the package recorded none. Equal to the stored ``key`` exactly
+    when the problem, the writing prompts (``exemplar.v*.md`` too), the models and the cut are those it was made
+    from."""
+    picks = stored_picks(folder)
+    if not picks:
+        return None
+    return lesson_key(model, text=text, material_sha=material_sha, engine=engine, exemplars=picks)
+
+
+def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None, engine: str = "legacy",
+               exemplars: Any = None) -> str:
     """What a lesson is made from: the problem (whitespace-normalized text; for a photo or PDF the sha256 of the
     file, which also covers a material id reused for other bytes), the writing prompts and the models bound to
     lesson_writer and vision; with the prep harness also its engine and prompts (legacy keys are unchanged).
-    Compiler or kernel changes are not in it: ``force`` re-prepares."""
+    Compiler or kernel changes are not in it: ``force`` re-prepares. v1.2 (§7.1): ``exemplars``, the picks
+    ``[[step, id, sha], …]`` the lesson was written with, add ``basis["exemplars"]``; None or [] is the v1.1 key."""
     vision = getattr(getattr(model, "provider", model), "label", None)
     harness = engine != "legacy"
     basis = {"text": " ".join((text or "").split()), "material": material_sha,
@@ -436,6 +499,9 @@ def lesson_key(model: ModelPort, *, text: str | None, material_sha: str | None, 
         from .harness import analyze  # step A runs or not, and on which task model (phase 2)
 
         basis["analyze"] = (analyze.task_model(model) or "writer") if analyze.enabled(model) else None
+    ex = exemplar_basis(exemplars)
+    if ex is not None:
+        basis["exemplars"] = ex
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -459,8 +525,9 @@ def forget_lesson(folder: Path) -> None:
     (folder / LESSON_CACHE_FILE).unlink(missing_ok=True)
 
 
-def remember_lesson(folder: Path, state: LessonState, key: str) -> bool:
-    """After a prep run: record ``key`` when it ended ready with a complete lesson."""
+def remember_lesson(folder: Path, state: LessonState, key: str, exemplars: Any = None) -> bool:
+    """After a prep run: record ``key`` when it ended ready with a complete lesson. ``exemplars``: the picks the key
+    was made with (§7.2), kept next to it so a lookup recomputes the key without retrieving again."""
     if state.status != "ready":
         return False
     lesson = state.lesson
@@ -471,7 +538,8 @@ def remember_lesson(folder: Path, state: LessonState, key: str) -> bool:
             return False
     if not complete_lesson(lesson):
         return False
-    _replace(folder / LESSON_CACHE_FILE, json.dumps({"key": key}))
+    picks = [[str(x) for x in p] for p in (exemplars or ())]
+    _replace(folder / LESSON_CACHE_FILE, json.dumps({"key": key, "exemplars": {"picks": picks}} if picks else {"key": key}))
     return True
 
 

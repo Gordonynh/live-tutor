@@ -19,6 +19,10 @@ What is new:
   gets the lesson id of every job that starts (the queue registers a chat job in its table with it).
 - A job can run with other playback speeds than the runner's (``speeds=``; the batch queue may leave them out). The
   choice is kept in ``job.json`` so a resumed job runs the same way.
+- v1.2 (docs/V12-ARCH.md §7.2): ``job.json`` keeps the base key (without exemplars) and the material's sha; a resumed
+  job retrieves again (deterministic, so the same picks). A job that ends ready is remembered under its final key,
+  the base key plus the exemplar picks its ``meta.json`` records, with the picks in ``cache.json``; ``cached``
+  accepts the base key or the key recomputed from those stored picks (``pipeline.stored_key``), never retrieving.
 
 Nothing here logs problem text.
 """
@@ -34,8 +38,8 @@ from typing import Callable, Literal
 
 from contracts import Lesson, LessonState, Notice, StanzaReady
 
-from .pipeline import (LESSON_CACHE_FILE, PrepDeps, forget_lesson, lesson_key, prepare, remember_lesson,
-                       reusable_lesson)
+from .pipeline import (LESSON_CACHE_FILE, PrepDeps, forget_lesson, lesson_key, lesson_picks, prepare,
+                       remember_lesson, reusable_lesson, stored_key)
 from .store import JOB_FILE, LESSON_ID, LessonStore
 from .tts import EXTRA_SPEEDS
 
@@ -150,27 +154,46 @@ class PrepRunner:
                                        speeds=tuple(self.speeds if speeds is None else speeds))
         return deps
 
-    async def cache_key(self, material_id: str | None, text: str | None) -> str | None:
-        """``pipeline.lesson_key`` of a request; None (no lesson cache this time) when the material cannot be read
-        now (the prep reports that) or the model wiring has no name."""
-        deps = self.get_deps()
-        sha: str | None = None
-        if material_id:
-            try:
-                sha = (await deps.materials.get(material_id)).index.sha256
-            except Exception:  # noqa: BLE001 - MaterialError and the like: no lesson cache this time
-                return None
+    async def _material_sha(self, material_id: str | None) -> tuple[bool, str | None]:
+        """(readable, the material file's sha256); (True, None) for a typed problem."""
+        if not material_id:
+            return True, None
         try:
-            return lesson_key(deps.model, text=text, material_sha=sha, engine=getattr(deps, "engine", "legacy"))
+            return True, (await self.get_deps().materials.get(material_id)).index.sha256
+        except Exception:  # noqa: BLE001 - MaterialError and the like: no lesson cache this time
+            return False, None
+
+    def _key(self, text: str | None, sha: str | None, exemplars: list | None = None) -> str | None:
+        deps = self.get_deps()
+        try:
+            return lesson_key(deps.model, text=text, material_sha=sha, engine=getattr(deps, "engine", "legacy"),
+                              exemplars=exemplars)
         except Exception:  # noqa: BLE001 - the cache is an optimization; the prep itself still runs
             log.exception("lesson cache key failed")
             return None
 
-    def cached(self, lesson_id: str, key: str) -> bool:
+    async def cache_key(self, material_id: str | None, text: str | None) -> str | None:
+        """``pipeline.lesson_key`` of a request (the base key: no exemplars); None (no lesson cache this time) when the
+        material cannot be read now (the prep reports that) or the model wiring has no name."""
+        ok, sha = await self._material_sha(material_id)
+        return self._key(text, sha) if ok else None
+
+    def cached(self, lesson_id: str, key: str, *, text: str | None = None, sha: str | None = None) -> bool:
+        """The ready package of ``lesson_id`` answers a request whose base key is ``key``: its ``cache.json`` holds
+        ``key``, or the key recomputed from the exemplar picks it recorded (``text`` / ``sha``: the request's)."""
         folder = self.store.dir / lesson_id
         state = self.store.get(lesson_id)
-        if state is None or state.status != "ready" or not reusable_lesson(folder, key):
+        if state is None or state.status != "ready":
             return False
+        if not reusable_lesson(folder, key):
+            deps = self.get_deps()
+            try:
+                again = stored_key(folder, deps.model, text, sha, getattr(deps, "engine", "legacy"))
+            except Exception:  # noqa: BLE001 - the cache is an optimization
+                log.exception("lesson cache key failed")
+                again = None
+            if again is None or not reusable_lesson(folder, again):
+                return False
         try:  # a hit counts as use for the TTL prune
             (folder / LESSON_CACHE_FILE).touch()
         except OSError:
@@ -183,27 +206,31 @@ class PrepRunner:
         handoff/CACHE.md; ``force`` skips it), or start a job."""
         if lesson_id in self.jobs:
             return "joined"
-        key = await self.cache_key(material_id, text)
+        ok, sha = await self._material_sha(material_id)
+        key = self._key(text, sha) if ok else None
         if lesson_id in self.jobs:  # another request started it while the key was being made
             return "joined"
-        if not force and key is not None and self.cached(lesson_id, key):
+        if not force and key is not None and self.cached(lesson_id, key, text=text, sha=sha):
             log.info("lesson %s: ready from the lesson cache", lesson_id)
             return "cached"
-        self.start(lesson_id, material_id, text, key=key, speeds=speeds)
+        self.start(lesson_id, material_id, text, key=key, speeds=speeds, sha=sha)
         return "started"
 
     # ---------------------------------------------------------------- jobs
 
     def start(self, lesson_id: str, material_id: str | None, text: str | None, run: int = 1, key: str | None = None,
-              speeds: tuple[float, ...] | None = None) -> None:
+              speeds: tuple[float, ...] | None = None, sha: str | None = None) -> None:
         """``run``: how many runs of this job did not end cleanly, counting this one until it does. ``key``: the
         lesson-cache key (``pipeline.lesson_key``), recorded when the run ends with a complete ready lesson.
-        ``speeds``: playback speeds to voice for this job (None = the runner's)."""
+        ``speeds``: playback speeds to voice for this job (None = the runner's). ``sha``: the material file's sha256
+        (the final key of a lesson written with exemplars is made from it)."""
         store = self.store
         folder = store.dir / lesson_id
 
         def remember(run: int) -> None:
             request: dict = {"material_id": material_id, "text": text, "run": run, "key": key}
+            if sha is not None:
+                request["sha"] = sha
             if speeds is not None:
                 request["speeds"] = list(speeds)
             (folder / JOB_FILE).write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
@@ -244,7 +271,7 @@ class PrepRunner:
                     if task.exception() is None:
                         state = task.result()
                         if key is not None:
-                            remember_lesson(folder, state, key)
+                            self._remember(folder, state, key, material_id, text, sha)
                         end = JobEnd(lesson_id, "ready" if state.status == "ready" else "failed", state)
             except OSError:  # the folder was swapped under us by a finishing write_package
                 pass
@@ -252,6 +279,21 @@ class PrepRunner:
 
         job.add_done_callback(done)
         self._call(self._start_cbs, lesson_id)
+
+    def _remember(self, folder, state: LessonState, key: str, material_id: str | None, text: str | None,
+                  sha: str | None) -> None:
+        """§7.2: a lesson written without exemplars under ``key`` (the base key); with exemplars under the key of its
+        picks (``meta.json``), the picks beside it. Not remembered when that key cannot be made (a resumed job of a
+        material whose sha it does not know)."""
+        if state.status != "ready":
+            return
+        picks = lesson_picks(folder)
+        if not picks:
+            remember_lesson(folder, state, key)
+            return
+        final = self._key(text, sha, picks) if (sha is not None or not material_id) else None
+        if final is not None:
+            remember_lesson(folder, state, final, picks)
 
     def _mark_cancelled(self, lesson_id: str, folder) -> None:
         state = LessonState(id=lesson_id, status="failed", reason=CANCELLED, message="已取消")
@@ -287,6 +329,7 @@ class PrepRunner:
                 request = json.loads(marker.read_text(encoding="utf-8"))
                 material_id, text, run = request.get("material_id"), request.get("text"), int(request.get("run", 1))
                 key = request.get("key") if isinstance(request.get("key"), str) else None
+                sha = request.get("sha") if isinstance(request.get("sha"), str) else None
                 raw_speeds = request.get("speeds")
                 speeds = tuple(float(x) for x in raw_speeds) if isinstance(raw_speeds, list) else None
             except (OSError, ValueError, TypeError, AttributeError):
@@ -302,7 +345,7 @@ class PrepRunner:
                     (marker.parent / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
                 continue
             log.info("resuming prep job %s (run %d)", lesson_id, run + 1)
-            self.start(lesson_id, material_id, text, run + 1, key, speeds)
+            self.start(lesson_id, material_id, text, run + 1, key, speeds, sha)
             started.append(lesson_id)
         return started
 
