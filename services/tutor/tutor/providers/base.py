@@ -40,6 +40,9 @@ REQUEST_ROLE: dict[str, Role] = {
     "review": "task",
     # v1.0 (docs/V10-ARCH.md §6.1): the optional memory consolidation, one small call per run
     "memory": "task",
+    # v0.9c (docs/V09-ARCH.md §3.6, §4.4): the model pass over a low-confidence page, and the optional topic tagging
+    "split": "vision",
+    "tag": "task",
 }
 
 # Retry policy copied from DeepTutor's LLMProvider: transient failures only, 1 / 2 / 4 s.

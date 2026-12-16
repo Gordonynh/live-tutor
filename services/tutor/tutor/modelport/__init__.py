@@ -28,8 +28,10 @@ class Msg(BaseModel):
 class ModelRequest(BaseModel):
     # v0.4 adds "vision" (read a problem image); the prep harness (docs/PREP-HARNESS.md §4.1) adds "analyze" and
     # "review", small calls served by the ``task`` provider role; v1.0 adds "memory" (the optional consolidation of
-    # learner memory, docs/V10-ARCH.md §6.1, also ``task``). Provider role: tutor.providers.REQUEST_ROLE.
-    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory"]
+    # learner memory, docs/V10-ARCH.md §6.1, also ``task``); v0.9c adds "split" (the model pass over a paper page,
+    # ``vision``) and "tag" (topic tagging, ``task``), docs/V09-ARCH.md §3.6, §4.4.
+    # Provider role: tutor.providers.REQUEST_ROLE.
+    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory", "split", "tag"]
     system: str
     messages: list[Msg]
     max_tokens: int = 4096

@@ -57,6 +57,8 @@ scenario of ``tutor.testing.scenarios.SCENARIOS`` works (v0.5 adds ``series``, `
 list serves several at once, each request going to the scenario whose problem it quotes, so one mock
 runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``; v1.1's ``v11-draw.spec.ts`` also wants
 ``live_draw``, ``tutor.testing.scenarios_v11``, so ``cube,series,live_draw`` serves them all).
+v0.9c adds ``paper_split``, ``paper_split_bad`` and ``paper_tag`` (``tutor.testing.scenarios_v09``: the model pass over
+a paper page and topic tagging), routed by their prompts' fixed phrases.
 """
 
 from __future__ import annotations
@@ -898,8 +900,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m tutor.testing.provider_mock")
     ap.add_argument("--port", type=int, default=7871)
     from .scenarios import SCENARIOS, combined
+    from .scenarios_v09 import register as register_v09
     from .scenarios_v11 import register as register_v11
 
+    register_v09(SCENARIOS)  # v0.9c: paper_split, paper_split_bad, paper_tag (split@v1 / tag@v1, library.assist)
     register_v11(SCENARIOS)  # v1.1: live_draw (drawing in live answers on p01, apps/web/e2e/v11-draw.spec.ts)
 
     ap.add_argument("--scenario", metavar="NAME[,NAME…]",

@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -171,6 +172,9 @@ class ImportRunner:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._busy = asyncio.Lock()
+        # v0.9c (WP9-J, docs/V09-ARCH.md §3.6): ``await assist(batch_id, paper_id)`` right after the first rule split,
+        # before cropping: the model pass over low-confidence pages (``library.assist.assist_hook``, set by the app)
+        self.assist: Callable[[str, str], Awaitable[Any]] | None = None
 
     # ---------------------------------------------------------------- files
 
@@ -491,8 +495,19 @@ class ImportRunner:
                 plan = plan.model_copy(update={"paper_id": pid})
             self.store.save_split(plan)
             log.info("paper %s split: %d question(s)", pid, len(plan.questions))
+            await self._assist(bid, pid)
         # 4. crop and store each question
         await self._store_questions(bid, pid, ords, crop=True)
+
+    async def _assist(self, bid: str, pid: str) -> None:
+        if self.assist is None:
+            return
+        try:
+            await self.assist(bid, pid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the rule split stays; the import goes on
+            log.warning("paper %s: model split pass failed (%s)", pid, type(e).__name__)
 
     def _maybe_title(self, pid: str, layout: PageLayout) -> None:
         titles = [ln.text.strip() for ln in layout.lines if ln.kind == "title" and ln.text.strip()]
