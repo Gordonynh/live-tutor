@@ -12,6 +12,14 @@ WP9-B; contracts in ``contracts.library``, handoff docs/handoff/V09-0.md and V09
     PATCH  /papers/{pid}                 PaperPatch → PaperSummary
     DELETE /papers/{pid}                 → 204 (questions go; lessons stay for the TTL; sessions lose question_id)
     GET    /papers/{pid}/pages/{n}       → image/webp
+    GET    /papers/{pid}/pages/{n}/lines → {page, w, h, lines: [{id, rect, kind, text}], figures: [{id, rect}]} (review)
+    GET    /papers/{pid}/split           → SplitPlan (v0.9c, WP9-I: the current revision)
+    PUT    /papers/{pid}/split           SplitEditRequest → SplitPlan; 409 split_rev_changed, 422 bad_edit (also
+                                         POST /papers/{pid}/split/edit)
+    POST   /papers/{pid}/split/undo      SplitUndo → SplitPlan; 409 split_rev_changed, 422 nothing_to_undo
+    GET    /papers/{pid}/split/assist    → {available} (a model can serve the split pass: the button is on)
+    POST   /papers/{pid}/split/assist    SplitAssist → SplitPlan (``library.assist.run_assist``; 409 assist_unavailable
+                                         without a model, 501 when the module is not there)
     GET    /questions?find&subject&year_from&year_to&exam&qtype&topic&prep&has_figure&answer_known&paper&sort&cursor
            &limit → QuestionPage (the whole QuestionQuery: filters, full-text ``find``, hl / mode / capped / pieces)
     GET    /questions/{id}?answer=1      → QuestionDetail (the printed answer only with answer=1)
@@ -40,7 +48,8 @@ from typing import Annotated, Any
 
 from contracts.library import (PAPER_MAX_BYTES, ImportBatch, ImportCreate, ImportItem, ImportProgress, ImportText,
                                PaperDetail, PaperList, PaperPatch, PaperSummary, ProbeResult, QuestionDetail, QuestionLink,
-                               QuestionOpen, QuestionPage, QuestionQuery, QuestionState)
+                               QuestionOpen, QuestionPage, QuestionQuery, QuestionState, SplitAssist, SplitEditRequest,
+                               SplitPlan, SplitUndo)
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
@@ -53,6 +62,7 @@ from . import dedup, legacy, search
 from .db import DB_NAME, LibraryDB
 from .events import LibraryEvents, PrepWatcher
 from .imports import ImportRunner, IngestClient, IngestError
+from .review import Review, ReviewError
 from .store import CHAT_PAPER_ID, LibraryStore, golden_page, prep_from_state, thumb_of
 
 log = logging.getLogger("tutor.library")
@@ -151,6 +161,7 @@ class LibraryService:
         self.events = LibraryEvents()
         self.watcher = PrepWatcher(self.store, lessons, self.events)
         self.runner = ImportRunner(self.store, ingest, self.events, self.data_dir / "papers")
+        self.review = Review(self)  # v0.9c (WP9-I): split revisions, review edits, undo
         self._background: set[asyncio.Task] = set()
 
     def ensure_search_index(self) -> bool:
@@ -395,6 +406,92 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         if n < 0 or not path.is_file():
             raise _err(404, "no_page", "没有这一页")
         return FileResponse(path, media_type="image/webp")
+
+    # ---------------------------------------------------------------- review of the split (v0.9c, WP9-I)
+
+    def _review_err(e: ReviewError) -> HTTPException:
+        return _err(e.status, e.reason, e.message)
+
+    @router.get("/papers/{pid}/pages/{n}/lines")
+    async def page_lines(pid: str, n: int) -> dict[str, Any]:
+        paper_or_404(pid)
+        try:
+            return await asyncio.to_thread(lib.review.page_lines, pid, n)
+        except ReviewError as e:
+            raise _review_err(e) from None
+
+    @router.get("/papers/{pid}/split")
+    async def get_split(pid: str) -> SplitPlan:
+        paper_or_404(pid)
+        try:
+            return lib.review.plan(pid)
+        except ReviewError as e:
+            raise _review_err(e) from None
+
+    async def edit_split(pid: str, body: SplitEditRequest) -> SplitPlan:
+        paper_or_404(pid)
+        try:
+            return await lib.review.edit(pid, body)
+        except ReviewError as e:
+            raise _review_err(e) from None
+
+    router.add_api_route("/papers/{pid}/split", edit_split, methods=["PUT"], response_model=SplitPlan)
+    router.add_api_route("/papers/{pid}/split/edit", edit_split, methods=["POST"], response_model=SplitPlan)
+
+    @router.post("/papers/{pid}/split/undo")
+    async def undo_split(pid: str, body: SplitUndo) -> SplitPlan:
+        paper_or_404(pid)
+        try:
+            return await lib.review.undo(pid, body)
+        except ReviewError as e:
+            raise _review_err(e) from None
+
+    def _assist_module():
+        try:
+            from . import assist  # WP9-J
+        except ImportError:
+            return None
+        return assist if hasattr(assist, "run_assist") else None
+
+    @router.get("/papers/{pid}/split/assist")
+    async def assist_available(pid: str, request: Request) -> dict[str, Any]:
+        paper_or_404(pid)
+        mod = _assist_module()
+        hub = getattr(request.app.state, "providers", None)
+        check = getattr(mod, "model_available", None) if mod is not None else None
+        try:
+            ok = bool(check(hub)) if callable(check) else False
+        except Exception:  # noqa: BLE001 - a broken provider setting: the button stays grey
+            ok = False
+        return {"available": ok, "reason": None if ok else ("assist_missing" if mod is None else "assist_unavailable")}
+
+    @router.post("/papers/{pid}/split/assist")
+    async def assist_split(pid: str, body: SplitAssist, request: Request) -> SplitPlan:
+        row = paper_or_404(pid)
+        mod = _assist_module()
+        if mod is None:
+            raise _err(501, "assist_missing", "这个版本还没有模型辅助切题")
+        if row["status"] == "importing":
+            raise _err(409, "importing", "这份试卷还在导入，导入完再校对")
+        before = store.split(pid)
+        hub = getattr(request.app.state, "providers", None)
+        try:
+            plan = await mod.run_assist(store, hub, pid, body.pages)
+        except Exception as e:  # noqa: BLE001 - the refusals of assist.py, by class name (it may not be there yet)
+            names = {c.__name__ for c in type(e).__mro__}
+            if "AssistUnavailable" in names:
+                raise _err(409, "assist_unavailable", "没有配置能看图的模型（vision），不能让模型再切") from None
+            if "AssistConflict" in names:
+                raise _err(409, "split_rev_changed", "切分已经被改过了，页面会重新读一遍") from None
+            if "AssistRefused" in names:
+                reason = str(getattr(e, "reason", "assist_refused"))[:40]
+                raise _err(422, reason, "模型这次没有切") from None
+            raise
+        try:
+            await lib.review.adopted(pid, before, plan)
+        except ReviewError as e:
+            raise _review_err(e) from None
+        return plan
 
     # ---------------------------------------------------------------- questions
 

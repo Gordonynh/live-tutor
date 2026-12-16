@@ -27,6 +27,10 @@ export function groupBySection(detail: Pick<PaperDetail, 'sections' | 'questions
   return out;
 }
 
+/** A paper whose split can be reviewed (v0.9c): imported, split, not the chat's 「零散题目」. */
+export const reviewable = (p: { status: string; source: string; split_rev?: number | null }): boolean =>
+  p.source !== 'chat' && p.status !== 'importing' && (p.split_rev ?? 0) > 0;
+
 const STATUS_TEXT: Record<string, string> = { importing: '导入中', review: '待校对', partial: '部分完成', failed: '导入失败', ready: '' };
 
 export interface PaperViewProps {
@@ -48,9 +52,11 @@ export interface PaperViewProps {
   onPrep?: (q: QuestionSummary) => void;
   /** 「全部未备的题备课」 */
   onPrepPaper?: (paper: { id: string; title: string }) => void;
+  /** v0.9c 「校对切分」 (SplitEditor) */
+  onReview?: () => void;
 }
 
-export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename, onDelete, selected, onToggle, onSelectAll, onDetail, onPrep, onPrepPaper }: PaperViewProps) {
+export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename, onDelete, selected, onToggle, onSelectAll, onDetail, onPrep, onPrepPaper, onReview }: PaperViewProps) {
   const [focused, setFocused] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -177,11 +183,18 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
               .join(' · ')}
           </p>
         )}
-        {paper && onPrepPaper && flat.length > 0 && (
+        {paper && ((onPrepPaper && flat.length > 0) || (onReview && reviewable(paper))) && (
           <div className="lib-paper-actions">
-            <button type="button" className="lc-secondary" onClick={() => onPrepPaper({ id: paper.id, title: paper.title })} data-testid="prep-paper">
-              全部未备的题备课
-            </button>
+            {onPrepPaper && flat.length > 0 && (
+              <button type="button" className="lc-secondary" onClick={() => onPrepPaper({ id: paper.id, title: paper.title })} data-testid="prep-paper">
+                全部未备的题备课
+              </button>
+            )}
+            {onReview && reviewable(paper) && (
+              <button type="button" className={paper.status === 'review' ? 'lc-primary' : 'lc-secondary'} onClick={onReview} data-testid="review-open">
+                校对切分
+              </button>
+            )}
           </div>
         )}
         {failedPages.length > 0 && (

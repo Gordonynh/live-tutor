@@ -13,6 +13,8 @@ Whole-paper import (V09-ARCH §9.4; only the tutor calls these; files live in da
     POST /papers/{pid}/pages/{n}/layout  LayoutRequest{redact} -> PageLayout              text layer or OCR
     POST /papers/{pid}/split             SplitRequest{pages, rev} -> SplitPlan            deterministic split
     POST /papers/{pid}/crop              SplitQuestion -> CropResult{material_id, text, fig_hash}   question material
+    POST /papers/{pid}/edit              SplitEditApply{plan, edits, rev} -> SplitPlan     review edits (v0.9c, edit.py);
+                                         422 {reason: bad_edit, message: "edit <i>: …"} when an edit does not apply
     POST /probe                          multipart `file` -> ProbeResult   how one picture splits; no paper is kept
 
 Errors carry ``detail = {reason, message}``; OCR holds its lock for one page at a time, so a chat upload waits for
@@ -32,7 +34,9 @@ from pydantic import BaseModel
 
 from contracts import (CropResult, LayoutRequest, MaterialCreated, MaterialDetail, PageLayout, ProbeResult,
                        RasterRequest, RasterResult, SplitPlan, SplitQuestion, SplitRequest)
+from contracts.library import SplitEditApply
 
+from . import edit as editor
 from . import index as indexer
 from . import paper
 from .ocr import get_engine
@@ -166,6 +170,16 @@ def crop_question(pid: str, q: SplitQuestion) -> CropResult:
     if not valid_id(pid):
         raise HTTPException(404, {"reason": "paper_not_found", "message": "paper not found"})
     return _paper_call(paper.crop, papers(), store(), pid, q)
+
+
+@app.post("/papers/{pid}/edit")
+def edit_split(pid: str, body: SplitEditApply) -> SplitPlan:
+    if not valid_id(pid):
+        raise HTTPException(404, {"reason": "paper_not_found", "message": "paper not found"})
+    try:
+        return _paper_call(editor.edit_paper, papers(), pid, body)
+    except editor.EditError as e:
+        raise HTTPException(422, {"reason": "bad_edit", "message": str(e), "index": e.index}) from None
 
 
 @app.post("/probe")

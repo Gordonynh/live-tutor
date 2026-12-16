@@ -31,6 +31,7 @@ import { Filters } from './Filters';
 import { ImportDialog } from './ImportDialog';
 import { PaperList } from './PaperList';
 import { PaperView } from './PaperView';
+import { SplitEditor } from './SplitEditor';
 import { PrepDialog } from './PrepDialog';
 import { QuestionDrawer } from './QuestionDrawer';
 import { QueueBar, queueVisible } from './QueueBar';
@@ -117,6 +118,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   const [prepAsk, setPrepAsk] = useState<{ request: PrepRequest; title: string } | null>(null);
   const [drawer, setDrawer] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
+  const [reviewing, setReviewing] = useState(false); // v0.9c: the split editor over the paper view
   const searchRef = useRef<HTMLInputElement>(null);
   const selection = useSelection();
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -164,6 +166,8 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   const loadDetail = useCallback(async (pid: string): Promise<void> => {
     try {
       const d = await libraryApi.paper(pid);
+      // the paper's card in the list follows (question count, 待校对 pages after a review: v0.9c)
+      setPapers((ps) => (ps && ps.some((p) => p.id === pid) ? ps.map((p) => (p.id === pid ? d.paper : p)) : ps));
       if (routeRef.current.paper === pid) {
         setDetail(d);
         setDetailError('');
@@ -180,6 +184,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   useEffect(() => {
     setDetail(null);
     setDetailError('');
+    setReviewing(false);
     if (route.paper) void loadDetail(route.paper);
   }, [route.paper, loadDetail]);
 
@@ -393,7 +398,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
         searchRef.current?.focus();
         return;
       }
-      if (e.key !== 'Escape' || dialog || prepAsk || drawer != null) return;
+      if (e.key !== 'Escape' || dialog || prepAsk || drawer != null || reviewing) return;
       if (t?.closest?.('.lesson-panel, .modal-scrim, .sb')) return;
       if (panelRef.current) {
         e.preventDefault();
@@ -405,7 +410,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, prepAsk, drawer, closePanel, selection]);
+  }, [dialog, prepAsk, drawer, closePanel, selection, reviewing]);
 
   // ---------------------------------------------------------------- search, queue, prep (v0.9b)
   const setFind = useCallback(
@@ -593,6 +598,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
               onDetail={(q) => setDrawer(q.id)}
               onPrep={askPrepRow}
               onPrepPaper={(p) => setPrepAsk({ request: { paper_id: p.id, only_missing: true, force: false }, title: p.title })}
+              onReview={() => setReviewing(true)}
             />
           ) : questionView ? (
             <ResultList
@@ -690,6 +696,19 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
       )}
 
       <SelectionBar ids={[...selection.ids]} onPrep={(force) => askPrep([...selection.ids], force)} onCancel={removeFromQueue} onClear={selection.clear} />
+      {reviewing && route.paper && detail && detail.paper.id === route.paper && (
+        <SplitEditor
+          pid={route.paper}
+          detail={detail}
+          onClose={() => {
+            setReviewing(false);
+            if (routeRef.current.paper) void loadDetail(routeRef.current.paper);
+          }}
+          onChanged={() => {
+            if (routeRef.current.paper) void loadDetail(routeRef.current.paper);
+          }}
+        />
+      )}
       {drawer != null && <QuestionDrawer id={drawer} topics={topics} onClose={() => setDrawer(null)} onOpenQuestion={openFromDrawer} onChanged={patchQuestion} />}
       {prepAsk && <PrepDialog request={prepAsk.request} title={prepAsk.title} onClose={() => setPrepAsk(null)} onQueued={onQueued} />}
       {dialog && <ImportDialog initialFiles={dialog.files} onClose={() => setDialog(null)} onStarted={onStarted} />}
