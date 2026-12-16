@@ -92,7 +92,7 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     sessions.on_create = library.chat_hook
     app.state.library = library
     # v0.9c (WP9-J, §3.6): after the first rule split, low-confidence pages go through the model pass (vision only)
-    library.runner.assist = assist_hook(library.store, hub)
+    library.runner.assist = assist_hook(library.store, hub, library.review)  # V09-FIX2: + resume after a crash, tagging
     runner = PrepRunner(store, get_deps)  # v0.9b (WP9-G): the chat's prep jobs and the batch queue's share it
     app.state.runner = runner
     app.include_router(build_router(get_deps, store, keep=lambda: sessions.lesson_ids() | library.lesson_ids(),

@@ -18,7 +18,9 @@ Flow of one batch (everything persisted in ``library.db``, so a restart picks up
 
 Restart: a batch still ``running`` is run again; pages already ``done`` / ``failed``, files already rasterised, a
 split already saved and questions already stored are skipped. A cancelled runner task (process shutdown or a crash)
-writes nothing on its way out.
+writes nothing on its way out. The automatic model pass (v0.9c) is asked again on a resumed paper that has a split but
+no stored question yet (it runs only when its marker says it never finished, see ``library.assist``); when no batch is
+left the runner idles and calls ``assist.resume()`` (cut-short passes of papers already imported).
 
 Logs carry ids, page numbers, counts, times and reason codes only: never question text, answers or file names.
 """
@@ -173,7 +175,9 @@ class ImportRunner:
         self._task: asyncio.Task | None = None
         self._busy = asyncio.Lock()
         # v0.9c (WP9-J, docs/V09-ARCH.md §3.6): ``await assist(batch_id, paper_id)`` right after the first rule split,
-        # before cropping: the model pass over low-confidence pages (``library.assist.assist_hook``, set by the app)
+        # before cropping: the model pass over low-confidence pages (``library.assist.assist_hook``, set by the app).
+        # V09-FIX2: when it also has ``resume()`` it is awaited each time the loop idles, and ``tag(batch_id,
+        # paper_id)`` after a paper's questions are stored (``library.assist.AutoHooks``)
         self.assist: Callable[[str, str], Awaitable[Any]] | None = None
 
     # ---------------------------------------------------------------- files
@@ -231,11 +235,28 @@ class ImportRunner:
             self._wake.clear()
             try:
                 await self.drain()
+                await self.idle()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - keep the loop alive; the batch stays running for the next wake
                 log.exception("library import loop failed")
                 await asyncio.sleep(5)
+
+    async def idle(self) -> None:
+        """No batch left: the hook's ``resume()`` (the automatic model passes a dying process cut short)."""
+        resume = getattr(self.assist, "resume", None)
+        if resume is None:
+            return
+        async with self._busy:
+            try:
+                ran = await resume()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 - the markers stay; tried again at the next idle
+                log.warning("resuming model split passes failed (%s)", type(e).__name__)
+                return
+        for pid in ran or ():
+            self.events.paper(self.store, pid)
 
     async def drain(self) -> None:
         """Run every ``running`` batch, oldest first, until none is left."""
@@ -383,6 +404,8 @@ class ImportRunner:
         self._finish_items(bid, pid, ords, status)
         self._drop_inputs(pid)
         self.events.paper(self.store, pid)
+        if await self._tag(bid, pid):
+            self.events.paper(self.store, pid)
         log.info("paper %s imported: %s, %d page(s), %d question(s), %.1f s", pid, status,
                  len(self.store.pages(pid)), len(self.store.question_ords(pid)), time.monotonic() - t0)
 
@@ -496,6 +519,11 @@ class ImportRunner:
             self.store.save_split(plan)
             log.info("paper %s split: %d question(s)", pid, len(plan.questions))
             await self._assist(bid, pid)
+        elif not self.store.question_ords(pid):
+            # resumed before any question was stored: the pass may have been cut short (or never begun) by a dying
+            # process; the hook runs it only if it never finished, and before cropping, so nothing is cropped twice
+            self._check(bid)
+            await self._assist(bid, pid)
         # 4. crop and store each question
         await self._store_questions(bid, pid, ords, crop=True)
 
@@ -508,6 +536,20 @@ class ImportRunner:
             raise
         except Exception as e:  # noqa: BLE001 - the rule split stays; the import goes on
             log.warning("paper %s: model split pass failed (%s)", pid, type(e).__name__)
+
+    async def _tag(self, bid: str, pid: str) -> bool:
+        """The hook's ``tag`` (automatic model tagging, off by default); True when a question got tags."""
+        tag = getattr(self.assist, "tag", None)
+        if tag is None:
+            return False
+        try:
+            res = await tag(bid, pid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the rule tags stay; the import is done
+            log.warning("paper %s: model tagging failed (%s)", pid, type(e).__name__)
+            return False
+        return bool(getattr(res, "tagged", None))
 
     def _maybe_title(self, pid: str, layout: PageLayout) -> None:
         titles = [ln.text.strip() for ln in layout.lines if ln.kind == "title" and ln.text.strip()]

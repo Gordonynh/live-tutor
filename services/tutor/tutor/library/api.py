@@ -20,6 +20,11 @@ WP9-B; contracts in ``contracts.library``, handoff docs/handoff/V09-0.md and V09
     GET    /papers/{pid}/split/assist    → {available} (a model can serve the split pass: the button is on)
     POST   /papers/{pid}/split/assist    SplitAssist → SplitPlan (``library.assist.run_assist``; 409 assist_unavailable
                                          without a model, 501 when the module is not there)
+    GET    /tag                          → {available, auto} (V09-FIX2: model tagging, §4.4; ``auto`` off by default)
+    PATCH  /tag                          {auto} → {available, auto} (tag each import's questions without topics)
+    POST   /tag                          {question_ids} | {paper_id} → {asked, tagged, rejected, skipped, stopped}
+                                         (``library.assist.run_tag``, ≤ 200 questions, daily cap; 409 tag_unavailable
+                                         without a task model)
     GET    /questions?find&subject&year_from&year_to&exam&qtype&topic&prep&has_figure&answer_known&paper&sort&cursor
            &limit → QuestionPage (the whole QuestionQuery: filters, full-text ``find``, hl / mode / capped / pieces)
     GET    /questions/{id}?answer=1      → QuestionDetail (the printed answer only with answer=1)
@@ -52,6 +57,7 @@ from contracts.library import (PAPER_MAX_BYTES, ImportBatch, ImportCreate, Impor
                                SplitPlan, SplitUndo)
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sse_starlette.sse import EventSourceResponse
 from starlette.datastructures import UploadFile
 
@@ -237,6 +243,19 @@ class LibraryService:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.ingest.aclose()
+
+
+class TagSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    auto: bool
+
+
+class TagRun(BaseModel):
+    """One of the two: the questions, or a paper (its questions without any topic)."""
+
+    model_config = ConfigDict(extra="forbid")
+    question_ids: list[int] = Field(default_factory=list, max_length=200)
+    paper_id: str | None = Field(default=None, pattern=r"^pp[0-9a-f]{12}$")
 
 
 def build_library_router(lib: LibraryService) -> APIRouter:
@@ -492,6 +511,55 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         except ReviewError as e:
             raise _review_err(e) from None
         return plan
+
+    # ---------------------------------------------------------------- model tagging (V09-FIX2, §4.4)
+
+    def _tag_status(request: Request) -> dict[str, Any]:
+        from . import assist
+
+        hub = getattr(request.app.state, "providers", None)
+        try:
+            ok = assist.model_available(hub, "tag")
+        except Exception:  # noqa: BLE001 - a broken provider setting: no model
+            ok = False
+        return {"available": ok, "auto": assist.tag_auto(store)}
+
+    @router.get("/tag")
+    async def tag_status(request: Request) -> dict[str, Any]:
+        return _tag_status(request)
+
+    @router.patch("/tag")
+    async def tag_switch(body: TagSwitch, request: Request) -> dict[str, Any]:
+        from . import assist
+
+        assist.set_tag_auto(store, body.auto)
+        return _tag_status(request)
+
+    @router.post("/tag")
+    async def tag_now(body: TagRun, request: Request) -> dict[str, Any]:
+        from . import assist
+
+        if body.paper_id is not None:
+            paper_or_404(body.paper_id)
+            ids = assist.untagged(store, body.paper_id)
+        elif body.question_ids:
+            ids = body.question_ids
+        else:
+            raise _err(422, "nothing_to_tag", "要给出题目或试卷")
+        hub = getattr(request.app.state, "providers", None)
+        try:
+            res = await assist.run_tag(store, hub, ids)
+        except assist.AssistUnavailable:
+            raise _err(409, "tag_unavailable", "没有能打考点标签的模型（task）") from None
+        if res.tagged:
+            with store.db.connect() as conn:
+                pids = [r[0] for r in conn.execute(
+                    f"SELECT DISTINCT paper_id FROM questions WHERE id IN ({','.join('?' * len(res.tagged))})",
+                    res.tagged)]
+            for pid in pids:
+                lib.events.paper(store, pid)
+        return {"asked": res.asked, "tagged": res.tagged, "rejected": {str(k): v for k, v in res.rejected.items()},
+                "skipped": res.skipped, "stopped": res.stopped}
 
     # ---------------------------------------------------------------- questions
 

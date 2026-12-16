@@ -331,7 +331,12 @@ def test_one_run_per_learner_and_cancel(env):
 
     async def scenario():
         first = cons.start(lid)
-        await asyncio.sleep(0.05)
+        # until the run reaches the model (its digest is built in a worker thread first): a fixed 50 ms was not
+        # always enough on a busy machine and the run was cancelled before asking (V09-FIX2)
+        for _ in range(1000):
+            if slow.calls:
+                break
+            await asyncio.sleep(0.01)
         with pytest.raises(Refused) as e:
             cons.start(lid)
         assert e.value.reason == "running"

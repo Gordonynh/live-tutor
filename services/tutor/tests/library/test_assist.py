@@ -496,7 +496,7 @@ async def test_the_import_runner_calls_the_hook_before_cropping(parts, make_pdf)
 
 def test_the_app_wires_the_hook():
     src = (ROOT / "services" / "tutor" / "tutor" / "app.py").read_text(encoding="utf-8")
-    assert "library.runner.assist = assist_hook(library.store, hub)" in src
+    assert "library.runner.assist = assist_hook(library.store, hub, library.review)" in src  # V09-FIX2: + review
 
 
 # ================================================================ tagging

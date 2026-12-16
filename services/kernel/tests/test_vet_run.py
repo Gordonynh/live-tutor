@@ -4,6 +4,7 @@ missing prev, cache, never raising), and the debug endpoints of kernel-serve."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -16,6 +17,8 @@ from contracts import Claim, VetBasis, VetPort, VetVerdict
 import kernel.vet as vet
 from kernel.vet import claims as vet_claims
 from kernel.serve import make_server
+
+PERF = os.environ.get("LT_PERF") == "1"  # scripts/test-perf.sh: the wall-clock checks too (V09-FIX2)
 
 DOC = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "vet_vectors.json").read_text(encoding="utf-8"))
 SEQ = VetBasis.model_validate(DOC["bases"]["seq"])
@@ -74,15 +77,22 @@ def test_claim_over_its_limit_is_open_timeout(monkeypatch):
 
 def test_whole_call_budget(monkeypatch):
     real = vet_claims.judge_rel
+    calls = []
 
     def slow(*a, **kw):
+        calls.append(1)
         time.sleep(0.15)
         return real(*a, **kw)
 
     monkeypatch.setattr(vet_claims, "judge_rel", slow)
     t0 = time.monotonic()
     got = vet.run(SEQ, [Claim(id=str(k), line=1, kind="rel", parts=[f"a_{{{k}}}={3 * k - 1}"]) for k in range(1, 9)], 400)
-    assert time.monotonic() - t0 < 1.5
+    elapsed = time.monotonic() - t0
+    # the call stopped judging at its 400 ms budget: 0.15 s a claim leaves room to start at most 3 of the 8 (a busy
+    # machine only starts fewer); a wall-clock bound only under LT_PERF (V09-FIX2: it failed on a loaded machine)
+    assert len(calls) <= 3, len(calls)
+    if PERF:
+        assert elapsed < 1.5
     states = [(v.state, v.why) for v in got]
     assert ("open", "timeout") in states and "bad" not in [v.state for v in got]
 
@@ -120,13 +130,35 @@ def test_deterministic():
     assert vet.run(SEQ, vs, 20000) == first
 
 
+def _cold_cpu(fn) -> tuple[float, object]:
+    """CPU seconds of ``fn()`` run cold (caches cleared); the least of up to three tries (an abandoned worker thread
+    of an earlier timeout may still be burning CPU)."""
+    best, out = float("inf"), None
+    for _ in range(3):
+        vet.clear_cache()
+        c0 = time.process_time()
+        out = fn()
+        best = min(best, time.process_time() - c0)
+    return best, out
+
+
 def test_live_budget_runs():
-    got = vet.run(SEQ, CLAIMS[:2], 800)
+    """Two ordinary claims fit the live budget (800 ms a call, 300 ms a claim): their verdicts, judged cold with no
+    limit, and the CPU time that takes (bindings included) under the budget. V09-FIX2: the wall-clock run timed out on
+    a busy machine; it runs under LT_PERF."""
+    cpu, got = _cold_cpu(lambda: vet.run(SEQ, CLAIMS[:2], 60000, claim_ms=60000))
     assert [v.state for v in got] == ["ok", "bad"]
+    assert cpu < 0.8, cpu
+    if PERF:
+        vet.clear_cache()
+        assert [v.state for v in vet.run(SEQ, CLAIMS[:2], 800)] == ["ok", "bad"]
 
 
 def test_all_vectors_inside_the_prep_budget():
-    """Measured cost (docs/handoff/V05-C.md): every vector inside the per-claim limit."""
+    """Measured cost (docs/handoff/V05-C.md): every vector inside the per-claim limit (400 ms a claim on average).
+    V09-FIX2: CPU time with no per-claim limit (a busy machine timed claims out on the wall clock and left their
+    threads burning CPU into the next vectors), the least of three tries for a vector that looks slow; LT_PERF=1 keeps
+    the original wall-clock measure under the prep limits."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("vet_vectors_helpers", Path(__file__).with_name("test_vet_vectors.py"))
@@ -137,11 +169,25 @@ def test_all_vectors_inside_the_prep_budget():
     slow = []
     for v in DOC["vectors"]:
         cs = claims_of(v)
-        t0 = time.monotonic()
-        vet.run(BASES[v["basis"]], cs, 20000)
-        if (time.monotonic() - t0) / len(cs) > 0.4:
-            slow.append(v["id"])
-    assert not slow
+        if PERF:
+            t0 = time.monotonic()
+            vet.run(BASES[v["basis"]], cs, 20000)
+            if (time.monotonic() - t0) / len(cs) > 0.4:
+                slow.append((v["id"], "wall"))
+            with vet._lock:
+                vet._cache.clear()
+        best = float("inf")
+        for _ in range(3):
+            c0 = time.process_time()
+            vet.run(BASES[v["basis"]], cs, 600000, claim_ms=60000)
+            best = min(best, (time.process_time() - c0) / len(cs))
+            if best <= 0.4:
+                break
+            with vet._lock:  # a cold try again: the verdicts of the slow try are cached (the bindings may stay)
+                vet._cache.clear()
+        if best > 0.4:
+            slow.append((v["id"], round(best * 1000)))
+    assert not slow, slow
 
 
 def test_kernel_shell_uses_this_layer():

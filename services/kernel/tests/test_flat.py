@@ -5,6 +5,7 @@ hand. The 50 random sections of pyramids and triangular prisms check every edge 
 from __future__ import annotations
 
 import math
+import os
 import random
 import statistics
 import time
@@ -243,12 +244,19 @@ def test_fifty_random_sections_keep_every_edge_length_exactly():
 
 def test_cold_solve_median_is_within_60_ms():
     """§10.2 WP11-2: the p01 section BDE O with a segment, an angle, three asks and a prove, solved cold (module cache
-    cleared) seven times; the median stays within 60 ms (measured 2026-12-15: see docs/handoff/V11-2.md)."""
+    cleared) seven times; the median stays within 60 ms (measured 2026-12-15: 5.5 ms, see docs/handoff/V11-2.md).
+
+    The ceiling is on CPU time (``time.process_time``: the solve is single-threaded SymPy, so on an idle machine it
+    equals the wall time) so a busy machine running the whole suite does not fail it (V09-FIX2). ``LT_PERF=1``
+    (``scripts/test-perf.sh``) also holds the wall-clock median to 60 ms."""
     plane.evaluate(p01_bde())  # SymPy warm-up, as in V11-ARCH §4.6
-    times = []
+    cpu, wall = [], []
     for _ in range(7):
         clear()
-        t0 = time.perf_counter()
+        c0, t0 = time.process_time(), time.perf_counter()
         plane.evaluate(p01_bde())
-        times.append((time.perf_counter() - t0) * 1000)
-    assert statistics.median(times) <= 60, times
+        cpu.append((time.process_time() - c0) * 1000)
+        wall.append((time.perf_counter() - t0) * 1000)
+    assert statistics.median(cpu) <= 60, cpu
+    if os.environ.get("LT_PERF") == "1":
+        assert statistics.median(wall) <= 60, wall

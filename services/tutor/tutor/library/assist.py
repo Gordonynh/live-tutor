@@ -20,10 +20,20 @@ cropped). ``model_available(hub)`` says whether the button can be on. At most ``
 import batch; each request is estimated first and refused when today's spend (every scope) plus the estimate passes the
 daily cap; the cost is booked to ``spend`` scope ``split`` (ref = paper id).
 
+**Resuming** (V09-FIX2): the automatic pass keeps a marker ``meta('assist_auto:<paper id>')``: ``started`` while it
+runs, then its outcome (``adopted`` / ``rejected`` / a refusal reason / ``error``). A paper whose marker is still
+``started`` lost its pass to a dying process: the import runner runs it again before cropping when the batch resumes
+(also when the process died between the rule split and the pass), and ``resume_pending`` runs it once more for a paper
+that is out of ``importing`` (its new revision is then adopted like the button's: changed questions re-cropped). A
+finished marker is never run again automatically; the button still can.
+
 **Tagging** (``tag@v1``, request role ``tag`` → ``task``, off by default): ``run_tag(store, hub, question_ids)`` asks
 for up to 3 leaf ids of the question's subject tree for questions that have no topic at all; an answer with an id not
 in the list (or more than 3) is dropped whole. Tags are written with ``source = model``; topics the teacher removed are
-never written. At most ``MAX_TAG`` questions per call; spend scope ``tag`` (ref = paper id).
+never written. At most ``MAX_TAG`` questions per call; spend scope ``tag`` (ref = paper id). Triggers (V09-FIX2):
+``POST /api/library/tag`` (questions or a paper), and ``auto_tag`` after an import stores a paper's questions when the
+switch ``meta('model_tag') = 'auto'`` is on (``PATCH /api/library/tag``; off by default, §12.3 Q5), at most
+``MAX_TAG`` questions per import batch.
 
 Logs carry paper ids, page numbers, counts and reason codes only, never line or question text.
 """
@@ -64,6 +74,10 @@ TIMEOUT_S = 120.0
 MODEL_TAG_WEIGHT = 0.8
 EST_CHARS_PER_TOKEN = 1.5
 BATCH_KEY = "assist_pages:"  # meta: pages sent for an import batch
+AUTO_KEY = "assist_auto:"  # meta: the automatic pass of a paper: "started", then its outcome
+STARTED = "started"
+TAG_SWITCH = "model_tag"  # meta: "auto" = model tagging after each import (off by default)
+TAG_BATCH_KEY = "tag_questions:"  # meta: questions sent for tagging in an import batch
 
 SKIP_KINDS = frozenset({"noise", "title", "section", "answer_head"})  # never content (coverage, unassigned → ignored)
 _LABEL = re.compile(r"^(?:[0-9A-Za-z]{1,4}|[一二三四五六七八九十]{1,3}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ])$")
@@ -838,32 +852,116 @@ def low_pages(plan: SplitPlan) -> list[int]:
             if p.confidence < REVIEW_BELOW and "failed" not in p.flags and "assist_rejected" not in p.flags]
 
 
+def auto_state(store: Any, paper_id: str) -> str | None:
+    """The marker of the paper's automatic pass: None (never started), ``started`` (running, or the process died in
+    it) or the outcome."""
+    return store.db.meta_get(AUTO_KEY + paper_id)
+
+
 async def auto_assist(store: Any, hub: Any, batch_id: str, paper_id: str, **kw: Any) -> SplitPlan | None:
     """The automatic pass of an import (§3.6): the paper's low-confidence pages when a ``vision`` model is
-    configured, within the batch's ``MAX_PAGES``. None when nothing ran (no model, no such page, cap, refusal)."""
+    configured, within the batch's ``MAX_PAGES``. None when nothing ran (no model, no such page, cap, refusal).
+
+    Runs at most once per paper: the marker (``auto_state``) is ``started`` before the first request and the outcome
+    after it; a finished marker skips the paper, ``started`` (a pass cut short by a dying process) runs it again.
+    Pages the cut-short pass already sent are asked again (the answer cache answers them for nothing)."""
     if not model_available(hub, "split"):
         return None
+    state = auto_state(store, paper_id)
+    if state not in (None, STARTED):
+        return None
     plan = store.split(paper_id)
-    if plan is None or plan.author != "rule":
-        return None
     room = MAX_PAGES - batch_used(store, batch_id)
-    low = low_pages(plan)
+    low = low_pages(plan) if plan is not None and plan.author == "rule" else []
     if not low or room <= 0:
+        if state == STARTED:  # nothing left to resume (edited meanwhile, no low page, the batch's pages spent)
+            store.db.meta_set(AUTO_KEY + paper_id, "not_rule" if plan is None or plan.author != "rule"
+                              else ("cap" if low else "no_pages"))
         return None
+    if state == STARTED:
+        log.info("paper %s: resuming the automatic model split pass", paper_id)
+    store.db.meta_set(AUTO_KEY + paper_id, STARTED)
+    # a shutdown (CancelledError) or a dying process leaves "started": the next process resumes
     try:
-        return await run_assist(store, hub, paper_id, low[:room], batch_id=batch_id, **kw)
+        new = await run_assist(store, hub, paper_id, low[:room], batch_id=batch_id, **kw)
     except AssistRefused as e:
+        store.db.meta_set(AUTO_KEY + paper_id, e.reason[:40])
         log.info("paper %s: automatic model split not run (%s)", paper_id, e.reason)
         return None
+    except Exception:
+        store.db.meta_set(AUTO_KEY + paper_id, "error")
+        raise
+    store.db.meta_set(AUTO_KEY + paper_id, "adopted" if new.rev != plan.rev else "rejected")
+    return new
 
 
-def assist_hook(store: Any, hub: Any) -> Callable[[str, str], Awaitable[Any]]:
-    """``ImportRunner.assist``: ``await hook(batch_id, paper_id)`` after the first rule split."""
+def _batch_of(store: Any, paper_id: str) -> str:
+    with store.db.connect() as conn:
+        r = conn.execute("SELECT batch_id FROM import_items WHERE paper_id = ? ORDER BY batch_id LIMIT 1",
+                         (paper_id,)).fetchone()
+    return r[0] if r is not None else ""
 
-    async def hook(batch_id: str, paper_id: str) -> Any:
-        return await auto_assist(store, hub, batch_id, paper_id)
 
-    return hook
+def pending(store: Any) -> list[str]:
+    """Papers whose automatic pass is marked ``started`` (cut short)."""
+    with store.db.connect() as conn:
+        rows = conn.execute("SELECT key FROM meta WHERE key GLOB ? AND value = ? ORDER BY key",
+                            (AUTO_KEY + "*", STARTED)).fetchall()
+    return [r[0][len(AUTO_KEY):] for r in rows]
+
+
+async def resume_pending(store: Any, hub: Any,
+                         adopt: Callable[[str, SplitPlan | None, SplitPlan], Awaitable[Any]] | None = None
+                         ) -> list[str]:
+    """Run the cut-short automatic passes of papers that are no longer ``importing`` (the import runner resumes the
+    others itself, before cropping), once each, within their batch's page cap and the daily cap; ``adopt(pid, before,
+    plan)`` (``Review.adopted``) brings the stored questions in line with a new revision. Without a ``vision`` model
+    nothing happens and the markers stay. Returns the papers it ran."""
+    if not model_available(hub, "split"):
+        return []
+    ran = []
+    for pid in pending(store):
+        row = store.paper_row(pid)
+        if row is None:
+            store.db.meta_set(AUTO_KEY + pid, "gone")
+            continue
+        if row["status"] == "importing":
+            continue
+        before = store.split(pid)
+        plan = await auto_assist(store, hub, _batch_of(store, pid), pid)
+        ran.append(pid)
+        if plan is not None and before is not None and plan.rev != before.rev and adopt is not None:
+            try:
+                await adopt(pid, before, plan)
+            except Exception as e:  # noqa: BLE001 - the revision stays current; the review page shows it
+                log.warning("paper %s: adopting the resumed model split failed (%s)", pid, type(e).__name__)
+    return ran
+
+
+class AutoHooks:
+    """``ImportRunner.assist`` (set by the app):
+
+    - ``await hook(batch_id, paper_id)``: the automatic pass after the first rule split (or when a batch resumes a
+      paper with no stored question yet);
+    - ``await hook.resume()``: when the runner idles, ``resume_pending`` (with ``review.adopted`` to re-crop);
+    - ``await hook.tag(batch_id, paper_id)``: after a paper's questions are stored, ``auto_tag``."""
+
+    def __init__(self, store: Any, hub: Any, review: Any = None) -> None:
+        self.store, self.hub, self.review = store, hub, review
+
+    async def __call__(self, batch_id: str, paper_id: str) -> Any:
+        return await auto_assist(self.store, self.hub, batch_id, paper_id)
+
+    async def resume(self) -> list[str]:
+        return await resume_pending(self.store, self.hub, getattr(self.review, "adopted", None))
+
+    async def tag(self, batch_id: str, paper_id: str) -> Any:
+        return await auto_tag(self.store, self.hub, batch_id, paper_id)
+
+
+def assist_hook(store: Any, hub: Any, review: Any = None) -> AutoHooks:
+    """``ImportRunner.assist``: see ``AutoHooks``."""
+    return AutoHooks(store, hub, review)
 
 
 # ====================================================================== tagging
@@ -971,7 +1069,50 @@ async def run_tag(store: Any, hub: Any, question_ids: list[int], *, limit: int =
     return res
 
 
-__all__ = ["ASSIST_CONFIDENCE", "AssistConflict", "AssistRefused", "AssistUnavailable", "Invalid", "MAX_PAGES",
-           "MAX_TAG", "PageAnswer", "TagResult", "assist_hook", "auto_assist", "coverage_model", "coverage_rule",
-           "low_pages", "merge", "model_available", "page_message", "parse_topics", "prompt", "run_assist", "run_tag",
-           "topic_message", "validate"]
+def tag_auto(store: Any) -> bool:
+    """The switch of automatic model tagging after imports (off by default)."""
+    return store.db.meta_get(TAG_SWITCH) == "auto"
+
+
+def set_tag_auto(store: Any, on: bool) -> None:
+    store.db.meta_set(TAG_SWITCH, "auto" if on else "off")
+
+
+def untagged(store: Any, paper_id: str) -> list[int]:
+    """The paper's questions without any topic in effect, in paper order."""
+    with store.db.connect() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT q.id FROM questions q WHERE q.paper_id = ? AND NOT EXISTS (SELECT 1 FROM tags t WHERE "
+            "t.question_id = q.id AND t.weight > 0) ORDER BY q.ord", (paper_id,))]
+
+
+async def auto_tag(store: Any, hub: Any, batch_id: str, paper_id: str, **kw: Any) -> TagResult | None:
+    """Model tagging after an import stored a paper's questions (§4.4): only with the switch on and a ``task`` model,
+    only the questions without any topic, at most ``MAX_TAG`` questions per import batch (``meta('tag_questions:<批
+    id>')``), each request under the daily cap. None when nothing was asked."""
+    if not tag_auto(store) or not model_available(hub, "tag"):
+        return None
+    try:
+        used = int(store.db.meta_get(TAG_BATCH_KEY + batch_id) or 0)
+    except ValueError:
+        used = 0
+    ids = untagged(store, paper_id)
+    if not ids or used >= MAX_TAG:
+        return None
+    try:
+        res = await run_tag(store, hub, ids, limit=MAX_TAG - used, **kw)
+    except AssistRefused as e:
+        log.info("paper %s: automatic model tagging not run (%s)", paper_id, e.reason)
+        return None
+    if res.asked:
+        store.db.meta_set(TAG_BATCH_KEY + batch_id, str(used + res.asked))
+    log.info("paper %s: automatic model tagging asked %d, tagged %d, rejected %d%s", paper_id, res.asked,
+             len(res.tagged), len(res.rejected), f" (stopped: {res.stopped})" if res.stopped else "")
+    return res
+
+
+__all__ = ["ASSIST_CONFIDENCE", "AssistConflict", "AssistRefused", "AssistUnavailable", "AutoHooks", "Invalid",
+           "MAX_PAGES", "MAX_TAG", "PageAnswer", "TagResult", "assist_hook", "auto_assist", "auto_state", "auto_tag",
+           "coverage_model", "coverage_rule", "low_pages", "merge", "model_available", "page_message", "parse_topics",
+           "pending", "prompt", "resume_pending", "run_assist", "run_tag", "set_tag_auto", "tag_auto", "topic_message",
+           "untagged", "validate"]
