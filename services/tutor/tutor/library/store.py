@@ -441,22 +441,34 @@ class LibraryStore:
     def link(self, qid: int, lesson_id: str) -> QuestionState | None:
         prep, reason = self.prep_of(lesson_id) if self.prep_of is not None else ("none", None)
         with self.db.connect() as conn:
-            row = conn.execute("SELECT paper_id FROM questions WHERE id = ?", (qid,)).fetchone()
+            row = conn.execute("SELECT paper_id, answer_check FROM questions WHERE id = ?", (qid,)).fetchone()
             if row is None:
                 return None
             now = time.time()
             conn.execute("UPDATE questions SET lesson_id = ?, prep = ?, prep_reason = ?, updated_at = ? WHERE id = ?",
                          (lesson_id, prep, reason, now, qid))
             conn.execute("UPDATE papers SET updated_at = ? WHERE id = ?", (now, row["paper_id"]))
-        return QuestionState(id=qid, prep=prep, lesson_id=lesson_id, reason=reason)
+        return QuestionState(id=qid, prep=prep, lesson_id=lesson_id, reason=reason, answer_check=row["answer_check"])
 
     def question_state(self, qid: int) -> QuestionState | None:
         with self.db.connect() as conn:
-            r = conn.execute("SELECT id, lesson_id, prep, prep_reason FROM questions WHERE id = ?", (qid,)).fetchone()
+            r = conn.execute("SELECT id, lesson_id, prep, prep_reason, answer_check FROM questions WHERE id = ?",
+                             (qid,)).fetchone()
             if r is None:
                 return None
             prep, reason = self._sync_prep(conn, [r])[qid]
-        return QuestionState(id=qid, prep=prep, lesson_id=r["lesson_id"], reason=reason)
+        return QuestionState(id=qid, prep=prep, lesson_id=r["lesson_id"], reason=reason, answer_check=r["answer_check"])
+
+    def answer_checks(self, qids: Iterable[int]) -> dict[int, str | None]:
+        """``questions.answer_check`` of ``qids`` (v0.9c, §5.3): a ``question`` event is a snapshot, so every builder
+        of a ``QuestionState`` carries the row's current value (missing ids are left out)."""
+        ids = list(dict.fromkeys(qids))
+        if not ids:
+            return {}
+        with self.db.connect() as conn:
+            rows = conn.execute(f"SELECT id, answer_check FROM questions WHERE id IN ({','.join('?' * len(ids))})",
+                                ids).fetchall()
+        return {r["id"]: r["answer_check"] for r in rows}
 
     # ================================================================== papers: views
 
@@ -607,7 +619,8 @@ class LibraryStore:
                    excerpt=excerpt(r["text"] or "", EXCERPT_CHARS, has_options=bool(options)), options=options,
                    has_figure=bool(r["has_figure"]), answer_known=bool(r["answer_known"]),
                    material_id=r["material_id"], thumb=_thumb(r["material_id"], self.golden_dir),
-                   lesson_id=r["lesson_id"], prep=badge[0], prep_reason=badge[1], **extra)
+                   lesson_id=r["lesson_id"], prep=badge[0], prep_reason=badge[1],
+                   answer_check=r["answer_check"] if "answer_check" in r.keys() else None, **extra)
 
     def list_questions(self, *, paper: str | None = None, prep: str | None = None, cursor: str | None = None,
                        limit: int | None = None, **filters: Any) -> QuestionPage:

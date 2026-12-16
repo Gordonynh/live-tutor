@@ -177,6 +177,8 @@ mark { background: color-mix(in srgb, var(--warm) 28%, transparent); color: inhe
 .lib-results-n { margin: 0; }
 .q-paper { margin: 0; font-size: 12.5px; color: var(--muted); }
 .q-tag.topic { background: var(--accent-soft); color: var(--accent); }
+.q-check-mark.ok { color: var(--muted); }
+.q-check-mark.differ { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
 .q-check { flex: none; margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
 .q-row.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 60%, var(--card)); }
 .q-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }

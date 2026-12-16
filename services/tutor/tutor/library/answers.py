@@ -7,27 +7,31 @@ detail and ``question`` event); it is never written into a lesson folder, a ``Le
 panel receives, and it never changes a lesson. The printed answer itself may be misprinted, so ``differ`` is a hint.
 
 What is compared
-    The lesson side is every computed answer of the lesson's kernel results (``kernel.json`` in the lesson folder:
-    the facts of every fig block, i.e. the calc block's asks in the general tier and the kernel's slots in the exact
-    tier; an angle also in degrees). The lesson package does not record which slot the scheme named as *the* answer,
-    so a printed value agrees when it equals one of them. The printed side is the answer text cut into its pieces
-    (「(1) … (2) …」, 「；」, lines), with markers, a leading question number, words like 「答：」 and trailing units
-    taken off.
+    The lesson's **final answer** is what its conclusion lines say (``jot conclusion`` in the stanzas of
+    ``lesson.json``: the board's 结论 boxes; in the exact tier they are the kernel slot the script names, e.g.
+    「二面角的大小为 ${=F.phi:deg}$」), widened by the other forms of a kernel fact equal to one of them (an angle in
+    degrees, with or without the ° mark, and in radians). The lesson package does not record the scheme's answer slot,
+    so the conclusion lines are the only place that tells the answer from an intermediate result. The lesson's other
+    values are every value fact of its ``kernel.json`` (the calc block's asks in the general tier, the kernel's slots
+    in the exact tier). The printed side is the answer text cut into its pieces (「(1) … (2) …」, 「；」, lines), with
+    markers, a leading question number, words like 「答：」 and trailing units taken off.
 How
     Both sides go through the vet layer's whitelist LaTeX reader (``kernel.vet.latex_in``; plain OCR text such as
     「12/5」「2√2」「120°」「1<x<2」「(1,2)」 is valid input to it). Numbers are compared exactly (numerically to 1e-9;
     a printed decimal like 1.41 against its rounding), sets (intervals, finite sets, unions, a relation in one
-    unknown such as 1<x<2) as sets, points as tuples, expressions in letters by evaluation at sample points. When
-    neither side reads as mathematics the normalised texts are compared (equal → agree, else nothing is known).
+    unknown such as 1<x<2) as sets, points as tuples, expressions in letters by evaluation at sample points. When a
+    piece does not read as mathematics the normalised texts are compared.
 Verdict
-    ``differ`` when some piece reads as mathematics, the lesson has values of a comparable kind and none equals it;
-    ``agree`` when at least one piece equals a lesson value and every other piece either does too or is prose
-    without mathematics (「证明略」); ``unknown`` otherwise (unreadable, a choice letter, a lesson without values).
+    ``agree`` when at least one piece equals a final answer and every other piece does too or is prose without
+    mathematics (「证明略」); ``differ`` when some piece reads as mathematics, the lesson has values of a comparable
+    kind and none of them (final or intermediate) equals it; ``unknown`` otherwise: unreadable, a choice letter, a
+    lesson without values, a piece that equals only an intermediate value, or a lesson without conclusion lines (it
+    names no final answer, so nothing can agree; a ``differ`` is still reliable there: the printed value is nowhere
+    in the lesson).
 
-``attach(lib)`` makes the library carry the column: the question summaries (and so the detail) and every published
-``question`` event get it from the row when their builder left it empty (``QuestionState`` is a snapshot, so an
-event without it would tell the page 「not compared」). ``tutor.library.queue`` calls ``attach``, ``clear`` when a
-job of a lesson starts, and ``check_lesson`` / ``refresh`` when a lesson is ready or a question is linked.
+The column is read by ``LibraryStore`` itself (summaries, detail, ``QuestionState``) and by ``PrepWatcher``;
+``tutor.library.queue`` calls ``clear`` when a job of a lesson starts, and ``check_lesson`` / ``refresh`` when a
+lesson is ready or a question is linked.
 Nothing here logs question or answer text.
 """
 
@@ -68,6 +72,7 @@ _TAIL = re.compile(r"(?:为|是|等于|[:：=])\s*([^\u3400-\u9fff]*[\d√π∞]
 _BARE_SET = re.compile(r"(?<![\\^_}A-Za-z])\{([^{}]*,[^{}]*)\}")
 _CJK = re.compile(r"[㐀-鿿]")
 _MATHY = re.compile(r"[\d√π∞=<>≤≥≠∈∪∩^/]|\\[a-zA-Z]")
+_CONCLUDED = re.compile(r"(?:[：:]|为|是)\s*([^：:]*)$")  # 「患病孩子的概率：1/6」 → 「1/6」
 
 
 # ================================================================== readings
@@ -329,37 +334,56 @@ def pieces(printed: str) -> list[str]:
     return out
 
 
-def compare(printed: str, lesson_answers: Sequence[str]) -> str:
-    """``agree`` / ``differ`` / ``unknown`` of one printed answer against the lesson's answers (LaTeX or plain text,
-    e.g. the ``latex`` of the kernel facts)."""
+def _side(answers: Iterable[str]) -> tuple[list[Reading], set[str]]:
     cands: list[Reading] = []
     texts = set()
-    for a in lesson_answers:
+    for a in answers:
         cands.extend(readings(_prepare(a)))
-        if a:
+        if a and _norm_text(a):
             texts.add(_norm_text(a))
-    if not cands and not texts:
+    return cands, texts
+
+
+def compare(printed: str, lesson_answers: Sequence[str], finals: Sequence[str] | None = None) -> str:
+    """``agree`` / ``differ`` / ``unknown`` of one printed answer against the lesson's answers (LaTeX or plain text,
+    e.g. the ``latex`` of the kernel facts).
+
+    ``finals``: what the lesson gives as its answer (``final_answers``: its conclusion lines). A printed piece that
+    equals one of them is a match; one that equals only another lesson value (an intermediate result) proves
+    nothing and makes the verdict ``unknown``; ``differ`` still needs a piece that equals no lesson value at all
+    (finals or not). ``finals=None`` treats every lesson answer as final (the loose rule of WP9-K); an empty list
+    means the lesson names no final answer, so nothing can ``agree``."""
+    other, other_texts = _side(lesson_answers)
+    if finals is None:
+        fin, fin_texts = other, other_texts
+    else:
+        fin, fin_texts = _side(finals)
+    if not (other or other_texts or fin or fin_texts):
         return UNKNOWN
-    matched = mismatched = opened = 0
+    matched = weak = mismatched = opened = 0
     for raw in pieces(printed):
         tex = _prepare(raw)
         rs = readings(tex) if not _CJK.search(tex.replace(r"\text{或}", "").replace(r"\text{且}", "")) else []
         if not rs:
-            if _norm_text(raw) and _norm_text(raw) in texts:
+            norm = _norm_text(raw)
+            if norm and norm in fin_texts:
                 matched += 1
+            elif norm and norm in other_texts:
+                weak += 1
             elif _MATHY.search(raw):
                 opened += 1  # mathematics we cannot read (or prose around it)
             continue  # prose without mathematics, a choice letter: says nothing
-        verdicts = [same(r, c) for r in rs for c in cands]
-        if any(v is True for v in verdicts):
+        if any(same(r, c) is True for r in rs for c in fin):
             matched += 1
-        elif any(v is False for v in verdicts):
+        elif any(same(r, c) is True for r in rs for c in other):
+            weak += 1  # a value the lesson computed on the way, not its answer
+        elif any(same(r, c) is False for r in rs for c in (*fin, *other)):
             mismatched += 1
         else:
             opened += 1
     if mismatched:
         return DIFFER
-    if matched and not opened:
+    if matched and not opened and not weak:
         return AGREE
     return UNKNOWN
 
@@ -367,18 +391,16 @@ def compare(printed: str, lesson_answers: Sequence[str]) -> str:
 # ================================================================== the lesson side
 
 
-def lesson_answers(folder: Path | None) -> list[str]:
-    """The computed answers of a ready lesson: the ``latex`` of every value fact in ``kernel.json`` (an angle also as
-    plain degrees). Empty when the lesson has none or its folder cannot be read."""
-    if folder is None:
-        return []
+def _fact_groups(folder: Path) -> list[list[str]]:
+    """The value facts of ``kernel.json``, one group per fact: its ``latex``, and for an angle the degrees with and
+    without the ° mark."""
     try:
         raw = json.loads((Path(folder) / "kernel.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     results: Iterable[Any] = [raw] if isinstance(raw, dict) and "facts" in raw else \
         (raw.values() if isinstance(raw, dict) else [])
-    out: list[str] = []
+    out: list[list[str]] = []
     for res in results:
         facts = res.get("facts") if isinstance(res, dict) else None
         if not isinstance(facts, dict):
@@ -386,11 +408,67 @@ def lesson_answers(folder: Path | None) -> list[str]:
         for f in facts.values():
             if not isinstance(f, dict) or f.get("kind") not in VALUE_KINDS or not isinstance(f.get("latex"), str):
                 continue
-            out.append(f["latex"])
+            group = [f["latex"]]
             deg = f.get("deg")
             if isinstance(deg, dict) and isinstance(deg.get("latex"), str):
-                out.append(deg["latex"])
-                out.append(deg["latex"].replace("^\\circ", "").replace("°", "").strip())
+                group.append(deg["latex"])
+                group.append(deg["latex"].replace("^\\circ", "").replace("°", "").strip())
+            out.append(group)
+    return out
+
+
+def lesson_answers(folder: Path | None) -> list[str]:
+    """The computed answers of a ready lesson: the ``latex`` of every value fact in ``kernel.json`` (an angle also as
+    plain degrees). Empty when the lesson has none or its folder cannot be read."""
+    if folder is None:
+        return []
+    return list(dict.fromkeys(a for g in _fact_groups(Path(folder)) for a in g))
+
+
+def conclusions(folder: Path | None) -> list[str]:
+    """The conclusion lines of a ready lesson (``jot conclusion`` in its stanzas: the board's 结论 boxes, which the
+    recap stanza and each part's last stanza write; the exact tier fills them from the kernel slot the script names,
+    e.g. ``${=F.phi:deg}$``): every math run, the whole line, and the words after its last 「：」/「为」/「是」.
+    Questions the student asks (``qas``) and polls are not the lesson's answer and are left out. Empty when the lesson
+    writes none or ``lesson.json`` cannot be read."""
+    if folder is None:
+        return []
+    try:
+        raw = json.loads((Path(folder) / "lesson.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out: list[str] = []
+    for st in (raw.get("stanzas") or []) if isinstance(raw, dict) else []:
+        for u in (st.get("utts") or []) if isinstance(st, dict) else []:
+            for op in (u.get("ops") or []) if isinstance(u, dict) else []:
+                if not isinstance(op, dict) or op.get("k") != "text" or op.get("role") != "conclusion":
+                    continue
+                runs = [r for r in op.get("runs") or [] if isinstance(r, dict) and isinstance(r.get("s"), str)]
+                out.extend(r["s"] for r in runs if r.get("t") == "math")
+                line = "".join(r["s"] for r in runs).strip()
+                if line:
+                    out.append(line)
+                    tail = _CONCLUDED.search(line)
+                    if tail is not None and tail.group(1).strip():
+                        out.append(tail.group(1).strip())
+    return list(dict.fromkeys(out))
+
+
+def final_answers(folder: Path | None) -> list[str]:
+    """What the lesson gives as its answer: its ``conclusions``, plus the other forms of every kernel fact equal to
+    one of them (a conclusion 「120°」 also accepts a printed 「120」 or 「2π/3」). Empty when the lesson writes no
+    conclusion: the lesson package does not record the scheme's answer slot, and nothing else in it tells the final
+    answer from an intermediate one."""
+    concl = conclusions(folder)
+    if not concl:
+        return []
+    out = list(concl)
+    marks = [r for c in concl for r in readings(_prepare(c))]
+    if marks:
+        for group in _fact_groups(Path(folder)):  # type: ignore[arg-type]
+            rs = [r for a in group for r in readings(_prepare(a))]
+            if any(same(r, m) is True for r in rs for m in marks):
+                out.extend(group)
     return list(dict.fromkeys(out))
 
 
@@ -424,14 +502,16 @@ def check_lesson(db, lessons_dir: Path | None, lesson_id: str, qids: Iterable[in
     rows = [r for r in rows if (want is None or r[0] in want) and not (only_missing and r[1] is not None)]
     if not rows:
         return []
-    answers = lesson_answers(Path(lessons_dir) / lesson_id) if lessons_dir is not None else []
+    folder = Path(lessons_dir) / lesson_id if lessons_dir is not None else None
+    answers = lesson_answers(folder)
+    finals = final_answers(folder)
     results: dict[int, str | None] = {}
     for qid, _old, text in rows:
         if not text or not text.strip():
             results[qid] = None
             continue
         try:
-            results[qid] = compare(text, answers)
+            results[qid] = compare(text, answers, finals)
         except Exception as exc:  # noqa: BLE001 - never let a check break the queue
             log.warning("answer check of question %s failed (%s)", qid, type(exc).__name__)
             results[qid] = UNKNOWN
@@ -461,41 +541,3 @@ def refresh(db, lessons_dir: Path | None, qid: int, lesson_id: str, ready: bool)
     if ready:
         return bool(check_lesson(db, lessons_dir, lesson_id, [qid], only_missing=True))
     return bool(clear(db, qids=[qid]))
-
-
-def attach(lib: Any) -> None:
-    """Make the library's summaries and ``question`` events carry ``answer_check`` from the row when the code that
-    built them left it empty (a no-op once ``LibraryStore`` reads the column itself). Idempotent."""
-    from contracts.library import QuestionState, QuestionSummary
-
-    store, events, db = lib.store, lib.events, lib.db
-    if getattr(store, "_answer_check_attached", False):
-        return
-    orig_summary = store._summary
-
-    def _summary(r, badge, options, cls=QuestionSummary, **extra):
-        s = orig_summary(r, badge, options, cls, **extra)
-        if getattr(s, "answer_check", None) is None:
-            try:
-                value = r["answer_check"]
-            except (IndexError, KeyError):
-                value = None
-            if value is not None:
-                s.answer_check = value
-        return s
-
-    store._summary = _summary
-    store._answer_check_attached = True
-    orig_publish = events.publish
-
-    def publish(kind, data):
-        if kind == "question" and isinstance(data, QuestionState) and data.answer_check is None:
-            try:
-                value = read_check(db, data.id)
-            except Exception:  # noqa: BLE001 - an event must go out anyway
-                value = None
-            if value is not None:
-                data = data.model_copy(update={"answer_check": value})
-        orig_publish(kind, data)
-
-    events.publish = publish

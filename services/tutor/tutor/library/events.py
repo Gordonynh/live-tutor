@@ -96,8 +96,10 @@ class PrepWatcher:
 
     def apply(self, lesson_id: str, prep: str, reason: str | None) -> None:
         changed = self.store.set_prep(lesson_id, prep, reason)
+        checks = self.store.answer_checks(qid for qid, _pid in changed)
         for qid, _pid in changed:
-            self.events.publish("question", QuestionState(id=qid, prep=prep, lesson_id=lesson_id, reason=reason))
+            self.events.publish("question", QuestionState(id=qid, prep=prep, lesson_id=lesson_id, reason=reason,
+                                                          answer_check=checks.get(qid)))
         for pid in sorted({pid for _qid, pid in changed}):
             self.events.paper(self.store, pid)
 

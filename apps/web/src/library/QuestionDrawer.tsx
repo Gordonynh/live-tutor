@@ -4,7 +4,7 @@
 // what changed so they update at once.
 import { useEffect, useRef, useState } from 'react';
 import type { QuestionDetail, QuestionPatch, QuestionSummary, SimilarQuestion, TopicNode } from '@lt/contracts';
-import { PrepBadge } from './QuestionRow';
+import { AnswerCheckMark, PrepBadge } from './QuestionRow';
 import { QTYPE_TEXT, errorText, libraryApi } from './api';
 import { topicOptions } from './Filters';
 
@@ -261,7 +261,8 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
               <section className="qd-sec" data-testid="drawer-answer">
                 <button type="button" className="lib-link" aria-expanded={showAnswer} onClick={() => void toggleAnswer()} data-testid="answer-toggle">
                   {showAnswer ? '收起卷面答案' : '显示卷面答案'}
-                </button>
+                </button>{' '}
+                <AnswerCheckMark check={d.answer_check} />
                 {showAnswer && (
                   <p className="qd-text" data-testid="answer-text">
                     {answer === null ? '加载中…' : answer === 'none' ? '没有读到卷面答案。' : answer.text}

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionPrep } from '@lt/contracts';
-import { PrepBadge, QuestionRow } from './QuestionRow';
+import { AnswerCheckMark, PrepBadge, QuestionRow } from './QuestionRow';
 import { groupBySection } from './PaperView';
 import { detail, question } from './testkit';
 
@@ -36,6 +36,31 @@ describe('PrepBadge', () => {
     expect(mark.getAttribute('data-prep')).toBe(prep);
     expect(!!mark.querySelector('.spin')).toBe(prep === 'running');
     if (prep === 'failed') expect(mark.getAttribute('title')).toBe('这道题暂时讲不了');
+  });
+});
+
+describe('AnswerCheckMark (v0.9c, §5.3)', () => {
+  it('agree is a quiet tick, differ says so in words, unknown and not compared show nothing', () => {
+    act(() => root.render(<AnswerCheckMark check="agree" />));
+    let mark = host.querySelector('[data-testid=answer-check]')!;
+    expect(mark.textContent).toBe('✓');
+    expect(mark.getAttribute('aria-label')).toBe('与卷面答案一致');
+    expect(mark.classList.contains('soft')).toBe(true);
+    act(() => root.render(<AnswerCheckMark check="differ" />));
+    mark = host.querySelector('[data-testid=answer-check]')!;
+    expect(mark.textContent).toBe('与卷面答案不一致');
+    expect(mark.getAttribute('data-check')).toBe('differ');
+    for (const check of ['unknown', null, undefined] as const) {
+      act(() => root.render(<AnswerCheckMark check={check} />));
+      expect(host.querySelector('[data-testid=answer-check]')).toBeNull();
+    }
+  });
+
+  it('sits with the tags of a question row', () => {
+    act(() => root.render(<QuestionRow q={question(1, { answer_known: true, answer_check: 'differ' })} active open={false} onOpen={vi.fn()} onFocusRow={vi.fn()} />));
+    expect([...host.querySelectorAll('.q-tag')].map((t) => t.textContent)).toEqual(['选择', '有答案', '与卷面答案不一致']);
+    act(() => root.render(<QuestionRow q={question(1, { answer_known: true, answer_check: 'unknown' })} active open={false} onOpen={vi.fn()} onFocusRow={vi.fn()} />));
+    expect([...host.querySelectorAll('.q-tag')].map((t) => t.textContent)).toEqual(['选择', '有答案']);
   });
 });
 

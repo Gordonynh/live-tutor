@@ -124,9 +124,7 @@ class PrepQueue:
     # ================================================================== wiring
 
     def attach(self) -> None:
-        """Put the queue's badges in front of the library's: ``store.prep_of`` and ``watcher.apply``; the printed-answer
-        check (WP9-K) rides on the summaries and ``question`` events."""
-        answers.attach(self.lib)
+        """Put the queue's badges in front of the library's: ``store.prep_of`` and ``watcher.apply``."""
         self._orig_prep_of = self.store.prep_of or (lambda lid: ("none", None))
         self.store.prep_of = self.prep_of
         self._orig_apply = self.lib.watcher.apply
@@ -488,7 +486,8 @@ class PrepQueue:
             state = self.store.link(qid, lid)
             if state is None:
                 continue
-            self._refresh_answer(qid, lid)
+            if self._refresh_answer(qid, lid):  # the event is a snapshot: carry the value the check just wrote
+                state = state.model_copy(update={"answer_check": self.store.answer_checks([qid]).get(qid)})
             self.events.publish("question", state)
             q = self.store.question_row(qid)
             if q is not None:
@@ -746,14 +745,16 @@ class PrepQueue:
         except Exception as exc:  # noqa: BLE001
             log.warning("queue answer check failed (%s)", type(exc).__name__)
 
-    def _refresh_answer(self, qid: int, lesson_id: str) -> None:
+    def _refresh_answer(self, qid: int, lesson_id: str) -> bool:
         """WP9-K: a question linked to ``lesson_id``: compare now if that lesson is ready and the row has no value,
-        else clear the row (the event that follows carries it)."""
+        else clear the row (the event that follows carries it). True when the row's value changed."""
         try:
             state = self.lessons.get(lesson_id)
-            answers.refresh(self.db, self.runner.store.dir, qid, lesson_id, state is not None and state.status == "ready")
+            return answers.refresh(self.db, self.runner.store.dir, qid, lesson_id,
+                                   state is not None and state.status == "ready")
         except Exception as exc:  # noqa: BLE001
             log.warning("queue answer check failed (%s)", type(exc).__name__)
+            return False
 
     def _answer_events(self, qids: list[int]) -> None:
         for qid in qids:

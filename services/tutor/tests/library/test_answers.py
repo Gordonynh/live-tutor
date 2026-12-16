@@ -1,7 +1,8 @@
 """WP9-K: the printed answer against the lesson's answer (docs/V09-ARCH.md §5.3; acceptance 3 of §10.3): the
 comparison itself, the lesson side (``kernel.json``), the column and its events, the queue hook (a ready lesson is
 compared, a redo clears it, a linked ready lesson is compared once) and, through the real app, that the result is in
-the library and in nothing a lesson page receives."""
+the library and in nothing a lesson page receives. v0.9c integration: the store carries the column itself (no
+wrapping), and only the lesson's conclusion lines count as its final answer."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from contracts import Lesson, LessonState
-from contracts.library import PrepRequest, QueueState, QuestionState
+from contracts.library import PrepRequest, QuestionQuery, QueueState, QuestionState
 from fastapi.testclient import TestClient
 
 from tutor.app import create_app
@@ -119,6 +120,85 @@ def test_lesson_answers_are_the_value_facts_of_kernel_json(tmp_path):
     assert "120^\\circ" in answers.lesson_answers(single)  # one result at the top level is read too
 
 
+# ============================================================== v0.9c integration: the final answer is the lesson's conclusion
+
+
+def lesson_dir(tmp_path: Path, name: str, kernel: dict, conclude) -> Path:
+    ready_lesson(tmp_path, name, kernel, conclude)
+    return tmp_path / name
+
+
+def test_agree_needs_a_conclusion_an_intermediate_value_is_unknown(tmp_path):
+    folder = lesson_dir(tmp_path, "l1", KERNEL, [r"\dfrac{2 \sqrt{6}}{3}"])  # the lesson concludes BE only
+    facts, finals = answers.lesson_answers(folder), answers.final_answers(folder)
+    assert answers.compare("2√6/3", facts, finals) == "agree"
+    assert answers.compare("BE=2√6/3", facts, finals) == "agree"
+    assert answers.compare("12/5", facts) == "agree"  # WP9-K's loose rule: any kernel value
+    assert answers.compare("12/5", facts, finals) == "unknown"  # now: a value computed on the way is not the answer
+    assert answers.compare("(1) 2√6/3 (2) 12/5", facts, finals) == "unknown"  # one piece only intermediate
+    assert answers.compare("3", facts, finals) == "differ"  # nowhere in the lesson: still differ
+    assert answers.compare("(1) 2√6/3 (2) 3", facts, finals) == "differ"
+
+
+def test_a_lesson_without_conclusions_never_agrees_but_still_differs(tmp_path):
+    folder = lesson_dir(tmp_path, "l2", KERNEL, None)
+    facts, finals = answers.lesson_answers(folder), answers.final_answers(folder)
+    assert answers.conclusions(folder) == [] and finals == []
+    assert answers.compare("12/5", facts, finals) == "unknown"
+    assert answers.compare("2√6/3", facts, finals) == "unknown"
+    assert answers.compare("3", facts, finals) == "differ"  # the printed value is nowhere in the lesson
+    assert answers.compare("@@#", facts, finals) == "unknown"
+
+
+def test_a_conclusion_accepts_the_other_forms_of_its_fact(tmp_path):
+    folder = lesson_dir(tmp_path, "l3", KERNEL, [])  # p01's own conclusion 「…的大小为 120°」 only
+    facts, finals = answers.lesson_answers(folder), answers.final_answers(folder)
+    assert r"120^\circ" in finals and "120" in finals and r"\dfrac{2 \pi}{3}" in finals
+    for printed in ("120°", "120", "2π/3", "答：二面角 B-PC-D 的大小为 120°"):
+        assert answers.compare(printed, facts, finals) == "agree", printed
+    assert answers.compare("12/5", facts, finals) == "unknown"
+
+
+def test_conclusions_come_from_the_stanzas_only(tmp_path):
+    folder = lesson_dir(tmp_path, "l4", KERNEL, [r"\dfrac{12}{5}"])
+    lesson = json.loads((folder / "lesson.json").read_text(encoding="utf-8"))
+    op = {"id": "q.u1.1", "at": 0, "t": 0, "dur": 100, "k": "text", "role": "conclusion",
+          "runs": [{"t": "math", "s": "7"}]}
+    lesson["qas"] = [{"id": "q", "utts": [{"id": "q.u1", "say": "x", "ops": [op]}]}]
+    lesson["polls"] = [{"id": "k1", "reveal": [{"id": "r1", "say": "x", "ops": [op]}]}]
+    (folder / "lesson.json").write_text(json.dumps(lesson), encoding="utf-8")
+    got = answers.conclusions(folder)
+    assert r"\dfrac{12}{5}" in got and "所以 \\dfrac{12}{5}" in got and "7" not in got
+    assert "120^\\circ" in got  # p01's own conclusion line
+    (folder / "lesson.json").write_text("{broken", encoding="utf-8")
+    assert answers.conclusions(folder) == [] and answers.conclusions(None) == []
+
+
+@pytest.mark.parametrize("problem, printed, want", [
+    ("p01", "120°", "agree"), ("p01", "-1/2", "unknown"),  # cos φ is on the way to φ: loose said agree
+    ("p01", "2√6/3", "unknown"), ("p01", "90°", "differ"),
+    ("p02", "√6/3", "agree"), ("p02", "1/3", "differ"),
+    ("p03", "(2) 3；-1", "agree"),
+    ("p05", "1/6", "agree"), ("p05", "1/3", "unknown"),  # loose said agree
+])
+def test_golden_lessons(tmp_path, problem, printed, want):
+    golden = repo_root() / "fixtures" / "golden"
+    (tmp_path / "lesson.json").write_text((golden / f"{problem}.lesson.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "kernel.json").write_text((golden / f"{problem}.kernel.json").read_text(encoding="utf-8"), encoding="utf-8")
+    assert answers.compare(printed, answers.lesson_answers(tmp_path), answers.final_answers(tmp_path)) == want
+
+
+def test_check_lesson_uses_the_conclusions(tmp_path):
+    lib = make_lib(tmp_path)
+    ids = seed(lib, [("m1", "2√6/3"), ("m2", "12/5"), ("m3", "3")])
+    lid = lesson_id_for("mx", None)
+    with lib.db.connect() as conn:
+        conn.execute("UPDATE questions SET lesson_id = ?", (lid,))
+    ready_lesson(lib.lessons.dir, lid, KERNEL, [r"\dfrac{2 \sqrt{6}}{3}"])
+    answers.check_lesson(lib.db, lib.lessons.dir, lid)
+    assert [col(lib, q) for q in ids] == ["agree", "unknown", "differ"]
+
+
 # ============================================================== the column
 
 
@@ -152,10 +232,37 @@ def seed(lib, rows: list[tuple[str, str | None]], pid: str = "pp0000000000a1") -
     return ids
 
 
-def ready_lesson(lessons_dir: Path, lid: str, kernel: dict = KERNEL) -> None:
+def lesson_json(conclude: list[str] | None) -> str:
+    """p01's lesson whose board concludes ``conclude`` (math runs added to p01's own conclusion utterance); None:
+    p01 with no conclusion line at all."""
+    lesson = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    for st in lesson["stanzas"]:
+        for u in st["utts"]:
+            ops = u.get("ops") or []
+            mine = [o for o in ops if o.get("k") == "text" and o.get("role") == "conclusion"]
+            if not mine:
+                continue
+            if conclude is None:
+                u["ops"] = [o for o in ops if o not in mine]
+                continue
+            for n, tex in enumerate(conclude, len(ops) + 1):
+                ops.append({**mine[0], "id": f"{u['id']}.{n}", "runs": [{"t": "text", "s": "所以 "}, {"t": "math", "s": tex}]})
+    return json.dumps(lesson, ensure_ascii=False)
+
+
+def conclusions_of(kernel: dict) -> list[str]:
+    """A lesson that concludes every value of ``kernel`` (so its facts are all final answers)."""
+    return [f["latex"] for r in kernel.values() if isinstance(r.get("facts"), dict) for f in r["facts"].values()
+            if f["kind"] in answers.VALUE_KINDS]
+
+
+def ready_lesson(lessons_dir: Path, lid: str, kernel: dict = KERNEL, conclude: list[str] | None | bool = True) -> None:
+    """A ready lesson folder: p01's lesson and ``kernel`` as kernel.json. ``conclude``: True = its board concludes
+    every value of ``kernel``; a list = those; None = no conclusion line at all."""
     folder = lessons_dir / lid
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "lesson.json").write_text(GOLDEN.read_text(encoding="utf-8"), encoding="utf-8")
+    (folder / "lesson.json").write_text(lesson_json(conclusions_of(kernel) if conclude is True else conclude),
+                                        encoding="utf-8")
     (folder / "kernel.json").write_text(json.dumps(kernel), encoding="utf-8")
 
 
@@ -183,29 +290,34 @@ def test_check_lesson_writes_agree_differ_unknown_and_null(tmp_path):
     assert answers.refresh(lib.db, lib.lessons.dir, ids[0], lid, ready=False) and col(lib, ids[0]) is None
 
 
-def test_attach_puts_the_column_on_summaries_details_and_question_events(tmp_path):
+def test_the_store_carries_the_column_on_summaries_details_and_question_states(tmp_path):
+    """v0.9c integration: ``LibraryStore`` reads ``questions.answer_check`` itself (no wrapping of ``_summary`` or
+    ``publish`` any more); the values and the JSON are what WP9-K's ``attach`` produced."""
     lib = make_lib(tmp_path)
     (q,) = seed(lib, [("m1", "12/5")])
-    answers.attach(lib)
-    answers.attach(lib)  # idempotent
+    assert not hasattr(answers, "attach") and not hasattr(lib.store, "_answer_check_attached")
     with lib.db.connect() as conn:
         conn.execute("UPDATE questions SET answer_check = 'differ' WHERE id = ?", (q,))
-
-    async def go():
-        sub = lib.events.subscribe()
-        lib.events.publish("question", QuestionState(id=q, prep="none", lesson_id=None, reason=None))
-        lib.events.publish("question", QuestionState(id=q, prep="none", lesson_id=None, reason=None,
-                                                     answer_check="agree"))  # a builder that set it wins
-        return [sub.get_nowait()[1], sub.get_nowait()[1]]
-
-    a, b = asyncio.run(go())
-    assert a.answer_check == "differ" and b.answer_check == "agree"
     assert lib.store.question_detail(q).answer_check == "differ"
     assert lib.store.paper_detail("pp0000000000a1").questions[0].answer_check == "differ"
+    assert lib.store.search_questions(QuestionQuery()).items[0].answer_check == "differ"
+    assert lib.store.question_state(q).answer_check == "differ"
+    assert lib.store.answer_checks([q, q, 999]) == {q: "differ"}
+    state = lib.store.link(q, "l" + "0" * 15)
+    assert state is not None and state.answer_check == "differ"
+
+    async def go():  # the watcher's badge event is a snapshot too
+        sub = lib.events.subscribe()
+        lib.watcher.apply("l" + "0" * 15, "ready", None)
+        return sub.get_nowait()[1]
+
+    event = asyncio.run(go())
+    assert isinstance(event, QuestionState) and event.answer_check == "differ" and event.prep == "ready"
     with lib.db.connect() as conn:
         conn.execute("UPDATE questions SET answer_check = NULL WHERE id = ?", (q,))
     detail = lib.store.question_detail(q)
     assert detail.answer_check is None and "answer_check" not in detail.model_dump_json()  # absent = not compared
+    assert "answer_check" not in lib.store.question_state(q).model_dump_json()
 
 
 # ============================================================== the queue hook
@@ -316,7 +428,7 @@ def test_no_answer_text_in_the_logs(tmp_path, caplog):
     lid = lesson_id_for("mx", None)
     with lib.db.connect() as conn:
         conn.execute("UPDATE questions SET lesson_id = ?", (lid,))
-    ready_lesson(lib.lessons.dir, lid, {"F": {"facts": "broken"}})
+    ready_lesson(lib.lessons.dir, lid, {"F": {"facts": "broken"}}, conclude=None)
     answers.check_lesson(lib.db, lib.lessons.dir, lid)
     assert [col(lib, q) for q in ids] == ["unknown", "unknown"]
     assert "概率" not in caplog.text and "证明" not in caplog.text and "3/10" not in caplog.text

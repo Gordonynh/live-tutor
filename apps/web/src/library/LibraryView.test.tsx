@@ -113,6 +113,28 @@ describe('the paper view', () => {
     expect(host.querySelector('[role=listbox]')!.getAttribute('aria-label')).toBe('题目');
   });
 
+  it('v0.9c: the printed-answer mark follows the question events (a snapshot) and never shows in the lesson panel', async () => {
+    api();
+    await mount(`/library/${PID}`);
+    const mark = (label: string): Element | null => q(label).querySelector('[data-testid=answer-check]');
+    expect(mark('2')).toBeNull();
+    act(() => FakeES.emit('/api/library/events', 'question', { id: 2, prep: 'ready', lesson_id: 'l0000000002', answer_check: 'differ' }));
+    expect(mark('2')!.textContent).toBe('与卷面答案不一致');
+    act(() => FakeES.emit('/api/library/events', 'question', { id: 2, prep: 'ready', lesson_id: 'l0000000002', answer_check: 'agree' }));
+    expect(mark('2')!.textContent).toBe('✓');
+    expect(mark('2')!.getAttribute('aria-label')).toBe('与卷面答案一致');
+    act(() => FakeES.emit('/api/library/events', 'question', { id: 2, prep: 'ready', lesson_id: 'l0000000002', answer_check: 'differ' }));
+    act(() => q('2').click());
+    await flush();
+    await flush();
+    const panel = host.querySelector('[data-testid=library-panel]')!;
+    expect(panel.querySelector('[data-testid=lesson-stub]')).not.toBeNull();
+    expect(panel.querySelector('[data-testid=answer-check]')).toBeNull();
+    expect(panel.textContent).not.toContain('卷面答案');
+    act(() => FakeES.emit('/api/library/events', 'question', { id: 2, prep: 'running', lesson_id: 'l0000000002' }));
+    expect(host.querySelector('[data-testid=answer-check]')).toBeNull(); // a redo started: not compared any more
+  });
+
   it('opening a question without a lesson: one /open call (the queue prepares it) → the panel plays', async () => {
     const calls = api();
     const onPanel = vi.fn();

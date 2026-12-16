@@ -3,9 +3,9 @@
 // the paper's listbox: click or Enter opens it in the lesson panel; there is no button that Space could press (Space is
 // the lesson's interrupt key): the checkbox and 「详情」 are out of the tab order, the keys are X (select) and I (details).
 // v0.9b adds, all optional: the selection checkbox, the highlighted search excerpt, the paper name (a result list mixes
-// papers), topic tags, difficulty and 「相似 n」.
+// papers), topic tags, difficulty and 「相似 n」. v0.9c: the printed-answer check (§5.3) as a small mark.
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
-import type { QuestionPrep, QuestionSummary } from '@lt/contracts';
+import type { AnswerCheck, QuestionPrep, QuestionSummary } from '@lt/contracts';
 import { failureText } from '../lessonSource';
 import { PREP_TEXT, QTYPE_TEXT } from './api';
 import { hlSegments } from './search';
@@ -21,6 +21,24 @@ export function PrepBadge({ prep, reason }: { prep: QuestionPrep; reason?: strin
       {PREP_TEXT[prep]}
     </span>
   );
+}
+
+/** v0.9c (§5.3): the lesson against the printed answer, in the library only (never in a lesson). `agree` is a quiet
+ *  tick, `differ` says so in words; `unknown` and not compared (absent) show nothing. */
+export function AnswerCheckMark({ check }: { check?: AnswerCheck | null }) {
+  if (check === 'agree')
+    return (
+      <span className="q-tag soft q-check-mark ok" data-testid="answer-check" data-check="agree" title="与卷面答案一致" aria-label="与卷面答案一致">
+        ✓
+      </span>
+    );
+  if (check === 'differ')
+    return (
+      <span className="q-tag q-check-mark differ" data-testid="answer-check" data-check="differ" title="课的结论与卷面答案不一致；卷面答案也可能印错">
+        与卷面答案不一致
+      </span>
+    );
+  return null;
 }
 
 export interface QuestionRowProps {
@@ -90,6 +108,7 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown, on
           <span className="q-tag">{QTYPE_TEXT[q.qtype]}</span>
           {q.score != null && <span className="q-tag soft">{q.score} 分</span>}
           {q.answer_known && <span className="q-tag soft">有答案</span>}
+          <AnswerCheckMark check={q.answer_check} />
           {!q.material_id && <span className="q-tag soft">文字</span>}
           {q.difficulty != null && DIFF_TEXT[q.difficulty] && (
             <span className="q-tag soft" data-testid="q-diff">

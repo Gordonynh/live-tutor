@@ -227,7 +227,8 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     },
     onQueue: (s) => setQueue(s),
     onQuestion: (s) => {
-      patchQuestion(s.id, { prep: s.prep, lesson_id: s.lesson_id ?? null, prep_reason: s.reason ?? null });
+      // a `question` event is a snapshot: no `answer_check` = not compared (any earlier mark goes)
+      patchQuestion(s.id, { prep: s.prep, lesson_id: s.lesson_id ?? null, prep_reason: s.reason ?? null, answer_check: s.answer_check ?? null });
       const pn = panelRef.current;
       if (pn && pn.q.id === s.id && pn.phase === 'card' && (s.prep === 'failed' || s.prep === 'ready')) void checkLesson();
     },
