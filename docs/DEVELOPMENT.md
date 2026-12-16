@@ -12,6 +12,7 @@
 - v0.8：右上角菜单里选颜色（跟随系统 / 浅色 / 深色，存在本机 `lt.pref.theme`）。带参数的函数图下面有滑块，拖动只在页面里换曲线（样例：`/?lesson=golden-s08`）。板面是可移动的画布：板书按栏往右排，镜头自动跟着写；拖动平移，ctrl/⌘ + 滚轮或触控板双指缩放，方向键平移、`+` / `-` 缩放、`0` 看全图；一动手就停止跟随，点「回到书写处」接着跟，「全图」看已写的全部。设置页「每件事用哪个模型」把 `tts` 指到 OpenAI 兼容的语音模型时，现场回答边合成边播（`&stream=0` 关掉，退回整句音频文件）；edge-tts 只出 MP3，仍是整句。设置页的「示意插图」开关缺省关。
 - 外放回声实测页：<http://127.0.0.1:5273/aec-test>（两台笔记本外放各测一遍，步骤和结果表在 [`docs/AEC-RESULT.md`](AEC-RESULT.md)；测出来之前 `vad` 不改默认）。
 - 在首页的输入框上传 `fixtures/golden/d1.png` … `d6.png`（照片 / PDF 按钮，或粘贴对应的题目文字），按回车或「开始备课」走一遍完整的备课流程：地址变成 `/?s=<会话 id>`，左栏多一个「备课中」的会话，会话里的课程卡片列出已经走过的备课步骤；这时可以去看别的会话或再发一道题，备好了左栏标「可以听了」、标签页标题前加 `(n)`，点卡片上的「开始听课」开讲。课堂开着时，输入框就是课堂的提问框，打字的问答存进会话。
+- 题库（v0.9）：左栏「新建」下面的「题库」，或直接开 <http://127.0.0.1:5273/library>（卷视图 `/library/<卷 id>`，`?q=<题 id>` 打开一道题的课堂面板，`?find=…` 是搜索与筛选，可以存书签）。拖进 `fixtures/papers/.gen/` 里生成的样卷（`scripts/py-ingest python fixtures/tools/make_papers.py`，见 [`fixtures/papers/README.md`](../fixtures/papers/README.md)）试导入；`s07-replay-math` 里有 p01 的原题，点开它走样例重放，不调模型。v0.9c：卷视图「校对切分」进校对模式（`←` `→` 换页，`J` `K` 换题，`M` 合并，`S` 拆开，`A` 标答案，`I` 忽略，`R` 涂掉，`⌘Z` 撤销，`Esc` 退出）；`s13-messy` 是故意编号混乱、低置信的样卷，用来试校对和模型辅助切题（模拟场景 `paper_split`、`paper_split_bad`）。有卷面答案的题备好课后，题库详情里显示「与卷面答案一致 / 不一致」（`questions.answer_check`，`tutor/library/answers.py`）。
 - 上传别的题目：没有配置写课模型时，题目照常入库并显示，课程卡片显示「还没有接入大模型」和去设置页的链接；配置了以后由模型备课（卡片上显示第几步、第几轮修复）。只和样例差一个字母、一个数的题目也算别的题目（把 p05 的 `Aa` 改成 `aa`，答案就从 1/6 变成 1/3）：页面会说它和哪个样例很像、哪里不同，不会套用样例的讲解。
 
 ## 其他命令
@@ -33,6 +34,10 @@ scripts/py python fixtures/tools/eval_run.py                # v0.8 评测：12 �
 scripts/py python fixtures/tools/build_golden_v08.py        # 重编 p10（plane2d）和联调样例 s08（滑块 + 插图失败卡）的无声金样；build_golden_p11.py 重编 p11；--check 只比较
 scripts/py python fixtures/tools/build_golden_v05.py        # 重编 p08 / p09 的无声金样（--check 只比较）
 LT_DEMO_SHOTS=1 pnpm test:e2e demo.spec.ts   # 只有带这个变量才重写 docs/demo/*.png；再加 LT_DEMO_COLD=1 会先清空 TTS 缓存，才截得到「备课中」那张
+scripts/py python -m tutor.library reindex          # 题库：重建派生表（元数据、规则 / 题目卡标签、题键 / MinHash / 相似题、全文索引）；--fts 只重建索引，--check 只报告不一致；stats 只打计数；--data-dir 指别的数据目录
+scripts/py python -m tutor.library export-truth <卷 id> [-o 文件] [--force]   # 把校对过的切分导出成 split_score.py 的标准答案（lt-paper-truth@1），缺省写 fixtures/papers/real/<卷 id>.truth.json（目录忽略全部文件，含题目文字，不入库）；没校对过的卷要 --force
+scripts/py-ingest python fixtures/tools/split_score.py data/papers/<卷 id> --truth fixtures/papers/real/<卷 id>.truth.json   # 用导出的标准答案给后来的切分评分
+scripts/py python fixtures/tools/library_scale.py --dir <临时目录>   # 题库规模测试：合成 5 万题、2000 份卷（只有元数据和文字，不跑 OCR），量卷列表首屏、搜索 p95、全量 reindex、库文件大小（约 1 分钟；不许写进 data/）
 scripts/py tutor-prep p01            # 重新备一节课 → data/lessons/p01/；--tts silent 生成无声版；p03-poll 是 p03 的提问版（同一道题，脚本 fixtures/scripts/p03-poll.bs）
 scripts/py python fixtures/tools/check_reveals.py data/lessons/p05   # 检查一节备好的课：没有哪个数比念到它的那个词早出现
 scripts/py python fixtures/tools/qa_heldout_report.py -v             # 问答匹配器在留出题集（fixtures/qa_heldout.json）上的命中率；只量不改
@@ -60,6 +65,7 @@ tutor（services/tutor，7860）
   api      REST、SSE 备课进度、音频
   providers  连接、探测、角色（ProviderHub）、Anthropic / OpenAI 兼容客户端、/api/settings/*
   sessions  聊天会话与打字的问答（/api/sessions、data/sessions.db）
+  library  题库（/api/library、data/library.db、data/papers/）：导入与切题编排、检索、考点、去重、备课队列、校对修订、模型辅助切题、答案对照
   prep     材料 → ModelPort（ReplayFirst：样例重放，否则 lesson_writer 两步写 + 修复）→ boardscript 编译 → kernel 求值 → TTS ×4 → bake → 课程包
   live     问答分支匹配（触发短语的字面 → 只点了第几问 → 每课词表上的覆盖度）→ 落空时 answerer 现场回答（拼进脚本编译、核数）
   voice    会话状态机、回声判定、服务端识别    tts  第三方 TTS / edge-tts / 无声回退，字级时间对齐
@@ -77,7 +83,7 @@ packages/contracts（pydantic 模型 → JSON Schema → TS 类型，跨包唯�
 | `packages/board-script` | `.bs` 解析器、编译器（六条规则）、`bake` |
 | `packages/board-runtime` | 无 React 的 TS 运行时：时钟、时间轴、版面、排版、`figs/`（按种类登记的图渲染器：solid3d、plot2d、chem、pedigree、mol3d，外加表格）、材料视图、播放器 |
 | `services/kernel` | 内核：`engine.py`（几何，并按图的种类分派）、`func*.py`（函数）、`chem*.py`（化学）、`bio*.py`（遗传）、`mol*.py`（分子结构），可选调试 HTTP（7861） |
-| `services/tutor` | 备课流水线、ModelPort、问答、REST、会话 WebSocket、TTS；v0.4 的 `providers/`（连接、探测、角色、两种客户端）、`live/answerer.py`（现场回答）、`prep/generate.py` 与 `prep/prompts/`（两步备课）、`voice/stt.py`、`testing/`（协议模拟服务）；`sessions/`（聊天会话：`store.py` 的 SQLite、`api.py` 的 `/api/sessions`） |
-| `services/ingest` | 独立 uv 项目：图片 / PDF → 锚点索引 |
-| `apps/web` | 页面：首页（`src/chat/`，聊天客户端）、课程页（`/?lesson=`，也作为首页里的课堂面板）、`/settings`（模型设置）、`/aec-test`；`src/Logo.tsx` 是标志，`public/brand/` 是标志动画和字形预览（`wordmark.js` 由 `scripts/brand/wordmark.py` 生成，不要手改）；`e2e/` 是 Playwright 用例 |
+| `services/tutor` | 备课流水线、ModelPort、问答、REST、会话 WebSocket、TTS；v0.9 的 `library/`（题库：库与迁移、导入编排、检索、考点、去重、备课队列、校对修订、模型辅助切题、答案对照、`python -m tutor.library` 命令）；v0.4 的 `providers/`（连接、探测、角色、两种客户端）、`live/answerer.py`（现场回答）、`prep/generate.py` 与 `prep/prompts/`（两步备课）、`voice/stt.py`、`testing/`（协议模拟服务）；`sessions/`（聊天会话：`store.py` 的 SQLite、`api.py` 的 `/api/sessions`） |
+| `services/ingest` | 独立 uv 项目：图片 / PDF → 锚点索引；v0.9 的整卷接口（栅格化、文字层、分栏、行分类、跨页切题、裁题材料、校对操作 `edit.py`） |
+| `apps/web` | 页面：首页（`src/chat/`，聊天客户端）、题库（`src/library/`，`/library`）、课程页（`/?lesson=`，也作为首页里的课堂面板）、`/settings`（模型设置）、`/aec-test`；`src/Logo.tsx` 是标志，`public/brand/` 是标志动画和字形预览（`wordmark.js` 由 `scripts/brand/wordmark.py` 生成，不要手改）；`e2e/` 是 Playwright 用例 |
 | `fixtures/` | 样题、手写脚本、题面图片与期望输出（`golden/`） |

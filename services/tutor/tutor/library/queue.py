@@ -54,7 +54,7 @@ from contracts.library import (Cost, PrepEstimate, PrepQueued, PrepRequest, Queu
 
 from ..prep.runner import CANCELLED, JobEnd, PrepRunner
 from ..prep.store import LESSON_ID, lesson_id_for
-from . import cards, dedup, search
+from . import answers, cards, dedup, search
 from .spend import BATCH_CAP_FACTOR, Spend, day_start, local_day
 
 log = logging.getLogger("tutor.library")
@@ -124,7 +124,9 @@ class PrepQueue:
     # ================================================================== wiring
 
     def attach(self) -> None:
-        """Put the queue's badges in front of the library's: ``store.prep_of`` and ``watcher.apply``."""
+        """Put the queue's badges in front of the library's: ``store.prep_of`` and ``watcher.apply``; the printed-answer
+        check (WP9-K) rides on the summaries and ``question`` events."""
+        answers.attach(self.lib)
         self._orig_prep_of = self.store.prep_of or (lambda lid: ("none", None))
         self.store.prep_of = self.prep_of
         self._orig_apply = self.lib.watcher.apply
@@ -486,6 +488,7 @@ class PrepQueue:
             state = self.store.link(qid, lid)
             if state is None:
                 continue
+            self._refresh_answer(qid, lid)
             self.events.publish("question", state)
             q = self.store.question_row(qid)
             if q is not None:
@@ -663,6 +666,7 @@ class PrepQueue:
     def _on_start(self, lesson_id: str) -> None:
         """A job started in the runner: a chat job (no row yet) gets a priority 0 ``running`` row, a queued row of
         the same lesson starts running with it."""
+        self._clear_answers(lesson_id)
         live = self._live.get(lesson_id)
         if live is not None and live[0] == "running":
             return
@@ -712,6 +716,7 @@ class PrepQueue:
         self._set_state(row, "done", ended_at=now, cost_json=cost.model_dump_json(), reason=None)
         self.spend.add("job", str(row["id"]), cost, now)
         self._harvest_cards(row["lesson_id"])
+        self._check_answers(row["lesson_id"])
 
     def _harvest_cards(self, lesson_id: str) -> None:
         """The lesson is ready: its card's method names become topic tags of its questions (WP9-F ``cards``), then the
@@ -725,6 +730,36 @@ class PrepQueue:
                     search.write_rows(conn, ids)
         except Exception as exc:  # noqa: BLE001
             log.warning("queue card harvest failed (%s)", type(exc).__name__)
+
+    def _check_answers(self, lesson_id: str) -> None:
+        """WP9-K: the lesson is ready: compare its questions' printed answers (``answers.check_lesson``) and tell the
+        page. Library data only, never the lesson's; never lets a failure reach the queue."""
+        try:
+            self._answer_events(answers.check_lesson(self.db, self.runner.store.dir, lesson_id))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("queue answer check failed (%s)", type(exc).__name__)
+
+    def _clear_answers(self, lesson_id: str) -> None:
+        """WP9-K: a job of ``lesson_id`` started (a new lesson or a redo): its questions are 「not compared」 again."""
+        try:
+            self._answer_events(answers.clear(self.db, lesson_id))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("queue answer check failed (%s)", type(exc).__name__)
+
+    def _refresh_answer(self, qid: int, lesson_id: str) -> None:
+        """WP9-K: a question linked to ``lesson_id``: compare now if that lesson is ready and the row has no value,
+        else clear the row (the event that follows carries it)."""
+        try:
+            state = self.lessons.get(lesson_id)
+            answers.refresh(self.db, self.runner.store.dir, qid, lesson_id, state is not None and state.status == "ready")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("queue answer check failed (%s)", type(exc).__name__)
+
+    def _answer_events(self, qids: list[int]) -> None:
+        for qid in qids:
+            state = self.store.question_state(qid)
+            if state is not None:
+                self.events.publish("question", state)
 
     def _failed(self, row: dict[str, Any], reason: str | None, now: float) -> None:
         reason = reason or "model_error"

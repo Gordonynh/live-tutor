@@ -145,7 +145,7 @@ scripts/py python -m tutor.testing.provider_mock --port 7871 --scenario cube,ser
 
 1. **tutor 只接受本机地址。** `services/tutor/tutor/guard.py` 检查每个请求的 `Host`，以及写操作和 WebSocket 握手的 `Origin`：主机名不在允许表里就回 400 / 403（`{"detail":"只接受本机地址的请求"}`）或关闭 WebSocket。这是为了防 DNS 重绑定。所以从别的机器访问时，**必须把浏览器地址栏里的那个主机名（或 IP）加进 `LT_ALLOWED_HOSTS`**，否则页面能打开，但上传题目、新建会话、语音会话都会失败。
 2. **麦克风要安全上下文。** 浏览器只在 `https://` 或 `localhost` / `127.0.0.1` 下给 `getUserMedia`，`AudioWorklet` 也一样（采集和流式播放都用它）。用 `http://<局域网 IP>` 打开时，打字提问和按钮还在，但语音提问用不了。要让别的设备说话，就得上 HTTPS。
-3. **没有鉴权。** 任何能打开页面的人都能看到全部会话、改模型设置、上传题目消耗你的模型额度。设置接口不返回明文密钥，但可以改角色和连接。放到互联网上之前，务必在反向代理上加一层认证（比如 Basic Auth），或者只在内网 / VPN 里开放。
+3. **没有鉴权。** 任何能打开页面的人都能看到全部会话、改模型设置、上传题目消耗你的模型额度。设置接口不返回明文密钥，但可以改角色和连接。放到互联网上之前，务必在反向代理上加一层认证（比如 Basic Auth），或者只在内网 / VPN 里开放。**题库让后果更重**：导入的是整套试卷（含卷面答案），能打开页面的人能浏览、搜索全部卷子，看到卷面答案和答案对照，还能批量备课、校对切分、让模型辅助切题，用的都是你的模型额度。对外开放题库前务必先加认证。
 
 ### 局域网里临时给一台设备用（开发服务器）
 
@@ -174,10 +174,10 @@ pnpm --filter web build      # 输出到 apps/web/dist/
 
 | 路径 | 交给 | 备注 |
 |---|---|---|
-| `/api/` | tutor `127.0.0.1:7860` | 含 SSE（`/api/lessons/<id>/events`，备课进度），代理不能缓冲；上传题目的请求体最大 40 MB（tutor 和 ingest 都是这个上限） |
+| `/api/` | tutor `127.0.0.1:7860` | 含 SSE（`/api/lessons/<id>/events` 备课进度、`/api/library/events` 题库的导入 / 队列 / 题状态），代理不能缓冲；聊天上传题目的请求体最大 40 MB（tutor 和 ingest 都是这个上限），**题库导入的一份 PDF 最大 100 MB、200 页**（照片仍是一张 40 MB），代理的请求体上限要放到 100 MB 以上 |
 | `/ws/` | tutor `127.0.0.1:7860` | WebSocket（`/ws/session`），要转发 Upgrade，读超时要长 |
 | `/fixtures/golden/` | 仓库的 `fixtures/golden/` 目录 | 构建产物里**没有**这些文件，开发服务器是用插件提供的。样例卡片 p08 到 p11 没有在服务端备好时、以及 `?lesson=golden-*` 都要读它们。不提供的话这些样例打不开 |
-| 其他 | `apps/web/dist/` | 单页应用：找不到的路径（`/settings`、`/aec-test`）要回落到 `index.html`。`/voice-models/` 已经在构建时拷进 `dist/` |
+| 其他 | `apps/web/dist/` | 单页应用：找不到的路径（`/settings`、`/aec-test`、题库 `/library` 与 `/library/<卷 id>`）要回落到 `index.html`。`/voice-models/` 已经在构建时拷进 `dist/` |
 
 构建出的 `index.html` 自带一条 `Content-Security-Policy` meta（`connect-src 'self'` 等），同源部署不用改。
 
@@ -208,7 +208,7 @@ tutor.example.com {
 	# }
 
 	request_body {
-		max_size 50MB
+		max_size 110MB    # 题库导入的一份 PDF 最大 100 MB
 	}
 
 	handle /api/* {
@@ -242,7 +242,7 @@ server {
     # auth_basic "live-tutor";
     # auth_basic_user_file /etc/nginx/live-tutor.htpasswd;
 
-    client_max_body_size 50m;             # 上传上限是 40 MB
+    client_max_body_size 110m;            # 聊天上传上限 40 MB，题库导入的一份 PDF 最大 100 MB
     root /srv/live-tutor/apps/web/dist;
 
     location /api/ {
@@ -285,10 +285,12 @@ Basic Auth 下 WebSocket 能不能带上凭据取决于浏览器，Chrome 对同
 | `data/sessions.db` | SQLite：首页的会话列表、打字和口头提问的问答 | 要。tutor 运行时复制可能拿到不一致的文件，先停 tutor 再复制，或用 `sqlite3 data/sessions.db ".backup 备份路径"` |
 | `data/learner.db` | SQLite（v1.0）：学习者、证据（学了哪题、提问原话、检查题结果、回放、自评）、考点统计、记忆条目、整理记录。文件权限 600 | 要。与 `sessions.db` 同样先停 tutor 再复制，或 `sqlite3 data/learner.db ".backup 备份路径"`；单个学习者也可在「我的学习 → 设置」导出 JSON / Markdown、导入为新学习者或覆盖 |
 | `data/lessons/` | 备好的课（`lesson.json`、`script.bs`、`kernel.json`、音频等）。上传题目的课超过 `LT_LESSON_TTL_DAYS` 天没用会被删 | 可选。样例课能用 `pnpm bootstrap` 重建；模型写的课重建要再花钱 |
-| `data/materials/` | 上传的原题（原文件、页面 PNG、OCR 索引），由 ingest 写 | 和 `lessons/` 一起备份 |
+| `data/materials/` | 上传的原题（原文件、页面 PNG、OCR 索引），由 ingest 写；题库里每道题裁出来的「题材料」也在这里 | 和 `lessons/` 一起备份 |
+| `data/library.db` | SQLite（v0.9）：题库。卷、页、大题、题（题目文字）、小问、选项、**卷面答案**、切分修订（最近 20 个）和校对操作、考点标签、全文索引、同题 / 相似题、备课队列、花费账、答案对照结果。文件权限 600。升级迁移前自动留一份 `library.db.bak-v<旧版本>`（保留最近 2 个） | 要。与 `sessions.db` 同样先停 tutor 再复制，或 `sqlite3 data/library.db ".backup 备份路径"`。全文索引、去重桶、规则标签这些派生表丢了可以用 `scripts/py python -m tutor.library reindex` 重建（5 万题约 1 分钟，见 [handoff/V09.md](handoff/V09.md)）；卷、题、答案、你改过的标签和切分不能重建 |
+| `data/papers/` | 题库的卷（v0.9）：`<卷 id>/pages/<n>.webp` 页面图（卷头姓名栏已涂白）、`layout/<n>.json` 每页的版面、`split.json` 切分方案。导入时的原文件放在 `in/`，**导入成功后删掉**，只留 sha256 做查重。目录权限 700 | 和 `library.db` 一起备份（重新切分、校对都要页面图）。每页约 150–400 KB，一千份卷约 1–3 GB |
 | `data/cache/` | `tts/`（配音缓存）、`model/`（模型回答缓存）、`prep/`（备课步骤缓存） | 可以不备份；删掉只会让下次备课变慢、多花钱 |
 
-`data/sessions.db`、`data/learner.db` 和 `data/materials/` 里有学生上传的题目、提的问题和学习记录，给别人用时要按个人数据对待。`learner.db` 的清空在「我的学习 → 设置 → 清空记忆」（可留档案，清空后 `VACUUM`）；删一个学习者会删掉它的全部记录；删聊天会话会清掉那次提问的原话。
+`data/sessions.db`、`data/learner.db`、`data/library.db`、`data/papers/` 和 `data/materials/` 里有学生上传的题目、整套试卷、提的问题和学习记录，给别人用时要按个人数据对待。`learner.db` 的清空在「我的学习 → 设置 → 清空记忆」（可留档案，清空后 `VACUUM`）；删一个学习者会删掉它的全部记录；删聊天会话会清掉那次提问的原话。
 
 ## 隐私
 
@@ -298,13 +300,14 @@ Basic Auth 下 WebSocket 能不能带上凭据取决于浏览器，Chrome 对同
 - **设置了 `stt` 模型时**，页面把门开着那段声音（16 kHz PCM）经会话 WebSocket 发给 tutor，再由 tutor 转给你配置的识别服务；优先流式识别，这意味着学生说话时原始语音实时离开本机、发给那家第三方服务。
 - 设置了第三方 `tts` 时，讲稿文字会发给那家语音服务；edge-tts 会把讲稿发给微软。
 - 学习记录（v1.0，`data/learner.db`）只在本机，不上报、不进日志（日志只有原因码和计数，没有提问原话、记忆条目、档案文字、题目文字）。发给模型的只有两处：配了回答模型时，现场回答带一段 ≤ 600 字的 `<learner>` 资料（年级、讲法偏好、本题考点的掌握度、本题以前问过的话、相关记忆条目；不含显示名、目标、教材）；开了「整理」时，新证据的摘要（含提问原话，除非关掉了「记住我问过的原话」）发给 `task` 模型。「暂停记录」时什么都不记。
+- 题库（v0.9）：卷头匹配「姓名 / 班级 / 学号 / 考号 / 准考证号 / 座位号 / 学校」的行缺省不入库（文字丢弃、页面图第一次写盘前涂白），漏掉的可在校对里手动「涂掉」；学生的作答痕迹不会自动识别。**文件名**会显示在导入记录里（不进检索、不进日志），文件名本身可能带学生名字，导入前改名。卷面答案只存在 `library.db`：不进题材料、不进题目文字和检索、不发给写课模型、不进课堂面板；「答案对照」（卷面答案与课的答案一致 / 不一致）只在题库里给使用者看，不写进课。题目文字照常发给写课模型；v0.9c 的模型辅助切题会把低置信页的页面图（配了 `vision` 时）或这一页的行文字和坐标发给你配的 `vision` / `task` 模型。日志里只有 id、页号、计数、耗时和原因码，没有题目、答案、搜索词和文件名。`python -m tutor.library export-truth` 导出的标准答案里有题目文字，写在 `fixtures/papers/real/`（目录自带忽略全部文件的 `.gitignore`），不要提交或外传。
 - uvicorn 自己的访问日志会记下每个请求的 URL，包括查询串：题库搜索（`find=`）和会话搜索（`q=`）的词会以百分号编码出现在里面。不想留就给 tutor 加 `--no-access-log`。
 
 ## 限制
 
 - **没有账号、没有鉴权**：所有人共用一份会话列表和一份模型设置。只适合自己或可信的小范围使用；对外开放必须在反向代理上加认证。
 - **几个学习者共用一台电脑时没有隔离**：切换学习者不设密码，不是安全边界，谁都能看到、删掉别人的记录；请求头 `X-Learner` 也不是认证。
-- **单进程**：tutor 不能多 worker、不能多副本；ingest 同一时间只处理一个上传（OCR 吃 CPU）。没有做过并发或压力测试。
+- **单进程**：tutor 不能多 worker、不能多副本；ingest 的 OCR 一次只做一页（题库整卷导入时，聊天里的上传最多等当前这一页）。没有做过并发或压力测试；题库的规模只用合成的 5 万题、2000 份卷（只有元数据和文字，不跑 OCR）量过，见 [handoff/V09.md](handoff/V09.md)。
 - **没有 Docker 镜像、没有服务文件**，仓库里也没有部署脚本。生产构建（`vite build`）和反向代理后面的整套流程都没有端到端测过。
 - **只在 macOS 上开发和测试**；e2e 的假麦克风片段用 macOS 的 `say` 在本机生成，其他系统上这些用例会跳过。
 - **人声自动打断默认关闭**：外放时的回声门只在离线仿真里测过，真机外放没有实测（[AEC-RESULT.md](AEC-RESULT.md) 还是待填的模板）。戴耳机时可以在课程页地址后加 `&vad=1` 打开。

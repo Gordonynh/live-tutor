@@ -4,6 +4,7 @@
     python -m tutor.library reindex --fts      # only the search index (after the normaliser or the cutting rules changed)
     python -m tutor.library reindex --check    # report inconsistencies, change nothing (exit 1 when there are some)
     python -m tutor.library stats              # counts of papers, questions, lessons, tags, similar, queue, spend
+    python -m tutor.library export-truth <pid> [-o FILE] [--force]   # a proofread split as split_score.py ground truth
 
 ``--data-dir`` points at another data directory (default: the tutor's, ``LT_DATA_DIR`` or ``./data``). Every number is
 printed as ``name value``; nothing prints a title, a question or a file name. Teacher-made tags (``source = 'user'``,
@@ -11,11 +12,20 @@ including removals) and everything not derived are never touched.
 
 ``reindex`` may run while tutor is up: it writes in chunks of ``CHUNK`` questions, each in one transaction, and meets
 the writer through SQLite's lock and ``busy_timeout``. The search index swap is one transaction (WP9-E's ``reindex``).
+
+``export-truth`` (WP9-K, docs/V09-ARCH.md §4.7, §10.5) writes the paper's current split revision, once a person has
+proofread it (the revision is the user's, or every page was confirmed), as ``lt-paper-truth@1`` (the format of
+``fixtures/papers/README.md``: ``pages[].lines`` with id / text / rect / quad / column / kind / role / owner from
+``data/papers/<pid>/layout/<n>.json``, ``pages[].figures``, and ``plan``) so ``fixtures/tools/split_score.py`` scores
+later splits of a real paper against it. Default output ``fixtures/papers/real/<pid>.truth.json``; that folder gets a
+``.gitignore`` of ``*``: the file holds the paper's text and never enters the repository. It prints the path and
+counts only.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 import time
@@ -133,6 +143,137 @@ def stats(db: LibraryDB) -> dict[str, int | float]:
     return out
 
 
+TRUTH_FORMAT = "lt-paper-truth@1"
+
+
+class NotProofread(Exception):
+    """The paper's split has not been proofread (or the paper cannot be exported): ``reason`` says why."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _rect(quad: Sequence[float]) -> list[float]:
+    xs, ys = quad[0::2], quad[1::2]
+    return [round(min(xs), 5), round(min(ys), 5), round(max(xs), 5), round(max(ys), 5)]
+
+
+def truth_of(db: LibraryDB, data_dir: Path, pid: str, *, force: bool = False) -> dict:
+    """The ground truth of paper ``pid`` (see the module doc). Raises ``NotProofread`` (``no_paper``, ``no_split``,
+    ``not_proofread``, ``no_pages`` for pasted text, ``no_layout``)."""
+    from contracts.library import PageLayout
+
+    from .store import LibraryStore
+
+    store = LibraryStore(db)
+    paper = store.paper_row(pid)
+    if paper is None:
+        raise NotProofread("no_paper")
+    plan = store.split(pid)
+    if plan is None:
+        raise NotProofread("no_split")
+    proofread = plan.author == "user" or (plan.pages and all(p.confidence >= 1.0 for p in plan.pages))
+    if not proofread and not force:
+        raise NotProofread("not_proofread")
+    if not plan.pages:
+        raise NotProofread("no_pages")
+    layouts: dict[int, PageLayout] = {}
+    for p in plan.pages:
+        path = Path(data_dir) / "papers" / pid / "layout" / f"{p.n}.json"
+        try:
+            layouts[p.n] = PageLayout.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise NotProofread("no_layout") from None
+
+    owner: dict[str, str] = {}
+    roles: dict[str, str] = {}
+    fig_owner: dict[str, str] = {}
+    for q in plan.questions:
+        answers = set(q.answer_lines)
+        for reg in q.regions:
+            for lid in reg.lines:
+                owner[lid] = q.key
+                if lid in answers:
+                    roles[lid] = "answer"
+        for lid in q.answer_lines:
+            owner.setdefault(lid, q.key)
+            roles[lid] = "answer"
+        for f in q.figures:
+            fig_owner.setdefault(f, q.key)
+    key_owners: dict[str, list[str]] = {}
+    for q in plan.questions:
+        if q.answer is not None and q.answer.source == "key_section":
+            for lid in q.answer.lines:
+                key_owners.setdefault(lid, []).append(q.key)
+    zone = {lid for reg in plan.answer_zone for lid in reg.lines} | set(key_owners)
+    ignored = set(plan.ignored)
+
+    pages = []
+    for n in sorted(layouts):
+        lay = layouts[n]
+        lines = []
+        for ln in lay.lines:
+            rect = _rect(ln.quad)
+            item: dict = {"id": ln.id, "text": ln.text, "rect": rect, "quad": [round(v, 5) for v in ln.quad],
+                          "column": ln.column, "kind": ln.kind}
+            if ln.id in zone and ln.id not in owner:
+                item["role"] = "key_head" if ln.kind == "answer_head" else "key"
+                owners = key_owners.get(ln.id, [])
+                item["owner"] = owners[0] if owners else None
+                if len(owners) > 1:
+                    item["owners"] = owners
+            elif ln.id in owner:
+                item["role"] = roles.get(ln.id) or {"part": "part", "option": "option"}.get(ln.kind, "stem")
+                item["owner"] = owner[ln.id]
+            else:
+                item["role"] = {"title": "title", "section": "section"}.get(ln.kind) or (
+                    ("header" if rect[1] < 0.5 else "footer") if ln.kind == "noise" else "notice")
+                item["owner"] = None
+            if ln.id in ignored and item["role"] in ("stem", "part", "option"):
+                item["role"], item["owner"] = "notice", None
+            lines.append(item)
+        figures = [{"id": f.id, "rect": list(f.rect), "box": list(f.rect), "column": f.column,
+                    "owner": fig_owner.get(f.id), "kind": "figure"} for f in lay.figures]
+        pages.append({"n": n, "w": lay.w, "h": lay.h, "columns": [list(c) for c in lay.columns], "lines": lines,
+                      "figures": figures, "redact": []})
+    text_layer = all(layouts[n].source == "pdf_text" for n in layouts)
+    truth_plan = plan.model_copy(update={
+        "author": "user", "pages": [p.model_copy(update={"confidence": 1.0, "flags": []}) for p in plan.pages]})
+    return {
+        "format": TRUTH_FORMAT, "name": pid, "variant": "pdf" if text_layer else "scan", "acceptance": False,
+        "covers": ["real"], "text_layer": text_layer, "scan": None, "files": {},
+        "paper": {"title": paper.get("title"), "subject": paper.get("subject"), "pages": len(pages),
+                  "columns": max((len(p["columns"]) for p in pages), default=1)},
+        "names": [],  # header names were dropped at import: there is nothing left to look for
+        "pages": pages,
+        "plan": json.loads(truth_plan.model_dump_json()),
+        "replay": [],
+        "proofread": bool(proofread), "rev": plan.rev,
+    }
+
+
+def export_truth(db: LibraryDB, data_dir: Path, pid: str, out: Path | None = None, *, force: bool = False) -> Path:
+    """Write ``truth_of`` to ``out`` (default ``fixtures/papers/real/<pid>.truth.json`` with a ``*`` ``.gitignore``
+    beside it)."""
+    truth = truth_of(db, data_dir, pid, force=force)
+    if out is None:
+        from ..prep.config import repo_root
+
+        folder = repo_root() / "fixtures" / "papers" / "real"
+        folder.mkdir(parents=True, exist_ok=True)
+        ignore = folder / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
+        out = folder / f"{pid}.truth.json"
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(truth, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(out)
+    return out
+
+
 def _print(values: dict) -> None:
     for k, v in values.items():
         print(f"{k} {v}")
@@ -146,6 +287,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ri.add_argument("--fts", action="store_true", help="only the search index")
     ri.add_argument("--check", action="store_true", help="report inconsistencies, change nothing")
     sub.add_parser("stats", help="counts")
+    ex = sub.add_parser("export-truth", help="a proofread split as ground truth for split_score.py")
+    ex.add_argument("paper", help="paper id (pp…)")
+    ex.add_argument("-o", "--out", help="output file (default fixtures/papers/real/<pid>.truth.json)")
+    ex.add_argument("--force", action="store_true", help="export although the split was not proofread")
     args = ap.parse_args(argv)
 
     if args.data_dir:
@@ -158,6 +303,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.cmd == "stats":
         _print(stats(db))
+        return 0
+    if args.cmd == "export-truth":
+        try:
+            path = export_truth(db, data_dir, args.paper, Path(args.out) if args.out else None, force=args.force)
+        except NotProofread as e:
+            hint = " (proofread it in the library, or pass --force)" if e.reason == "not_proofread" else ""
+            print(f"export-truth: {e.reason}{hint}", file=sys.stderr)
+            return 2
+        truth = json.loads(path.read_text(encoding="utf-8"))
+        print(f"written {path}")
+        _print({"pages": len(truth["pages"]), "questions": len(truth["plan"]["questions"]), "rev": truth["rev"]})
         return 0
     if args.check:
         report = check(db, lessons)
