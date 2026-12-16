@@ -1,6 +1,7 @@
 // What the session thread keeps of the lesson's questions and answers (qaCapture.ts): typed ones as before, spoken ones
 // once answered, nothing for a spoken turn without an answer.
 import { describe, expect, it } from 'vitest';
+import type { AnswerBoard } from '@lt/contracts';
 import { qaCapture } from './qaCapture';
 
 const make = () => {
@@ -80,6 +81,70 @@ describe('qaCapture', () => {
       ['answer', '好的，', false],
       ['ask', '第三问', true],
       ['answer', '答案是三。', true],
+    ]);
+  });
+
+  // v1.1 (docs/V11-ARCH.md §7): an answer that drew figures is saved with the player's board of its turn
+  const BOARD = { v: 1, figs: {} } as unknown as AnswerBoard;
+  const withBoards = (boards: Record<number, AnswerBoard>) => {
+    const saved: unknown[][] = [];
+    const asked: (number | null)[] = [];
+    const qa = qaCapture(
+      (...args) => void saved.push(args),
+      (turn) => {
+        asked.push(turn);
+        return turn !== null ? (boards[turn] ?? null) : null;
+      },
+    );
+    return { saved, asked, qa };
+  };
+
+  it('v1.1: the answer carries the board of its turn; the question and an answer without figures carry none', () => {
+    const { saved, asked, qa } = withBoards({ 2: BOARD });
+    qa.typed('为什么 PC 垂直于平面 BDE');
+    qa.commit('为什么 PC 垂直于平面 BDE', null, 2);
+    qa.utt('连接 OE。');
+    qa.turnEnd();
+    qa.commit('再说一遍', null, 3); // spoken, no figures
+    qa.utt('好的。');
+    qa.turnEnd();
+    expect(saved).toEqual([
+      ['ask', '为什么 PC 垂直于平面 BDE', false],
+      ['answer', '连接 OE。', false, BOARD],
+      ['ask', '再说一遍', true],
+      ['answer', '好的。', true],
+    ]);
+    expect(asked).toEqual([2, 3]);
+  });
+
+  it('v1.1: a typed answer cut off by the next question takes its board then; a dropped spoken one asks for none', () => {
+    const { saved, asked, qa } = withBoards({ 4: BOARD });
+    qa.typed('甲');
+    qa.commit('甲', null, 4);
+    qa.utt('先看图。');
+    qa.commit('乙', null, 5); // spoken, cuts the typed answer off: saved with turn 4's board
+    qa.utt('嗯');
+    qa.commit('丙', null, 6); // the spoken answer to 乙 is dropped: no board asked for
+    qa.turnEnd(); // 丙 has no sentence
+    expect(saved).toEqual([
+      ['ask', '甲', false],
+      ['answer', '先看图。', false, BOARD],
+    ]);
+    expect(asked).toEqual([4]);
+  });
+
+  it('v1.1: an unnumbered turn asks for the current board (null); a failing board keeps the text', () => {
+    const saved: unknown[][] = [];
+    const qa = qaCapture((...args) => void saved.push(args), () => {
+      throw new Error('boom');
+    });
+    qa.typed('问');
+    qa.commit('问', null);
+    qa.utt('答。');
+    qa.turnEnd();
+    expect(saved).toEqual([
+      ['ask', '问', false],
+      ['answer', '答。', false],
     ]);
   });
 });

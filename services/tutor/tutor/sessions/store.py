@@ -15,8 +15,8 @@ returns the library question id to record.
 
 What is stored (the users are minors, so only what the feature needs): the problem text or the uploaded material's
 id, the lesson id, the questions (typed, or the recognised text of spoken ones) and the tutor's answers to them, titles
-and timestamps. Never audio. Nothing
-here logs message or problem text. Deleting a session deletes its messages.
+and timestamps; v1.1: the static board of a live answer that drew figures (derived from the lesson, no words of the
+student). Never audio. Nothing here logs message, problem or board content. Deleting a session deletes its messages.
 """
 
 from __future__ import annotations
@@ -145,6 +145,10 @@ class SessionStore:
             if "learner_id" not in scols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN learner_id TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_learner ON sessions(learner_id, updated_at)")
+            # v1.1 (docs/V11-ARCH.md §7, WP11-7): the static board of a live answer that drew figures (AnswerBoard
+            # JSON, checked and size-limited by the api); NULL = none. Never searched, never logged
+            if "board_json" not in cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN board_json TEXT")
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -235,7 +239,7 @@ class SessionStore:
 
     @staticmethod
     def _message(row: sqlite3.Row) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "id": row["id"],
             "role": row["role"],
             "kind": row["kind"],
@@ -245,6 +249,11 @@ class SessionStore:
             "spoken": bool(row["spoken"]),
             "created_at": row["created_at"],
         }
+        # v1.1: only a message that has a board carries the key (the others read exactly as before)
+        board = _json_loads(row["board_json"], None) if "board_json" in row.keys() else None
+        if isinstance(board, dict):
+            out["board"] = board
+        return out
 
     @staticmethod
     def _order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -452,17 +461,18 @@ class SessionStore:
                                 (session_id,)).fetchall()
         return [self._message(r) for r in rows]
 
-    def add_message(self, session_id: str, role: str, kind: str, text: str, spoken: bool = False) -> dict[str, Any] | None:
+    def add_message(self, session_id: str, role: str, kind: str, text: str, spoken: bool = False,
+                    board_json: str | None = None) -> dict[str, Any] | None:
         """Appends a question (typed, or ``spoken``: its recognised text) or an answer; None when there is no such
-        session. Counts as use."""
+        session. Counts as use. v1.1: ``board_json``, an answer's static board (already checked by the caller)."""
         now = time.time()
         with self._db() as conn:
             if conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
                 return None
             cur = conn.execute(
-                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, spoken, created_at)"
-                " VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
-                (session_id, role, kind, text, int(spoken), now),
+                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, spoken, created_at,"
+                " board_json) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)",
+                (session_id, role, kind, text, int(spoken), now, board_json),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { Lesson, LessonState, LessonStatus, Poll, PollResult, StanzaReady } from '@lt/contracts';
+import type { AnswerBoard, Lesson, LessonState, LessonStatus, Poll, PollResult, StanzaReady } from '@lt/contracts';
 import { FakeClock, Player, applyPageTheme, boardText, canvasMeasurer, loadBoardFont, readThemeMode, slideTo, systemDark, themeOf, watchSystemTheme, writeThemeMode, type Clock, type PlayerState, type Position, type ThemeMode } from '@lt/board-runtime';
 import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
 import { PrepLine, usePrep } from './lesson/prepInfo';
@@ -242,7 +242,7 @@ export interface LessonEmbed {
   onClose: () => void;
   /** a question the tutor took up and its answer, to be kept in the thread (chat/qaCapture.ts decides which, in
    *  order): typed ones as they happen, a spoken one (`spoken`) once its answer is complete */
-  onQa?: (kind: 'ask' | 'answer', text: string, spoken: boolean) => void;
+  onQa?: (kind: 'ask' | 'answer', text: string, spoken: boolean, board?: AnswerBoard) => void;
   /** start playing once loaded (the learner clicked 「开始听课」) */
   autoplay?: boolean;
   /** a question typed in the session composer before the lesson was open: asked once the voice layer is up */
@@ -256,7 +256,11 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   embedRef.current = embed;
   /** the questions and answers the session thread keeps (typed and spoken; no audio) */
   const qaRef = useRef<QaCapture | null>(null);
-  qaRef.current ??= qaCapture((kind, text, spoken) => embedRef.current?.onQa?.(kind, text, spoken));
+  // v1.1 (docs/V11-ARCH.md §7): an answer that drew figures is kept with its static board (the player's snapshot)
+  qaRef.current ??= qaCapture(
+    (kind, text, spoken, board) => embedRef.current?.onQa?.(kind, text, spoken, board),
+    (turn) => playerRef.current?.answerBoard(turn ?? undefined) ?? null,
+  );
   /** chat client: 「先读一遍题目」 (`lt.pref.readFirst`, default off) */
   const [readFirst, setReadFirst] = useState(() => readReadFirst());
   const boardRef = useRef<HTMLDivElement>(null);
@@ -826,7 +830,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               setHeard(e.text);
               break;
             case 'commit':
-              qa.commit(e.text, e.qa);
+              qa.commit(e.text, e.qa, turnOf(e));
               say('me', e.text);
               setTally((t) => ({ ...t, asked: t.asked + 1, branches: t.branches + (e.qa ? 1 : 0) }));
               setVol(1);
@@ -846,6 +850,10 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               break;
             case 'live.sealed':
               player.liveSealed(e.utt, e.dur);
+              break;
+            // v1.1 (§6.3): a figure the answer draws, before the sentence that uses it (the player drops stale ones)
+            case 'live.fig':
+              player.addLiveFig(e.fig);
               break;
             case 'turn.end':
               qa.turnEnd();
@@ -888,6 +896,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
             learner: readLearnerId(),
             chat: embedRef.current?.chat ?? null,
             rate: () => rateRef.current,
+            // v1.1 (docs/V11-ARCH.md §6.3): this board draws live figures (`player.addLiveFig`): greet claims `caps.draw`
+            draw: true,
           });
           voice = new FailoverVoice(client as InstanceType<typeof VoiceClient>, makeLocal);
           setMicWanted(wanted);

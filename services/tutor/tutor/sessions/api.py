@@ -11,6 +11,11 @@ v1.0 (docs/V10-ARCH.md §7.4, §8.1; WP10-A): the request header ``X-Learner`` n
 unknown = the default learner): the list shows that learner's sessions only (the default learner's also those
 without one), a new session records it. Deleting a session clears the words of its ``ask`` evidence (§7.3).
 
+v1.1 (docs/V11-ARCH.md §7, WP11-7): an answer may carry ``board``, the static board of a live answer that drew figures
+(``AnswerBoard``, checked by pydantic). It is kept only on an ``answer`` and only when its JSON is at most
+``ANSWER_BOARD_MAX_BYTES``; otherwise it is dropped and the text is stored alone (no error: the answer is what matters).
+``GET`` returns it with the message; search never looks at it.
+
 A session's ``status`` is read from its lesson every time (prep runs as a server task whether a page watches or
 not); a ready lesson names the session unless the user renamed it. Nothing here logs problem or message text.
 
@@ -25,9 +30,10 @@ import logging
 import re
 from typing import Any
 
-from contracts import (ChatMessage, ChatMessageCreate, ChatSession, ChatSessionCreate, ChatSessionDetail,
-                       ChatSessionList, ChatSessionPatch)
+from contracts import (ANSWER_BOARD_MAX_BYTES, ChatMessage, ChatMessageCreate, ChatSession, ChatSessionCreate,
+                       ChatSessionDetail, ChatSessionList, ChatSessionPatch)
 from fastapi import APIRouter, Header, HTTPException, Response
+from pydantic import ValidationError
 
 from ..prep.store import LESSON_ID, LessonStore
 from .store import SessionStore
@@ -70,6 +76,29 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
                            created_at=row["created_at"], updated_at=row["updated_at"], status=status, reason=reason,
                            match=match if match is not None else row.get("match"))
 
+    def message(m: dict[str, Any]) -> ChatMessage:
+        try:
+            return ChatMessage(**m)
+        except ValidationError:
+            if "board" not in m:
+                raise
+            # a stored board this version cannot read (hand-edited, or written by a newer one): the text still shows
+            log.warning("message %s: unreadable board dropped", m.get("id"))
+            return ChatMessage(**{k: v for k, v in m.items() if k != "board"})
+
+    def board_of(session_id: str, body: ChatMessageCreate) -> str | None:
+        if body.board is None:
+            return None
+        if body.kind != "answer":
+            log.info("session %s: board on a %s dropped", session_id, body.kind)
+            return None
+        data = body.board.model_dump_json()
+        size = len(data.encode("utf-8"))
+        if size > ANSWER_BOARD_MAX_BYTES:
+            log.info("session %s: answer board of %d bytes over %d dropped", session_id, size, ANSWER_BOARD_MAX_BYTES)
+            return None
+        return data
+
     def found(session_id: str) -> dict[str, Any]:
         row = sessions.get(session_id) if SESSION_ID.fullmatch(session_id) else None
         if row is None:
@@ -92,7 +121,7 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
     @router.get("/{session_id}")
     def get_session(session_id: str) -> ChatSessionDetail:
         row = found(session_id)
-        return ChatSessionDetail(session=view(row), messages=[ChatMessage(**m) for m in sessions.messages(row["id"])])
+        return ChatSessionDetail(session=view(row), messages=[message(m) for m in sessions.messages(row["id"])])
 
     @router.patch("/{session_id}")
     def patch_session(session_id: str, body: ChatSessionPatch) -> ChatSession:
@@ -116,9 +145,10 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
     @router.post("/{session_id}/messages")
     def add_message(session_id: str, body: ChatMessageCreate) -> ChatMessage:
         found(session_id)
-        msg = sessions.add_message(session_id, body.role, body.kind, body.text.strip() or body.text, spoken=body.spoken)
+        msg = sessions.add_message(session_id, body.role, body.kind, body.text.strip() or body.text, spoken=body.spoken,
+                                   board_json=board_of(session_id, body))
         if msg is None:
             raise HTTPException(404, detail="no such session")
-        return ChatMessage(**msg)
+        return message(msg)
 
     return router

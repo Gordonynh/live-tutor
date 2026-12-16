@@ -106,4 +106,24 @@ describe('Thread', () => {
     const img = host.querySelector<HTMLImageElement>('img[alt="上传的题目"]')!;
     expect(img.getAttribute('src')).toBe('/api/materials/mabc/pages/0.png');
   });
+
+  // v1.1 (docs/V11-ARCH.md §7): an answer with a board has its figure card right under it; the others are unchanged
+  it('v1.1: an answer that drew figures has a figure card under it; messages without a board render as before', () => {
+    act(() => root.render(<Thread session={session()} messages={msgs} open={false} onOpen={() => {}} onClose={() => {}} liveRef={() => {}} />));
+    const plain = host.innerHTML;
+    expect(host.querySelector('[data-testid="fig-card"]')).toBeNull();
+    const Y = {
+      kind: 'plane2d', w: 300, h: 220, scale: 60, window: { x0: -0.5, x1: 4.5, y0: -0.5, y1: 3.17 }, axes: false, xticks: [], yticks: [],
+      pts: { B: { x: 30, y: 30, tex: 'B', side: 'sw', xtex: '0', ytex: '0' }, C: { x: 270, y: 30, tex: 'C', side: 'se', xtex: '4', ytex: '0' } },
+      items: { BC: { kind: 'seg', pts: ['B', 'C'], path: [], r: null, right: false, label: null, at: null, side: null } },
+    };
+    const board = { v: 1, figs: { Y: { fig: Y, base: null, ops: [{ id: 'live.1', at: 0, t: 0, dur: 400, k: 'fig.show', fig: 'Y', ents: ['all'] }] } } } as unknown as NonNullable<ChatMessage['board']>;
+    const drew: ChatMessage[] = [...msgs, { id: 5, role: 'tutor', kind: 'answer', text: '把 BC 摊平来看。', created_at: 4, board }];
+    act(() => root.render(<Thread session={session()} messages={drew} open={false} onOpen={() => {}} onClose={() => {}} liveRef={() => {}} />));
+    const kids = [...host.querySelector('[data-testid="thread"]')!.children].map((el) => (el as HTMLElement).dataset.testid ?? (el as HTMLElement).dataset.kind ?? el.className);
+    expect(kids).toEqual(['problem-msg', 'lesson-card', 'ask', 'answer', 'answer', 'fig-card', 'thread-live']);
+    // the old messages are byte for byte what they were
+    act(() => root.render(<Thread session={session()} messages={msgs} open={false} onOpen={() => {}} onClose={() => {}} liveRef={() => {}} />));
+    expect(host.innerHTML).toBe(plain);
+  });
 });

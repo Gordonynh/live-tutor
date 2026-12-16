@@ -33,7 +33,7 @@
 // listening it started is dropped and the lesson goes on.
 import type { BargeAct } from './bargeVerdict';
 import type { MicPermit, MicState } from './capture';
-import type { NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TimeSpan, TutorState, Utt } from '@lt/contracts';
+import type { LiveFig, NoticeCode, PollResult, PollTimeout, Reply, ResumeAt, TimeSpan, TutorState, Utt } from '@lt/contracts';
 import type { VoiceEvent, VoicePhase } from '../voiceBridge';
 
 export interface Tunables {
@@ -160,7 +160,9 @@ export type SessionRemark =
   /** v0.8 (§5.7): the engine's character timing of a streamed sentence (`Player.liveTimes`) */
   | { type: 'live.times'; utt: string; times: TimeSpan[] }
   /** v0.8: the last frame of a streamed sentence went out; its real length (`Player.liveSealed`) */
-  | { type: 'live.sealed'; utt: string; dur: number };
+  | { type: 'live.sealed'; utt: string; dur: number }
+  /** v1.1 (docs/V11-ARCH.md §6.3): a figure of the live answer (`Player.addLiveFig`), sent only after `caps.draw` */
+  | { type: 'live.fig'; fig: LiveFig };
 
 /** Everything a page listener may receive from a bridge that speaks v0.6. */
 export type PageEvent = VoiceEvent | PollEvent | SessionRemark;

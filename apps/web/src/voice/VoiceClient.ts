@@ -162,6 +162,9 @@ export interface VoiceOptions extends Partial<Tunables> {
   chat?: string | null;
   /** v1.0: the current playback rate, sent in `pos.rate` (only for the play summary); absent: no `rate` */
   rate?: () => number | null;
+  /** v1.1 (docs/V11-ARCH.md §6.3): the page's board draws live figures (`player.addLiveFig`); greet then says
+   *  `caps.draw = true` and the server may draw in its live answers (`live.fig`). Absent / false: not claimed */
+  draw?: boolean;
   deps?: Partial<VoiceDeps>;
 }
 
@@ -394,7 +397,7 @@ export class VoiceClient implements VoiceBridge, PollVoice {
     // v0.7: with the uplink the page can stream and send whole utterances; streaming is only decided at
     // greet (ready.stream), so it is claimed whenever the page could do it
     if (this.deps.uplink && this.opts.mic !== false && !this.serverOff && (this.opts.asr ?? asrMode()) !== 'web') asr = 'stream';
-    return { aec: this.aec, route: 'local', asr, vad: this.uplink?.kind ?? this.vad?.kind ?? 'none', ...(this.canStream ? { tts: 'stream' as const } : {}) };
+    return { aec: this.aec, route: 'local', asr, vad: this.uplink?.kind ?? this.vad?.kind ?? 'none', ...(this.canStream ? { tts: 'stream' as const } : {}), ...(this.opts.draw ? { draw: true } : {}) };
   }
 
   /** v0.7: `micState` and `micPermit` (also sent as `{type: 'mic'}` events) */
@@ -1022,6 +1025,11 @@ export class VoiceClient implements VoiceBridge, PollVoice {
         break;
       case 'live.sealed':
         this.emit({ type: 'live.sealed', utt: msg.utt, dur: msg.dur });
+        break;
+      // v1.1 (docs/V11-ARCH.md §6.3): a figure the live answer draws, before the sentence that uses it; the player
+      // drops one of an older turn or outside an answer. Only when greet claimed `caps.draw`
+      case 'live.fig':
+        if (this.opts.draw) this.emit({ type: 'live.fig', fig: msg });
         break;
       case 'turn.end':
         this.dispatch({ type: 'turn.end', resume: msg.resume, ...turnOf(msg) });

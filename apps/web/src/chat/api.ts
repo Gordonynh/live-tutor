@@ -1,7 +1,7 @@
 // The chat sessions of the tutor service (`/api/sessions`, docs/handoff/CHAT.md). A new problem is two calls: the
 // lesson's prep starts (`POST /api/lessons`, a server task that runs whether or not a page watches), then the session
 // that shows it (`POST /api/sessions`).
-import type { ChatMessage, ChatSession, ChatSessionDetail, ChatSessionList } from '@lt/contracts';
+import type { AnswerBoard, ChatMessage, ChatSession, ChatSessionDetail, ChatSessionList } from '@lt/contracts';
 import { LessonFailed, createLesson } from '../lessonSource';
 import { learnerHeaders } from '../learner/api';
 
@@ -31,7 +31,8 @@ export const sessionsApi = {
     call<ChatSession>('/api/sessions', json('POST', body)),
   patch: (id: string, body: { title?: string; pinned?: boolean }): Promise<ChatSession> => call<ChatSession>(at(id), json('PATCH', body)),
   remove: (id: string): Promise<void> => call<void>(at(id), { method: 'DELETE' }),
-  append: (id: string, body: { role: 'user' | 'tutor'; kind: 'ask' | 'answer'; text: string; spoken?: boolean }): Promise<ChatMessage> =>
+  /** v1.1: `board`, an answer's static board (docs/V11-ARCH.md §7); the server drops it when over 64 KB */
+  append: (id: string, body: { role: 'user' | 'tutor'; kind: 'ask' | 'answer'; text: string; spoken?: boolean; board?: AnswerBoard }): Promise<ChatMessage> =>
     call<ChatMessage>(`${at(id)}/messages`, json('POST', body)),
 };
 

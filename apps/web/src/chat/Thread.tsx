@@ -1,11 +1,12 @@
 // A session's thread (docs/handoff/CHAT.md): the problem the student sent, the lesson card (prep progress in the
 // background → 「开始听课」), then the typed questions and answers. While the lesson is open its live chat lines are
 // drawn at the end (the `live` slot, filled by LessonPage through a portal).
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { ChatMessage, ChatSession, LessonState } from '@lt/contracts';
 import { failureText, materialImage } from '../lessonSource';
 import { STEP_TEXT, prepLine, usePrep } from '../lesson/prepInfo';
 import { Logo } from '../Logo';
+import { FigCard } from './FigCard';
 
 export function ProblemMessage({ msg }: { msg: ChatMessage }) {
   const [img, setImg] = useState<{ url: string; text: string } | null | undefined>(msg.material_id ? undefined : null);
@@ -138,7 +139,7 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef }: Th
       {messages.map((m) => {
         if (m.kind === 'problem') return <ProblemMessage key={m.id} msg={m} />;
         if (m.kind === 'lesson') return <LessonCard key={m.id} session={session} lessonId={m.lesson_id ?? session.lesson_id ?? null} open={open} onOpen={onOpen} onClose={onClose} />;
-        return (
+        const line = (
           <p key={m.id} className={`bubble ${m.role === 'user' ? 'me' : 'tutor'} qa`} data-kind={m.kind} data-spoken={m.spoken ? '1' : undefined}>
             {m.spoken && m.kind === 'ask' && (
               <span className="qa-spoken" title="语音提问（只存文字）">
@@ -147,6 +148,14 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef }: Th
             )}
             {m.text}
           </p>
+        );
+        // v1.1 (docs/V11-ARCH.md §7): an answer that drew figures has its figure card right under it
+        if (m.kind !== 'answer' || !m.board) return line;
+        return (
+          <Fragment key={m.id}>
+            {line}
+            <FigCard board={m.board} />
+          </Fragment>
         );
       })}
       <div className="thread-live" ref={liveRef} />

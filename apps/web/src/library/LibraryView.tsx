@@ -20,7 +20,7 @@
 // the drawer or dialog, then the panel, then clears the selection. No Space shortcut.
 // Narrow screens (§7.6): under 900 px the panel covers the list and has a 「← 题目」 back button.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import type { ChatMessage, ChatSession, ChatStatus, ImportBatch, ImportItem, ImportProgress, PaperDetail, PaperSummary, PrepRequest, QuestionSummary, QueueState, TopicNode } from '@lt/contracts';
+import type { AnswerBoard, ChatMessage, ChatSession, ChatStatus, ImportBatch, ImportItem, ImportProgress, PaperDetail, PaperSummary, PrepRequest, QuestionSummary, QueueState, TopicNode } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
 import { LessonFailed } from '../lessonSource';
 import { sessionsApi } from '../chat/api';
@@ -372,11 +372,11 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   /** one append at a time, so a question is stored before its answer */
   const qaChain = useRef<Promise<unknown>>(Promise.resolve());
   const onQa = useCallback(
-    (kind: 'ask' | 'answer', text: string, spoken: boolean): void => {
+    (kind: 'ask' | 'answer', text: string, spoken: boolean, board?: AnswerBoard): void => {
       const sid = panelRef.current?.sessionId;
       if (!sid) return;
       qaChain.current = qaChain.current
-        .then(() => sessionsApi.append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text, ...(spoken ? { spoken } : {}) }))
+        .then(() => sessionsApi.append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text, ...(spoken ? { spoken } : {}), ...(board ? { board } : {}) }))
         .then(() => onSessionsRef.current?.())
         .catch(() => {});
     },

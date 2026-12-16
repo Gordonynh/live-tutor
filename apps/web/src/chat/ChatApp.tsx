@@ -7,7 +7,7 @@
 // a session that becomes ready while it is not open gets the 可以听了 mark and counts in the tab title. Nothing plays by
 // itself: the lesson starts when the student clicks 「开始听课」.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, ProbeQuestion } from '@lt/contracts';
+import type { AnswerBoard, ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, ProbeQuestion } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
 import { LessonFailed } from '../lessonSource';
 import { Logo } from '../Logo';
@@ -404,11 +404,11 @@ export function ChatApp() {
   /** one append at a time, so a question is stored before its answer */
   const qaChain = useRef<Promise<unknown>>(Promise.resolve());
   const onQa = useCallback(
-    (kind: 'ask' | 'answer', text: string, spoken: boolean): void => {
+    (kind: 'ask' | 'answer', text: string, spoken: boolean, board?: AnswerBoard): void => {
       const sid = panel?.session;
       if (!sid) return;
       qaChain.current = qaChain.current
-        .then(() => sessionsApi.append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text, ...(spoken ? { spoken } : {}) }))
+        .then(() => sessionsApi.append(sid, { role: kind === 'ask' ? 'user' : 'tutor', kind, text, ...(spoken ? { spoken } : {}), ...(board ? { board } : {}) }))
         .then(() => void refresh())
         .catch(() => {});
     },
