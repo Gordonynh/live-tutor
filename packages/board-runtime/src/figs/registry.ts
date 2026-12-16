@@ -20,7 +20,7 @@
 //
 // A renderer is a pure function of (fig, ops with progress, box): rendering the same time twice
 // gives the same string, and nothing is kept between frames.
-import type { AnyFig, Op, OpPic } from '@lt/contracts';
+import type { AnyFig, Op, OpPic, PlaneAdd, SolidAdd } from '@lt/contracts';
 import { clamp01 } from '../util';
 
 export type FigOp = Extract<Op, { fig: string }>;
@@ -41,6 +41,12 @@ export interface FigBox {
    * Undefined: room for everything the figure has.
    */
   used?: ReadonlySet<string>;
+  /**
+   * v1.1 (V11-ARCH §6.4): the lesson's own figure when `fig` is that figure with a live answer's additions merged in
+   * (`mergeFig`). A renderer takes the scale, the placement and anything else it works out from the whole figure from
+   * this one, so the entities that were there draw byte for byte as before. Undefined: from `fig`.
+   */
+  fitFrom?: AnyFig;
 }
 
 export interface FigRenderer<K extends FigKind = FigKind> {
@@ -144,4 +150,21 @@ export function flashBasis(fig: AnyFig | undefined, op: FigOp, p: number): reado
   const ents = r.basis ? r.basis(fig, op.ents) : [...op.ents];
   if (!ents.length) return null;
   return [{ id: `${op.id}+`, at: op.at, t: op.t, dur: op.dur * FLASH_DRAW, k: 'fig.show', fig: op.fig, ents }, clamp01(p / FLASH_DRAW)];
+}
+
+/**
+ * v1.1 (V11-ARCH §4.4, §6.3): the page's copy of a lesson figure with what a live answer added to it (`live.fig` `add`):
+ * the new points and segments (`solid3d`) or the new points and items (`plane2d`) after the lesson's own, in the order
+ * sent. A name the figure already has keeps the lesson's value (the server sends only new ones; merging twice changes
+ * nothing). The camera, faces, window and everything else are the lesson's. Null when the kinds differ. Pure.
+ */
+export function mergeFig(base: AnyFig, add: SolidAdd | PlaneAdd): AnyFig | null {
+  const keep = <V>(old: Record<string, V>, more: Record<string, V> | undefined): Record<string, V> => {
+    const out: Record<string, V> = { ...old };
+    for (const [k, v] of Object.entries(more ?? {})) if (!Object.hasOwn(out, k)) out[k] = v;
+    return out;
+  };
+  if (base.kind === 'solid3d' && add.kind === 'solid3d') return { ...base, pts: keep(base.pts, add.pts), segs: keep(base.segs, add.segs) };
+  if (base.kind === 'plane2d' && add.kind === 'plane2d') return { ...base, pts: keep(base.pts, add.pts), items: keep(base.items, add.items) };
+  return null;
 }

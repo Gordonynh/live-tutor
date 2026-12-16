@@ -249,6 +249,12 @@ export interface FigView {
   dpitch?: number;
   /** entities the lesson shows (FigBox.used): an unfolding net in it keeps room for its flat faces from the start */
   used?: ReadonlySet<string>;
+  /**
+   * v1.1 (V11-ARCH §6.4): the figure the scale, the placement and the mark sizes come from; default `fig`. A lesson
+   * figure with what a live answer added merged in is drawn with `fitFrom` = the lesson's own figure, so what was
+   * there does not move (the server keeps the new points near the old box).
+   */
+  fitFrom?: Fig;
 }
 
 export const FIG_COLORS = {
@@ -323,7 +329,8 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
     if (e?.t === 'net') flat.push(...(netShape(fig, e.faces, 1)?.polys.flatMap((f) => f.pts) ?? []));
   }
   for (const n of st.nets.values()) flat.push(...(netShape(fig, n.faces, 1)?.polys.flatMap((f) => f.pts) ?? []));
-  const { scale, center, ox, oy } = figFit(fig, view.w, view.h, flat);
+  const fitFig = view.fitFrom ?? fig;
+  const { scale, center, ox, oy } = figFit(fitFig, view.w, view.h, flat);
   const c0 = project(center, cam);
   const toScreen = (p: Vec3): P2 => {
     const q = project(p, cam);
@@ -332,7 +339,7 @@ export function figSvg(fig: Fig, st: FigState, view: FigView): string {
   const S = (name: string): P2 => toScreen(fig.pts[name]!);
   const front = frontFaces(fig, cam);
   const edges = solidEdges(fig);
-  const ext = figExtent(fig);
+  const ext = figExtent(fitFig);
   const poly = (pts: string[]): string => pts.filter((n) => fig.pts[n]).map((n) => { const q = S(n); return `${f2(q.x)},${f2(q.y)}`; }).join(' ');
   const out: string[] = [];
 

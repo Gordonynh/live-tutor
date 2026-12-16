@@ -655,9 +655,15 @@ class FigBlock {
   dpitch = 0;
   private grown = '0,0';
   private readonly paths = new Map<string, PenPath | null>();
+  /** v1.1: the figure drawn now (the lesson's, or it with a live answer's additions), and the one it is fitted by */
+  private cur: AnyFig;
+  private fitFrom: AnyFig | undefined;
 
-  constructor(readonly block: Block, readonly fig: AnyFig, private readonly renderer: FigRenderer, onChange: () => void, private readonly used: ReadonlySet<string> | undefined, private readonly opts: BoardOpts) {
+  /** @param base the figure the block was made for (the lesson's); `setFig` draws another in its place for a while */
+  constructor(readonly block: Block, readonly base: AnyFig, private readonly renderer: FigRenderer, onChange: () => void, private readonly used: ReadonlySet<string> | undefined, private readonly opts: BoardOpts) {
+    this.cur = base;
     this.el = document.createElement('div');
+    const fig = base;
     // v0.8: a figure pinned again at the top of a later page is a copy: `lt-pin`, so `.lt-fig` / `.lt-fig-<kind>` still
     // name the one figure of the lesson
     this.el.className = block.pin ? `lt-block lt-pin lt-pin-${fig.kind}` : `lt-block lt-fig lt-fig-${fig.kind}`;
@@ -697,8 +703,26 @@ class FigBlock {
     });
   }
 
+  /** The figure the block draws now. */
+  get fig(): AnyFig {
+    return this.cur;
+  }
+
+  /**
+   * v1.1 (V11-ARCH §6.4): draw `fig` (of the same kind) from the next `set` on, scaled and placed as `fitFrom` would be
+   * (the lesson's figure, when `fig` is it with a live answer's additions; undefined: as `fig`). The cached markup and
+   * pen paths go. `setFig(block.base)` goes back to the block's own figure, drawn exactly as before.
+   */
+  setFig(fig: AnyFig, fitFrom?: AnyFig): void {
+    if (fig === this.cur && fitFrom === this.fitFrom) return;
+    this.cur = fig;
+    this.fitFrom = fitFrom;
+    this.last = '';
+    this.paths.clear();
+  }
+
   private box(): Parameters<FigRenderer['svg']>[2] {
-    return { w: COLUMN_W, h: this.block.h - (this.block.vet ? VET_ROW : 0), dyaw: this.dyaw, dpitch: this.dpitch, used: this.used };
+    return { w: COLUMN_W, h: this.block.h - (this.block.vet ? VET_ROW : 0), dyaw: this.dyaw, dpitch: this.dpitch, used: this.used, ...(this.fitFrom ? { fitFrom: this.fitFrom } : {}) };
   }
 
   /** @returns whether the figure is on the board */
@@ -706,7 +730,19 @@ class FigBlock {
     if (this.opts.reduced) ops = ops.map(([op, p]) => [op, p > 0 ? 1 : p] as const);
     // a figure enters the board with its first `fig.show`; flashes and marks alone do not place it
     const shown = figPlaced(this.renderer, ops);
-    if (!shown) return false;
+    if (!shown) {
+      // off the board: nothing of what it showed stays behind (v1.1: an answer that drew it is over), as never drawn
+      if (this.last) {
+        this.last = '';
+        this.svg.innerHTML = '';
+      }
+      if (this.grown !== '0,0') {
+        this.grown = '0,0';
+        this.svg.setAttribute('viewBox', `0 0 ${COLUMN_W} ${f2(this.block.h)}`);
+        this.el.style.aspectRatio = `${COLUMN_W}/${this.block.h}`;
+      }
+      return false;
+    }
     const box = this.box();
     const extra = this.renderer.extra?.(this.fig, ops, box) ?? { top: 0, bottom: 0 };
     const grown = `${f2(extra.top)},${f2(extra.bottom)}`;
@@ -1072,13 +1108,26 @@ export interface BoardCamera {
   /** column the lesson is on, and how many columns the lesson has */
   column: number;
   columns: number;
-  /** what the camera follows: `block:<id>`, `live:<op>`, `mat:<op>`, or '' (nothing written yet) */
+  /**
+   * what the camera follows: `block:<id>`, `live:<op>`, `mat:<op>`, `livefig:<block id>:<op>` (v1.1: a live answer's op
+   * on a lesson figure, at the copy of it on the board), or '' (nothing written yet)
+   */
   focus: string;
   /** the material card (world), null without one */
   card: Rect | null;
 }
 
-type LiveBlock = LineBlock | TabBlock | PollBlock;
+type LiveBlock = LineBlock | TabBlock | PollBlock | FigBlock;
+
+/**
+ * v1.1 (V11-ARCH §6.3): a figure of the live answer as the board draws it: `fig` with `base` = the lesson's figure it
+ * extends (the lesson's blocks of that figure draw `fig`, fitted by `base`), or `base` null for a new figure of the
+ * answer (`Y`: a block of its own in the answer box, where its first op is).
+ */
+export interface AnswerFigView {
+  fig: AnyFig;
+  base: AnyFig | null;
+}
 type AnyView = LineBlock | FigBlock | TableBlock | TabBlock | PicBlock | PicGenBlock | PollBlock;
 type CardView = TabBlock | PicBlock | PicGenBlock | PollBlock;
 
@@ -1173,6 +1222,11 @@ export class BoardView {
   private mainOrder: Op[] = [];
   private focusNow: Focus = null;
   private focusKey = '';
+  /** v1.1: the live answer's figures by name (`setAnswerFigs`); empty outside an answer */
+  private answerFigs: ReadonlyMap<string, AnswerFigView> = new Map();
+  /** v1.1: a number per new-figure object, so a figure sent again lays the answer box out again */
+  private figIds = new WeakMap<AnyFig, number>();
+  private nextFigId = 0;
 
   constructor(readonly root: HTMLElement, private readonly opts: BoardViewOptions) {
     root.classList.add('lt-board');
@@ -1494,12 +1548,21 @@ export class BoardView {
     for (const [op, p] of live) if (p > 0) lastLive = op;
     if (lastLive) {
       if ('mat' in lastLive && this.matSize) return { key: `mat:${lastLive.id}`, kind: 'mat', op: lastLive as MatOp };
+      // v1.1 (§6.4): an op on a lesson figure: the copy of it on the board (as the pen picks it), moved to if out of view
+      const copy = 'fig' in lastLive && lastLive.k !== 'fig.grid' ? this.shownCopy(lastLive.fig) : null;
+      if (copy) return { key: `livefig:${copy.block.id}:${lastLive.id}`, kind: 'block', id: copy.block.id };
       if (this.live.blocks.length && this.liveBox.style.display !== 'none') return { key: `live:${this.live.ops[this.live.ops.length - 1]!.id}`, kind: 'live' };
     }
     let last: Op | null = null;
     for (const op of this.mainOrder) if (progress(op.id) > 0) last = op;
     if (last && 'mat' in last && this.matSize) return { key: `mat:${last.id}`, kind: 'mat', op: last as MatOp };
     return active ? { key: `block:${active}`, kind: 'block', id: active } : null;
+  }
+
+  /** v1.1: the newest block of a lesson figure on the board (a column the lesson has reached, not hidden); null: none. */
+  private shownCopy(fig: string): FigBlock | null {
+    const on = (this.figs.get(fig) ?? []).filter((f) => f.el.style.display !== 'none' && (this.pageOf.get(f.block.id) ?? 0) <= this.curPage);
+    return on[on.length - 1] ?? null;
   }
 
   /** A pinned copy shows only when its figure's own column is not beside it (two columns on screen: two back). */
@@ -1659,6 +1722,15 @@ export class BoardView {
     this.home();
   }
 
+  /**
+   * v1.1 (V11-ARCH §6.3, §6.4): the live answer's figures, applied from the next `render` on. A lesson figure in it is
+   * drawn by all of its blocks (pinned copies too) as `fig`, keeping the lesson figure's scale and place; a new figure
+   * gets a block in the answer box. An empty map (the answer is over) puts every block back to its own figure.
+   */
+  setAnswerFigs(figs: ReadonlyMap<string, AnswerFigView>): void {
+    this.answerFigs = figs;
+  }
+
   /** v0.8 canvas: the main track's ops in timeline order, when they changed without new blocks (poll steps). */
   setOpOrder(ops: readonly Op[]): void {
     this.mainOrder = [...ops];
@@ -1697,6 +1769,10 @@ export class BoardView {
     }
     for (const [name, list] of this.figs)
       for (const view of list) {
+        // v1.1: what a live answer added to this figure, while the answer lasts
+        const a = this.answerFigs.get(name);
+        if (a?.base && a.fig.kind === view.base.kind) view.setFig(a.fig, view.base);
+        else view.setFig(view.base);
         const s = view.set(figOps.get(name) ?? []);
         shown.set(view.block.id, s);
         done.set(view.block.id, s);
@@ -1772,7 +1848,7 @@ export class BoardView {
       wrap.style.display = any ? 'block' : 'none';
       if (on.has(id)) on.set(id, wrap);
     }
-    this.renderLive(live, liveMarks);
+    this.renderLive(live, liveMarks, figOps);
     this.renderPen(progress, live, figOps);
     this.renderSr(done, on);
     // the camera: what it follows, and following again when new content appears after the student let go
@@ -1809,15 +1885,47 @@ export class BoardView {
     return dur > 0 ? 1 - clamp01((p * dur) / SWAP_FADE) : 0;
   }
 
-  private renderLive(live: (readonly [Op, number])[], liveMarks: Map<string, (readonly [OpLineMark, number])[]> = new Map()): void {
-    const shown = live.filter(([op, p]) => p > 0 && (op.k === 'text' || op.k === 'math' || op.k === 'tab' || op.k === 'poll'));
-    const key = shown.map(([op]) => op.id).join('|');
+  /**
+   * The live answer's box: its text / formula / table / choice-card ops, and (v1.1, V11-ARCH §6.4) a block for each new
+   * figure of the answer (`AnswerFigView.base` null) where the first op on it with progress is, in op order.
+   */
+  private renderLive(live: (readonly [Op, number])[], liveMarks: Map<string, (readonly [OpLineMark, number])[]> = new Map(), figOps: Map<string, (readonly [FigOp, number])[]> = new Map()): void {
+    const newFig = (op: Op): AnswerFigView | null => {
+      if (!('fig' in op) || op.k === 'fig.grid' || this.figs.has(op.fig)) return null;
+      const a = this.answerFigs.get(op.fig);
+      return a && !a.base && figRenderer(a.fig.kind) ? a : null;
+    };
+    const seenFig = new Set<string>();
+    const shown = live.filter(([op, p]) => {
+      if (p <= 0) return false;
+      if (op.k === 'text' || op.k === 'math' || op.k === 'tab' || op.k === 'poll') return true;
+      if (!newFig(op)) return false;
+      const name = (op as FigOp).fig;
+      if (seenFig.has(name)) return false;
+      seenFig.add(name);
+      return true;
+    });
+    const figId = (fig: AnyFig): number => {
+      let n = this.figIds.get(fig);
+      if (n === undefined) this.figIds.set(fig, (n = ++this.nextFigId));
+      return n;
+    };
+    const key = shown.map(([op]) => (newFig(op) ? `fig:${(op as FigOp).fig}#${figId(newFig(op)!.fig)}` : op.id)).join('|');
     if (key !== this.live.key) {
       const bo = this.bopts;
       const polls = new Map<string, Extract<Op, { k: 'poll' }>>();
       const items: BoardItem[] = [];
+      const figAt = new Map<string, { name: string; fig: AnyFig }>();
       for (const [op] of shown) {
-        if (op.k === 'text') {
+        const nf = newFig(op);
+        if (nf) {
+          const name = (op as FigOp).fig;
+          const id = `live-fig:${name}`;
+          const h = figRenderer(nf.fig.kind)!.height(nf.fig);
+          if (!(h > 0)) continue;
+          figAt.set(op.id, { name, fig: nf.fig });
+          items.push({ id, kind: 'fig', fig: name, h });
+        } else if (op.k === 'text') {
           const role: TextRole = op.role === 'quote' || op.role === 'term' ? op.role : 'remark';
           items.push({ id: op.id, kind: 'text', role, runs: op.runs, ...(op.gloss?.length ? { gloss: op.gloss } : {}), ...(op.tag ? { tag: op.tag } : {}), ...(op.vet ? { vet: op.vet, ...(op.vet_why ? { vet_why: op.vet_why } : {}) } : {}) });
         } else if (op.k === 'tab') items.push({ id: op.id, kind: 'tab', rows: op.rows, style: op.style, h: tabHeight(op), ...(op.vet ? { vet: op.vet, ...(op.vet_why ? { vet_why: op.vet_why } : {}) } : {}) });
@@ -1833,9 +1941,11 @@ export class BoardView {
       const ops: Op[] = [];
       for (const [op] of shown) {
         const pl = polls.get(op.id);
-        const b = laid.get(op.id);
-        const it = byId.get(op.id);
+        const fa = figAt.get(op.id);
+        const b = laid.get(fa ? `live-fig:${fa.name}` : op.id);
+        const it = byId.get(fa ? `live-fig:${fa.name}` : op.id);
         if (pl) blocks.push(new PollBlock(pl.id, pl, pollCardHeight(pl), bo));
+        else if (fa && b) blocks.push(new FigBlock(b, fa.fig, figRenderer(fa.fig.kind)!, () => this.opts.onChange?.(), undefined, bo));
         else if (b && it) blocks.push(it.kind === 'tab' ? new TabBlock(b, { id: it.id, rows: it.rows, style: it.style }, bo) : new LineBlock(b, this.theme.blue, this.opts.measurer, bo));
         else continue;
         ops.push(op);
@@ -1849,8 +1959,21 @@ export class BoardView {
     if (host && (this.liveBox.parentElement !== host || host.lastElementChild !== this.liveBox)) host.append(this.liveBox);
     const prog = new Map(shown.map(([op, p]) => [op.id, p]));
     this.live.blocks.forEach((b, i) => {
-      const p = prog.get(this.live.ops[i]!.id) ?? 0;
-      const s = b instanceof LineBlock ? b.set(p, b.tag && !this.tagged.has(b.tag) ? { live: liveMarks.get(b.tag) } : undefined) : b.set(p);
+      const op = this.live.ops[i]!;
+      let s: boolean;
+      if (b instanceof FigBlock) {
+        const name = (op as FigOp).fig;
+        let ops = figOps.get(name) ?? [];
+        // reduced motion: a new figure appears whole, every `fig.show` of the answer on it at once
+        if (this.reduced && figPlaced(figRenderer(b.base.kind)!, ops)) {
+          const shows = live.filter(([o]) => o.k === 'fig.show' && o.fig === name).map(([o]) => [o as FigOp, 1] as const);
+          ops = [...shows, ...ops.filter(([o]) => o.k !== 'fig.show')];
+        }
+        s = b.set(ops);
+      } else {
+        const p = prog.get(op.id) ?? 0;
+        s = b instanceof LineBlock ? b.set(p, b.tag && !this.tagged.has(b.tag) ? { live: liveMarks.get(b.tag) } : undefined) : b.set(p);
+      }
       const disp = s ? 'block' : 'none';
       if (b.el.style.display !== disp) b.el.style.display = disp;
     });
@@ -1872,7 +1995,8 @@ export class BoardView {
     let size: number = PEN.refSize;
     if (liveIdx >= 0) {
       const b = this.live.blocks[liveIdx];
-      if (!b) return null;
+      // v1.1: a new figure of the answer draws by its strokes, without the pen
+      if (!b || b instanceof FigBlock) return null;
       local = b.penPath();
       el = b.el;
       if (b instanceof LineBlock) size = b.block.size;

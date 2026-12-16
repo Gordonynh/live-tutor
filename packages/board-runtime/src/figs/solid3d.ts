@@ -8,7 +8,8 @@ export const solid3dRenderer: FigRenderer<'solid3d'> = {
   kind: 'solid3d',
   drag: 'rotate',
   height: () => SOLID_H,
-  svg: (fig, ops, box) => figSvg(fig, figState(fig, ops), box),
+  // v1.1: a lesson figure with a live answer's additions keeps the lesson figure's scale and placement (`fitFrom`)
+  svg: (fig, ops, { fitFrom, ...box }) => figSvg(fig, figState(fig, ops), fitFrom?.kind === 'solid3d' ? { ...box, fitFrom } : box),
   // the solid itself, the points and segments named, and the points and arms of what a face or
   // an angle is made of (a flashed face is not tinted, a flashed angle gets no arc: those would stay)
   basis: (fig, ents) => {

@@ -23,7 +23,7 @@
 //   fig.pulse    a glow along the entity (two blinks, nothing left behind)
 //
 // Pure: same (fig, ops, box) → same string; nothing is kept between frames.
-import type { LabelSide, MarkRel, PlaneFig, PlaneItem, Run } from '@lt/contracts';
+import type { AnyFig, LabelSide, MarkRel, PlaneFig, PlaneItem, Run } from '@lt/contracts';
 import { pulseLevel } from '../fig3d';
 import { mathMarkup, typesetMath, type MathSvg } from '../typeset';
 import { clamp, clamp01, easeOut, esc, f2 } from '../util';
@@ -331,7 +331,7 @@ const OPPOSITE: Record<LabelSide, LabelSide> = { n: 's', ne: 'sw', e: 'w', se: '
 const COMPASS: Record<LabelSide, Pt> = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1], c: [0, 0] };
 
 /** Where a meas box goes (top-left), given what is drawn (`lines`) and the boxes already taken (`busy`). */
-function measSpot(fig: PlaneFig, fr: PlaneFrame, ent: PlaneEnt, w: number, h: number, lines: readonly [Pt, Pt][], busy: readonly Box[]): Box | null {
+function measSpot(fig: PlaneFig, fr: PlaneFrame, ent: PlaneEnt, w: number, h: number, lines: readonly [Pt, Pt][], busy: readonly Box[], mid: PlaneFig = fig): Box | null {
   const score = (b: Box): number => lines.filter(([p, q]) => segHitsBox(p, q, b)).length * 10 + busy.filter((o) => boxesOverlap(o, b)).length * 10;
   if (ent.t === 'pt') {
     const p = fig.pts[ent.name];
@@ -366,7 +366,7 @@ function measSpot(fig: PlaneFig, fr: PlaneFrame, ent: PlaneEnt, w: number, h: nu
   const L = dist(a, b) || 1;
   let [nx, ny] = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
   // away from the middle of the figure first
-  const cs = Object.values(fig.pts).map((p) => fr.map([p.x, p.y]));
+  const cs = Object.values(mid.pts).map((p) => fr.map([p.x, p.y]));
   const [mx, my] = cs.length ? [cs.reduce((s, p) => s + p[0], 0) / cs.length, cs.reduce((s, p) => s + p[1], 0) / cs.length] : [0, 0];
   if (nx * ((a[0] + b[0]) / 2 - mx) + ny * ((a[1] + b[1]) / 2 - my) < 0) [nx, ny] = [-nx, -ny];
   const off = 5 + (Math.abs(nx) * w) / 2 + (Math.abs(ny) * h) / 2;
@@ -438,7 +438,9 @@ function axesSvg(fig: PlaneFig, fr: PlaneFrame, p: number): string {
 }
 
 /** SVG markup of the construction in a `box.w × box.h` box. Pure: same (fig, ops, box) → same string. */
-export function plane2dSvg(fig: PlaneFig, ops: FigOps, box: { w: number; h: number }): string {
+export function plane2dSvg(fig: PlaneFig, ops: FigOps, box: { w: number; h: number; fitFrom?: AnyFig }): string {
+  // v1.1: with a live answer's additions merged in, the middle values move away from is the lesson figure's
+  const mid = box.fitFrom?.kind === 'plane2d' ? box.fitFrom : fig;
   const C = PLANE_COLORS;
   const fr = planeFrame(fig, box);
   const st = planeState(fig, ops);
@@ -483,7 +485,7 @@ export function plane2dSvg(fig: PlaneFig, ops: FigOps, box: { w: number; h: numb
   for (const m of st.meas.values()) {
     const t = typesetMath(m.tex);
     const [bw, bh] = [t.w * MEAS_SIZE, (t.h + t.d) * MEAS_SIZE];
-    const spot = measSpot(fig, fr, m.ent, bw + 6, bh + 4, lines, busy);
+    const spot = measSpot(fig, fr, m.ent, bw + 6, bh + 4, lines, busy, mid);
     if (!spot) continue;
     busy.push(spot);
     const dy = (1 - easeOut(m.p)) * 4;

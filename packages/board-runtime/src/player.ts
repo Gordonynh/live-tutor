@@ -8,14 +8,15 @@
 // the board waits through the pre-buffer and any underrun. `liveTimes` re-times the ops that have not
 // started (one being written only gets longer), `liveSealed` gives the real length. The main track and
 // whole-sentence answers are unchanged.
-import type { Lesson, Material, Op, Page, PollResult, TimeSpan, Utt } from '@lt/contracts';
+import type { AnswerBoard, AnswerFig, AnyFig, Lesson, LiveFig, Material, Op, Page, PlaneAdd, PollResult, SolidAdd, TimeSpan, Utt } from '@lt/contracts';
 import { AudioEngine } from './audio';
-import { BoardView } from './board';
+import { BoardView, type AnswerFigView } from './board';
 import { FrameCadence } from './cadence';
 import { AudioClock, ContextTime, PerfClock, boardTime, type Clock } from './clock';
 import { StreamClip, ringPort } from './streamClip';
 import type { FigOp } from './fig3d';
-import { flashBasis } from './figs';
+import { figRenderer, flashBasis } from './figs';
+import { mergeFig } from './figs/registry';
 import { collectItems, estimateMeasurer, type Measurer } from './layout';
 import { MaterialView, type MatOp } from './materialView';
 import type { BoardTheme } from './theme';
@@ -211,7 +212,17 @@ interface Answer {
   turn: number;
   /** v0.6: the answer was asked for while waiting on this poll; afterwards the player waits on it again */
   poll: string | null;
+  /**
+   * v1.1 (V11-ARCH §6.3): the figures the answer drew (`live.fig`), by name: a new one (`fig`) or what it added to a
+   * lesson figure (`add`); a second `live.fig` of the same name replaces the first. Gone with the answer.
+   */
+  figs: Map<string, { fig: AnyFig } | { add: SolidAdd | PlaneAdd }>;
 }
+
+/** v1.1: the board shows no figure of an answer. */
+const NO_ANSWER_FIGS: ReadonlyMap<string, AnswerFigView> = new Map();
+/** v1.1: the fig ops an `AnswerBoard` keeps (V11-ARCH §7). */
+const BOARD_OPS: ReadonlySet<Op['k']> = new Set<Op['k']>(['fig.show', 'fig.pulse', 'fig.mark', 'fig.meas']);
 
 /** v0.8: one streamed sentence of the current answer. */
 interface Streamed {
@@ -269,6 +280,11 @@ export class Player {
   private playing: Streamed | null = null;
   private listeners: { [K in keyof PlayerEvents]?: Set<(e: PlayerEvents[K]) => void> } = {};
   private readonly vetMarks: boolean;
+  /** v1.1: the board's view of the current answer's figures, made again when `answer.figs` changes */
+  private figViews: { of: Answer | null; ver: number; map: ReadonlyMap<string, AnswerFigView> } = { of: null, ver: -1, map: NO_ANSWER_FIGS };
+  private figVer = 0;
+  /** v1.1: the static board of the last answer that is over (ended, cancelled, replaced), with its turn */
+  private lastBoard: { turn: number; board: AnswerBoard | null } | null = null;
   private plain<T>(v: T): T {
     return this.vetMarks ? v : withoutVet(v);
   }
@@ -323,6 +339,7 @@ export class Player {
     this.main = buildMainTrack(lesson);
     this.mainOps = this.main.entries.flatMap((entry) => entry.utt.ops.map((op) => ({ op, entry })));
     this.answer = null;
+    this.lastBoard = null;
     this.forgetStreams();
     this.mainT = 0;
     this.wantPlay = false;
@@ -562,7 +579,7 @@ export class Player {
    * open is asked again when playback reaches it (jumping past it skips it).
    */
   seek(ms: number): void {
-    this.answer = null;
+    this.closeAnswer();
     this.forgetStreams();
     this.polling = null;
     const t = Math.min(Math.max(0, ms), this.main.dur);
@@ -610,7 +627,8 @@ export class Player {
     if (!this.answer) this.mainT = this.time;
     this.polling = null;
     this.forgetStreams();
-    this.answer = { track: emptyTrack(), ended: false, resumeAt, baseUrl: opts.baseUrl ?? this.baseUrl, turn: this.turn, poll };
+    this.closeAnswer();
+    this.answer = { track: emptyTrack(), ended: false, resumeAt, baseUrl: opts.baseUrl ?? this.baseUrl, turn: this.turn, poll, figs: new Map() };
     this.clock.stop();
     this.clock.set(0);
     this.audio?.stop();
@@ -747,7 +765,7 @@ export class Player {
   cancelAnswer(): void {
     const a = this.answer;
     if (!a) return;
-    this.answer = null;
+    this.closeAnswer();
     this.forgetStreams();
     this.wantPlay = false;
     this.clock.stop();
@@ -763,6 +781,98 @@ export class Player {
     this.audio?.stop();
     this.stopLoop();
     this.render();
+  }
+
+  // ---------- figures of live answers (v1.1) ----------
+
+  /**
+   * v1.1 `live.fig` (V11-ARCH §6.2, §6.3): a figure of the live answer, before the sentence that draws it. Accepted only
+   * inside an answer begun with `beginAnswer` and not yet ended, and only when `turn` is not lower than the highest turn
+   * seen (as `appendUtt`); a second one of the same name replaces the first whole. `fig`: a new figure (not a lesson
+   * figure's name, a kind this build draws), placed in the answer box at its first op; `add`: new points and segments
+   * (items) for the lesson figure `name`, merged into the page's copy of it for as long as the answer lasts. Exactly one
+   * of the two. False when dropped.
+   */
+  addLiveFig(msg: Pick<LiveFig, 'name'> & Partial<Omit<LiveFig, 'name'>>): boolean {
+    const a = this.answer;
+    if (!a || a.ended || !this.lesson || typeof msg?.name !== 'string' || !msg.name) return false;
+    if (!msg.fig === !msg.add) return false;
+    const own = this.lesson.figs[msg.name];
+    if (msg.fig) {
+      if (own || !figRenderer(msg.fig.kind)) return false;
+    } else if (!own || own.kind !== msg.add!.kind || !mergeFig(own, msg.add!)) return false;
+    if (msg.turn != null) {
+      if (msg.turn < this.turn || msg.turn < a.turn) return false;
+      this.turn = a.turn = msg.turn;
+    }
+    a.figs.set(msg.name, msg.fig ? { fig: msg.fig } : { add: msg.add! });
+    this.figVer++;
+    this.render();
+    return true;
+  }
+
+  /**
+   * v1.1 (§6.3): the figure `name` as the board draws it now: the lesson's (the page's copy) with what the current
+   * answer added to it merged in, or a new figure of the answer (only while it lasts); undefined for neither.
+   */
+  figOf(name: string): AnyFig | undefined {
+    const own = this.lesson?.figs[name];
+    const e = this.answer?.figs.get(name);
+    if (!e) return own;
+    if ('fig' in e) return own ? own : e.fig;
+    return own ? (mergeFig(own, e.add) ?? own) : undefined;
+  }
+
+  /** The board's view of the current answer's figures (one map per change of them). */
+  private answerFigViews(): ReadonlyMap<string, AnswerFigView> {
+    const a = this.answer;
+    if (!a || !a.figs.size) return NO_ANSWER_FIGS;
+    const c = this.figViews;
+    if (c.of === a && c.ver === this.figVer) return c.map;
+    const map = new Map<string, AnswerFigView>();
+    for (const name of a.figs.keys()) {
+      const fig = this.figOf(name);
+      const own = this.lesson?.figs[name] ?? null;
+      if (fig) map.set(name, { fig, base: own });
+    }
+    this.figViews = { of: a, ver: this.figVer, map };
+    return map;
+  }
+
+  /** The static board of an answer (§7): each figure it drew, as drawn, with its fig ops in order; null for none. */
+  private boardOf(a: Answer): AnswerBoard | null {
+    if (!a.figs.size || !this.lesson) return null;
+    const figs: Record<string, AnswerFig> = {};
+    for (const [name, e] of a.figs) {
+      const own = this.lesson.figs[name];
+      const fig = 'fig' in e ? e.fig : own && mergeFig(own, e.add);
+      if (!fig) continue;
+      const ops = a.track.entries.flatMap((en) => en.utt.ops.filter((op): op is AnswerFig['ops'][number] => BOARD_OPS.has(op.k) && 'fig' in op && op.fig === name));
+      figs[name] = { fig, base: 'fig' in e ? null : name, ops };
+    }
+    return Object.keys(figs).length ? { v: 1, figs } : null;
+  }
+
+  /**
+   * v1.1 (§7): the static board of the answer of `turn` (default: the current answer, else the last one), for the chat
+   * record: `{v: 1, figs: {name: {fig, base, ops}}}` — the new figure whole (`base` null) or the page's copy of the
+   * lesson figure with the answer's additions (`base` = its name), and every `fig.show / pulse / mark / meas` of the
+   * answer on it, in order. Null when that answer drew no figure. Kept after the answer is over (ended, cancelled, a
+   * new question) until the next answer is over or another lesson is loaded.
+   */
+  answerBoard(turn?: number): AnswerBoard | null {
+    const a = this.answer;
+    if (a && (turn === undefined || turn === a.turn)) return this.boardOf(a);
+    const last = this.lastBoard;
+    return last && (turn === undefined || turn === last.turn) ? last.board : null;
+  }
+
+  /** The answer is over (ended, cancelled, replaced, a seek): keep its static board; what it drew goes with it. */
+  private closeAnswer(): void {
+    const a = this.answer;
+    if (!a) return;
+    this.lastBoard = { turn: a.turn, board: this.boardOf(a) };
+    this.answer = null;
   }
 
   // ---------- polls (v0.6) ----------
@@ -957,7 +1067,7 @@ export class Player {
       if (a.ended && t >= a.track.dur + (a.track.entries.length ? ANSWER_TAIL_MS : 0)) {
         // answer over: clear what it drew and replay the interrupted utterance from its start,
         // or wait on the poll again when the question came while waiting on one
-        this.answer = null;
+        this.closeAnswer();
         this.forgetStreams();
         this.audio?.stop();
         finished = true;
@@ -1033,11 +1143,12 @@ export class Player {
           live.push([op, p]);
           // an answer may point at something the lesson has not drawn yet: its flash shows it,
           // and places the figure, until the answer is over
-          const basis = op.k === 'fig.pulse' ? flashBasis(this.lesson.figs[op.fig], op, p) : null;
+          const basis = op.k === 'fig.pulse' ? flashBasis(this.figOf(op.fig), op, p) : null;
           if (basis) collect(basis[0], basis[1]);
           collect(op, p);
         }
     }
+    this.boardView.setAnswerFigs(this.answerFigViews());
     this.boardView.render((id) => prog.get(id) ?? 0, figOps, live, matOps);
     this.matView?.render(matOps);
 
