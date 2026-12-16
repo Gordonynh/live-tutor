@@ -14,6 +14,8 @@ mode, like the solid pipeline). Statements run in source order (``line``), check
   a keyword only a single point is accepted;
 * circles: ``circle(O, A)``, ``circle(O; r=…)``, ``circle(A, B, C)`` (circumcircle; collinear points are an error);
 * curves: ``implicit(<expression in x and y>)``, the zero set (drawn below);
+* ``flat F BDE O`` (v1.1, live drawing only): the points of a solid laid flat by an exact isometry (``lay_flat``), the
+  polygon one ``poly`` item; ``net F …`` (2026-12): faces of a solid unfolded (``unfold``, ``unfold_round``);
 * ``angle th P V Q right`` is proved here (dot product zero); not a right angle, or not provably one, is a
   ``KernelError`` on that line (rule 3 wording);
 * asks ``len ang dist area slope radius xof yof cos sin tan val`` (fact kinds ``length angle area scalar``),
@@ -49,7 +51,7 @@ from typing import Callable
 import numpy as np
 import sympy as sp
 
-from contracts import Call, CheckResult, Fact, KernelResult, NetDecl, PlaneFig, PlaneItemDecl, PlaneScene, Proof
+from contracts import Call, CheckResult, Fact, FlatDecl, KernelResult, NetDecl, PlaneFig, PlaneItemDecl, PlaneScene, Proof
 
 from . import geom as g
 from . import plane_read as pr
@@ -783,6 +785,7 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
     st = Solved(scene)
     run = lambda label, line, fn, warn=True: _run(st, label, line, fn, seconds, warn)  # noqa: E731
     steps = ([(scene.net.line, "net", scene.net)] if scene.net is not None else []) \
+        + ([(scene.flat.line, "flat", scene.flat)] if scene.flat is not None else []) \
         + [(d.line, "pt", d) for d in scene.pts] + [(d.line, "let", d) for d in scene.lets] \
         + [(d.line, "item", d) for d in scene.items] + [(d.line, "ask", d) for d in scene.asks] \
         + [(d.line, "prove", d) for d in scene.proves]
@@ -814,6 +817,14 @@ def _solve(scene: PlaneScene, seconds: float | None) -> tuple[Solved, KernelResu
                 poly = PlaneItemDecl(name="".join(face), kind="poly", pts=list(face), expr=None, right=False, line=line)
                 _item(st, poly, run)
                 items.append(poly)
+        elif what == "flat":  # v1.1: points of a solid laid flat in their true shape
+            placed = run(f"flat {d.solid}", line, lambda d=d: lay_flat(st, d))
+            for name, v in placed.items():
+                _claim(st, name, line, point=True)
+                st.pts[name] = v
+            poly = PlaneItemDecl(name="".join(d.poly), kind="poly", pts=list(d.poly), expr=None, right=False, line=line)
+            _item(st, poly, run)
+            items.append(poly)
         elif what == "pt":
             _claim(st, d.name, line, point=True)
             st.pts[d.name] = run(f"pt {d.name}", line, lambda d=d: g.vec(
@@ -951,6 +962,57 @@ def unfold(st: Solved, net: NetDecl) -> dict[str, g.Vec]:
             if name[v] in out:
                 raise KernelError(f"net：点名 {name[v]} 用了两次", net.line)
             out[name[v]] = place(pa, pb, d2(v, a), d2(v, b), side)
+    return out
+
+
+def lay_flat(st: Solved, flat: FlatDecl) -> dict[str, g.Vec]:
+    """The exact 2D positions of the points of a ``flat`` line (v1.1, docs/V11-ARCH.md §3.4): the polygon ``flat.poly``
+    and the single points ``flat.extra`` of the solid, mapped into the plane by an isometry. ``poly[0]`` goes to the
+    origin, ``poly[1]`` onto the positive x axis, and the first vertex off the line ``poly[0] poly[1]`` (``poly[2]``
+    unless it lies on that line) into the upper half plane. With u = P1 − P0 and n = u × (R − P0) the plane's normal,
+    a point V lands at ((V − P0)·u / |u|, (V − P0)·(n × u) / (|n| |u|)): exact, so every length and angle of the solid
+    comes back. The compiler has checked the points (``plane.flat_pts``); what a scene written by hand gets wrong (a
+    param without a value, a point off the plane, collinear vertices) is a ``KernelError`` here."""
+    line = flat.line
+    if len(flat.poly) < 3:
+        raise KernelError("flat 的多边形至少要三个顶点", line)
+    given = {k: st.scalar(v, line) for k, v in flat.given.items()}
+    P3: dict[str, g.Vec] = {}
+    for v in [*flat.poly, *flat.extra]:
+        xyz = flat.coords.get(v)
+        if xyz is None:
+            raise KernelError(f"flat：没有点 {v} 的坐标（编译器没有填好 coords）", line)
+        try:
+            P3[v] = g.vec(*(parse_text(c, given.get, line) for c in xyz))
+        except KernelError:
+            P3[v] = None
+        if P3[v] is None or any(c.free_symbols for c in P3[v]):
+            raise KernelError(f"flat：立体图 {flat.solid} 的点 {v} 还含参数，摊平的图要给出参数的值（如 h=…）", line)
+    p0 = P3[flat.poly[0]]
+    u = P3[flat.poly[1]] - p0
+    L2 = g.canon(g.norm2(u))
+    if g.zero3(L2) is True:
+        raise KernelError(f"flat：点 {flat.poly[0]} 和 {flat.poly[1]} 重合", line)
+    n = None
+    for v in flat.poly[2:]:
+        c = g.cross(u, P3[v] - p0)
+        if g.zero_vec3(c) is False:
+            n = c
+            break
+    if n is None:
+        raise KernelError(f"flat：{''.join(flat.poly)} 的点都在一条直线上，摊不成多边形", line)
+    for v in [*flat.poly[3:], *flat.extra]:
+        off = g.zero3(g.dot(P3[v] - p0, n))
+        if off is not True:
+            what = "不在" if off is False else "证不出在"
+            raise KernelError(f"flat：点 {v} {what}平面 {''.join(flat.poly[:3])} 上", line)
+    L = g.canon(sp.sqrt(L2))
+    w = g.cross(n, u)  # in the plane, perpendicular to u, towards the reference vertex
+    W = g.canon(sp.sqrt(g.canon(g.norm2(n)) * L2))  # |n × u| = |n| |u|
+    out: dict[str, g.Vec] = {}
+    for v, p in P3.items():
+        d = p - p0
+        out[v] = g.vec(g.canon(g.dot(d, u) / L), g.canon(g.dot(d, w) / W), 0)
     return out
 
 

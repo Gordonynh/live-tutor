@@ -1,14 +1,16 @@
 """plane2d in the compiler (v0.8; docs/V05-ARCH.md §2.3 精确平面构图, §9.4 WP8-D; handoff docs/handoff/V08-0.md §4,
 docs/handoff/V08-D.md).
 
-``compiler.py`` calls exactly these four functions for a figure of kind ``plane2d`` and nothing else of this module;
-their signatures are the contract (WP8-0), the bodies are WP8-D's:
+``compiler.py`` calls exactly these four functions for a figure of kind ``plane2d`` (plus, v1.1, the two ``flat`` hooks
+below) and nothing else of this module; their signatures are the contract (WP8-0), the bodies are WP8-D's:
 
 * ``check_scene(c, fb)``      rule 1 inside the fig block: names defined before use, and what each argument of a
                                constructor, shape, measure and relation must be (``PLANE_SIGS``)
 * ``rule2_numbers(scene)``     the numbers rule 2 checks against the problem text, per model line
 * ``entity(c, fig, ref, line)`` the entity string of ``show`` / ``pulse`` / ``meas`` (rule 1 on the presentation layer)
 * ``meas_entities(c, fig, act, ents)`` which entities ``meas`` may write a value at
+* ``flat_pts(c, flat, line)``  v1.1 (WP11-2, docs/V11-ARCH.md §3.4): rule 1 of a ``flat`` line against the solid
+* ``flat_fold(c, sc)``         v1.1: the scene with ``flat.coords`` / ``flat.given`` filled for the kernel
 
 Relation marks (``mark P.rt(A,H,B)``, ``ang``, ``eq``, ``par``) are not here: the compiler checks them with the
 solid3d code (``_Compiler._rel``), which asks ``KernelPort.holds`` for ``perp(HA, HB)``, ``parallel(AB, CD)`` and
@@ -28,7 +30,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Iterable
 
-from contracts import Call, PlaneScene
+from contracts import Call, FlatDecl, PlaneScene
 
 from . import net as nets
 from .nodes import Action, FigBlock, Ref
@@ -217,7 +219,15 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
         stmts.append((sc.net.line, -1, "net", sc.net))
         if sc.pts:
             c.err(sc.pts[0].line, 1, "有 net 的图不再写 pt：展开图的点由立体的面算出（要别的点用 let 构造）")
+    if sc.flat is not None:  # v1.1: flat_pts has checked the points against the solid
+        stmts.append((sc.flat.line, -1, "flat", sc.flat))
     for line, _, what, d in sorted(stmts, key=lambda s: (s[0], s[1])):
+        if what == "flat":
+            n.pts.update([*d.poly, *d.extra])
+            n.polys.add("".join(d.poly))
+            for a, b in zip(d.poly, d.poly[1:] + d.poly[:1]):
+                drawn.setdefault(frozenset((a, b)), f"flat 的多边形 {''.join(d.poly)}")
+            continue
         if what == "net" and d.cut:  # 2026-12: the lateral surface of a cylinder / cone / frustum
             got = side_net(c, d, line)
             if got is None:
@@ -266,44 +276,114 @@ def check_scene(c: "_Compiler", fb: FigBlock) -> None:
             n.scalar(d.expr, line)
 
 
-def _net_solid(c: "_Compiler", net, line: int):
-    """The solid figure a ``net`` line unfolds, or None after reporting (rule 1: above this block, a solid3d)."""
+def _net_solid(c: "_Compiler", net, line: int, verb: str = "net"):
+    """The solid figure a ``net`` (or v1.1 ``flat``: ``verb``) line lays flat, or None after reporting (rule 1: above
+    this block, a solid3d)."""
     fig = c.figs.get(net.solid)
+    drawing, does = ("展开图", "展开") if verb == "net" else ("摊平的图", "摊平")
     if fig is None:
-        what = "还没有定义（立体图要写在展开图上面）" if net.solid not in c.broken else "有错，先改好它"
-        c.err(line, 1, f"net 的立体图「{net.solid}」{what}")
+        what = f"还没有定义（立体图要写在{drawing}上面）" if net.solid not in c.broken else "有错，先改好它"
+        c.err(line, 1, f"{verb} 的立体图「{net.solid}」{what}")
         return None
     if fig.kind != "solid3d":
-        c.err(line, 1, f"net 展开的是立体图（solid3d），图「{net.solid}」是 {fig.kind}")
+        c.err(line, 1, f"{verb} {does}的是立体图（solid3d），图「{net.solid}」是 {fig.kind}")
         return None
     return fig
 
 
-def _net_given(c: "_Compiler", net, fig, used: set[str], line: int, example: str, what: str = "这几个面") -> bool:
-    """The ``name=value`` of a ``net`` line: params of the solid, every param ``used`` given, facts ``W.x`` exist."""
+def _net_given(c: "_Compiler", net, fig, used: set[str], line: int, example: str, what: str = "这几个面",
+               verb: str = "net") -> bool:
+    """The ``name=value`` of a ``net`` (or v1.1 ``flat``: ``verb``) line: params of the solid, every param ``used``
+    given, facts ``W.x`` exist."""
     params = {p.name for p in getattr(fig.block.scene, "params", [])}
+    drawing = "展开图" if verb == "net" else "摊平的图"
     ok = True
     for key in net.given:
         if key not in params:
-            c.err(line, 1, f"net {net.solid}：立体图「{net.solid}」没有参数 {key}"
+            c.err(line, 1, f"{verb} {net.solid}：立体图「{net.solid}」没有参数 {key}"
                            + (f"（它的参数：{'、'.join(sorted(params))}）" if params else "（它没有 param）"))
             ok = False
     for key in sorted((used & params) - set(net.given)):
-        c.err(line, 1, f"net {net.solid}：立体图的参数 {key} 决定{what}的形状，展开图要给出它的值，"
-                       f"如 net {net.solid} {example} {key}=…（可以写 calc 的事实，如 {key}=W.x）")
+        c.err(line, 1, f"{verb} {net.solid}：立体图的参数 {key} 决定{what}的形状，{drawing}要给出它的值，"
+                       f"如 {verb} {net.solid} {example} {key}=…（可以写 calc 的事实，如 {key}=W.x）")
         ok = False
     for key, val in net.given.items():
         if FACT_REF_RE.fullmatch(val):
             head, _, name = val.partition(".")
             src = c.figs.get(head)
             if src is None or name not in src.result.facts:
-                c.err(line, 1, f"net 的参数 {key}={val}：{'图「' + head + '」不存在' if src is None else f'图 {head} 里没有事实 {name}'}"
-                               "（要写在展开图上面的图里）")
+                c.err(line, 1, f"{verb} 的参数 {key}={val}：{'图「' + head + '」不存在' if src is None else f'图 {head} 里没有事实 {name}'}"
+                               f"（要写在{drawing}上面的图里）")
                 ok = False
             elif src.result.facts[name].float is None:
-                c.err(line, 1, f"net 的参数 {key}={val} 不是一个数")
+                c.err(line, 1, f"{verb} 的参数 {key}={val} 不是一个数")
                 ok = False
     return ok
+
+
+def flat_pts(c: "_Compiler", flat: FlatDecl, line: int) -> list[str] | None:
+    """Rule 1 of a ``flat F BDE [O …] [h=…]`` line (v1.1, docs/V11-ARCH.md §3.4, §4.3; the compiler calls it before
+    ``check_scene``): F is a solid3d above this block, every point is one of F's, the polygon's vertices are not all on
+    one line and lie in one plane, every single point lies in that plane (the kernel judges both on F's exact
+    coordinates, ``KernelPort.holds`` ``collinear`` / ``coplanar``), and every param F's coordinates of these points
+    use is given a value (as for ``net``). Returns the points (polygon, then the single points) or None after
+    reporting; the first kind of mistake found is the only one reported."""
+    fig = _net_solid(c, flat, line, "flat")
+    if fig is None:
+        return None
+    pts = [*flat.poly, *flat.extra]
+    run = "".join(flat.poly)
+    missing = [p for p in pts if p not in fig.result.pts_exact]
+    if missing:
+        c.err(line, 1, f"flat {flat.solid}：立体图「{flat.solid}」里没有点 {'、'.join(missing)}"
+                       "（要先在立体图上画出来，如在 % on 块里 let）")
+        return None
+
+    def verdict(fn: str, args: list[str]) -> bool | None:
+        try:
+            return c.kernel.holds(fig.block.scene, Call(fn=fn, args=args))
+        except Exception:  # noqa: BLE001 - KernelError lives in the kernel package; undecided
+            return None
+
+    line_ = verdict("collinear", list(flat.poly))
+    if line_ is not False:
+        c.err(line, 1, f"flat {flat.solid}：{run} 的点{'都在一条直线上' if line_ else '证不出不在一条直线上'}，"
+                       "摊不成多边形")
+        return None
+    if len(flat.poly) > 3:
+        same = verdict("coplanar", list(flat.poly))
+        if same is not True:
+            c.err(line, 1, f"flat {flat.solid}：多边形 {run} 的顶点{'不在' if same is False else '证不出在'}同一个平面上"
+                           "（截面、某个面的顶点才能摊平）")
+            return None
+    off = [(p, verdict("coplanar", [*flat.poly, p])) for p in flat.extra]
+    off = [(p, v) for p, v in off if v is not True]
+    if off:
+        for p, v in off:
+            c.err(line, 1, f"flat {flat.solid}：点 {p} {'不在' if v is False else '证不出在'}平面 {run} 上，"
+                           "摊平的图只能画这个平面上的点")
+        return None
+    used = {name for p in pts for x in fig.result.pts_exact[p] for name in IDENT_RE.findall(x)}
+    if not _net_given(c, flat, fig, used, line, run, "这个多边形", "flat"):
+        return None
+    return pts
+
+
+def flat_fold(c: "_Compiler", sc: PlaneScene) -> PlaneScene:
+    """``flat F BDE O h=…`` → the scene the kernel reads (v1.1; ``flat_pts`` has checked it): ``coords`` the solid's
+    exact coordinates of every point of the line, ``given`` every param value as an exact expression (a fact ``W.x``
+    folded to its value, which counts as a use for rule 6), as ``compiler._fold_net`` does for ``net``."""
+    flat = sc.flat
+    solid = c.figs[flat.solid]
+    given = {}
+    for key, val in flat.given.items():
+        if FACT_REF_RE.fullmatch(val):
+            head, _, name = val.partition(".")
+            c.figs[head].used.add(name)
+            val = c.figs[head].result.facts[name].exact
+        given[key] = val
+    coords = {v: tuple(solid.result.pts_exact[v]) for v in [*flat.poly, *flat.extra]}
+    return sc.model_copy(update={"flat": flat.model_copy(update={"given": given, "coords": coords})})
 
 
 def side_net(c: "_Compiler", net, line: int) -> tuple[list[str], list[str], list[int]] | None:
@@ -433,6 +513,9 @@ def rule2_numbers(scene: PlaneScene) -> list[tuple[int, str, set[str]]]:
     if scene.net is not None:
         vals = [v for v in scene.net.given.values() if not FACT_REF_RE.fullmatch(v)]
         out.append((scene.net.line, "net 的参数", set(_NUM.findall(" ".join(vals))) - _FREE))
+    if scene.flat is not None:  # v1.1: like net
+        vals = [v for v in scene.flat.given.values() if not FACT_REF_RE.fullmatch(v)]
+        out.append((scene.flat.line, "flat 的参数", set(_NUM.findall(" ".join(vals))) - _FREE))
     for d in [*scene.lets, *(i for i in scene.items if i.kind == "circ" and i.expr is not None)]:
         call = d.expr
         data = [v for k, v in call.kw.items() if k in _DATA_KW] + (call.args[2:] if call.fn == "divide" else [])
