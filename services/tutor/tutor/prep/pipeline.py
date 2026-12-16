@@ -556,6 +556,8 @@ async def _prepare(
         lesson = await asyncio.to_thread(deps.toolchain.bake, lesson, voiced)
         lesson.warnings = [*lesson.warnings, *(written.warnings if written else []), *warnings]
         extra = _meta_files(deps, bundle, who, prompts, written) if deps.package_meta else None
+        if extra is not None and written is not None and written.scheme is not None:  # lesson text, like card.json
+            extra["scheme.json"] = written.scheme.model_dump_json(exclude_none=True)  # (never in meta or logs)
         names = AudioNames(lesson_id)
         await asyncio.to_thread(write_package, folder, lesson, script, compiled, voiced, extra, names=names)
         tier = lesson.tier
@@ -898,6 +900,8 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
                 extra["card.json"] = outcome.card.model_dump_json(exclude_none=True)
             if outcome.review is not None and (remarks := outcome.review.file()) is not None:
                 extra["review.json"] = remarks  # step F's remarks: lesson text, like card.json (never meta or logs)
+            if written.scheme is not None:  # the lesson's scheme: lesson text, like card.json (never meta or logs)
+                extra["scheme.json"] = written.scheme.model_dump_json(exclude_none=True)
         await asyncio.to_thread(_write_streamed, pub, lesson, written.script, written.compiled, extra, {})
         ready = emit("ready", lesson=lesson, vet=vet, dual=written.dual, tier=written.tier)
         # a lesson that went silent half way gets no speed package (it would not sound like the lesson); the packages
