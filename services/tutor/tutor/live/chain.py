@@ -22,6 +22,12 @@ v1.0 (docs/V10-ARCH.md §5.1; WP10-D): ``brain_factory(..., learner=...)`` / ``L
 session's ``<learner>`` block maker (``tutor.learner.recall.LearnerRecall``) to the model answerer; it is called only
 when a model answers (never for a prepared branch, never without an ``answerer`` role), with the ``AskContext``
 (``session`` tells whose lesson it is). Everything else in the chain is unchanged.
+
+v1.1 (docs/V11-ARCH.md §6.2, §8.1; WP11-4): ``brain_factory``'s ``make`` reads the page's ``greet.caps.draw`` from
+``voice.session.CLIENT_CAPS`` (set while the factory runs) and builds ``LiveBrain(draw=...)``, which hands it to its
+``LiveAnswerer`` (``draw``: live@v4 when the lesson has a figure to draw on, else live@v3). ``LiveBrain.draw`` is a
+settable bool, so the session's own hook (it sets a brain's ``draw`` after the factory) agrees. ``answer`` passes the
+answerer's ``LiveFig`` items on as they come (they are not sentences: not in what the turn said, not counted).
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from contracts import Lesson, TtsPort, Utt
+from contracts.session import LiveFig
 
 from ..providers.base import ProviderError, ResolvedRole
 from ..voice.clips import SessionClips
@@ -58,8 +65,10 @@ class LiveBrain(QaBrain):
     def __init__(self, lesson: Lesson, hub: Any = None, package_dir: Path | None = None,
                  clips: SessionClips | None = None, *, tts: TtsPort | Callable[[], TtsPort | None] | None = None,
                  answerer: LiveAnswerer | None = None, quote: bool = False,
-                 source: Callable[[], Lesson | None] | None = None, learner: LearnerBlock | None = None) -> None:
+                 source: Callable[[], Lesson | None] | None = None, learner: LearnerBlock | None = None,
+                 draw: bool = False) -> None:
         super().__init__(lesson)
+        self._draw = bool(draw)  # v1.1: the page can show live figures (greet.caps.draw)
         # FIX6 #2: where the lesson comes from (the store); a lesson still being prepared grows while it plays, and
         # ``refresh`` picks up what has been pushed since (and the ready lesson at the end)
         self._source = source
@@ -71,7 +80,7 @@ class LiveBrain(QaBrain):
         self.clips = clips  # where the audio of model answers goes (Utt.audio = clips.put(...))
         self.tts = tts
         self.turn = 0
-        self.live = answerer or LiveAnswerer(lesson, package_dir, quote=quote, learner=learner)
+        self.live = answerer or LiveAnswerer(lesson, package_dir, quote=quote, learner=learner, draw=self._draw)
         self._neutral: list[Utt] | None = None  # the voiced neutral fallback of this session
         if self._answerer() is not None:
             try:  # compile the lesson once in the background, so the first answer is not the slow one
@@ -95,11 +104,21 @@ class LiveBrain(QaBrain):
         self.lexicon = lexicon(latest)
         if self._own_live:
             old = self.live
-            self.live = LiveAnswerer(latest, self.package_dir, quote=self._quote, learner=self._learner)
+            self.live = LiveAnswerer(latest, self.package_dir, quote=self._quote, learner=self._learner, draw=self._draw)
             self.live.said, self.live.last_reason = old.said, old.last_reason
         else:
             self.live.lesson = latest
         return latest
+
+    @property
+    def draw(self) -> bool:
+        """v1.1: model answers may draw (the page said ``greet.caps.draw``)."""
+        return self._draw
+
+    @draw.setter
+    def draw(self, value: bool) -> None:
+        self._draw = bool(value)
+        self.live.draw = self._draw
 
     # ---------------------------------------------------------------- which model
 
@@ -200,7 +219,7 @@ class LiveBrain(QaBrain):
     def _branch(self, qa_id: str) -> list[Utt]:
         return next((list(qa.utts) for qa in self.lesson.qas if qa.id == qa_id), [])
 
-    async def answer(self, text: str, ctx: object = None) -> AsyncIterator[Utt]:
+    async def answer(self, text: str, ctx: object = None) -> AsyncIterator[Utt | LiveFig]:
         qa_id, utts = self._route(text, ctx)
         r = self._answerer() if utts is None else None
         if r is None:
@@ -225,6 +244,9 @@ class LiveBrain(QaBrain):
             async with contextlib.aclosing(self.live.answer(chat, req, turn, self._tts(), put, question=text,
                                                             ctx=ctx)) as utts:
                 async for utt in utts:
+                    if isinstance(utt, LiveFig):  # v1.1: a figure of the answer, not a sentence
+                        yield utt
+                        continue
                     sent.append(utt.say)
                     yield utt
         except Fallback as e:
@@ -302,11 +324,15 @@ def brain_factory(lessons: Callable[[str], Lesson | None], hub: Any = None, less
         tts = _settings_tts
 
     def make(lesson_id: str) -> LiveBrain:
+        from ..voice.session import CLIENT_CAPS  # (the session imports nothing of live; imported here all the same)
+
         lesson = lessons(lesson_id)
         if lesson is None:
             raise LookupError(lesson_id)
+        caps = CLIENT_CAPS.get()  # v1.1: set while the session's greet calls the factory; None elsewhere
         return LiveBrain(lesson, hub, lessons_dir / lesson_id if lessons_dir else None, clips, tts=tts,  # type: ignore[arg-type]
-                         quote=quote, source=lambda: lessons(lesson_id), learner=learner)
+                         quote=quote, source=lambda: lessons(lesson_id), learner=learner,
+                         draw=bool(caps is not None and caps.draw))
 
     return make
 

@@ -644,6 +644,30 @@ def _trim_labels(node: Any, values: list[Value], key: str | None = None) -> Any:
     return node
 
 
+def _label_hit(node: Any, values: list[Value], key: str | None = None) -> bool:
+    """``_trim_labels`` as a test: some label string of ``node`` states one of ``values``."""
+    if isinstance(node, dict):
+        if set(node) >= {"t", "s"} and node.get("t") in ("text", "math") and isinstance(node.get("s"), str):
+            return any((_hit_text(v, node["s"]) if node["t"] == "text" else _hit_tex(v, node["s"])) for v in values)
+        return any(_label_hit(v, values, k) for k, v in node.items())
+    if isinstance(node, (list, tuple)):
+        return any(_label_hit(v, values, key) for v in node)
+    return isinstance(node, str) and key not in _FIG_KEEP and any(_hit_tex(v, node) for v in values)
+
+
+def labels_state(fig: Any, polls: Iterable[Poll]) -> str | None:
+    """v1.1 (docs/V11-ARCH.md §5.4): the id of the first of ``polls`` whose expected value a label of ``fig`` states,
+    or None. ``fig`` is a figure (or a live figure's additions) as JSON or as a model; the test is the one
+    ``trim_pending`` blanks labels by (a run read as prose or LaTeX, every other string but the structural keys as
+    LaTeX, so a plane point's ``xtex`` / ``ytex`` and an item's ``label`` count). It only judges, it never rewrites:
+    a live answer's figure that states such a value is not sent at all."""
+    data = fig.model_dump(mode="json") if hasattr(fig, "model_dump") else fig
+    for p in polls:
+        if p.key is not None and _label_hit(data, [_value_of(p.key.expect)]):
+            return p.id
+    return None
+
+
 def _opt_hit(opt: Mapping[str, Any], values: list[Value]) -> bool:
     return any(_hit_tex(v, opt.get("tex") or "") or _hit_text(v, opt.get("spoken") or "") for v in values)
 
@@ -824,5 +848,5 @@ def _page_op_hit(v: Value, op: Mapping[str, Any]) -> str | None:
 
 
 __all__ = ["GROUPS", "POLL_MAX", "VALUE_KINDS", "WAIT_S", "Value", "answer_leaks", "compile_polls", "drop_polls",
-           "finish", "letter_leak", "rational", "scheme_prefix", "scheme_without_polls", "trim_answers",
+           "finish", "labels_state", "letter_leak", "rational", "scheme_prefix", "scheme_without_polls", "trim_answers",
            "trim_pending", "trim_poll", "utt_hit", "utt_states", "zh_reading"]

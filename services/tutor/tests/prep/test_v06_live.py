@@ -159,7 +159,9 @@ def test_the_model_is_never_shown_a_poll_block(root):
 
 
 def test_live_v3_is_registered():
-    p = prompt("live")
+    # v1.1: live@v4 (drawing) is the newest; live@v3 is what a page that cannot draw gets (LiveAnswerer.request)
+    assert prompt("live").id == "live@v4"
+    p = prompt("live", 3)
     assert p.id == "live@v3" and p.role == "answerer" and "mode" in p.inputs
     assert MARKERS["live"] in p.body and not [m for k, m in MARKERS.items() if k != "live" and m in p.body]
     assert MARKERS["live"] in prompt("live", 1).body  # the scripted mock models key on it for both versions

@@ -61,6 +61,32 @@ v1.0 the learner (docs/V10-ARCH.md §5.1; WP10-D), prompt ``live@v3``:
   user message is byte for byte the one without it. The block is in the user message only: the compiler, the number
   check, the strict rules, the poll guard of the sentences and the fallback never read it, so the same model reply
   gives the same sentences with or without it.
+
+v1.1 drawing (docs/V11-ARCH.md §3, §4, §5, §8; WP11-4), prompt ``live@v4``:
+
+* **When.** ``LiveAnswerer(draw=True)`` (the page said ``greet.caps.draw``; ``chain.brain_factory`` reads it from
+  ``voice.session.CLIENT_CAPS``) on a lesson with a ``solid3d`` / ``plane2d`` figure (``drawing()``): the request is
+  ``live@v4`` with ``drawing.LIVE_MODE_V4``, ``drawing.rules_v4`` and ``drawing.drawsheet``. Otherwise it is ``live@v3``
+  and everything below is off: the system prompt, the user message and every compiled sentence are v1.0's byte for byte.
+* **The ``%`` block** is one run of ``%`` lines before the first sentence or right after it. Header lines cut it:
+  ``% on F`` (draw on lesson figure F), ``% fig Y <kind>`` (a new figure), ``% calc`` (back to the calc block Z; the
+  lines before any header are Z's, as in v0.6). A ``%`` in the stream completes the sentence before it, so the first
+  sentence is compiled (without the drawing, as in v1.0) and voiced while the block is being written. Drawing lines
+  pass ``strict.calc_problems`` (no number but 0, 1 and the problem's) before any compile.
+* **Splice order** (``splice(..., draw=...)``): ``qa live<k>``, the drawing lines in the model's order, ``% calc`` and
+  the calc lines ``needed_calc`` picks, then the sentences. The drawing lines keep their line numbers for every
+  sentence of the answer, so the scenes of the drawn figures are the same keys and ``MemoKernel`` solves them once.
+* **presolve.** When the sentence after the block begins (its ``>``), one compile of ``drawing + sentences sent`` runs
+  in a worker thread under ``kernel.guard.deadline(DRAW_BUDGET_S)``; the next sentence's compile waits for it and then
+  hits the cache. It also takes what goes to the page (``drawing.live_figs``: additions to F after the three checks,
+  the new figure Y whole) and runs the drawing's poll guard (``drawing.poll_problems``). A ``LiveFig`` is yielded right
+  before the first sentence that cites its figure; ``LiveBrain.answer`` passes it on (it is not a sentence).
+* **Failures** (§5.5): ``draw`` (the drawing does not parse / compile, changes the lesson figure, a new point far out),
+  ``draw_time`` (over the budget), ``draw_poll`` (a label states a pending poll's answer). Nothing sent yet: the whole
+  answer is asked again once; only the first sentence sent: a continue-style re-ask (the first sentence is not said
+  again, the model rewrites from the block on, drawing is optional); a drawing that fails after the re-ask is dropped
+  and the rest is compiled without it (``_fallback`` only when a sentence cannot do without it). An answer that ended
+  without its drawing leaves ``draw`` in ``<last>``. Logs carry reason codes, counts and milliseconds only.
 """
 
 from __future__ import annotations
@@ -82,11 +108,13 @@ from typing import Any
 
 from contracts import AnchorIndex, KernelResult, Lesson, Material, MaterialDetail, Poll, TtsPort, Utt
 from contracts.ports import StreamTtsPort, TtsChunk
+from contracts.session import LiveFig
 
 from ..prep.materials import MaterialBundle, MaterialSource, text_material
 from ..prep.prompts import LIVE_MODE, RULES, RULES_GENERAL, cheatsheet, prompt
 from ..prep.toolchain import ScriptError, Toolchain
 from ..providers.base import ChatMsg, ChatRequest, ProviderError, ResolvedRole
+from . import drawing as dr
 from . import strict
 from .board import ScriptView, Sentence, entity_list, facts_table, kernel_results
 from .vetlive import live_toolchain, pending_polls, poll_leak, vet_counts
@@ -106,10 +134,12 @@ QA_VERBS = ("pulse", "mark", "show", "jot", "meas", "grid")
 MAX_CALC_LINES = 8
 QUOTE_CHARS = 60
 # v0.6: failures a second try with diagnostics can fix (before the first sentence, once)
-REASK = frozenset({"number", "relation", "compile", "vet", "calc", "sanitize", "too_long", "poll"})
+REASK = frozenset({"number", "relation", "compile", "vet", "calc", "sanitize", "too_long", "poll",
+                   *dr.DRAW_REASONS})  # v1.1: draw, draw_time, draw_poll
 # v0.6: the reason code a dropped answer leaves for the next prompt (live@v2 <last>); others leave none
 LAST_CODE = {"number": "number", "poll": "number", "relation": "relation", "vet": "vet", "timeout": "timeout",
-             "compile": "compile", "calc": "compile", "sanitize": "compile", "too_long": "compile"}
+             "compile": "compile", "calc": "compile", "sanitize": "compile", "too_long": "compile",
+             "draw": "draw", "draw_time": "draw", "draw_poll": "number"}
 _SAY = re.compile(r"^>\s?(.*\S)\s*$")
 _CALC = re.compile(r"^%\s+\S")
 _TIER = re.compile(r"^tier\s+general\s*$", re.M)
@@ -124,6 +154,11 @@ _DIAG_LINE = re.compile(r"^第(\d+)行")
 _PAYLOAD_VERBS = ("jot", "meas")  # actions that write text on the board
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 MAX_QUESTION_CHARS = 300
+PRESOLVE_SAY = "> 我们看图。"  # v1.1: the stand-in sentence of a presolve before the first sentence
+LIVE_BLOCK_MAX = 20  # v1.1: boardscript.parser.LIVE_BLOCK_MAX (% lines of one answer, headers and calc lines included)
+# v1.1: the last line of the user message of live@v4 (§8.3)
+TASK_V4 = ("请用一到三句回答，第一句不超过二十个字：只输出 `%` 块（演算或画图，可选，推荐放在第一句后面）、`> ` 讲稿行和 `@n` "
+           "动作行；答不了就只输出 !fallback。")
 
 
 def as_data(text: str, limit: int = MAX_QUESTION_CHARS) -> str:
@@ -160,6 +195,7 @@ def learner_leak(polls: Sequence[Poll]) -> Callable[[str], bool]:
 
 
 _NEXT = object()  # stream marker: a line starting with ">" has begun
+_BLOCK = object()  # v1.1 stream marker: a line starting with "%" has begun (live@v4 only)
 _END = object()  # end of a voice stream (LiveStreams)
 _COMPILE = threading.Lock()  # one compile at a time: the warm-up and a first answer share the kernel's work
 
@@ -264,13 +300,20 @@ def classify(line: str) -> str:
     return "bad"
 
 
+def block_lines(calc: Sequence[str] = (), draw: Sequence[str] = ()) -> list[str]:
+    """The ``% `` lines under ``qa live<k>`` (v1.1, §4.1): the drawing lines first, then (after a ``% calc`` header when
+    there are both) the calc lines. Without drawing lines: the calc lines, as in v0.6."""
+    return [*draw, *(["% calc"] if draw and calc else []), *calc]
+
+
 def splice(script: str, turn: int, sentences: Sequence[Sentence],
-           calc: Sequence[str] = ()) -> tuple[str, list[tuple[int, list[int]]]]:
+           calc: Sequence[str] = (), draw: Sequence[str] = ()) -> tuple[str, list[tuple[int, list[int]]]]:
     """The lesson script with ``qa live<turn>`` appended; for each sentence its say line number and
     its action line numbers (1-based, in the spliced text). v0.6: the ``% `` lines ``calc`` go right under
-    the ``qa`` line, before the first sentence (their numbers: ``calc_lines``)."""
+    the ``qa`` line, before the first sentence (their numbers: ``calc_lines``). v1.1: the drawing lines ``draw`` go
+    before them (``block_lines``; their numbers: ``draw_lines``)."""
     base = script.rstrip("\n").splitlines()
-    lines = [*base, "", f"qa live{turn} 现场回答", *calc]
+    lines = [*base, "", f"qa live{turn} 现场回答", *block_lines(calc, draw)]
     where: list[tuple[int, list[int]]] = []
     for sent in sentences:
         lines.append(sent.say)
@@ -283,10 +326,17 @@ def splice(script: str, turn: int, sentences: Sequence[Sentence],
     return "\n".join(lines) + "\n", where
 
 
-def calc_lines(script: str, calc: Sequence[str]) -> list[int]:
-    """Line numbers of the ``% `` lines in ``splice(script, …, calc)``."""
-    head = len(script.rstrip("\n").splitlines()) + 2
+def calc_lines(script: str, calc: Sequence[str], draw: Sequence[str] = ()) -> list[int]:
+    """Line numbers of the calc lines in ``splice(script, …, calc, draw)`` (v1.1: with the ``% calc`` header
+    ``block_lines`` puts before them when there are drawing lines)."""
+    head = len(script.rstrip("\n").splitlines()) + 2 + len(draw) + (1 if draw and calc else 0)
     return list(range(head + 1, head + 1 + len(calc)))
+
+
+def draw_lines(script: str, draw: Sequence[str]) -> list[int]:
+    """Line numbers of the drawing lines in ``splice(script, …, draw=draw)`` (v1.1)."""
+    head = len(script.rstrip("\n").splitlines()) + 2
+    return list(range(head + 1, head + 1 + len(draw)))
 
 
 _CALC_STMT = re.compile(r"^%\s+(var|func|let|ask|prove|check)\s+([A-Za-z_]\w*)")
@@ -442,6 +492,8 @@ class _Run:
 
     lines: list[str] = field(default_factory=list)
     sent: int = 0
+    done: list[Sentence] = field(default_factory=list)  # v1.1: the sentences compiled so far (kept forms)
+    block_end: int = 0  # v1.1: len(lines) after the last line of the % block (what a continue re-ask repeats)
 
 
 class LiveAnswerer:
@@ -449,8 +501,9 @@ class LiveAnswerer:
     student's question on the board at the top of each answer (``jot quote``)."""
 
     def __init__(self, lesson: Lesson, folder: Path | None, *, toolchain: Callable[[], Toolchain] = shared_toolchain,
-                 quote: bool = False, learner: LearnerBlock | None = None):
+                 quote: bool = False, learner: LearnerBlock | None = None, draw: bool = False):
         self.lesson = lesson
+        self.draw = draw  # v1.1: the page can show live figures (greet.caps.draw); see drawing()
         self.learner = learner  # v1.0: the <learner> block of the session (None: no block)
         self.folder = folder
         self._toolchain = toolchain
@@ -461,6 +514,8 @@ class LiveAnswerer:
         self.said: list[str] = []  # what each live turn ended up saying (session memory only)
         self.last_reason: str | None = None  # v0.6: code of the last dropped answer (LAST_CODE), for live@v2 <last>
         self.reasks = 0  # v0.6: re-asks so far (measurement)
+        self._base: dict[str, KernelResult] | None = None  # v1.1: the lesson's own kernel results (warm-up compile)
+        self._dropped = False  # v1.1: this answer went on without its drawing
 
     def package(self) -> Package | None:
         with self._lock:
@@ -482,13 +537,21 @@ class LiveAnswerer:
             return
         try:
             with _COMPILE:
-                self._toolchain().compile(pkg.script, {ALIAS: pkg.bundle}, problem_text=pkg.problem, strict=False)
+                compiled = self._toolchain().compile(pkg.script, {ALIAS: pkg.bundle}, problem_text=pkg.problem,
+                                                     strict=False)
+            self._base = dict(getattr(compiled, "kernel", None) or {})
         except Exception as e:  # noqa: BLE001
             log.info("live: warm-up compile failed (%s)", type(e).__name__)
 
     def close_turn(self, reason: str) -> None:
-        """Remember how the last answer ended (``ok`` or a Fallback reason) for the next prompt."""
-        self.last_reason = None if reason == "ok" else LAST_CODE.get(reason)
+        """Remember how the last answer ended (``ok`` or a Fallback reason) for the next prompt. v1.1: an answer that
+        went on without its drawing leaves ``draw``."""
+        self.last_reason = ("draw" if self._dropped else None) if reason == "ok" else LAST_CODE.get(reason)
+
+    def drawing(self) -> bool:
+        """v1.1: this answerer asks with live@v4: the page can show live figures and the lesson has a figure an
+        answer may draw on (solid3d, plane2d)."""
+        return bool(self.draw) and bool(dr.drawable(self.lesson))
 
     # ------------------------------------------------------------ prompt
 
@@ -496,13 +559,17 @@ class LiveAnswerer:
                 live_id: str) -> ChatRequest:
         pkg = self.package()
         assert pkg is not None
-        p = prompt("live")
+        v4 = self.drawing()
+        p = prompt("live") if v4 else prompt("live", 3)  # v1.1: live@v3 (v1.0 byte for byte) unless drawing
         figs = "\n\n".join(pkg.view.figs.values()) or "（没有图）"
         general = pkg.tier == "general"
         values = dict(cheatsheet=cheatsheet("live"), rules=RULES_GENERAL if general else RULES,
                       problem=pkg.problem.strip() or "（无）", figs=figs, facts=facts_table(pkg.results),
                       entities=entity_list(pkg.results))
-        if "mode" in p.inputs:
+        if p.version >= 4:  # live@v4: the drawing texts of live.drawing
+            values.update(mode=dr.LIVE_MODE_V4[pkg.tier], rules=dr.rules_v4(pkg.tier),
+                          drawsheet=dr.drawsheet(dr.drawable(self.lesson), dr.can_draw_new(self.lesson)))
+        elif "mode" in p.inputs:
             values["mode"] = LIVE_MODE[pkg.tier]
         else:  # live@v1 (pinned by a test or a rollback): the v0.4 inputs
             values["cheatsheet"] = cheatsheet("present")
@@ -529,8 +596,9 @@ class LiveAnswerer:
             + f"<recent>\n{recent}\n</recent>\n\n"
             f"<last>\n{self.last_reason or '（没有）'}\n</last>\n\n"
             f"<question>\n{as_data(question)}\n</question>\n\n"
-            "请用一到三句回答，第一句不超过二十个字：只输出 `%` 演算行（可选，放在最前面）、`> ` 讲稿行和 `@n` 动作行；"
-            "答不了就只输出 !fallback。"
+            + (TASK_V4 if v4 else
+               "请用一到三句回答，第一句不超过二十个字：只输出 `%` 演算行（可选，放在最前面）、`> ` 讲稿行和 `@n` 动作行；"
+               "答不了就只输出 !fallback。")
         )
         return ChatRequest(model=r.binding.model, system=system, messages=(ChatMsg(role="user", text=user),),
                            max_tokens=LIVE_MAX_TOKENS, effort=r.binding.effort or "low", timeout_s=TOTAL_S)
@@ -575,20 +643,34 @@ class LiveAnswerer:
     def reask(self, req: ChatRequest, lines: Sequence[str], e: Fallback) -> ChatRequest:
         """The same request once more, with the answer and what was wrong with it (v0.6, §2.7)."""
         diags = "\n".join(f"- {d}" for d in e.diagnostics[:8])
+        what = "`%` 块（演算或画图，可以不画）" if self.drawing() else "`%` 演算行"
         fix = (f"<diagnostics>\n{diags}\n</diagnostics>\n\n"
-               "上面的回答没有通过检查，还没有播给学生。请改正后重新回答一到三句，第一句不超过二十个字：只输出 `%` 演算行、"
+               f"上面的回答没有通过检查，还没有播给学生。请改正后重新回答一到三句，第一句不超过二十个字：只输出 {what}、"
                "`> ` 讲稿行和 `@n` 动作行；改不好就只输出 !fallback。")
+        said = "\n".join(lines).strip() or "（空）"
+        return replace(req, messages=(*req.messages, ChatMsg(role="assistant", text=said), ChatMsg(role="user", text=fix)))
+
+    def reask_continue(self, req: ChatRequest, lines: Sequence[str], e: Fallback) -> ChatRequest:
+        """v1.1 (§5.5): the drawing failed after the first sentence went out. The request once more with what was
+        written (the first sentence and the ``%`` block) and the diagnostics; the model goes on from the block."""
+        diags = "\n".join(f"- {d}" for d in e.diagnostics[:8])
+        fix = (f"<diagnostics>\n{diags}\n</diagnostics>\n\n"
+               "上面回答里的 `%` 块没有通过检查。第一句已经说给学生听了，不要重复；从 `%` 块开始重写，后面接一到两句讲稿；"
+               "不画图也可以。只输出 `%` 块、`> ` 讲稿行和 `@n` 动作行；改不好就只输出 !fallback。")
         said = "\n".join(lines).strip() or "（空）"
         return replace(req, messages=(*req.messages, ChatMsg(role="assistant", text=said), ChatMsg(role="user", text=fix)))
 
     # ------------------------------------------------------------ compile one more sentence
 
     def compile_sentence(self, turn: int, done: list[Sentence], new: Sentence, *, calc: Sequence[str] = (),
-                         quote: str | None = None, at: tuple = (None, None)) -> tuple[Utt, Sentence]:
+                         quote: str | None = None, at: tuple = (None, None),
+                         draw: Sequence[str] = ()) -> tuple[Utt, Sentence]:
         """Compile ``done + [new]`` spliced into the script; return the new sentence's utterance and
         the form of the sentence that compiled (its actions are dropped when only they were wrong).
         v0.6: ``calc`` are the answer's ``% `` lines, ``quote`` the ``jot quote`` line of the first sentence,
-        ``at`` the (stanza, poll[, closed polls]) the student asked at (the polls whose answer must not be said)."""
+        ``at`` the (stanza, poll[, closed polls]) the student asked at (the polls whose answer must not be said).
+        v1.1: ``draw`` are the answer's drawing lines (already solved by ``presolve``); they count as the answer's own
+        lines, a diagnostic on them only is reason ``draw``."""
         pkg = self.package()
         assert pkg is not None
         tier = pkg.tier
@@ -608,11 +690,14 @@ class LiveAnswerer:
             attempts.append(Sentence(new.say))
         for attempt in attempts:
             need = needed_calc(calc, [*done, attempt])
-            src, where = splice(pkg.script, turn, [*done, attempt], need)
+            src, where = splice(pkg.script, turn, [*done, attempt], need, draw)
             say_no, act_nos = where[-1]
             mine = {say_no, *act_nos}
             ours = mine | {n for _, acts in where[:-1] for n in acts} | {s for s, _ in where[:-1]}
-            calcs = set(calc_lines(pkg.script, need))
+            calcs = set(calc_lines(pkg.script, need, draw))
+            draws = set(draw_lines(pkg.script, draw))
+            if draw and need:
+                calcs.add(min(calcs) - 1)  # the % calc header block_lines puts before them
             text = src.splitlines()
             try:
                 with _COMPILE:
@@ -623,11 +708,13 @@ class LiveAnswerer:
                 if attempt.actions and lines and set(lines) <= set(act_nos) and not vet_bad:
                     continue  # only the actions were wrong: keep the sentence, drop its actions
                 # a formula the vet layer refutes is never just dropped: the answer was wrong (§2.7)
-                if any(n not in ours | calcs for n in lines):
+                if any(n not in ours | calcs | draws for n in lines):
                     raise Fallback("script_broken") from e  # the lesson itself no longer compiles
                 diags = _for_model(e.diagnostics, text)
                 if vet_bad:
                     raise Fallback("vet", diags) from e
+                if draws and lines and set(lines) <= draws:
+                    raise Fallback("draw", diags) from e
                 if any("[规则2]" in d for d in e.diagnostics):
                     raise Fallback("number", diags) from e
                 raise Fallback("calc" if lines and set(lines) <= calcs else "compile", diags) from e
@@ -664,38 +751,119 @@ class LiveAnswerer:
             return await asyncio.to_thread(boardscript.bake_utt, utt)
         return await asyncio.to_thread(lambda: boardscript.bake_utt(utt, res.words, dur=res.dur, audio=url))
 
+    # ------------------------------------------------------------ v1.1: solve the drawing
+
+    def _baseline(self, pkg: Package) -> dict[str, KernelResult]:
+        """The lesson's own kernel results (from the warm-up compile; compiled here when there was none). Called
+        under ``_COMPILE``."""
+        if self._base is None:
+            try:
+                compiled = self._toolchain().compile(pkg.script, {ALIAS: pkg.bundle}, problem_text=pkg.problem,
+                                                     strict=False)
+                self._base = dict(getattr(compiled, "kernel", None) or {})
+            except Exception as e:  # noqa: BLE001 - no baseline: drawing on a lesson figure fails, nothing else
+                log.info("live: baseline compile failed (%s)", type(e).__name__)
+                return {}
+        return self._base
+
+    def presolve(self, turn: int, done: list[Sentence], draw: Sequence[str], calc: Sequence[str] = (),
+                 at: tuple = (None, None)) -> list[LiveFig]:
+        """v1.1 (§4.4, §4.7): compile ``draw`` with the sentences sent so far, under the drawing deadline, so the
+        drawn scenes are in the kernel cache before the next sentence is compiled; return what goes to the page.
+        Raises Fallback ``draw`` / ``draw_time`` / ``draw_poll`` (diagnostics by the model's own lines)."""
+        from kernel import guard
+
+        pkg = self.package()
+        assert pkg is not None
+        need = needed_calc(calc, done)
+        # before the first sentence (the block came first) a stand-in sentence: a qa branch needs one, and the
+        # drawn scenes do not depend on the sentences, so they are the keys the real sentences will compile
+        src, where = splice(pkg.script, turn, done or [Sentence(PRESOLVE_SAY)], need, draw)
+        text = src.splitlines()
+        draws = set(draw_lines(pkg.script, draw))
+        ours = draws | set(calc_lines(pkg.script, need, draw)) | {n for s, acts in where for n in (s, *acts)}
+        if draw and need:
+            ours.add(min(calc_lines(pkg.script, need, draw)) - 1)
+        tc = live_toolchain(self._toolchain())
+        err: ScriptError | None = None
+        compiled = None
+        with _COMPILE:
+            base = self._baseline(pkg)
+            t0 = time.monotonic()
+            with guard.deadline(dr.DRAW_BUDGET_S) as dl:
+                try:
+                    compiled = tc.compile(src, {ALIAS: pkg.bundle}, problem_text=pkg.problem, strict=False)
+                except ScriptError as e:
+                    err = e
+            ms = (time.monotonic() - t0) * 1000
+        log.info("live turn %d: drawing of %d lines solved in %.0f ms%s", turn, len(draw), ms,
+                 " (deadline)" if dl.hit else "")
+        if dl.hit:
+            raise Fallback("draw_time", ["画图求解太慢（超过时间上限）：图画得太复杂了，少画几笔，或者不画图"])
+        if err is not None:
+            lines = _diag_lines(err.diagnostics)
+            if any(n not in ours for n in lines):
+                raise Fallback("script_broken") from err
+            raise Fallback("draw", _for_model(err.diagnostics, text)) from err
+        assert compiled is not None
+        bad = [w for w in compiled.lesson.warnings
+               if (m := _DIAG_LINE.match(w)) and int(m.group(1)) in draws and "[规则2]" in w]
+        if bad:
+            raise Fallback("draw", _for_model(bad, text))
+        on, new = dr.targets(draw)
+        figs, why = dr.live_figs(compiled, base, on, new)
+        if why:
+            raise Fallback("draw", why)
+        leak = dr.poll_problems(figs, pending_polls(compiled.lesson, *at))
+        if leak:
+            raise Fallback("draw_poll", leak)
+        return figs
+
     # ------------------------------------------------------------ the answer
 
     async def answer(self, chat: Any, req: ChatRequest, turn: int, tts: TtsPort | None,
                      put: Callable[[str, bytes, str], str | None], *, question: str | None = None,
-                     ctx: Any = None) -> AsyncIterator[Utt]:
+                     ctx: Any = None) -> AsyncIterator[Utt | LiveFig]:
         """Yield compiled, voiced sentences; raise Fallback / ProviderError to stop (the caller plays
         the fallback). The model's stream is read in a task, so it keeps writing while a sentence is
         being compiled and voiced. v0.6: a fixable failure before the first sentence asks once more with
-        diagnostics (``REASK``), within the same overall time limit."""
+        diagnostics (``REASK``), within the same overall time limit. v1.1: ``LiveFig`` items come right before the
+        first sentence citing their figure; a drawing that fails once only the first sentence went out asks once more
+        to go on from the ``%`` block (``reask_continue``); after a re-ask a failing drawing is dropped."""
         pkg = self.package()
         quote = quote_line(question, pkg.tier if pkg else "exact") if self.quote else None
         at = (getattr(ctx, "stanza", None), getattr(ctx, "poll", None), tuple(getattr(ctx, "closed", None) or ()))
         end = asyncio.get_running_loop().time() + TOTAL_S
+        self._dropped = False
         run = _Run()
         retry: ChatRequest | None = None
+        done: list[Sentence] = []
         try:
-            async for utt in self._attempt(chat, req, turn, tts, put, end, run, quote, at):
-                yield utt
+            async for item in self._attempt(chat, req, turn, tts, put, end, run, quote, at):
+                yield item
         except Fallback as e:
-            if run.sent or e.reason not in REASK or not e.diagnostics:
+            if e.reason not in REASK or not e.diagnostics:
                 raise
-            log.info("live turn %d: re-ask with diagnostics (%s)", turn, e.reason)
+            if not run.sent:
+                retry = self.reask(req, run.lines, e)
+                log.info("live turn %d: re-ask with diagnostics (%s)", turn, e.reason)
+            elif run.sent == 1 and e.reason in dr.DRAW_REASONS:
+                retry = self.reask_continue(req, run.lines[:run.block_end], e)
+                done = list(run.done)
+                log.info("live turn %d: re-ask to go on from the %% block (%s)", turn, e.reason)
+            else:
+                raise
             self.reasks += 1
-            retry = self.reask(req, run.lines, e)
         if retry is not None:
-            async for utt in self._attempt(chat, retry, turn, tts, put, end, _Run(), quote, at):
-                yield utt
+            async for item in self._attempt(chat, retry, turn, tts, put, end, _Run(done=done), quote, at, lenient=True):
+                yield item
 
     async def _attempt(self, chat: Any, req: ChatRequest, turn: int, tts: TtsPort | None,
                        put: Callable[[str, bytes, str], str | None], end: float, run: _Run,
-                       quote: str | None, at: tuple[str | None, str | None]) -> AsyncIterator[Utt]:
+                       quote: str | None, at: tuple[str | None, str | None], *,
+                       lenient: bool = False) -> AsyncIterator[Utt | LiveFig]:
         q: asyncio.Queue[Any] = asyncio.Queue()
+        v4 = self.drawing()
 
         async def produce() -> None:
             buf = ""
@@ -710,6 +878,9 @@ class LiveAnswerer:
                     if not signaled and buf.lstrip().startswith(">"):
                         await q.put(_NEXT)  # the next sentence has begun: the one before it is complete
                         signaled = True
+                    elif v4 and not signaled and buf.lstrip().startswith("%"):
+                        await q.put(_BLOCK)  # v1.1: a % block after the first sentence completes it too
+                        signaled = True
                 if buf.strip():
                     await q.put(buf)
                 await q.put(None)
@@ -718,16 +889,49 @@ class LiveAnswerer:
 
         task = asyncio.create_task(produce())
         loop = asyncio.get_running_loop()
-        done: list[Sentence] = []
+        done = run.done
         calc: list[str] = []
+        draw: list[str] = []  # v1.1: header and statement lines of the drawing, in the model's order
+        section: str | None = None  # v1.1: the header the next % line is under (None: the calc block)
+        state = "none"  # v1.1: the % block: none | open | closed
+        lines_in_block = 0
+        solve: asyncio.Task[list[LiveFig]] | None = None
+        figs: list[LiveFig] | None = None  # what the drawing sends, once solved; sent as sentences cite them
         given = strict.given_numbers(self._pkg.problem if self._pkg else "")
         pending: Sentence | None = None
         first = True
 
-        async def finish(sent: Sentence) -> Utt:
-            utt = await self._finish(turn, done, sent, tts, put, calc, quote, at)
+        def close_block() -> None:
+            nonlocal state, solve
+            if state != "open":
+                return
+            state = "closed"
+            if draw:  # presolve: the drawing with the sentences sent so far, while the next sentence is written
+                solve = asyncio.create_task(asyncio.to_thread(self.presolve, turn, list(done), list(draw), list(calc), at))
+                solve.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        async def finish(sent: Sentence) -> list[Utt | LiveFig]:
+            nonlocal solve, figs, draw
+            if solve is not None and figs is None:
+                try:
+                    figs = await solve
+                except Fallback as e:
+                    if not lenient or e.reason not in dr.DRAW_REASONS:
+                        raise
+                    log.info("live turn %d: drawing dropped (%s)", turn, e.reason)
+                    self._dropped = True
+                    solve, figs, draw = None, None, []
+            use = draw if solve is not None else []
+            utt = await self._finish(turn, done, sent, tts, put, calc, quote, at, use)
+            out: list[Utt | LiveFig] = []
+            if figs:
+                kept = done[-1]
+                for f in list(figs):
+                    if dr.cites(f.name, [kept.say, *kept.actions]):
+                        out.append(f)
+                        figs.remove(f)
             run.sent += 1
-            return utt
+            return [*out, utt]
 
         try:
             while True:
@@ -741,12 +945,20 @@ class LiveAnswerer:
                 first = False
                 if item is None:
                     break
+                if item is _BLOCK:  # v1.1: the first sentence is complete once a % block follows it
+                    if pending is not None and not done:
+                        for x in await finish(pending):
+                            yield x
+                        pending = None
+                    continue
                 if item is _NEXT:
                     if pending is not None:
-                        yield await finish(pending)
+                        for x in await finish(pending):
+                            yield x
                         pending = None
                         if len(done) == MAX_SENTENCES:
                             break
+                    close_block()
                     continue
                 run.lines.append(item)
                 kind = classify(item)
@@ -757,10 +969,46 @@ class LiveAnswerer:
                                                 f"{' / '.join(QA_VERBS)}）"])
                 if kind == "fallback":
                     raise Fallback("model_declined")
-                if kind == "calc":
+                if kind == "calc" and not v4:
                     if pending is not None or done or len(calc) >= MAX_CALC_LINES:
                         raise Fallback("sanitize", [f"「{item.strip()[:80]}」：% 行只能写在第一句讲稿前面，最多 "
                                                     f"{MAX_CALC_LINES} 行"])
+                    why = strict.calc_problems(item, given)
+                    if why:
+                        raise Fallback("calc", [f"「{item.strip()}」：{'、'.join(why)}（只能用 0、1 和题目原文里的数，"
+                                                f"别的量用 % let 导入槽位）"])
+                    calc.append(item.strip())
+                    continue
+                if kind == "calc":  # v1.1: one % block, before the first sentence or right after it
+                    if state == "closed":
+                        raise Fallback("sanitize", [f"「{item.strip()[:80]}」：% 行要写成连续的一块（演算行和画图行放在一起），"
+                                                    "写在第一句讲稿前面或者紧跟在第一句后面"])
+                    if pending is not None and not done:
+                        for x in await finish(pending):
+                            yield x
+                        pending = None
+                    if pending is not None or len(done) > 1:
+                        raise Fallback("sanitize", [f"「{item.strip()[:80]}」：% 块只能写在第一句讲稿前面，或者紧跟在第一句后面"])
+                    state = "open"
+                    lines_in_block += 1
+                    run.block_end = len(run.lines)
+                    if lines_in_block > LIVE_BLOCK_MAX:
+                        raise Fallback("draw" if draw else "calc",
+                                       [f"% 块最多 {LIVE_BLOCK_MAX} 行（头行、演算行、画图语句都算）；画不下就少画，或者不画"])
+                    h = dr.header(item)
+                    if h is not None:
+                        section = h[0]
+                        if h[0] != "calc":
+                            draw.append(item.strip())
+                        continue
+                    if section in ("on", "fig"):
+                        if strict.calc_problems(item, given):
+                            raise Fallback("draw", [f"「{item.strip()}」：画图行里的数不在题目原文里（只能用 0、1 和题目原文里的数，"
+                                                    f"别的量用事实槽位，如 h=W.hc）"])
+                        draw.append(item.strip())
+                        continue
+                    if len(calc) >= MAX_CALC_LINES:
+                        raise Fallback("calc", [f"「{item.strip()[:80]}」：演算行最多 {MAX_CALC_LINES} 行"])
                     why = strict.calc_problems(item, given)
                     if why:
                         raise Fallback("calc", [f"「{item.strip()}」：{'、'.join(why)}（只能用 0、1 和题目原文里的数，"
@@ -773,8 +1021,10 @@ class LiveAnswerer:
                     pending.actions.append(item.strip())
                     continue
                 # a new sentence: the previous one is complete
+                close_block()
                 if pending is not None:
-                    yield await finish(pending)
+                    for x in await finish(pending):
+                        yield x
                     if len(done) == MAX_SENTENCES:
                         pending = None
                         break
@@ -782,18 +1032,23 @@ class LiveAnswerer:
                 if len(_SAY.match(pending.say).group(1)) > MAX_SAY_CHARS:  # type: ignore[union-attr]
                     raise Fallback("too_long", [f"「{pending.say[:40]}…」：一句讲稿不能超过 {MAX_SAY_CHARS} 个字"])
             if pending is not None and len(done) < MAX_SENTENCES:
-                yield await finish(pending)
+                for x in await finish(pending):
+                    yield x
             if not done:
                 raise Fallback("empty")
         finally:
             task.cancel()
+            if solve is not None and not solve.done():
+                solve.cancel()
 
     async def _finish(self, turn: int, done: list[Sentence], sent: Sentence, tts: TtsPort | None,
                       put: Callable[[str, bytes, str], str | None], calc: Sequence[str] = (),
-                      quote: str | None = None, at: tuple[str | None, str | None] = (None, None)) -> Utt:
+                      quote: str | None = None, at: tuple[str | None, str | None] = (None, None),
+                      draw: Sequence[str] = ()) -> Utt:
         # compile + vet first: the only way a sentence gets to a voice engine (module docstring, v0.8)
+        extra = {"draw": list(draw)} if draw else {}  # v1.1: without a drawing the v1.0 call
         utt, kept = await asyncio.to_thread(self.compile_sentence, turn, list(done), sent,
-                                            calc=list(calc), quote=quote, at=at)
+                                            calc=list(calc), quote=quote, at=at, **extra)
         compiled_at = time.monotonic()
         done.append(kept)
         marks = vet_counts(utt)
@@ -829,6 +1084,6 @@ def _for_model(diags: Sequence[str], text: Sequence[str]) -> list[str]:
     return out
 
 
-__all__ = ["LAST_CODE", "REASK", "STREAM_SINK", "Fallback", "LiveAnswerer", "LiveStreams", "Package", "ProviderError",
-           "StreamedUtt", "calc_lines", "can_stream", "classify", "load_package", "needed_calc", "quote_line", "splice",
-           "without_polls"]
+__all__ = ["LAST_CODE", "REASK", "STREAM_SINK", "TASK_V4", "Fallback", "LiveAnswerer", "LiveStreams", "Package",
+           "ProviderError", "StreamedUtt", "block_lines", "calc_lines", "can_stream", "classify", "draw_lines",
+           "load_package", "needed_calc", "quote_line", "splice", "without_polls"]
