@@ -440,6 +440,20 @@
       "title": "Author",
       "type": "string"
     },
+    "base_rev": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9c: the revision this one was made from (review edits, model pass); undo goes back to it. Absent for the first rule split",
+      "title": "Base Rev"
+    },
     "ignored": {
       "description": "line ids deliberately in no question (noise, title, section headings are implicit and not listed)",
       "items": {

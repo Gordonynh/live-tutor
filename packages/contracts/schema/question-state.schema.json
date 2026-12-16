@@ -2,6 +2,24 @@
   "additionalProperties": false,
   "description": "Data of the SSE event ``question``; answer of ``…/link``.",
   "properties": {
+    "answer_check": {
+      "anyOf": [
+        {
+          "enum": [
+            "agree",
+            "differ",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9c: the row's current value (an event is a snapshot, not a patch); absent = not compared",
+      "title": "Answer Check"
+    },
     "id": {
       "title": "Id",
       "type": "integer"

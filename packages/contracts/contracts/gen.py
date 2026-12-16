@@ -56,7 +56,7 @@ ROOTS: dict[str, Any] = {
     "chat-session-create": c.ChatSessionCreate,
     "chat-session-patch": c.ChatSessionPatch,
     "chat-message-create": c.ChatMessageCreate,
-    # v0.9a question library (docs/V09-ARCH.md §9.3; WP9-0). split-edit-request (v0.9c) is added by WP9-I0.
+    # v0.9a question library (docs/V09-ARCH.md §9.3; WP9-0).
     "page-layout": c.PageLayout,
     "split-plan": c.SplitPlan,
     "import-batch": c.ImportBatch,
@@ -78,6 +78,9 @@ ROOTS: dict[str, Any] = {
     "queue-state": c.QueueState,
     "queue-patch": c.QueuePatch,
     "queue-cancel": c.QueueCancel,
+    # v0.9c review edits (WP9-I0)
+    "split-edit-request": c.SplitEditRequest,
+    "split-edit-apply": c.SplitEditApply,
     # v1.0 learner profile and memory (docs/V10-ARCH.md §8.3; WP10-0)
     "learner": c.Learner,
     "learner-overview": c.LearnerOverview,
@@ -143,6 +146,8 @@ ALIASES: dict[str, Any] = {
     "CostUnit": c.CostUnit,
     "QueuePauseReason": c.QueuePauseReason,
     "PrepJobState": c.PrepJobState,
+    "AnswerCheck": c.AnswerCheck,
+    "MarkTarget": c.MarkTarget,
     "LearnerStyle": c.LearnerStyle,
     "EvidenceKind": c.EvidenceKind,
     "CheckOutcome": c.CheckOutcome,
@@ -161,6 +166,7 @@ ALIASES: dict[str, Any] = {
     "Op": c.Op,
     "Evidence": c.Evidence,
     "MemoryOp": c.MemoryOp,
+    "SplitEdit": c.SplitEdit,
     "UpMsg": c.UpMsg,
     "DownMsg": c.DownMsg,
 }
@@ -263,6 +269,8 @@ def build() -> dict[Path, str]:
         f"export const PAPER_MAX_PAGES = {c.PAPER_MAX_PAGES};\n"
         f"export const REVIEW_BELOW = {c.REVIEW_BELOW};\n"
         f"export const ASSIST_CONFIDENCE = {c.ASSIST_CONFIDENCE};\n"
+        f"export const SPLIT_KEEP = {c.SPLIT_KEEP};\n"
+        f"export const SPLIT_EDITS_MAX = {c.SPLIT_EDITS_MAX};\n"
         f"export const WORDS_MAX = {c.WORDS_MAX};\n"
         f"export const ENTRY_TEXT_MAX = {c.ENTRY_TEXT_MAX};\n"
         f"export const LEARNER_NAME_MAX = {c.LEARNER_NAME_MAX};\n",

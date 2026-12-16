@@ -6,6 +6,8 @@ export const PAPER_MAX_BYTES = 104857600;
 export const PAPER_MAX_PAGES = 200;
 export const REVIEW_BELOW = 0.8;
 export const ASSIST_CONFIDENCE = 0.85;
+export const SPLIT_KEEP = 20;
+export const SPLIT_EDITS_MAX = 200;
 export const WORDS_MAX = 300;
 export const ENTRY_TEXT_MAX = 120;
 export const LEARNER_NAME_MAX = 20;
@@ -287,7 +289,8 @@ question's ``text``, its question material or the search index; they travel only
 ``QuestionDetail.answer`` (asked for explicitly). Names from the paper header are never in any of these models.
 
 Later milestones extend this module (v0.9b WP9-E0: search fields, topics, queue and spend; v0.9c WP9-I0: split edits,
-``answer_check``); fields they add are left out of the JSON when absent so v0.9a payloads keep their bytes.
+``answer_check``, handoff docs/handoff/V09-I0.md); fields they add are left out of the JSON when absent so v0.9a
+payloads keep their bytes.
 */
 
 /*
@@ -420,6 +423,10 @@ export type QueuePauseReason = "user" | "model_auth" | "model_not_configured" | 
 
 export type PrepJobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
+export type AnswerCheck = "agree" | "differ" | "unknown";
+
+export type MarkTarget = "question" | "answer" | "ignore";
+
 export type LearnerStyle = "idea_first" | "step_by_step" | "brief";
 
 export type EvidenceKind = "study" | "play" | "ask" | "check" | "self";
@@ -456,6 +463,8 @@ export type Op = OpText | OpMath | OpFigShow | OpFigPulse | OpFigMark | OpFigMea
 export type Evidence = EvidenceStudy | EvidencePlay | EvidenceAsk | EvidenceCheck | EvidenceSelf;
 
 export type MemoryOp = MemoryAdd | MemoryEdit | MemoryDelete;
+
+export type SplitEdit = SplitMerge | SplitSplit | SplitRecrop | SplitMark | SplitRedact | SplitRelabel | SplitConfirm;
 
 export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utter | Reply | PollTimeout | CapsUpdate | UtterOpen | UtterClose;
 
@@ -3392,6 +3401,8 @@ export interface QuestionDetail {
   difficulty?: number | null;
   /** true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」) */
   difficulty_set?: boolean | null;
+  /** v0.9c: printed answer vs the lesson's answer; null / absent = not compared */
+  answer_check?: AnswerCheck | null;
   paper_title: string;
   /** the whole question text (no answers) */
   text: string;
@@ -3496,6 +3507,8 @@ export interface QuestionState {
   prep: QuestionPrep;
   lesson_id?: string | null;
   reason?: string | null;
+  /** v0.9c: the row's current value (an event is a snapshot, not a patch); absent = not compared */
+  answer_check?: AnswerCheck | null;
 }
 
 /** A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``). */
@@ -3537,6 +3550,8 @@ export interface QuestionSummary {
   difficulty?: number | null;
   /** true: the user set ``difficulty``; false: it is an estimate (the page writes 「估计」) */
   difficulty_set?: boolean | null;
+  /** v0.9c: printed answer vs the lesson's answer; null / absent = not compared */
+  answer_check?: AnswerCheck | null;
 }
 
 /** One ``POST /prep`` batch. */
@@ -3937,6 +3952,70 @@ export interface SplitAnswer {
   lines: string[];
 }
 
+/** ``POST /api/library/papers/{pid}/split/assist`` → ``SplitPlan``: run the model pass (§3.6) on these pages. */
+export interface SplitAssist {
+  pages: number[];
+}
+
+/**
+ * The user checked these pages: their split confidence becomes 1.0 and their review flags are cleared (not
+ * ``failed``), so a page that was right all along leaves 「待校对」 without a pretend edit. Pages an edit touched are
+ * NOT confirmed by that alone; the review page sends ``confirm`` for the pages it saves.
+ */
+export interface SplitConfirm {
+  op: "confirm";
+  pages: number[];
+}
+
+/**
+ * Body of ingest ``POST /papers/{pid}/edit``: apply ``edits`` to ``plan`` (the base revision). Answers the new
+ * ``SplitPlan`` with ``rev = plan.rev + 1`` unless ``rev`` is given, ``author = user``, ``base_rev = plan.rev``.
+ * Keys of questions the edits did not touch are kept, so the tutor recrops only the questions that changed.
+ */
+export interface SplitEditApply {
+  plan: SplitPlan;
+  edits: SplitEdit[];
+  /** revision number for the result (the tutor's next free number); null = plan.rev + 1 */
+  rev?: number | null;
+}
+
+/**
+ * ``PUT /api/library/papers/{pid}/split`` → ``SplitPlan``. ``base_rev`` must be the paper's current
+ * ``split_rev``, else 409 (``detail.reason = "split_rev_changed"``) and nothing is written. The whole request is
+ * one new revision (author user, ``base_rev`` recorded); an edit that does not apply (unknown key or line, merge
+ * of questions that are not neighbours, …) is 422 with ``detail.reason = "bad_edit"`` and its index, nothing
+ * written.
+ */
+export interface SplitEditRequest {
+  base_rev: number;
+  edits: SplitEdit[];
+}
+
+/**
+ * Make ``lines`` question lines of ``question`` (``to = question``), answer lines of ``question`` (``answer``:
+ * painted white in the crop, never in its text; its ``SplitAnswer`` becomes ``inline`` with these lines) or ignored
+ * (``ignore``: in no question; ``question`` must be null). A line leaves whatever it belonged to before.
+ */
+export interface SplitMark {
+  op: "mark";
+  lines: string[];
+  to: MarkTarget;
+  question?: string | null;
+}
+
+/**
+ * Join ``question`` and ``next`` (the question right after it in paper order) into one, for a question cut in
+ * two where it runs over a column or page. The result keeps ``question``'s key, label, section and type; regions,
+ * lines, figures, parts, options and answer lines of ``next`` follow its own; ``next``'s key is gone.
+ */
+export interface SplitMerge {
+  op: "merge";
+  /** SplitQuestion.key: of the base revision, or made by an earlier edit of the same request */
+  question: string;
+  /** SplitQuestion.key: of the base revision, or made by an earlier edit of the same request */
+  next: string;
+}
+
 export interface SplitOption {
   /** "A" … "D" (half-width, upper case) */
   label: string;
@@ -3970,6 +4049,8 @@ export interface SplitPlan {
   ignored?: string[];
   /** the 「参考答案」 zone, possibly over several columns / pages; painted grey in review */
   answer_zone?: SplitRegion[];
+  /** v0.9c: the revision this one was made from (review edits, model pass); undo goes back to it. Absent for the first rule split */
+  base_rev?: number | null;
 }
 
 /**
@@ -4003,12 +4084,55 @@ export interface SplitQuestion {
   flags?: SplitFlag[];
 }
 
+/**
+ * Set one region of ``question`` to ``rect`` (a box edge or corner dragged), or add a region (``region``
+ * null; a question continued on a page the splitter missed). Lines whose box centre falls inside the new rect move
+ * to the question (from another question or from ``ignored``); lines of the question no longer inside any of its
+ * regions go to ``ignored``. Figures follow the same rule by their centre.
+ */
+export interface SplitRecrop {
+  op: "recrop";
+  /** SplitQuestion.key: of the base revision, or made by an earlier edit of the same request */
+  question: string;
+  /** index into the question's regions; null = add a region */
+  region?: number | null;
+  /** the page of the rect; equals the region's page when ``region`` is given */
+  page: number;
+  rect: Rect;
+}
+
+/**
+ * Paint ``rect`` of ``page`` white: added to ``masks`` of every question with a region on that page that
+ * overlaps it. Lines at least half inside the rect leave every question's text and go to ``ignored`` (a name or a
+ * student's working must not reach the question text or the search index).
+ */
+export interface SplitRedact {
+  op: "redact";
+  page: number;
+  rect: Rect;
+}
+
 /** One piece of a question on one page (a question that runs over a column or page has several, in order). */
 export interface SplitRegion {
   page: number;
   rect: Rect;
   /** line ids in reading order */
   lines: string[];
+}
+
+/**
+ * Change a question's printed number, section or type. Absent = unchanged (``model_fields_set``; the JSON
+ * holds only the fields given); ``section: null`` = before any section; ``label`` and ``qtype`` cannot be
+ * cleared.
+ */
+export interface SplitRelabel {
+  op: "relabel";
+  /** SplitQuestion.key: of the base revision, or made by an earlier edit of the same request */
+  question: string;
+  label?: string | null;
+  /** SplitSection.ord */
+  section?: number | null;
+  qtype?: QType | null;
 }
 
 /** Body of ingest ``POST /papers/{pid}/split``: split the pages whose ``layout/<n>.json`` exist. */
@@ -4031,6 +4155,30 @@ export interface SplitSection {
   score_each?: number | null;
   /** line id of the heading; null for pasted text */
   line?: string | null;
+}
+
+/**
+ * Cut ``question`` in two before the line ``before`` (a question line of it, not its first): that line and the
+ * rest become a new question right after it with a new key (never a key of the base revision). ``label`` null:
+ * the number printed at the start of ``before`` if any, else the next free number.
+ */
+export interface SplitSplit {
+  op: "split";
+  /** SplitQuestion.key: of the base revision, or made by an earlier edit of the same request */
+  question: string;
+  /** a layout line id, "p<n>.L<k>" */
+  before: string;
+  label?: string | null;
+}
+
+/**
+ * ``POST /api/library/papers/{pid}/split/undo`` → ``SplitPlan``: go back to the current revision's ``base_rev``
+ * (409 when ``base_rev`` is not the current revision; 422 ``nothing_to_undo`` when it has none or that revision was
+ * pruned).
+ */
+export interface SplitUndo {
+  /** the paper's current split_rev as the page has it */
+  base_rev: number;
 }
 
 export interface Stanza {

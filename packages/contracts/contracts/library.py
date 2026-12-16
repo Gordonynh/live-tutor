@@ -17,13 +17,14 @@ question's ``text``, its question material or the search index; they travel only
 ``QuestionDetail.answer`` (asked for explicitly). Names from the paper header are never in any of these models.
 
 Later milestones extend this module (v0.9b WP9-E0: search fields, topics, queue and spend; v0.9c WP9-I0: split edits,
-``answer_check``); fields they add are left out of the JSON when absent so v0.9a payloads keep their bytes."""
+``answer_check``, handoff docs/handoff/V09-I0.md); fields they add are left out of the JSON when absent so v0.9a
+payloads keep their bytes."""
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Union
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .anchor import AnchorChar
 from .common import Model, Quad
@@ -47,6 +48,10 @@ REVIEW_BELOW = 0.8
 choice (§7.6)."""
 ASSIST_CONFIDENCE = 0.85
 """The confidence written for a page whose split was taken from the model pass (v0.9c); a user's split is 1.0."""
+SPLIT_KEEP = 20
+"""Split revisions kept per paper (v0.9c, §3.7): the newest ones; the current revision is never pruned."""
+SPLIT_EDITS_MAX = 200
+"""Edits in one ``SplitEditRequest``."""
 
 Rect = Annotated[
     tuple[float, float, float, float],
@@ -138,6 +143,14 @@ go to settings; budget: the daily cap is reached; rate_limited: 3 jobs failed wi
 
 PrepJobState = Literal["queued", "running", "done", "failed", "cancelled"]
 """State of a queue row (§6.1). A paused queue does not change rows (the switch is in ``meta``)."""
+
+AnswerCheck = Literal["agree", "differ", "unknown"]
+"""Printed answer vs the lesson's final answer (v0.9c, §5.3): agree 一致, differ 不一致, unknown 比不了 (one side does
+not parse, or the lesson has no final answer). Absent / null = not compared (no printed answer, no ready lesson, or
+compared before v0.9c). Shown to the user only; never in lesson data."""
+
+MarkTarget = Literal["question", "answer", "ignore"]
+"""What a ``mark`` edit makes of the selected lines: the question's text lines, its answer lines, or ignored."""
 
 PrepPriority = Annotated[int, Field(ge=0, le=2, description="0 chat / 「现在就听」, 1 opened in the library, 2 batch")]
 
@@ -359,6 +372,10 @@ class SplitPlan(Model):
     answer_zone: list[SplitRegion] = Field(default_factory=list, description="the 「参考答案」 zone, possibly over "
                                                                              "several columns / pages; painted grey "
                                                                              "in review")
+    base_rev: int | None = Field(None, ge=1, exclude_if=_unset, description="v0.9c: the revision this one was made "
+                                                                            "from (review edits, model pass); undo "
+                                                                            "goes back to it. Absent for the first "
+                                                                            "rule split")
 
 
 # ---------------------------------------------------------------- imports (tutor REST)
@@ -593,6 +610,9 @@ class QuestionSummary(Model):
     difficulty: int | None = Field(None, exclude_if=_unset, ge=1, le=3, description="the user's value, else the estimate; 1 易 2 中 3 难")
     difficulty_set: bool | None = Field(None, exclude_if=_unset, description="true: the user set ``difficulty``; false: it is an "
                                                           "estimate (the page writes 「估计」)")
+    # v0.9c (WP9-I0)
+    answer_check: AnswerCheck | None = Field(None, exclude_if=_unset, description="v0.9c: printed answer vs the lesson's "
+                                                                                  "answer; null / absent = not compared")
 
 
 class QuestionDetail(QuestionSummary):
@@ -645,6 +665,9 @@ class QuestionState(Model):
     prep: QuestionPrep
     lesson_id: str | None = None
     reason: str | None = None
+    answer_check: AnswerCheck | None = Field(None, exclude_if=_unset, description="v0.9c: the row's current value "
+                                                                                  "(an event is a snapshot, not a "
+                                                                                  "patch); absent = not compared")
 
 
 class PaperDetail(Model):
@@ -843,3 +866,174 @@ class QueueCancel(Model):
         if sum(x is not None for x in (self.question_ids, self.paper_id, self.batch_id)) != 1:
             raise ValueError("give exactly one of question_ids, paper_id and batch_id")
         return self
+
+
+# ---------------------------------------------------------------- v0.9c: review edits of a split (§3.7, WP9-I0)
+
+LineId = Annotated[str, Field(pattern=r"^p[0-9]+\.L[0-9]+$", description='a layout line id, "p<n>.L<k>"')]
+QuestionKey = Annotated[str, Field(min_length=1, max_length=40, description="SplitQuestion.key: of the base revision, "
+                                                                            "or made by an earlier edit of the same "
+                                                                            "request")]
+
+
+def _check_rect(r: tuple[float, float, float, float]) -> None:
+    x0, y0, x1, y1 = r
+    if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+        raise ValueError("rect must be [x0,y0,x1,y1] with 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1")
+
+
+class SplitMerge(Model):
+    """Join ``question`` and ``next`` (the question right after it in paper order) into one, for a question cut in
+    two where it runs over a column or page. The result keeps ``question``'s key, label, section and type; regions,
+    lines, figures, parts, options and answer lines of ``next`` follow its own; ``next``'s key is gone."""
+
+    op: Literal["merge"]
+    question: QuestionKey
+    next: QuestionKey
+
+    @model_validator(mode="after")
+    def _two(self) -> SplitMerge:
+        if self.question == self.next:
+            raise ValueError("merge needs two different questions")
+        return self
+
+
+class SplitSplit(Model):
+    """Cut ``question`` in two before the line ``before`` (a question line of it, not its first): that line and the
+    rest become a new question right after it with a new key (never a key of the base revision). ``label`` null:
+    the number printed at the start of ``before`` if any, else the next free number."""
+
+    op: Literal["split"]
+    question: QuestionKey
+    before: LineId
+    label: str | None = Field(None, min_length=1, max_length=20)
+
+
+class SplitRecrop(Model):
+    """Set one region of ``question`` to ``rect`` (a box edge or corner dragged), or add a region (``region``
+    null; a question continued on a page the splitter missed). Lines whose box centre falls inside the new rect move
+    to the question (from another question or from ``ignored``); lines of the question no longer inside any of its
+    regions go to ``ignored``. Figures follow the same rule by their centre."""
+
+    op: Literal["recrop"]
+    question: QuestionKey
+    region: int | None = Field(None, ge=0, description="index into the question's regions; null = add a region")
+    page: int = Field(ge=0, description="the page of the rect; equals the region's page when ``region`` is given")
+    rect: Rect
+
+    @model_validator(mode="after")
+    def _rect(self) -> SplitRecrop:
+        _check_rect(self.rect)
+        return self
+
+
+class SplitMark(Model):
+    """Make ``lines`` question lines of ``question`` (``to = question``), answer lines of ``question`` (``answer``:
+    painted white in the crop, never in its text; its ``SplitAnswer`` becomes ``inline`` with these lines) or ignored
+    (``ignore``: in no question; ``question`` must be null). A line leaves whatever it belonged to before."""
+
+    op: Literal["mark"]
+    lines: list[LineId] = Field(min_length=1, max_length=500)
+    to: MarkTarget
+    question: QuestionKey | None = None
+
+    @model_validator(mode="after")
+    def _target(self) -> SplitMark:
+        if (self.to == "ignore") != (self.question is None):
+            raise ValueError("mark to question / answer needs a question; mark to ignore takes none")
+        return self
+
+
+class SplitRedact(Model):
+    """Paint ``rect`` of ``page`` white: added to ``masks`` of every question with a region on that page that
+    overlaps it. Lines at least half inside the rect leave every question's text and go to ``ignored`` (a name or a
+    student's working must not reach the question text or the search index)."""
+
+    op: Literal["redact"]
+    page: int = Field(ge=0)
+    rect: Rect
+
+    @model_validator(mode="after")
+    def _rect(self) -> SplitRedact:
+        _check_rect(self.rect)
+        return self
+
+
+class SplitRelabel(Model):
+    """Change a question's printed number, section or type. Absent = unchanged (``model_fields_set``; the JSON
+    holds only the fields given); ``section: null`` = before any section; ``label`` and ``qtype`` cannot be
+    cleared."""
+
+    op: Literal["relabel"]
+    question: QuestionKey
+    label: str | None = Field(None, min_length=1, max_length=20)
+    section: int | None = Field(None, ge=0, description="SplitSection.ord")
+    qtype: QType | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> SplitRelabel:
+        given = self.model_fields_set - {"op", "question"}
+        if not given:
+            raise ValueError("relabel needs at least one of label, section, qtype")
+        for f in ("label", "qtype"):
+            if f in given and getattr(self, f) is None:
+                raise ValueError(f"{f} cannot be cleared")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _only_given(self, handler):  # noqa: ANN001, ANN202
+        """Write only the fields that were given, so ``section: null`` (clear) and an absent field (unchanged) stay
+        apart and the JSON validates again."""
+        out = handler(self)
+        return {k: v for k, v in out.items() if k in ("op", "question") or k in self.model_fields_set}
+
+
+class SplitConfirm(Model):
+    """The user checked these pages: their split confidence becomes 1.0 and their review flags are cleared (not
+    ``failed``), so a page that was right all along leaves 「待校对」 without a pretend edit. Pages an edit touched are
+    NOT confirmed by that alone; the review page sends ``confirm`` for the pages it saves."""
+
+    op: Literal["confirm"]
+    pages: list[int] = Field(min_length=1, max_length=PAPER_MAX_PAGES)
+
+
+SplitEdit = Annotated[Union[SplitMerge, SplitSplit, SplitRecrop, SplitMark, SplitRedact, SplitRelabel, SplitConfirm],
+                      Field(discriminator="op")]
+"""One review operation (§3.7). Edits of one request apply in order, each to the result of the one before;
+question keys name questions of the base revision or ones made by an earlier edit of the same request."""
+
+
+class SplitEditRequest(Model):
+    """``PUT /api/library/papers/{pid}/split`` → ``SplitPlan``. ``base_rev`` must be the paper's current
+    ``split_rev``, else 409 (``detail.reason = "split_rev_changed"``) and nothing is written. The whole request is
+    one new revision (author user, ``base_rev`` recorded); an edit that does not apply (unknown key or line, merge
+    of questions that are not neighbours, …) is 422 with ``detail.reason = "bad_edit"`` and its index, nothing
+    written."""
+
+    base_rev: int = Field(ge=1)
+    edits: list[SplitEdit] = Field(min_length=1, max_length=SPLIT_EDITS_MAX)
+
+
+class SplitEditApply(Model):
+    """Body of ingest ``POST /papers/{pid}/edit``: apply ``edits`` to ``plan`` (the base revision). Answers the new
+    ``SplitPlan`` with ``rev = plan.rev + 1`` unless ``rev`` is given, ``author = user``, ``base_rev = plan.rev``.
+    Keys of questions the edits did not touch are kept, so the tutor recrops only the questions that changed."""
+
+    plan: SplitPlan
+    edits: list[SplitEdit] = Field(min_length=1, max_length=SPLIT_EDITS_MAX)
+    rev: int | None = Field(None, ge=1, description="revision number for the result (the tutor's next free number); "
+                                                    "null = plan.rev + 1")
+
+
+class SplitUndo(Model):
+    """``POST /api/library/papers/{pid}/split/undo`` → ``SplitPlan``: go back to the current revision's ``base_rev``
+    (409 when ``base_rev`` is not the current revision; 422 ``nothing_to_undo`` when it has none or that revision was
+    pruned)."""
+
+    base_rev: int = Field(ge=1, description="the paper's current split_rev as the page has it")
+
+
+class SplitAssist(Model):
+    """``POST /api/library/papers/{pid}/split/assist`` → ``SplitPlan``: run the model pass (§3.6) on these pages."""
+
+    pages: list[int] = Field(min_length=1, max_length=PAPER_MAX_PAGES)

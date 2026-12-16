@@ -1,0 +1,401 @@
+{
+  "$defs": {
+    "SplitConfirm": {
+      "additionalProperties": false,
+      "description": "The user checked these pages: their split confidence becomes 1.0 and their review flags are cleared (not\n``failed``), so a page that was right all along leaves 「待校对」 without a pretend edit. Pages an edit touched are\nNOT confirmed by that alone; the review page sends ``confirm`` for the pages it saves.",
+      "properties": {
+        "op": {
+          "const": "confirm",
+          "title": "Op",
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "pages"
+      ],
+      "title": "SplitConfirm",
+      "type": "object"
+    },
+    "SplitMark": {
+      "additionalProperties": false,
+      "description": "Make ``lines`` question lines of ``question`` (``to = question``), answer lines of ``question`` (``answer``:\npainted white in the crop, never in its text; its ``SplitAnswer`` becomes ``inline`` with these lines) or ignored\n(``ignore``: in no question; ``question`` must be null). A line leaves whatever it belonged to before.",
+      "properties": {
+        "lines": {
+          "items": {
+            "description": "a layout line id, \"p<n>.L<k>\"",
+            "pattern": "^p[0-9]+\\.L[0-9]+$",
+            "type": "string"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "title": "Lines",
+          "type": "array"
+        },
+        "op": {
+          "const": "mark",
+          "title": "Op",
+          "type": "string"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question"
+        },
+        "to": {
+          "enum": [
+            "question",
+            "answer",
+            "ignore"
+          ],
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "lines",
+        "to"
+      ],
+      "title": "SplitMark",
+      "type": "object"
+    },
+    "SplitMerge": {
+      "additionalProperties": false,
+      "description": "Join ``question`` and ``next`` (the question right after it in paper order) into one, for a question cut in\ntwo where it runs over a column or page. The result keeps ``question``'s key, label, section and type; regions,\nlines, figures, parts, options and answer lines of ``next`` follow its own; ``next``'s key is gone.",
+      "properties": {
+        "next": {
+          "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Next",
+          "type": "string"
+        },
+        "op": {
+          "const": "merge",
+          "title": "Op",
+          "type": "string"
+        },
+        "question": {
+          "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "question",
+        "next"
+      ],
+      "title": "SplitMerge",
+      "type": "object"
+    },
+    "SplitRecrop": {
+      "additionalProperties": false,
+      "description": "Set one region of ``question`` to ``rect`` (a box edge or corner dragged), or add a region (``region``\nnull; a question continued on a page the splitter missed). Lines whose box centre falls inside the new rect move\nto the question (from another question or from ``ignored``); lines of the question no longer inside any of its\nregions go to ``ignored``. Figures follow the same rule by their centre.",
+      "properties": {
+        "op": {
+          "const": "recrop",
+          "title": "Op",
+          "type": "string"
+        },
+        "page": {
+          "description": "the page of the rect; equals the region's page when ``region`` is given",
+          "minimum": 0,
+          "title": "Page",
+          "type": "integer"
+        },
+        "question": {
+          "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "rect": {
+          "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rect",
+          "type": "array"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "index into the question's regions; null = add a region",
+          "title": "Region"
+        }
+      },
+      "required": [
+        "op",
+        "question",
+        "page",
+        "rect"
+      ],
+      "title": "SplitRecrop",
+      "type": "object"
+    },
+    "SplitRedact": {
+      "additionalProperties": false,
+      "description": "Paint ``rect`` of ``page`` white: added to ``masks`` of every question with a region on that page that\noverlaps it. Lines at least half inside the rect leave every question's text and go to ``ignored`` (a name or a\nstudent's working must not reach the question text or the search index).",
+      "properties": {
+        "op": {
+          "const": "redact",
+          "title": "Op",
+          "type": "string"
+        },
+        "page": {
+          "minimum": 0,
+          "title": "Page",
+          "type": "integer"
+        },
+        "rect": {
+          "description": "[x0,y0,x1,y1] left, top, right, bottom; page-normalised 0..1",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rect",
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "page",
+        "rect"
+      ],
+      "title": "SplitRedact",
+      "type": "object"
+    },
+    "SplitRelabel": {
+      "additionalProperties": false,
+      "description": "Change a question's printed number, section or type. Absent = unchanged (``model_fields_set``; the JSON\nholds only the fields given); ``section: null`` = before any section; ``label`` and ``qtype`` cannot be\ncleared.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 20,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "op": {
+          "const": "relabel",
+          "title": "Op",
+          "type": "string"
+        },
+        "qtype": {
+          "anyOf": [
+            {
+              "enum": [
+                "choice",
+                "multi",
+                "blank",
+                "answer",
+                "judge",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Qtype"
+        },
+        "question": {
+          "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SplitSection.ord",
+          "title": "Section"
+        }
+      },
+      "required": [
+        "op",
+        "question"
+      ],
+      "title": "SplitRelabel",
+      "type": "object"
+    },
+    "SplitSplit": {
+      "additionalProperties": false,
+      "description": "Cut ``question`` in two before the line ``before`` (a question line of it, not its first): that line and the\nrest become a new question right after it with a new key (never a key of the base revision). ``label`` null:\nthe number printed at the start of ``before`` if any, else the next free number.",
+      "properties": {
+        "before": {
+          "description": "a layout line id, \"p<n>.L<k>\"",
+          "pattern": "^p[0-9]+\\.L[0-9]+$",
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 20,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "op": {
+          "const": "split",
+          "title": "Op",
+          "type": "string"
+        },
+        "question": {
+          "description": "SplitQuestion.key: of the base revision, or made by an earlier edit of the same request",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "question",
+        "before"
+      ],
+      "title": "SplitSplit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``PUT /api/library/papers/{pid}/split`` → ``SplitPlan``. ``base_rev`` must be the paper's current\n``split_rev``, else 409 (``detail.reason = \"split_rev_changed\"``) and nothing is written. The whole request is\none new revision (author user, ``base_rev`` recorded); an edit that does not apply (unknown key or line, merge\nof questions that are not neighbours, …) is 422 with ``detail.reason = \"bad_edit\"`` and its index, nothing\nwritten.",
+  "properties": {
+    "base_rev": {
+      "minimum": 1,
+      "title": "Base Rev",
+      "type": "integer"
+    },
+    "edits": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "confirm": "#/$defs/SplitConfirm",
+            "mark": "#/$defs/SplitMark",
+            "merge": "#/$defs/SplitMerge",
+            "recrop": "#/$defs/SplitRecrop",
+            "redact": "#/$defs/SplitRedact",
+            "relabel": "#/$defs/SplitRelabel",
+            "split": "#/$defs/SplitSplit"
+          },
+          "propertyName": "op"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/SplitMerge"
+          },
+          {
+            "$ref": "#/$defs/SplitSplit"
+          },
+          {
+            "$ref": "#/$defs/SplitRecrop"
+          },
+          {
+            "$ref": "#/$defs/SplitMark"
+          },
+          {
+            "$ref": "#/$defs/SplitRedact"
+          },
+          {
+            "$ref": "#/$defs/SplitRelabel"
+          },
+          {
+            "$ref": "#/$defs/SplitConfirm"
+          }
+        ]
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Edits",
+      "type": "array"
+    }
+  },
+  "required": [
+    "base_rev",
+    "edits"
+  ],
+  "title": "SplitEditRequest",
+  "type": "object"
+}

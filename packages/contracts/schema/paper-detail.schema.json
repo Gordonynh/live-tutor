@@ -312,6 +312,24 @@
       "additionalProperties": false,
       "description": "A question row (paper view, ``PaperDetail.questions``, ``QuestionPage.items``).",
       "properties": {
+        "answer_check": {
+          "anyOf": [
+            {
+              "enum": [
+                "agree",
+                "differ",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v0.9c: printed answer vs the lesson's answer; null / absent = not compared",
+          "title": "Answer Check"
+        },
         "answer_known": {
           "default": false,
           "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",

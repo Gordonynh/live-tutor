@@ -71,7 +71,7 @@ def test_questions_columns_match_the_design(lib: LibraryDB):
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(questions)")]
     assert cols == ["id", "paper_id", "ord", "label", "section_ord", "qtype", "score", "text", "qkey", "fig_hash",
                     "has_figure", "material_id", "lesson_id", "prep", "prep_reason", "answer_known", "difficulty_est",
-                    "difficulty_set", "mh", "split_rev", "created_at", "updated_at"]
+                    "difficulty_set", "mh", "split_rev", "created_at", "updated_at", "answer_check"]
 
 
 def _paper(conn: sqlite3.Connection, pid: str = "pp000000000001", sha: str | None = "s1") -> None:

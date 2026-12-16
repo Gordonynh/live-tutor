@@ -187,6 +187,24 @@
       "default": null,
       "description": "only with ?answer=1; else always null"
     },
+    "answer_check": {
+      "anyOf": [
+        {
+          "enum": [
+            "agree",
+            "differ",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v0.9c: printed answer vs the lesson's answer; null / absent = not compared",
+      "title": "Answer Check"
+    },
     "answer_known": {
       "default": false,
       "description": "a printed answer exists (its text needs QuestionDetail ?answer=1)",
