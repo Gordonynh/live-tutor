@@ -24,6 +24,18 @@
     a live answer, streamed       → live.utt{stream, utt{audio: null, timing: interp}} → binary frames
                                     [stream u32 BE, sample0 u32 BE, PCM16LE 24 kHz] … → live.times? → live.sealed
 
+    v1.1 (docs/V11-ARCH.md §6.1–6.2, WP11-5):
+    greet{caps.draw}              told to the brain factory (``CLIENT_CAPS``) and to a brain with a ``draw`` flag
+    a live answer that draws      → live.fig{turn, name, fig|add} before the live.utt that first uses it
+
+Live figures (``LiveFig``): a brain may yield one between its sentences. The session stamps the turn on it and sends
+it through the same queue as the sentences (the speaker's ``outbox`` when streaming), so it leaves before the next
+``live.utt`` (a streamed sentence waits for its first audio). A figure is not a sentence: it does not count in
+``_turn_sent`` (a question cancelled after a figure and before any sentence is still joined to the next one), does
+not take the seq of a sentence and does not switch ``tutor.state`` to speaking. A figure of a turn that was
+interrupted (halt, a new commit, resume) is never sent. Logs carry the figure's name and kind only. Learner evidence
+does not look at figures: the same answer with and without them records the same rows.
+
 Streamed voice (``_speak``): only for a page that said ``caps.tts == "stream"`` and when ``ready.stream.tts`` was
 true. The answer's sentences are compiled, vetted and opened as voice streams by ``tutor.live.answerer`` (the only
 place a sentence reaches ``tts.stream``; ``STREAM_SINK`` tells it this session takes streams). While the brain goes
@@ -85,6 +97,7 @@ import unicodedata
 import uuid
 from collections import deque
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -95,7 +108,8 @@ from contracts import Lesson, Poll, SttPort, Utt
 from contracts.ports import StreamSttPort, StreamTtsPort, SttStream, TtsWord
 from contracts.session import (
     PARTIAL_GAP_MS, STREAM_MAX_PAYLOAD, STREAM_RATE, UTTER_MAX_BYTES, UTTER_MAX_FRAME_BYTES, UTTER_RATE, AsrFinal,
-    AsrPartial, Ask, BargeOnset, CapsUpdate, ClientCaps, ErrorMsg, Greet, Halt, LiveSealed, LiveTimes, LiveUtt, Notice,
+    AsrPartial, Ask, BargeOnset, CapsUpdate, ClientCaps, ErrorMsg, Greet, Halt, LiveFig, LiveSealed, LiveTimes, LiveUtt,
+    Notice,
     NoticeCode, PollResult, PollTimeout, Pos, Ready, ReadyStream, Reply, Resume, ResumeAt, Ruling, TurnEnd, TutorState,
     Typed, UpMsg, Utter, UtterClose, UtterOpen, pack_stream_frame,
 )
@@ -135,6 +149,9 @@ STREAM_STALL_S = 1.5  # an open still pending this long when the utterance close
 STREAM_FIRST_S = 4.0  # a voice stream without audio by then is voiced whole instead
 STREAM_TOTAL_S = 60.0  # one streamed sentence, first frame to last
 STREAM_LEAD_MS = 10_000  # audio sent ahead of the page's (estimated) playback, at most (TEACH §6.3.4)
+# v1.1 (docs/V11-ARCH.md §6, §8.1): the page's greet.caps while the brain factory runs for that greet; the factory
+# reads ``CLIENT_CAPS.get()`` (None outside a greet) to build an answerer that draws only when ``caps.draw``
+CLIENT_CAPS: ContextVar[ClientCaps | None] = ContextVar("client_caps", default=None)
 # reserved qa ids (tutor.live.chain.LIVE_QA, tutor.live.brain.FALLBACK; not imported: chain imports this package)
 _LIVE_QA = "_live"
 _FALLBACK_UTT = "qa._fallback."
@@ -896,10 +913,14 @@ class Session:
         if self.brain is not None:
             await self._error("already_started", "greet was already received")
             return
+        caps = CLIENT_CAPS.set(msg.caps)  # v1.1: the factory sees caps.draw (sync or async, same context)
         try:
             brain = self._factory(msg.lesson_id)
             if inspect.isawaitable(brain):
                 brain = await brain
+            if isinstance(getattr(brain, "draw", None), bool):  # v1.1: a brain with a draw flag follows the page
+                with contextlib.suppress(AttributeError):  # a read-only flag: the brain decides itself
+                    brain.draw = msg.caps.draw
         except LookupError as e:
             await self._error("lesson_not_found", f"unknown lesson {msg.lesson_id!r}: {e}")
             return
@@ -907,6 +928,8 @@ class Session:
             log.exception("brain factory failed for %s", msg.lesson_id)
             await self._error("brain_failed", f"{type(e).__name__}: {e}")
             return
+        finally:
+            CLIENT_CAPS.reset(caps)
         self.brain, self.lesson_id = brain, msg.lesson_id
         lesson = getattr(brain, "lesson", None)
         if isinstance(lesson, Lesson):
@@ -1127,7 +1150,7 @@ class Session:
         assert self.brain is not None
         fell_back = noticed = False
         streams = speaker = sink = None
-        outbox: asyncio.Queue[tuple[Utt, int] | None] | None = None
+        outbox: asyncio.Queue[tuple[Utt, int] | LiveFig | None] | None = None
         if self._tts_stream:  # v0.8: the answerer opens voice streams; a speaker sends them in order
             from ..live.answerer import STREAM_SINK, LiveStreams
 
@@ -1146,6 +1169,13 @@ class Session:
                             continue
                         if isinstance(item, TutorState):
                             continue  # the session reports its own state
+                        if isinstance(item, LiveFig):  # v1.1: same queue as the sentences, not a sentence
+                            fig = item.model_copy(update={"turn": turn})
+                            if outbox is not None:
+                                outbox.put_nowait(fig)
+                            else:
+                                await self._send_fig(fig, turn)
+                            continue
                         utt: Utt = item
                         self._live_ids.add(utt.id)
                         self._says[utt.id] = utt.say
@@ -1190,15 +1220,29 @@ class Session:
         await self._send(msg)
         self._turn_sent += 1
 
+    async def _send_fig(self, fig: LiveFig, turn: int) -> None:
+        """Send one live figure of turn ``turn`` (v1.1): not a sentence, no state change; dropped when the turn was
+        interrupted (a newer commit, or its answer cancelled by halt / resume)."""
+        if turn != self.turn or self._task is None:
+            log.info("session %s: live.fig %s of turn %d dropped (stale)", self.id, fig.name, turn)
+            return
+        await self._send(fig)
+        log.info("session %s: live.fig %s (%s) turn %d", self.id, fig.name, "fig" if fig.fig is not None else "add",
+                 turn)
+
     # ------------------------------------------------------------------ streamed voice (v0.8)
 
     async def _speaker(self, outbox: asyncio.Queue, streams: Any, turn: int) -> None:
-        """Send the answer's sentences in order: whole ones as they are, streamed ones with ``_speak``."""
+        """Send the answer's sentences in order: whole ones as they are, streamed ones with ``_speak``; a live figure
+        (v1.1) right away, ahead of the sentence after it (which waits for its first audio)."""
         clock = TurnClock()
         while True:
             item = await outbox.get()
             if item is None:
                 return
+            if isinstance(item, LiveFig):
+                await self._send_fig(item, turn)
+                continue
             utt, seq = item
             job = streams.take(utt.id)
             if job is None:
