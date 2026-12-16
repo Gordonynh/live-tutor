@@ -321,10 +321,14 @@ def recompile_problems(pkg: Package, toolchain: Any = None) -> int:
 # ---------------------------------------------------------------- the checks (None = passes, else the reason code)
 
 
-def check_complete(pkg: Package) -> str | None:
+def check_complete(pkg: Package, source: str | None = None) -> str | None:
+    """``cache.json`` is written by the prep runner only: a pack kept by ``eval_run --keep`` never has one (it prepares
+    through ``prepare`` directly), so a ``pack`` needs the other files only (V12-EXP: R0's packs were all
+    ``incomplete``). A ``bank`` lesson still needs it — that is what says the runner finished it."""
     from ..pipeline import complete_lesson
 
-    if any(name not in pkg.files for name in REQUIRED) or JOB in pkg.files or pkg.lesson is None or not pkg.script:
+    required = [n for n in REQUIRED if not (source == "pack" and n == "cache.json")]
+    if any(name not in pkg.files for name in required) or JOB in pkg.files or pkg.lesson is None or not pkg.script:
         return INCOMPLETE
     return None if complete_lesson(pkg.lesson) else INCOMPLETE
 
@@ -411,7 +415,7 @@ def check(pkg: Package, *, problem: str, source: str | None, mark: str | None = 
     meta = pkg.meta
     d = depth if depth is not None else depth_of(meta, pinned=mark == "pin")
     digest = digest if digest is not None else toolchain_digest()
-    why = (check_complete(pkg) or check_model(meta) or check_source(source) or check_mark(mark) or check_tier(pkg)
+    why = (check_complete(pkg, source) or check_model(meta) or check_source(source) or check_mark(mark) or check_tier(pkg)
            or check_prompts(meta) or check_vet(pkg) or check_depth(d) or check_fit(pkg, problem)
            or (check_recompile(pkg, toolchain) if recompile else None))
     if why:

@@ -104,7 +104,10 @@ def test_reason_codes():
 
 @pytest.mark.parametrize("name", ["lesson.json", "script.bs", "meta.json", "cache.json"])
 def test_incomplete_missing_file(tmp_path, compiled, name):
-    assert why(write_pack(tmp_path, "l1", "g02", compiled, drop=(name,))) == "incomplete"
+    # cache.json is required of a question-bank lesson only (a pack from eval_run --keep has none)
+    assert why(write_pack(tmp_path, "l1", "g02", compiled, drop=(name,)), source="bank") == "incomplete"
+    if name != "cache.json":
+        assert why(write_pack(tmp_path, "l2", "g02", compiled, drop=(name,))) == "incomplete"
 
 
 def test_incomplete_job_or_cut_short(tmp_path, compiled):
@@ -118,6 +121,14 @@ def test_incomplete_job_or_cut_short(tmp_path, compiled):
 
 def test_complete_passes(good):
     assert el.check_complete(el.read_package(good)) is None
+
+
+def test_pack_needs_no_cache_json(tmp_path, compiled):
+    # eval_run --keep prepares through prepare(), not the runner: its packs never have cache.json (V12-EXP R0)
+    pkg = el.read_package(write_pack(tmp_path, "l1", "g02", compiled, drop=("cache.json",)))
+    assert el.check_complete(pkg, "pack") is None
+    assert el.check_complete(pkg, "bank") == "incomplete"
+    assert el.check_complete(pkg) == "incomplete"
 
 
 # ---------------------------------------------------------------- not_model
