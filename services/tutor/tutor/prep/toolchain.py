@@ -23,6 +23,7 @@ import json
 import logging
 import shutil
 import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -139,6 +140,13 @@ class Toolchain(Protocol):
         ...
 
 
+def _deadline_hit() -> bool:
+    """``kernel.guard.deadline_hit()`` without importing the kernel (and SymPy) here: a deadline can only be set
+    through ``kernel.guard``, so while that module is not loaded there is none."""
+    guard = sys.modules.get("kernel.guard")
+    return bool(guard is not None and guard.deadline_hit())
+
+
 class MemoKernel:
     """A kernel whose ``evaluate`` results are kept per scene (v0.4, docs/V04-ARCH.md §4.2).
 
@@ -152,7 +160,11 @@ class MemoKernel:
     v0.5: ``vet`` exists only when the inner kernel has it (so ``isinstance(memo, VetPort)`` says
     whether vetting is possible). Verdicts are kept per claim under (fingerprint of the basis, the
     claim's normalised text, the keys of the claims before it in its chain): a repair round that
-    changes one line re-vets only what that line can affect. Timeouts are never kept."""
+    changes one line re-vets only what that line can affect. Timeouts are never kept.
+
+    v1.1 (docs/V11-ARCH.md §4.7, WP11-3): nothing computed while a kernel deadline (``kernel.guard.deadline``) cut
+    an operator short is kept, scene or verdict (``kernel.guard.deadline_hit()``): a half-solved result must not be
+    handed to a later answer. Such an ``evaluate`` still counts as a miss; ``cut`` counts them."""
 
     def __init__(self, inner: KernelPort, size: int = 64, vet_size: int = 4096):
         self.inner = inner
@@ -162,6 +174,7 @@ class MemoKernel:
         self._lock = threading.Lock()
         self.hits = self.misses = 0
         self.vet_hits = self.vet_misses = 0
+        self.cut = 0
         if callable(getattr(inner, "vet", None)):
             self.vet = self._vet
 
@@ -181,6 +194,9 @@ class MemoKernel:
         res = self.inner.evaluate(scene)  # KernelError propagates and is not cached
         with self._lock:
             self.misses += 1
+            if _deadline_hit():  # solved under a deadline that cut something short: not kept
+                self.cut += 1
+                return res
             self._cache[key] = res.model_copy(deep=True)
             while len(self._cache) > self.size:
                 self._cache.popitem(last=False)
@@ -216,12 +232,13 @@ class MemoKernel:
                     c = by_id.get(c.prev) if c.prev else None
             asked = [c for c in claims if c.id in need]
             verdicts = self.inner.vet(basis, asked, budget_ms)  # type: ignore[attr-defined]
+            keep = not _deadline_hit()
             with self._lock:
                 self.vet_misses += len(todo)
                 for c, v in zip(asked, verdicts):
                     if c.id not in got:
                         got[c.id] = v
-                    if v.why != "timeout":
+                    if keep and v.why != "timeout":
                         self._verdicts[keys[c.id]] = v
                 while len(self._verdicts) > self.vet_size:
                     self._verdicts.popitem(last=False)
