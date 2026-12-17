@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { FakeClock, Player } from '@lt/board-runtime';
-import { dropSessions, lessonUrl, remember, sendAndOpen, sendProblem } from './chat';
+import { dropSessions, lessonUrl, remember, sendAndOpen, sendProblem, silentLesson } from './chat';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const DEMO = `${ROOT}docs/demo/`;
@@ -66,7 +66,9 @@ const bound = async (page: Page, role: string): Promise<boolean> => {
   return !!roles.find((x) => x.role === role)?.binding;
 };
 
-test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed question is answered and the sentence replays', async ({ page }) => {
+test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed question is answered and the sentence replays', async ({ page, request }) => {
+  const silent = await silentLesson(request, 'p01');
+  test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p01&mic=0');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答'); // a live session (not the local fallback); mic=0, so questions are typed
@@ -266,7 +268,9 @@ test('p03: fake clock, trend table, function graph, a matched answer flashes the
   expect(errors).toEqual([]);
 });
 
-test('p04: real audio clock, oxidation states, coefficients, a question draws the single-line bridge and the sentence replays', async ({ page }) => {
+test('p04: real audio clock, oxidation states, coefficients, a question draws the single-line bridge and the sentence replays', async ({ page, request }) => {
+  const silent = await silentLesson(request, 'p04');
+  test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p04&mic=0');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答');
@@ -341,7 +345,7 @@ test('p04: real audio clock, oxidation states, coefficients, a question draws th
   expect(errors).toEqual([]);
 });
 
-test('p05: fake clock, the chart drawn generation by generation, genotype tags, the cross table, a matched answer and the sentence replays', async ({ page }) => {
+test('p05: fake clock, the chart drawn generation by generation, genotype tags, the cross table, a matched answer and the sentence replays', async ({ page, request }) => {
   await page.goto('/?lesson=p05&mic=0&clock=fake');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答');
@@ -359,7 +363,8 @@ test('p05: fake clock, the chart drawn generation by generation, genotype tags, 
   // the lesson is voiced from start to end (edge-tts), although this test runs it on the fake clock
   const voiced = await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.track.entries.map((e) => Boolean(e.utt.audio)));
   expect(voiced.length).toBe(24);
-  expect(voiced.every(Boolean)).toBe(true);
+  // a silent stack (tutor-prep --tts silent) has no audio files; the rest of this test runs on the fake clock anyway
+  if (!(await silentLesson(request, 'p05'))) expect(voiced.every(Boolean)).toBe(true);
 
   await seek((await startOf(page, 'b2.u1')) - 50); // b1 done: the givens, the question and the frame round the printed chart
   expect(await marks(page).count()).toBeGreaterThanOrEqual(6);
@@ -424,7 +429,9 @@ test('p05: fake clock, the chart drawn generation by generation, genotype tags, 
   expect(errors).toEqual([]);
 });
 
-test('p06: real audio clock, four molecules, lone pairs, bond angles, an early question draws the molecule it is about and the sentence replays', async ({ page }) => {
+test('p06: real audio clock, four molecules, lone pairs, bond angles, an early question draws the molecule it is about and the sentence replays', async ({ page, request }) => {
+  const silent = await silentLesson(request, 'p06');
+  test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p06&mic=0');
   await ready(page);
   await expect(page.locator('.session')).toHaveText('文字问答');

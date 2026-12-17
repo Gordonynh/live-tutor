@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import type { Lesson, Poll, Utt } from '@lt/contracts';
 import type { FakeClock, Player } from '@lt/board-runtime';
+import { silentLesson } from './chat';
 
 type Hook = { player: Player; clock: FakeClock | null; voice: unknown; ready: boolean; dock?: { mic: { muted: boolean; micState: string } } | null };
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -305,6 +306,8 @@ test.describe('speaking while the tutor plays on speakers (echo gate, real audio
       // needs the tutor with lesson p01 (real audio, real clock): the reference is the decoded envelope
       const state = await page.request.get('/api/lessons/p01').then((r) => (r.ok() ? (r.json() as Promise<{ status: string }>) : null), () => null);
       test.skip(state?.status !== 'ready', 'tutor service or lesson p01 not available (scripts/py tutor-prep p01)');
+      const silent = await silentLesson(page.request, 'p01');
+      test.skip(!!silent, silent ?? '');
       const up: Up[] = [];
       page.on('websocket', (ws) =>
         ws.on('framesent', (f) => {

@@ -45,3 +45,18 @@ export function remember(id: string): void {
 export async function dropSessions(request: APIRequestContext): Promise<void> {
   for (const id of made.splice(0)) await request.delete(`/api/sessions/${id}`);
 }
+
+/**
+ * Why a test that needs real lesson audio cannot run, or null when it can: a lesson prepared with `--tts silent`
+ * (DEVELOPMENT.md's second stack) has no audio file on any sentence. Unknown when the tutor does not answer (null:
+ * the test's own checks report that).
+ */
+export async function silentLesson(request: APIRequestContext, id: string): Promise<string | null> {
+  const state = (await request.get(`/api/lessons/${id}`).then((r) => (r.ok() ? r.json() : null), () => null)) as {
+    status?: string;
+    lesson?: { stanzas: { utts: { audio: string | null }[] }[] } | null;
+  } | null;
+  if (state?.status !== 'ready' || !state.lesson) return null;
+  const utts = state.lesson.stanzas.flatMap((s) => s.utts);
+  return utts.length && utts.every((u) => !u.audio) ? `lesson ${id} is silent (prepared with --tts silent): this test needs real audio (tutor-prep ${id} with a voice)` : null;
+}
