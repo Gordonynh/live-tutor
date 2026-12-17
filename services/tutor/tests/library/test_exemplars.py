@@ -160,11 +160,11 @@ def test_migration_on_a_v4_database_is_idempotent_and_repeatable(tmp_path):
     conn.close()
     assert not {"exemplars", "exemplar_marks"} & tables(path)
 
-    assert migrate(path) == 5
+    assert migrate(path) == 6  # V14 migration 0006 runs after 0005
     after = tables(path)
     assert {"exemplars", "exemplar_marks", "idx_exemplars_state"} <= after
     assert (tmp_path / "library.db.bak-v4").exists()
-    assert migrate(path) == 5 and tables(path) == after  # second run: nothing to do
+    assert migrate(path) == 6 and tables(path) == after  # second run: nothing to do
 
     # the file itself can run again on a database that has its tables (IF NOT EXISTS everywhere)
     conn = sqlite3.connect(path)

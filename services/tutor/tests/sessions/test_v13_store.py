@@ -329,7 +329,7 @@ def test_spend_scopes_and_the_tutoring_cap(tmp_path):
     from tutor.library.db import LibraryDB
     from tutor.library.spend import AGENT_SCOPES, DEFAULT_AGENT_CAP, SCOPES, Spend
 
-    assert {"chat", "mastery"} <= set(SCOPES) and AGENT_SCOPES == ("chat", "mastery")
+    assert {"chat", "mastery"} <= set(SCOPES) and AGENT_SCOPES == ("chat", "mastery", "practice")  # V14 adds practice
     assert DEFAULT_AGENT_CAP == {"cny": 3.0, "wtok": 3_000_000.0}  # V13-FIX2: wtok sized per model
     spend = Spend(LibraryDB(tmp_path / "library.db"), clock=lambda: 1_800_000_000.0)
     spend.add("job", "1", Cost(amount=100.0, unit="wtok"))

@@ -312,6 +312,8 @@ def test_enumerated_columns_match_the_contracts():
         ("import_items", "state"): _literal(c.ImportItemState),
         ("import_items", "step"): _literal(c.ImportStep),
     }
+    # Values added by later migrations (0001's comments are frozen): V14 adds `gen`.
+    later = {("papers", "source"): {"gen"}, ("answers", "source"): {"gen"}}
     got = _enum_comments()
     for key, values in want.items():
-        assert got.get(key) == values, key
+        assert got.get(key) == values - later.get(key, set()), key
