@@ -20,6 +20,10 @@ v1.3 (docs/V13-ARCH.md §4.5; WP13-5): ``POST`` with ``mode`` (chat / mastery, a
 which needs no lesson; without a lesson its ``status`` is its mode. An ``extra`` this version cannot read is dropped
 like an unreadable board (the message text still shows). The agent turns are ``agentic/api/turns.py``.
 
+v1.3 (WP13-9): deleting a session also detaches it from guided learning (``LearningStore.detach_session`` in the
+session learner's ``learner.db``): its path membership and leases go, and a scratch path only it created (nothing built
+there, no other session on it) is deleted with it. A failure there is logged by type and does not stop the delete.
+
 A session's ``status`` is read from its lesson every time (prep runs as a server task whether a page watches or
 not); a ready lesson names the session unless the user renamed it. Nothing here logs problem or message text.
 
@@ -154,10 +158,23 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
             raise HTTPException(404, detail="no such session")
         return view(row)
 
+    def detach_mastery(row: dict[str, Any]) -> None:
+        """v1.3 (WP13-9): the mastery store forgets the session (upstream: deleting a conversation detaches it)."""
+        db = getattr(getattr(learners, "db", None), "path", None)
+        if db is None:
+            return
+        try:
+            from ..agentic.learning.storage import LearningStore
+
+            LearningStore(db, learner_id=learners.resolve(row.get("learner_id"))).detach_session(row["id"])
+        except Exception as e:  # noqa: BLE001 - the session is gone either way
+            log.warning("session %s: detaching it from guided learning failed (%s)", row["id"], type(e).__name__)
+
     @router.delete("/{session_id}", status_code=204)
     def delete_session(session_id: str) -> Response:
-        found(session_id)
+        row = found(session_id)
         sessions.delete(session_id)
+        detach_mastery(row)
         if learners is not None:
             try:
                 learners.forget_words(session_id)
