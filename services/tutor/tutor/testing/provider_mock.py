@@ -398,6 +398,25 @@ def openai_tool_problem(body: dict[str, Any], forced_refused: bool) -> str | Non
     return None
 
 
+# V13-FIX1: the prep step of a request, by the sentence its prompt opens with (services/tutor/tutor/prep/prompts).
+# Checked in this order: qa@v6 carries the stanza prompt, review@v1 quotes a stanza, the scheme prompt follows fig.
+PREP_STEPS: tuple[tuple[str, str], ...] = (
+    ("analyze", "这一步只读题"),
+    ("review", "这一步只审稿"),
+    ("qa", "这一步只写问答分支"),
+    ("dual", "第二次独立读题"),
+    ("stanza", "这一步只写一段讲稿"),
+    ("scheme", "这一步只写课纲"),
+    ("fig", "这一步只做一件事"),
+    ("script", "这一步写**呈现层**"),
+)
+
+
+def prep_step(text: str) -> str | None:
+    """``PREP_STEPS``' name for a request's JSON text, or None (a live answer, the agent loop, …)."""
+    return next((name for name, marker in PREP_STEPS if marker in text), None)
+
+
 def make_app(cfg: MockConfig) -> FastAPI:
     app = FastAPI(title="lt-provider-mock")
 
@@ -514,7 +533,10 @@ def make_app(cfg: MockConfig) -> FastAPI:
     async def prompts():
         """v1.1: the chat requests so far, each with the prompt it was rendered from when the system text names one in
         full-width brackets (``（live@v4）`` → ``live@v4``) and its message count; no text (the browser test of
-        drawing in live answers asserts that a page without ``caps.draw`` is still asked with live@v3)."""
+        drawing in live answers asserts that a page without ``caps.draw`` is still asked with live@v3).
+        V13-FIX1: also ``model`` and ``step``, the prep step a request belongs to (``prep_step``: analyze, fig, scheme,
+        dual, stanza, qa, review, script; None for anything else), so a browser test can count a lesson's calls per
+        step instead of hard-coding a total."""
         from .scenarios_v11 import messages
 
         out = []
@@ -524,7 +546,8 @@ def make_app(cfg: MockConfig) -> FastAPI:
             body = e["body"] if isinstance(e["body"], dict) else {}
             system, turns = messages(body)
             m = re.search(r"（([a-z_]+@v\d+)）", system)
-            out.append({"path": e["path"], "prompt": m.group(1) if m else None, "messages": len(turns)})
+            out.append({"path": e["path"], "prompt": m.group(1) if m else None, "messages": len(turns),
+                        "model": body.get("model"), "step": prep_step(json.dumps(body, ensure_ascii=False))})
         return out
 
     # ------------------------------------------------------------------ Anthropic

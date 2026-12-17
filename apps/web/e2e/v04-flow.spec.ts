@@ -72,6 +72,13 @@ const providers = async (request: APIRequestContext): Promise<Providers> =>
   (await (await request.get('/api/settings/providers')).json()) as Providers;
 const mockCalls = async (request: APIRequestContext, suffix: string): Promise<number> =>
   ((await (await request.get(`${MOCK}/_mock/log`)).json()) as { path: string }[]).filter((c) => c.path.endsWith(suffix)).length;
+/** The mock's chat requests, each with the prep step it belongs to (provider_mock.prep_step) and its message count. */
+interface Asked {
+  path: string;
+  step: string | null;
+  messages: number;
+}
+const mockPrompts = async (request: APIRequestContext): Promise<Asked[]> => (await (await request.get(`${MOCK}/_mock/prompts`)).json()) as Asked[];
 
 let errors: string[] = [];
 test.beforeEach(async ({ page, request }) => {
@@ -155,7 +162,7 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     expect(await page.content()).not.toContain(KEY);
 
     // ---- a new problem: written by the model (with repair rounds), voiced by the mock TTS
-    const messagesBefore = await mockCalls(request, '/v1/messages');
+    const askedBefore = (await mockPrompts(request)).length;
     const speechBefore = await mockCalls(request, '/audio/speech');
     const lessonId = await paste(page, PROBLEM);
     await page.waitForFunction(() => (window as unknown as { __lt?: { ready: boolean } }).__lt?.ready === true, null, { timeout: 90_000 });
@@ -166,14 +173,32 @@ test('settings → detect → roles → a new problem is written, voiced and pla
     const state = (await (await request.get(`/api/lessons/${lessonId}`)).json()) as {
       status: string;
       model: string | null;
-      lesson: { stanzas: { utts: { audio: string | null }[] }[] };
+      lesson: { stanzas: { id: string; utts: { audio: string | null }[] }[] };
     };
     expect(state.status).toBe('ready');
     expect(state.model).toMatch(/:claude-opus-5-5$/);
     const utts = state.lesson.stanzas.flatMap((s) => s.utts);
     expect(utts.length).toBeGreaterThan(3);
     expect(utts.every((u) => u.audio?.startsWith('audio/'))).toBe(true);
-    expect(await mockCalls(request, '/v1/messages')).toBe(messagesBefore + 5); // fig, repair, scheme, script, repair
+    // The calls follow the prep pipeline, counted per step from the mock's log rather than as one total. Since
+    // 2154fdb (2026-12-12) the default engine is the prep harness (docs/PREP-HARNESS.md): one request per stanza and
+    // one for the qa branches instead of one script request; with a task model of its own (here claude-haiku-5-5 on
+    // the same connection) step A reads the problem (fa3382d) and step F reviews each pushed stanza (d41ec14).
+    const asked = (await mockPrompts(request)).slice(askedBefore);
+    const of = (step: string, repair?: boolean): number =>
+      asked.filter((a) => a.step === step && (repair === undefined || (a.messages > 1) === repair)).length;
+    const written = state.lesson.stanzas.filter((s) => s.id !== 'b0').length; // b0, the reading stanza, is not asked
+    expect(asked.every((a) => a.path.endsWith('/anthropic/v1/messages'))).toBe(true);
+    expect(asked.filter((a) => a.step === null)).toEqual([]); // every call is a prep step
+    expect(of('fig', false)).toBe(1);
+    expect(of('fig', true)).toBeGreaterThanOrEqual(1); // the cube scenario's first model layer is broken on purpose
+    expect(of('scheme')).toBe(1);
+    expect(of('stanza', false)).toBe(written); // one request per stanza
+    expect(of('stanza', true)).toBeGreaterThanOrEqual(1); // and the scenario's broken stanza is repaired
+    expect(of('qa')).toBe(1);
+    expect(of('analyze')).toBeLessThanOrEqual(2); // a draft and at most one repair (no card is fine)
+    expect([0, written]).toContain(of('review')); // one per stanza when a task model is bound
+    expect(asked.length).toBe(of('analyze') + of('fig') + of('scheme') + of('stanza') + of('qa') + of('review'));
     expect(await mockCalls(request, '/audio/speech')).toBeGreaterThanOrEqual(speechBefore + utts.length);
 
     // v0.6 (§3.5): a lesson that started at its first stanza.ready is already playing

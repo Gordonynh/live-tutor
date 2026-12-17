@@ -229,6 +229,8 @@ interface MockInfo {
   problem?: string;
   problems?: Record<string, string>;
 }
+const mockPrompts = async (request: APIRequestContext): Promise<{ step: string | null }[]> =>
+  (await (await request.get(`${MOCK}/_mock/prompts`)).json()) as { step: string | null }[];
 const mockInfo = async (request: APIRequestContext): Promise<MockInfo | null> =>
   request.get(`${MOCK}/_mock/info`).then(async (r) => (r.ok() ? ((await r.json()) as MockInfo) : null), () => null);
 
@@ -282,9 +284,11 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       // acceptance 7 times the reading stanza b0: with 「先读一遍题目」 off a streamed lesson waits for b1 instead
       await page.addInitScript(() => localStorage.setItem('lt.pref.readFirst', '1'));
       await recordPrep(page);
+      const askedBefore = await mockPrompts(request).then((a) => a.length);
       const asked = Date.now();
-      // the chat home makes a session and does not open the lesson; open it as the home page used to (first playable)
-      await page.goto(lessonUrl(await sendProblem(page, { text: problem })));
+      // the chat home makes a session and does not open the lesson; open it as the home page used to (first playable).
+      // vet marks and the legend are a teacher view since 5914f39 (2026-12-12): ?vet=1
+      await page.goto(lessonUrl(await sendProblem(page, { text: problem }), '&vet=1'));
       await expect(page).toHaveURL(/\?lesson=l[0-9a-f]{10}/);
       const lessonId = new URL(page.url()).searchParams.get('lesson')!;
       await ready(page, 120_000);
@@ -294,9 +298,12 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       console.log(`[v06] first playable after ${firstPlay} ms`);
       expect(firstPlay).toBeLessThan(10_000);
       expect(await page.evaluate(() => (window as unknown as { __lt: { player: { lesson: { stanzas: { id: string }[] } } } }).__lt.player.lesson.stanzas[0]!.id)).toBe('b0');
-      const seen = await prepSeen(page);
-      expect(seen).toContain('写课纲');
-      expect(seen).toContain('核验');
+      // The steps on screen depend on timing: against the instant mock the prep harness is past 写课纲 before the page
+      // opens (the stubbed test above checks the progress line itself). The scheme step is read from the mock's log
+      // instead; 核验 shows in the vet marks and the legend below.
+      test.info().annotations.push({ type: 'prep steps on screen', description: (await prepSeen(page)) || '(none)' });
+      const steps = (await mockPrompts(request)).slice(askedBefore).map((a) => a.step);
+      expect(steps).toContain('scheme');
 
       // v0.6 (§3.5): the page starts playing at the first stanza.ready, while the rest is still prepared
       await expect

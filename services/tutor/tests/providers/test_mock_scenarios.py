@@ -49,3 +49,18 @@ def test_info_lists_the_scenarios_and_their_problems(provider_mock):
                    json=_body("这一步只写课纲。", scenario("series").problem)).json()
     text = next(b["text"] for b in r["content"] if b["type"] == "text")  # after the thinking block
     assert json.loads(text)["answer"] == "W.s10"
+
+
+def test_prep_step_names_each_current_prep_prompt():
+    """V13-FIX1: ``/_mock/prompts`` labels a request with its prep step by the sentence its prompt opens with, so the
+    browser flow tests count a lesson's calls per step. A newer prompt file that drops its marker fails here."""
+    from tutor.prep.prompts import prompt
+    from tutor.testing.provider_mock import prep_step
+
+    text = {n: prompt(n).body for n in ("analyze", "fig", "scheme", "dual", "stanza", "qa", "review")}
+    for name in ("analyze", "fig", "scheme", "dual", "stanza", "review"):
+        assert prep_step(text[name]) == name, name
+    assert prep_step(text["stanza"] + text["qa"]) == "qa"  # qa@v6 goes out after the stanza system prompt
+    assert prep_step(text["review"] + text["stanza"]) == "review"
+    assert prep_step(text["scheme"] + text["fig"]) == "scheme"
+    assert prep_step("讲到一半，学生问：为什么") is None
