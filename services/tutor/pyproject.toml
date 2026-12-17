@@ -18,6 +18,11 @@ dependencies = [
   "numpy>=2",
   "anthropic==2.19.0",
   "openai==3.66.0",
+  # v1.3 agent loop (docs/V13-ARCH.md §3.4), all MIT
+  "pyyaml>=6",
+  "jsonschema>=4",
+  "referencing>=0.30",
+  "json-repair>=0.30",
 ]
 
 [project.scripts]

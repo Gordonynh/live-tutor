@@ -391,6 +391,15 @@ wheels = [
 ]
 
 [[package]]
+name = "json-repair"
+version = "0.64.10"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/a1/9c/1128b9589faeeafe8781d681b41e48cd50bec29f55be83f6ac735aa98db7/json_repair-0.64.10.tar.gz", hash = "sha256:5ecac863042edc067673a6d94f900c8f52840346107068e5f03422c84ce1666d" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/6e/11/8cc9e39ff1c5766904ae793a054690831bab32ca314bc0da6fd325e92893/json_repair-0.64.10-py3-none-any.whl", hash = "sha256:4e2bc466cae5f6846b539d6c582f1346a6328f0a4894a7a05942a56bde10a4ea" },
+]
+
+[[package]]
 name = "jsonschema"
 version = "4.26.0"
 source = { registry = "https://mirrors.aliyun.com/pypi/simple/" }
@@ -854,11 +863,15 @@ dependencies = [
     { name = "edge-tts" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "json-repair" },
+    { name = "jsonschema" },
     { name = "kernel" },
     { name = "numpy" },
     { name = "openai" },
     { name = "pydantic" },
     { name = "python-multipart" },
+    { name = "pyyaml" },
+    { name = "referencing" },
     { name = "sse-starlette" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
@@ -872,11 +885,15 @@ requires-dist = [
     { name = "edge-tts", specifier = "==7.4.2" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "json-repair", specifier = ">=0.30" },
+    { name = "jsonschema", specifier = ">=4" },
     { name = "kernel", editable = "services/kernel" },
     { name = "numpy", specifier = ">=2" },
     { name = "openai", specifier = "==3.66.0" },
     { name = "pydantic", specifier = ">=2.9,<3" },
     { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "referencing", specifier = ">=0.30" },
     { name = "sse-starlette", specifier = ">=2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
     { name = "websockets", specifier = ">=13" },
