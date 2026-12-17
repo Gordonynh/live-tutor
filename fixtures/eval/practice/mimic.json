@@ -1,0 +1,10 @@
+{
+  "kind": "mimic",
+  "about": "§11: four mimic sets of five questions. Each paper is pasted into the run's temporary library (text import) from the synthetic sample papers in fixtures/papers/specs: [section, question] pairs, printed answers included as 【答案】 lines; the set mimics the whole paper (paper_id, count 5).",
+  "cases": [
+    {"id": "m-s01", "spec": "s01-single-basic", "pick": [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]]},
+    {"id": "m-s04", "spec": "s04-inline-answers", "pick": [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]]},
+    {"id": "m-s02", "spec": "s02-double-cross", "pick": [[0, 1], [0, 2], [0, 4], [1, 0], [1, 1]]},
+    {"id": "m-s11", "spec": "s11-options-variety", "pick": [[0, 0], [0, 1], [2, 0], [2, 1], [3, 0]]}
+  ]
+}

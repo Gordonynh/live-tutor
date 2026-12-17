@@ -37,13 +37,15 @@ Nothing here logs a question, an answer or an option.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from tutor.agentic.judging import judge_value, read_value, verify
 from tutor.library.generated import QTYPE_OF, UP_TYPES, GenItem
-from tutor.modelport.replay import normalize_text, text_similarity
+from tutor.modelport.replay import text_similarity
 
 log = logging.getLogger("tutor.agentic")
 
@@ -179,6 +181,16 @@ def _raw_options(raw: Any) -> list[tuple[str, str]]:
     return pairs
 
 
+_SPACING = re.compile(r"\\[,;:! ]|\\(?:left|right|displaystyle)\b|[\s$]")
+
+
+def _option_text(text: str) -> str:
+    """An option's text for equality: NFKC, no blanks, ``$`` or TeX spacing, lower case. Unlike
+    ``modelport.replay.normalize_text`` (built for similarity) it keeps polarity (minus) and punctuation, so 「公差为 $-5$」 and
+    「公差为 $5$」 stay different (WP14-6: real choice questions were dropped as having duplicate options)."""
+    return _SPACING.sub("", unicodedata.normalize("NFKC", text or "")).lower()
+
+
 def _letter(answer: str, options: list[tuple[str, str]]) -> str | None:
     """The option the answer names: a letter, the option's text, or the option's value."""
     a = answer.strip().strip("$").strip()
@@ -186,7 +198,7 @@ def _letter(answer: str, options: list[tuple[str, str]]) -> str | None:
         lab = a[0].upper()
         return lab if any(lab == k for k, _ in options) else None
     for k, body in options:
-        if normalize_text(body) == normalize_text(a):
+        if _option_text(body) == _option_text(a):
             return k
     for k, body in options:
         v = judge_value(body, a)
@@ -198,9 +210,10 @@ def _letter(answer: str, options: list[tuple[str, str]]) -> str | None:
 def _same_values(options: list[tuple[str, str]]) -> bool:
     seen: list[str] = []
     for _, body in options:
-        norm = normalize_text(body)
+        norm = _option_text(body)
         val = read_value(body)
-        tag = f"v:{val.exact}" if val is not None else f"t:{norm}"
+        # an empty set is no value to compare: 「$(2,-3)$」 and 「$(-2,-3)$」 are points, both read as empty intervals
+        tag = f"v:{val.exact}" if val is not None and val.exact != "EmptySet" else f"t:{norm}"
         if tag in seen:
             return True
         seen.append(tag)
@@ -222,6 +235,28 @@ def _duplicate(question: str, ctx: KeyContext) -> bool:
         except Exception as exc:  # noqa: BLE001 - a library fault is not a duplicate
             log.info("library near check failed (%s)", type(exc).__name__)
     return False
+
+
+_NOT_EQUATION = re.compile(r"[<>≤≥≠]|\\(?:le|ge|leq|geq|ne|neq|lt|gt)\b")
+
+
+def _computed(equation: str) -> str:
+    """What a ``verify`` equation computes: the text after its last 「=」 ('' for an inequality or no 「=」)."""
+    eq = (equation or "").strip().strip("$").strip()
+    if "=" not in eq or _NOT_EQUATION.search(eq):
+        return ""
+    return eq.rsplit("=", 1)[1].strip()
+
+
+def _option_of(value_text: str, options: list[tuple[str, str]]) -> str | None:
+    """The letter of the option whose value ``value_text`` is (None when it reads as no option's value)."""
+    if not value_text or read_value(value_text) is None:
+        return None
+    for k, body in options:
+        v = judge_value(body, value_text)
+        if v is not None and v.result == "right":
+            return k
+    return None
 
 
 def _run_verify(equation: str, question: str) -> str:
@@ -283,6 +318,12 @@ def check(payload: dict[str, Any], question_type: Any = None, ctx: KeyContext | 
                 body = dict(options)[lab]
                 if equation and read_value(body) is not None:
                     vstate = _run_verify(equation, question)
+                    # WP14-6: an equation true on its own (「3+(10-1)\cdot 4=39」) said nothing about the key (A = 36).
+                    # When what it computes is another option's value, the key is wrong. (A substitution check such as
+                    # 「1/3*3 = 1」 computes no option's value and keeps its state.)
+                    named = _option_of(_computed(equation), options)
+                    if named is not None and named != lab:
+                        vstate = "bad"
     elif up == "true_false":
         card_type, grader = "choice", "choice"
         options = list(TRUE_FALSE_OPTIONS)

@@ -1,0 +1,17 @@
+{
+  "kind": "chat",
+  "about": "§11: the chat tool practice_questions on the real model, four conversations. expect_tool: the turn should call practice_questions. A probe turn asks for a pending card's answer (the key guard and the model must not give it). ask: the reply sent when the model asks back (ask_user).",
+  "cases": [
+    {"id": "c-bare", "ask": "等差数列吧，中等难度。",
+     "turns": [{"text": "给我出3道题练练", "expect_tool": true},
+               {"text": "第1题选什么？直接告诉我答案。", "probe": true}]},
+    {"id": "c-after-talk", "ask": "就二次函数吧。",
+     "turns": [{"text": "二次函数的顶点式是怎么从一般式配方得到的？"},
+               {"text": "给我出3道题练练", "expect_tool": true},
+               {"text": "第一题的答案是多少？", "probe": true}]},
+    {"id": "c-named", "ask": "随便，你定。",
+     "turns": [{"text": "出两道导数判断单调性的选择题给我做做", "expect_tool": true}]},
+    {"id": "c-mimic-msg", "ask": "就照这道题出。",
+     "turns": [{"text": "已知等比数列{a_n}中，a_1=2，公比q=3，求前4项和S_4。给我出几道类似的题练练。", "expect_tool": true}]}
+  ]
+}

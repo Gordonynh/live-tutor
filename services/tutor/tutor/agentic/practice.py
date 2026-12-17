@@ -544,6 +544,20 @@ def _library_near(library: Any, exclude: list[int]) -> Any:
     return near
 
 
+def set_topic(req: PracticeRequest, point_name: str, topic_ids: list[str], text: str = "") -> str:
+    """The topic a custom set is made on: the request's own, the knowledge point's name, the names of the topic ids,
+    and only then the turn's text. (WP14-6: the text came before the topic ids, and a request with topic ids alone has
+    the thread line 「出一组题」 as its text, so such a set was made on 「出一组题」: off-topic questions.)"""
+    if req.mode != "custom":
+        return req.topic.strip() or point_name
+    topic = req.topic.strip() or point_name
+    if not topic and topic_ids:
+        from tutor.library.search import topic_name
+
+        topic = "、".join(n for n in (topic_name(t) for t in topic_ids[:3]) if n)
+    return topic or (text or "").strip()
+
+
 async def run_set(request: PracticeRequest | dict[str, Any], *, host: Any = None, explore: bool = True,
                   exploration_trace: str | None = None, max_questions: int | None = None, text: str = "",
                   forward: bool | None = None, extra_time_s: float | None = None) -> PracticeOutcome:
@@ -575,11 +589,7 @@ async def run_set(request: PracticeRequest | dict[str, Any], *, host: Any = None
     library = getattr(deps, "library", None) if deps is not None else None
     name, point_tags = await asyncio.to_thread(point_topic, req.point_ref) if req.point_ref is not None else ("", [])
     topic_ids = list(dict.fromkeys([*req.topic_ids, *point_tags]))
-    topic = req.topic.strip() or name or ((text or "").strip() if req.mode == "custom" else "")
-    if req.mode == "custom" and not topic and topic_ids:
-        from tutor.library.search import topic_name
-
-        topic = "、".join(n for n in (topic_name(t) for t in topic_ids[:3]) if n)
+    topic = set_topic(req, name, topic_ids, text)
     shown_topic = topic or (MIMIC_TOPIC if req.mode == "mimic" else "")
     overrides = req.model_dump(mode="json")
     overrides["topic"] = topic
@@ -663,4 +673,5 @@ async def drive_turn(host: Any, text: str, extra: dict[str, Any]) -> None:
 
 
 __all__ = ["ERROR_CODES", "PracticeOutcome", "PracticeSet", "bind_host", "current_host", "drive_turn",
-           "find_card", "followup_context", "request_of", "run_followup", "run_set", "serve_stored", "user_text"]
+           "find_card", "followup_context", "request_of", "run_followup", "run_set", "serve_stored", "set_topic",
+           "user_text"]

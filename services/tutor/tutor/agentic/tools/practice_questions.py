@@ -50,8 +50,10 @@ QUESTION_TYPES = ("choice", "true_false", "fill_in_blank", "short_answer", "writ
 DIFFICULTIES = ("easy", "medium", "hard")
 TEXT_KINDS = ("chat", "problem", "ask", "reply", "answer")
 
-DONE_SAY = ("这组练习题已经一张张发给学生了（出成 {completed} 道{failed}），题卡下面是存进题库的题组卡。这一回合到此结束："
-            "不要在正文里写题目或答案，等学生交答案。")
+#: A terminal tool's result is shown to the student as the turn's last paragraph (the loop's final response, like
+#: check_question's and start_lesson's), and it stays in the history the model reads later: so it speaks to the
+#: student and carries no instruction for the model (WP14-6: the earlier wording told the student 「不要在正文里写题目或答案」).
+DONE_SAY = "题出好了：{completed} 道{failed}，就在下面的题卡里。先自己做，交了答案我们再接着说。"
 NONE_SAY = "这次一道题也没有出成（{reason}）。跟学生说一声，换个说法或换个考点再试，或者先用聊天讲。"
 CAP_SAY = "这个会话今天已经出过 {n} 组练习题了，先不再出。用聊天讲，或者请学生去题库「出一组题」。"
 MASTERY_SAY = "导学里出题用 mastery_quiz；题库里的题可以用它的 library_question_id。"
@@ -328,7 +330,7 @@ class PracticeQuestionsTool(BaseTool):
         if not got["completed"]:
             reason = REASON_WORDS.get(got["reason"] or "", "这次没出成")
             return ToolResult(content=NONE_SAY.format(reason=reason), success=False, metadata=meta)
-        failed = f"，{got['failed']} 道没通过检查没有出" if got["failed"] else ""
+        failed = f"（另有 {got['failed']} 道没通过检查，没有出）" if got["failed"] else ""
         return ToolResult(content=DONE_SAY.format(completed=got["completed"], failed=failed), terminate_turn=True,
                           metadata=meta)
 

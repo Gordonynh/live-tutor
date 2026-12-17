@@ -597,5 +597,5 @@ def test_practice_limits_and_overrides() -> None:
     assert batch.max_questions == 4 and batch.calls_per_question == 3  # out of range: ignored
     assert L.limits_for("practice", {"practice": {"seconds": 90}}).seconds == 90
     budgets = L.practice_budgets(lim, L.practice_batch())
-    assert budgets["batch"]["max_input_tokens"] == 150_000 and budgets["quiz_finish"]["max_tokens"] == 1500
+    assert budgets["batch"]["max_input_tokens"] == 150_000 and budgets["quiz_finish"]["max_tokens"] == 3000
     assert L.PracticeBatch().max_calls(5) == 19

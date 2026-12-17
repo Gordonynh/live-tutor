@@ -106,6 +106,32 @@ def _poll(kind: str, expect: Any, *, letter: str | None = None, options: list[di
                 key=PollKey(expect=expect, letter=letter, opts=values if len(values) == len(opts) else {}))
 
 
+_COMPLEX = re.compile(r"(?<![A-Za-z_])I(?![A-Za-z_])")  # SymPy's imaginary unit in a value's ``exact``
+
+
+def _judge_complex(want: Any, answer: str) -> Verdict:
+    """A complex value (「9-5i」): ``live/judge.py`` reads no imaginary unit in an answer (WP14-6: every answer to
+    such a key, the key itself included, was graded wrong), so the answer is read like the key
+    (``library.answers.readings``) and the two are compared exactly."""
+    import sympy as sp
+
+    from tutor.live.judge import _value
+
+    got = read_value((answer or "")[:200])
+    if got is None:
+        return Verdict("unclear", "none", feedback=UNCLEAR_SAY)
+    try:
+        a, b = _value(want), _value(got)
+        if sp.simplify(sp.expand(a - b)) == 0:
+            return Verdict("right", "value")
+        if b.free_symbols:
+            return Verdict("unclear", "none", feedback=UNCLEAR_SAY)
+        return Verdict("wrong", "value")
+    except Exception as exc:  # noqa: BLE001 - a judge fault is not a wrong answer
+        log.warning("complex judge failed (%s)", type(exc).__name__)
+        return Verdict("unclear", "none", feedback=UNCLEAR_SAY)
+
+
 def judge_value(expected: str, answer: str) -> Verdict | None:
     """``answer`` against the value ``expected``; None when ``expected`` is not a value."""
     from tutor.live.judge import judge
@@ -113,6 +139,8 @@ def judge_value(expected: str, answer: str) -> Verdict | None:
     want = read_value(expected)
     if want is None:
         return None
+    if _COMPLEX.search(want.exact):
+        return _judge_complex(want, answer)
     try:
         out = judge(_poll("open", want), text=(answer or "")[:200])
     except Exception as exc:  # noqa: BLE001 - a judge fault is not a wrong answer

@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 
 #: The prompt pack (``tutor/agentic/prompts/zh/question_followup.v1.yaml``).
 PROMPT_AGENT = "question_followup"
-DEFAULT_MAX_TOKENS = 800
+#: WP14-6: 800 cut one real follow-up in six mid-sentence (Haiku 5.5's thinking counts toward it).
+DEFAULT_MAX_TOKENS = 1500
 DEFAULT_TEMPERATURE = 0.3
 
 TraceCallback = Callable[[dict[str, Any]], Awaitable[None]]

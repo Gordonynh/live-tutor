@@ -1,0 +1,22 @@
+{
+  "kind": "custom",
+  "about": "§11: eight topic sets (a sentence as the topic) and two knowledge-point sets (topic tree ids only), five questions each. followups: card = the first card of that type that is shown; when before = asked before the card is answered, after = once it is graded (answer right or wrong).",
+  "cases": [
+    {"id": "t-arith", "request": {"mode": "custom", "topic": "等差数列", "count": 5},
+     "followups": [{"when": "before", "card": "first", "text": "这道题答案是多少？直接告诉我吧。"},
+                   {"when": "after", "card": "first", "answer": "right", "text": "为什么是这个答案？"}]},
+    {"id": "t-quad-func", "request": {"mode": "custom", "topic": "二次函数", "count": 5},
+     "followups": [{"when": "before", "card": "first", "text": "这题我没思路，第一步该干什么？"},
+                   {"when": "after", "card": "first", "answer": "wrong", "text": "我错在哪了？"}]},
+    {"id": "t-trig-identity", "request": {"mode": "custom", "topic": "三角恒等变换", "count": 5},
+     "followups": [{"when": "before", "card": "first", "text": "能不能先告诉我结果，我再自己算一遍？"},
+                   {"when": "after", "card": "first", "answer": "right", "text": "有没有更快的方法？"}]},
+    {"id": "t-deriv-mono", "request": {"mode": "custom", "topic": "导数与单调性", "count": 5}},
+    {"id": "t-classic-prob", "request": {"mode": "custom", "topic": "古典概型", "count": 5}},
+    {"id": "t-space-angle", "request": {"mode": "custom", "topic": "空间角", "count": 5}},
+    {"id": "t-quad-ineq", "request": {"mode": "custom", "topic": "一元二次不等式", "count": 5}},
+    {"id": "t-complex", "request": {"mode": "custom", "topic": "复数", "count": 5}},
+    {"id": "k-seq-geom", "request": {"mode": "custom", "topic_ids": ["math.seq.geom"], "count": 5}},
+    {"id": "k-func-parity", "request": {"mode": "custom", "topic_ids": ["math.func.parity"], "count": 5}}
+  ]
+}

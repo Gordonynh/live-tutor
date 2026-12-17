@@ -33,7 +33,7 @@ v1.4 (docs/V14-ARCH.md §8.3; WP14-3a): the ``practice`` entry, a practice turn 
 | questions per batch                             | 10 (chat tool: 5)         | —        |
 | explore rounds / rounds per question            | 2 / 3                     | 8 / 5    |
 | tool-result summarising                         | off                       | on       |
-| output tokens explore / plan / question / repair / summary | 1 200 / 1 500 / 1 500 / 1 000 / 600 | 4 000 / 6 000 / 3 000 / 2 500 / 800 |
+| output tokens explore / plan / question / repair / summary | 1 200 / 1 500 / 3 000 / 2 000 / 600 | 4 000 / 6 000 / 3 000 / 2 500 / 800 |
 | input tokens per batch (sum)                    | 150 000                   | —        |
 | model calls per batch                           | 4 + 3 × questions         | —        |
 | turn time (seconds)                             | 120 (chat tool: chat + 60) | —       |
@@ -121,8 +121,11 @@ class PracticeBatch:
     calls_per_question: int = 3
     explore_tokens: int = 1200
     plan_tokens: int = 1500
-    question_tokens: int = 1500
-    repair_tokens: int = 1000
+    # WP14-6 (real Haiku 5.5): adaptive thinking counts toward max_tokens; at 1 500 / 1 000 about one question call in
+    # four stopped at the cap with its JSON cut off (successful calls used up to 1 488), and the cut questions were
+    # dropped. Upstream's defaults are 3 000 / 2 500; a call only pays for what it writes.
+    question_tokens: int = 3000
+    repair_tokens: int = 2000
     summary_tokens: int = 600
 
     BOUNDS = {"max_questions": (1, 10), "max_questions_chat": (1, 5), "calls_base": (0, 20),
