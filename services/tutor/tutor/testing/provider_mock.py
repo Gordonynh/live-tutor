@@ -59,6 +59,8 @@ runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``; v1.1's 
 ``live_draw``, ``tutor.testing.scenarios_v11``, so ``cube,series,live_draw`` serves them all).
 v0.9c adds ``paper_split``, ``paper_split_bad`` and ``paper_tag`` (``tutor.testing.scenarios_v09``: the model pass over
 a paper page and topic tagging), routed by their prompts' fixed phrases.
+v1.3 adds ``agent`` (``tutor.testing.scenarios_v13``): scripted tool-call rounds for the chat loop, chosen by fixed
+trigger phrases in the student's message (``apps/web/e2e/v13-agent.spec.ts`` wants ``cube,series,live_draw,agent``).
 
 v1.3 (WP13-1) tool calls on both protocols. ``cfg.agent`` (a ``tutor.testing.agent_script.AgentScript``, or
 ``POST /_mock/agent {"rounds": [...]}``; ``{}`` clears it) answers chat requests with scripted rounds: text, tool
@@ -196,6 +198,7 @@ class MockConfig:
     images: dict[str, bytes] = field(default_factory=dict)  # served by GET /_mock/images/<name>.png (url answers)
     # v1.3 tool calls (tutor.testing.agent_script)
     agent: AgentScript | None = None  # scripted rounds for chat requests
+    agent_scenario: AgentScript | None = None  # v1.3 ``--scenario agent``: what ``POST /_mock/agent {}`` puts back
     no_forced_tool_choice: set[str] = field(default_factory=lambda: {"deepseek-reasoner"})  # refuse a named choice
     signatures: set[str] = field(default_factory=set)  # thinking signatures handed out (a replay must use one)
 
@@ -310,6 +313,13 @@ def anthropic_tool_problem(body: dict[str, Any], thinks: bool, signatures: set[s
     messages = body.get("messages") or []
     last_caller = max((i for i, m in enumerate(messages) if m.get("role") == "assistant" and any(
         isinstance(b, dict) and b.get("type") == "tool_use" for b in m.get("content") or [])), default=None)
+    # WP13-10: the thinking block is required only while the tool loop goes on. A later user message without
+    # tool_result blocks starts a new turn, and thinking blocks of earlier turns may be left out (the API strips them).
+    turn_start = max((i for i, m in enumerate(messages) if m.get("role") == "user" and not any(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in (
+            m.get("content") if isinstance(m.get("content"), list) else []))), default=-1)
+    if last_caller is not None and last_caller < turn_start:
+        last_caller = None
     for i, m in enumerate(messages):
         content = m.get("content") if isinstance(m.get("content"), list) else []
         if m.get("role") == "assistant":
@@ -469,13 +479,13 @@ def make_app(cfg: MockConfig) -> FastAPI:
     async def agent_script(request: Request):
         """v1.3: ``{"rounds": [{"text", "calls": [{"name", "args", "id"}], "finish", "usage", "reasoning", "pieces",
         "interleave"}, ...]}`` answers chat requests with these rounds in order (the last repeats); ``{}`` clears the
-        script. Answers ``{"ok": true, "served": n}`` with the number of rounds the previous script served."""
+        script (back to the ``agent`` scenario's rounds when it is served). Answers ``{"ok": true, "served": n}`` with the number of rounds the previous script served."""
         body = await request.json()
         if not isinstance(body, dict) or set(body) - {"rounds"}:
             return JSONResponse({"error": "keys: ['rounds']"}, status_code=400)
         served = cfg.agent.served if cfg.agent is not None else 0
         try:
-            cfg.agent = script_from(body["rounds"]) if body.get("rounds") else None
+            cfg.agent = script_from(body["rounds"]) if body.get("rounds") else cfg.agent_scenario
         except (KeyError, TypeError, ValueError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return {"ok": True, "served": served}
@@ -1088,9 +1098,11 @@ def main() -> None:
     from .scenarios import SCENARIOS, combined
     from .scenarios_v09 import register as register_v09
     from .scenarios_v11 import register as register_v11
+    from .scenarios_v13 import register as register_v13
 
     register_v09(SCENARIOS)  # v0.9c: paper_split, paper_split_bad, paper_tag (split@v1 / tag@v1, library.assist)
     register_v11(SCENARIOS)  # v1.1: live_draw (drawing in live answers on p01, apps/web/e2e/v11-draw.spec.ts)
+    register_v13(SCENARIOS)  # v1.3: agent (scripted tool-call rounds of the chat loop, apps/web/e2e/v13-agent.spec.ts)
 
     ap.add_argument("--scenario", metavar="NAME[,NAME…]",
                     help="scripted model answers and STT transcript (tutor.testing.scenarios): one of "
@@ -1110,6 +1122,9 @@ def main() -> None:
         cfg.reply = first["reply"] if len(names) == 1 else combined(names)
         cfg.heard, cfg.scenario, cfg.scenarios = first["heard"], names[0], names
         cfg.problems = {n: SCENARIOS[n]["problem"] for n in names if SCENARIOS[n].get("problem")}
+        agent = next((SCENARIOS[n]["agent"] for n in names if SCENARIOS[n].get("agent") is not None), None)
+        if agent is not None:
+            cfg.agent = cfg.agent_scenario = agent.script()
     srv = MockServer(cfg, port=args.port).start()
     print(f"provider mock on {srv.url}  key={KEY}  scenario={args.scenario or '-'}\n"
           f"  anthropic base_url {srv.anthropic_base}\n  openai base_url    {srv.openai_base}", flush=True)
