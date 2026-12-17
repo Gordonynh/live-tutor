@@ -7,6 +7,9 @@
   ``learning.seams.set_assessment_sink``). Only ``rule`` / ``kernel`` graded attempts are written: a model-graded
   answer never counts (§6.3). Topics: the session's library question for a chat check, the knowledge point's rule
   tags (``mastery_topic_meta.rule_tags``) for a mastery attempt. 「暂停记录」 is honoured; no answer text is kept.
+  v1.4 (docs/V14-ARCH.md §5.3; WP14-3a): a code-graded ``practice`` card (a question of a practice set) is origin
+  ``practice``: ``ref`` / ``poll_id`` = ``practice:<question id>``, topics from its library question
+  (``library_question_id``: the generated question's tags) when it was stored. It never moves a guided-learning gate.
 * **The ``<learner>`` block** (:meth:`AgentEvidence.memory_of`, the turn's ``memory_context``): the learner's block
   (``learner.recall.agent_block``: the session's question topics, else the mastery path's) and, when the session
   has a ready lesson, a ``<lesson>`` block with its title, problem and the kernel's verified facts, minus every line
@@ -45,13 +48,15 @@ class AgentEvidence:
         except Exception:  # noqa: BLE001
             return None
 
-    def _info(self, session: dict[str, Any]) -> Any:
+    def _info(self, session: dict[str, Any], question_id: int | None = None) -> Any:
         from tutor.learner.evidence import QuestionInfo
 
         lookup = getattr(self.learners, "lookup", None)
         if lookup is None:
             return QuestionInfo()
         try:
+            if question_id is not None:  # v1.4: a practice card's library question
+                return lookup.find(question_id=question_id, lesson_id=None)
             return lookup.find(question_id=session.get("question_id"), lesson_id=session.get("lesson_id"))
         except Exception as exc:  # noqa: BLE001
             log.info("agent evidence: question lookup failed (%s)", type(exc).__name__)
@@ -76,15 +81,31 @@ class AgentEvidence:
                              topics=list(topics if topics is not None else info.topics)[:5])
         return bool(self.learners.write([item]))
 
+    @staticmethod
+    def origin_of(card: dict[str, Any]) -> str:
+        """``practice`` for a question of a practice set (v1.4), else ``chat`` (a check card)."""
+        return "practice" if card.get("kind") == "practice" else "chat"
+
     def record_check(self, session: dict[str, Any], card: dict[str, Any], secret: dict[str, Any], outcome: str) -> None:
-        """A chat check card graded by code (``CheckGrader``'s ``record``)."""
+        """A chat check card or a practice card graded by code (``CheckGrader``'s ``record``)."""
         lid = self.learner_of(session)
         if lid is None or outcome not in ("right", "wrong"):
             return
-        wrote = self._write(lid, session_id=str(session["id"]), ref=f"chat:{card.get('question_id')}", outcome=outcome,
-                            poll_kind="choice" if card.get("question_type") == "choice" else "open",
-                            info=self._info(session))
-        log.info("session %s: check evidence %s (%s)", session.get("id"), "written" if wrote else "skipped", outcome)
+        origin = self.origin_of(card)
+        if origin == "practice":
+            from tutor.learner.evidence import QuestionInfo
+
+            lqid = card.get("library_question_id")
+            # not stored in the library: no question, no topics to credit
+            info = self._info(session, lqid) if isinstance(lqid, int) and not isinstance(lqid, bool) else \
+                QuestionInfo()
+        else:
+            info = self._info(session)
+        wrote = self._write(lid, session_id=str(session["id"]), ref=f"{origin}:{card.get('question_id')}",
+                            outcome=outcome, poll_kind="choice" if card.get("question_type") == "choice" else "open",
+                            info=info)
+        log.info("session %s: %s evidence %s (%s)", session.get("id"), origin, "written" if wrote else "skipped",
+                 outcome)
 
     def _point_topics(self, path_id: str, point_id: str) -> list[Any]:
         from contracts import EvidenceTopic

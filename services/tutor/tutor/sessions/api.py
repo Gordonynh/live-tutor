@@ -20,6 +20,9 @@ v1.3 (docs/V13-ARCH.md §4.5; WP13-5): ``POST`` with ``mode`` (chat / mastery, a
 which needs no lesson; without a lesson its ``status`` is its mode. An ``extra`` this version cannot read is dropped
 like an unreadable board (the message text still shows). The agent turns are ``agentic/api/turns.py``.
 
+v1.4 (docs/V14-ARCH.md §4.2; WP14-3a): ``mode`` practice (the question pipeline's sessions): status ``practice``
+without a lesson, title 「练习」 until the first message.
+
 v1.3 (WP13-9): deleting a session also detaches it from guided learning (``LearningStore.detach_session`` in the
 session learner's ``learner.db``): its path membership and leases go, and a scratch path only it created (nothing built
 there, no other session on it) is deleted with it. A failure there is logged by type and does not stop the delete.
@@ -49,7 +52,8 @@ from .store import SessionStore
 log = logging.getLogger("tutor.sessions")
 
 SESSION_ID = re.compile(r"s[0-9a-f]{12}")
-AGENT_TITLES = {"chat": "新对话", "mastery": "导学"}  # v1.3: an agent session's title until its first message
+# v1.3: an agent session's title until its first message; v1.4: practice
+AGENT_TITLES = {"chat": "新对话", "mastery": "导学", "practice": "练习"}
 
 
 def build_session_router(sessions: SessionStore, lessons: LessonStore, learners: Any = None) -> APIRouter:
@@ -69,8 +73,8 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
         except (OSError, ValueError):  # an unreadable lesson.json
             state = None
         title, reason = row["title"], None
-        if state is None and not lesson_id and row.get("mode") in ("chat", "mastery"):
-            status = row["mode"]  # v1.3: an agent session without a lesson
+        if state is None and not lesson_id and row.get("mode") in AGENT_TITLES:
+            status = row["mode"]  # v1.3: an agent session without a lesson (v1.4: practice too)
         elif state is None:
             status = "missing"
         elif state.status == "ready":

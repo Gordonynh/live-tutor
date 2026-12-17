@@ -25,6 +25,23 @@ How the loop is held to them (``agentic/turns.py``):
 
 Hitting any of them ends the turn with ``done.reason = budget``. The values can be changed in settings
 (``with_overrides``); unknown or out-of-range values are ignored.
+
+v1.4 (docs/V14-ARCH.md §8.3; WP14-3a): the ``practice`` entry, a practice turn (the question pipeline) and one batch:
+
+| limit                                           | practice                  | upstream |
+|-------------------------------------------------|---------------------------|----------|
+| questions per batch                             | 10 (chat tool: 5)         | —        |
+| explore rounds / rounds per question            | 2 / 3                     | 8 / 5    |
+| tool-result summarising                         | off                       | on       |
+| output tokens explore / plan / question / repair / summary | 1 200 / 1 500 / 1 500 / 1 000 / 600 | 4 000 / 6 000 / 3 000 / 2 500 / 800 |
+| input tokens per batch (sum)                    | 150 000                   | —        |
+| model calls per batch                           | 4 + 3 × questions         | —        |
+| turn time (seconds)                             | 120 (chat tool: chat + 60) | —       |
+
+``PRACTICE`` holds the turn side (time, input tokens, explore rounds, output tokens), :class:`PracticeBatch` the
+batch side (question caps, calls, stage outputs); :func:`practice_budgets` turns both into the pipeline's
+``budgets`` (``services/config/loader.py`` keys). Both read the same settings dict (``limits["practice"]``). Over any
+of them, the questions already shown are kept and stored and the turn ends ``budget``.
 """
 
 from __future__ import annotations
@@ -38,6 +55,9 @@ EVENTS_KEEP_S = 600.0  # a finished turn's events can be read on for this long (
 SPEND_ROLE_TURN = "agent_chat"  # request names (providers.base.REQUEST_ROLE)
 SPEND_ROLE_MASTERY = "agent_mastery"
 SPEND_ROLE_AUX = "agent_aux"
+SPEND_ROLE_PRACTICE = "agent_practice"
+SPEND_ROLE_PRACTICE_FOLLOWUP = "agent_practice_followup"
+PRACTICE_EXTRA_S = 60.0  # §5.2: the chat tool adds this much to the chat turn's time
 
 
 @dataclass(frozen=True)
@@ -79,16 +99,77 @@ class TurnLimits:
 
 CHAT = TurnLimits(rounds=4, tools_per_round=3, output_tokens=1500, input_tokens=60_000, settlement=1, seconds=60)
 MASTERY = TurnLimits(rounds=5, tools_per_round=3, output_tokens=2000, input_tokens=120_000, settlement=1, seconds=90)
-DEFAULTS: dict[str, TurnLimits] = {"chat": CHAT, "mastery": MASTERY}
+# v1.4: rounds = the explore loop's rounds (the pipeline's own count); the batch side is PracticeBatch
+PRACTICE = TurnLimits(rounds=2, tools_per_round=3, output_tokens=1500, input_tokens=150_000, settlement=0,
+                      seconds=120)
+DEFAULTS: dict[str, TurnLimits] = {"chat": CHAT, "mastery": MASTERY, "practice": PRACTICE}
 
 
 def limits_for(mode: str, overrides: Mapping[str, Mapping[str, Any]] | None = None) -> TurnLimits:
-    """The limits of ``mode`` (``chat`` / ``mastery``) with the settings' overrides for it."""
+    """The limits of ``mode`` (``chat`` / ``mastery`` / ``practice``) with the settings' overrides for it."""
     base = DEFAULTS.get(mode, CHAT)
     return base.with_overrides((overrides or {}).get(mode))
 
 
+@dataclass(frozen=True)
+class PracticeBatch:
+    """One practice batch (§8.3). ``calls_base + calls_per_question × questions`` model calls at most."""
+
+    max_questions: int = 10
+    max_questions_chat: int = 5
+    calls_base: int = 4
+    calls_per_question: int = 3
+    explore_tokens: int = 1200
+    plan_tokens: int = 1500
+    question_tokens: int = 1500
+    repair_tokens: int = 1000
+    summary_tokens: int = 600
+
+    BOUNDS = {"max_questions": (1, 10), "max_questions_chat": (1, 5), "calls_base": (0, 20),
+              "calls_per_question": (0, 10), "explore_tokens": (256, 8000), "plan_tokens": (256, 8000),
+              "question_tokens": (256, 8000), "repair_tokens": (256, 8000), "summary_tokens": (128, 4000)}
+
+    def with_overrides(self, values: Mapping[str, Any] | None) -> "PracticeBatch":
+        if not values:
+            return self
+        changes: dict[str, Any] = {}
+        for name, (lo, hi) in self.BOUNDS.items():
+            value = values.get(name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                continue
+            if lo <= value <= hi:
+                changes[name] = value
+        return replace(self, **changes)
+
+    def max_calls(self, questions: int) -> int:
+        return self.calls_base + self.calls_per_question * max(0, int(questions))
+
+    def as_dict(self) -> dict[str, Any]:
+        return {k: getattr(self, k) for k in self.BOUNDS}
+
+
+def practice_batch(overrides: Mapping[str, Mapping[str, Any]] | None = None) -> PracticeBatch:
+    """The batch limits with the settings' ``practice`` overrides."""
+    return PracticeBatch().with_overrides((overrides or {}).get("practice"))
+
+
+def practice_budgets(turn: TurnLimits, batch: PracticeBatch) -> dict[str, Any]:
+    """The pipeline's ``budgets`` (``services/config/loader.py`` ``DEFAULT_QUESTION_PARAMS`` keys)."""
+    return {
+        "answering": {"max_tokens": min(batch.explore_tokens, turn.output_tokens)},
+        "planning": {"max_tokens": batch.plan_tokens},
+        "quiz_finish": {"max_tokens": batch.question_tokens},
+        "repair": {"max_tokens": batch.repair_tokens},
+        "tool_summarizer": {"max_tokens": batch.summary_tokens},
+        "batch": {"max_questions": batch.max_questions, "max_questions_chat": batch.max_questions_chat,
+                  "calls_base": batch.calls_base, "calls_per_question": batch.calls_per_question,
+                  "max_input_tokens": int(turn.input_tokens), "max_seconds": int(turn.seconds)},
+    }
+
+
 __all__ = [
-    "ASK_WAIT_S", "CHAT", "DEFAULTS", "EVENTS_KEEP_S", "GLOBAL_CONCURRENCY", "MASTERY", "SPEND_ROLE_AUX",
-    "SPEND_ROLE_MASTERY", "SPEND_ROLE_TURN", "TurnLimits", "limits_for",
+    "ASK_WAIT_S", "CHAT", "DEFAULTS", "EVENTS_KEEP_S", "GLOBAL_CONCURRENCY", "MASTERY", "PRACTICE",
+    "PRACTICE_EXTRA_S", "PracticeBatch", "SPEND_ROLE_AUX", "SPEND_ROLE_MASTERY", "SPEND_ROLE_PRACTICE",
+    "SPEND_ROLE_PRACTICE_FOLLOWUP", "SPEND_ROLE_TURN", "TurnLimits", "limits_for", "practice_batch",
+    "practice_budgets",
 ]

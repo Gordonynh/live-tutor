@@ -15,6 +15,12 @@ The pieces the turn runtime (``agentic/turns.py``) puts together:
 
 What never becomes an SSE event: the model's thinking (``thinking`` / ``observation``), sources, upstream error
 text, tool arguments, expected answers.
+
+v1.4 (docs/V14-ARCH.md §4.3; WP14-3a): the practice turn's pieces. :data:`STAGE_LABELS` (the pipeline's stages in
+the page's words), :func:`practice_card` (a question of a set: the pipeline's answer-free ``public_qa_dict`` as an
+``AgentQuiz`` of kind practice; the stem and options only), :func:`practice_set_card` (the ``AgentPracticeSet`` that
+closes a set), :func:`practice_progress` (「第 i/n 题」). The upstream question Markdown that came with each
+question event is dropped; answers, explanations and ``verify`` go to ``secret_json`` only.
 """
 
 from __future__ import annotations
@@ -122,6 +128,7 @@ TOOL_LABELS: dict[str, str] = {
     "mastery_switch": "换一条路径",
     "mastery_leave": "离开导学",
     "mastery_profile": "看学习档案",
+    "practice_questions": "出一组练习题",
 }
 #: Display fields a tool row may show (§4.4): only the library search words.
 SHOW_FIELDS: dict[str, tuple[str, ...]] = {"library_questions": ("query", "keyword", "topic")}
@@ -256,6 +263,63 @@ def card_of(tool_name: str, call_id: str, meta: Any) -> tuple[dict[str, Any] | N
     return None, None
 
 
+# ---------------------------------------------------------------- v1.4 practice
+
+#: The question pipeline's stages (``stage`` events) in the page's words.
+STAGE_LABELS: dict[str, str] = {"exploring": "看你的情况", "planning": "定题型", "quizzing": "出题",
+                                "generation": "回答追问"}
+_CARD_TYPES = ("choice", "short", "open")
+_GRADERS = ("choice", "judge", "model")
+
+
+def practice_card(public: dict[str, Any], *, set_id: str, index: int, total: int,
+                  question_id: str | None = None, library_question_id: int | None = None) -> dict[str, Any]:
+    """An ``AgentQuiz`` of kind ``practice`` from the pipeline's ``public_qa_dict`` (no answer in it). ``index``
+    counts from 1. ``question_id``: the card's id in the thread (unique in the session; default
+    ``<set_id>-<index>``)."""
+    card_type = str(public.get("card_type") or "")
+    if card_type not in _CARD_TYPES:
+        card_type = "choice" if public.get("question_type") in ("choice", "true_false") else "open"
+    grader = str(public.get("grader") or "")
+    if grader not in _GRADERS:
+        grader = {"choice": "choice", "short": "judge"}.get(card_type, "model")
+    options = [{"label": str(o.get("label") or "")[:2], "body": str(o.get("body") or "")}
+               for o in public.get("options") or [] if isinstance(o, dict)] if card_type == "choice" else []
+    card: dict[str, Any] = {
+        "kind": "practice", "question_id": question_id or f"{set_id}-{index}",
+        "prompt": clean_text(str(public.get("question") or "")), "question_type": card_type, "options": options,
+        "grader": grader, "verified": public.get("verified") is True, "set_id": set_id, "index": max(1, int(index)),
+        "total": max(1, int(total)),
+    }
+    if public.get("difficulty"):
+        card["difficulty"] = str(public["difficulty"])[:20]
+    if isinstance(library_question_id, int) and not isinstance(library_question_id, bool):
+        card["library_question_id"] = library_question_id
+    return card
+
+
+def practice_set_card(*, set_id: str, mode: str, topic: str, requested: int, completed: int, failed: int = 0,
+                      skipped: int = 0, question_ids: list[str] | None = None, paper_id: str | None = None,
+                      paper_title: str | None = None) -> dict[str, Any]:
+    """The ``AgentPracticeSet`` card that closes a set (never an answer)."""
+    card: dict[str, Any] = {
+        "kind": "practice_set", "set_id": set_id, "mode": mode if mode in ("custom", "mimic") else "custom",
+        "topic": clean_text(topic)[:200], "requested": max(0, int(requested)), "completed": max(0, int(completed)),
+        "failed": max(0, int(failed)), "skipped": max(0, int(skipped)), "question_ids": list(question_ids or []),
+    }
+    if paper_id:
+        card["paper_id"] = paper_id
+    if paper_title:
+        card["paper_title"] = paper_title
+    return card
+
+
+def practice_progress(index: int, total: int, *, failed: bool = False) -> dict[str, Any]:
+    """The ``progress`` fields before a question card (「第 i/n 题」), or for a question that did not come out."""
+    label = f"第 {index}/{total} 题" + ("没有出成，跳过" if failed else "")
+    return {"label": label, "done": index, "total": total}
+
+
 # ---------------------------------------------------------------- the event log of one turn
 
 
@@ -304,6 +368,7 @@ class TurnEvents:
 Guard = Callable[[str], str]
 
 __all__ = [
-    "EVENT", "Guard", "ParaGate", "SHOW_FIELDS", "TOOL_LABELS", "TurnEvents", "card_of", "clean_text", "encode",
-    "grade_result", "tool_label", "tool_show", "tool_summary",
+    "EVENT", "Guard", "ParaGate", "SHOW_FIELDS", "STAGE_LABELS", "TOOL_LABELS", "TurnEvents", "card_of", "clean_text",
+    "encode", "grade_result", "practice_card", "practice_progress", "practice_set_card", "tool_label", "tool_show",
+    "tool_summary",
 ]

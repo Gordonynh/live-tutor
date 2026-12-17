@@ -26,6 +26,15 @@ marks the reply ``cut``. A message sent while the session runs a turn is read in
 Spend: every model call's token counts (``ChatRequest.on_usage``) are priced at the serving model
 (``spend.cost_of``) and added to scope ``chat`` (ref = session id) or ``mastery`` (ref = path id). Logs carry ids,
 counts and reason codes only: never the student's words, the answer, tool arguments or the model's thinking.
+
+v1.4 (docs/V14-ARCH.md §4.2, §4.3, §6.3; WP14-3a): a third mode, ``practice``. A practice turn runs the question
+pipeline (``agentic/practice.py``) instead of the loop, with the same model binding, slot, cap check, watchdog and
+storage; spend goes to scope ``practice`` (ref = session id). ``TurnCreate.practice`` asks for a set (stored as a
+``practice_req`` message), ``TurnCreate.followup`` asks about one question card (in any agent session); a plain
+message in a practice session asks for a set on that topic; an answer to a practice card is graded by the
+``quiz_grader`` before any model is needed (a question in it becomes a follow-up). Requests that would start a set
+or a follow-up while the session runs a turn get 409. Every paragraph passes the guard chain: the hook's guard (the
+lesson's ``poll_leak``) and then ``keyguard.KeyGuard`` (the session's pending card answers, ``key_leak``).
 """
 
 from __future__ import annotations
@@ -49,7 +58,8 @@ from .sse import (Guard, ParaGate, TurnEvents, card_of, clean_text, grade_result
 log = logging.getLogger("tutor.agentic")
 
 CAP_TEXT = "今天的辅导额度用完了，明天再来接着聊；题库里已经备好的课可以直接听，不花钱。"
-DEFAULT_TITLES = {"chat": "新对话", "mastery": "导学"}
+DEFAULT_TITLES = {"chat": "新对话", "mastery": "导学", "practice": "练习"}
+MODES = ("chat", "mastery", "practice")
 # V13-FIX2 (docs/handoff/V13-FIX2.md §1): modes whose history is replayed byte for byte. Their runtime snapshots (the
 # mastery_status snapshot, the <learner> block, the date) stay in the history where they were sent, and a section is
 # appended again only when its value changed; upstream's per-request state sharing is off. Chat keeps upstream's
@@ -192,7 +202,7 @@ class _TurnRun:
         self.notices: set[str] = set()
         self.model_turn: dict[str, Any] | None = None
         self.target: ModelTarget | None = None
-        self.scope = "mastery" if turn.mode == "mastery" else "chat"
+        self.scope = turn.mode if turn.mode in ("mastery", "practice") else "chat"
         self.ref = str(session.get("path_id") or turn.session_id) if turn.mode == "mastery" else turn.session_id
 
     # ---------------------------------------------------------------- clock and budget
@@ -206,6 +216,13 @@ class _TurnRun:
             return 0.0
         paused = t.paused_total + ((self.now() - t.paused_at) if t.paused_at is not None else 0.0)
         return self.now() - t.started - paused
+
+    def extend(self, seconds: float) -> None:
+        """v1.4: more time for this turn (the chat tool ``practice_questions``, §5.2); the watchdog follows."""
+        from dataclasses import replace
+
+        if seconds > 0:
+            self.turn.limits = replace(self.turn.limits, seconds=self.turn.limits.seconds + float(seconds))
 
     def tools_allowed(self) -> bool:
         """False once the turn's input tokens or time ran out: the next request may not call tools."""
@@ -247,9 +264,11 @@ class _TurnRun:
 
     def release(self, raw: str) -> None:
         text = clean_text(raw)
-        if text and self.hub.guard is not None:
+        guard = self.hub.guard
+        if text and guard is not None:
             try:
-                text = self.hub.guard(text)
+                check = getattr(guard, "check", None)
+                text = check(text, self.session) if callable(check) else guard(text)
             except Exception as exc:  # noqa: BLE001 - a failing guard withholds the paragraph
                 log.warning("turn %s: paragraph guard failed (%s)", self.turn.turn_id, type(exc).__name__)
                 text = ""
@@ -476,6 +495,7 @@ class _TurnRun:
         from .services.session.context_builder import ContextBuilder
 
         t, target = self.turn, self.target
+        practice = is_practice(t.mode, extra_metadata)
         assert target is not None
         adapter = ProviderOpenAIAdapter(target.client, model=target.model, effort=target.effort or "low",
                                         max_output=target.max_output,
@@ -492,6 +512,9 @@ class _TurnRun:
         set_client_factory(turn_client_factory)
         hub = self.hub
         try:
+            if practice:  # v1.4: the question pipeline, inside the same hooks as the loop
+                await self.drive_practice(text, extra_metadata)
+                return
             built = await ContextBuilder(ContextView(self.store, t.turn_id), summarizer=self.summarize,
                                          retain_runtime_snapshots=t.mode in CACHE_STABLE).build(
                 session_id=t.session_id, llm_config=config, language="zh")
@@ -537,6 +560,28 @@ class _TurnRun:
             reset_turn_client(client_token)
             reset_scoped_llm_config(cfg_token)
 
+    async def drive_practice(self, text: str, extra: dict[str, Any]) -> None:
+        """v1.4: a set or a follow-up (``agentic/practice.py``), inside the ``around`` hook (learner scope)."""
+        from .core.context import TurnRuntimeContext, UnifiedContext
+        from .practice import drive_turn
+
+        t, hub = self.turn, self.hub
+        context = UnifiedContext(session_id=t.session_id, user_message=text, language="zh",
+                                 metadata={"turn_id": t.turn_id, "session_id": t.session_id, "mode": t.mode},
+                                 runtime=TurnRuntimeContext(turn_id=t.turn_id))
+        around = hub.around(t, self.session, context) if hub.around is not None else contextlib.nullcontext()
+        try:
+            async with around:
+                await drive_turn(self, text, extra)
+        except TurnRefused as exc:
+            self.release(exc.say)
+
+
+def is_practice(mode: str, extra: dict[str, Any]) -> bool:
+    """Whether a turn runs the question pipeline: any turn of a practice session that reaches a model, or a set /
+    follow-up asked for in any agent session."""
+    return extra.get("practice") is not None or bool(extra.get("followup")) or mode == "practice"
+
 
 # ---------------------------------------------------------------- the hub
 
@@ -550,7 +595,8 @@ class TurnHub:
     paragraph, and ``finish`` = end the turn without a model call), ``tool_env`` (WP13-6: ``(turn, session, text)``
     binds the per-turn environment of the project's tools in the turn's task), ``around`` (WP13-7:
     ``(turn, session, context)`` → an async context manager the loop runs inside; it may raise ``TurnRefused``).
-    ``limits``: settings overrides per mode (``agentic/limits.py``)."""
+    ``limits``: settings overrides per mode (``agentic/limits.py``). v1.4: ``key_guard`` (default on) chains
+    ``keyguard.KeyGuard`` after ``guard``."""
 
     def __init__(self, store: AgentSessionStore, resolve: Resolver, spend: Any = None, *,
                  limits: dict[str, dict[str, Any]] | None = None, concurrency: int = L.GLOBAL_CONCURRENCY,
@@ -561,7 +607,9 @@ class TurnHub:
                  tool_env: Callable[[Turn, dict[str, Any], str], None] | None = None,
                  around: Around | None = None,
                  clock: Callable[[], float] = time.monotonic,
-                 vet_wait_s: float = 2.0, watch_s: float = 0.25) -> None:
+                 vet_wait_s: float = 2.0, watch_s: float = 0.25, key_guard: bool = True) -> None:
+        from .keyguard import KeyGuard
+
         self.store = store
         self.resolve = resolve
         self.spend = spend
@@ -569,7 +617,8 @@ class TurnHub:
         self.concurrency = max(1, int(concurrency))
         self.ask_wait_s = ask_wait_s
         self.keep_s = keep_s
-        self.guard = guard
+        # v1.4 (§6.3): the guard chain; the hook's guard (the lesson's poll_leak) first, then the pending card answers
+        self.guard: Guard | None = KeyGuard(store, guard) if key_guard else guard
         self.vet = vet
         self.memory_of = memory_of
         self.memory_reader = memory_reader
@@ -617,12 +666,19 @@ class TurnHub:
         if session is None:
             raise TurnError(404, "no_session")
         quiz = body.quiz.model_dump(mode="json") if body.quiz is not None else None
+        practice = body.practice
         text = (body.text or "").strip() or (str(quiz.get("answer") or "").strip() if quiz else "")
+        if practice is not None:
+            from .practice import user_text
+
+            text = user_text(practice, text)
         if not text and quiz is None:
             raise TurnError(400, "empty")
         running = self.running.get(session_id)
         if running is not None and running in self.turns and not self.turns[running].events.done:
             turn = self.turns[running]
+            if practice is not None or body.followup or session.get("mode") == "practice":
+                raise TurnError(409, "busy")  # v1.4: one set or follow-up at a time (§4.2)
             msg = self.store.add_user(session_id, text, turn.turn_id)
             if turn.reply_future is not None and not turn.reply_future.done():
                 self.reply(session_id, turn.turn_id, AskReply(text=text[:4000]))  # the waiting card's answer
@@ -630,7 +686,13 @@ class TurnHub:
                 turn.inbox.append({"command_id": str(msg["id"]) if msg else uuid.uuid4().hex[:8], "content": text})
             return "queued", turn
         turn_id = "t" + uuid.uuid4().hex[:12]
-        msg = self.store.add_user(session_id, text, turn_id)
+        if practice is not None:
+            msg = self._add_user(session_id, "practice_req", text, {"turn_id": turn_id,
+                                                                    "practice": practice.model_dump(mode="json")})
+        elif body.followup:
+            msg = self._add_user(session_id, "chat", text, {"turn_id": turn_id, "followup": body.followup})
+        else:
+            msg = self.store.add_user(session_id, text, turn_id)
         title = session.get("title")
         if session.get("mode") and title in DEFAULT_TITLES.values():
             from ..sessions.store import title_from_text
@@ -641,12 +703,26 @@ class TurnHub:
             extra["quiz_reply"] = quiz
         if body.stage is not None:
             extra["mastery_session_mode"] = body.stage
+        if practice is not None:
+            extra["practice"] = practice.model_dump(mode="json")
+        if body.followup:
+            extra["followup"] = body.followup
         return "started", self._launch(session, turn_id, text, msg["id"] if msg else None, extra)
+
+    def _add_user(self, session_id: str, kind: str, text: str, extra: dict[str, Any]) -> dict[str, Any] | None:
+        """v1.4: the student's ``practice_req`` (the form's request) or a ``chat`` message asking about a card."""
+        import json
+
+        from .session_store import clean_extra
+
+        return self.store.sessions.add_message(session_id, "user", kind, text,
+                                               extra_json=json.dumps(clean_extra(extra), ensure_ascii=False,
+                                                                     separators=(",", ":")))
 
     def _launch(self, session: dict[str, Any], turn_id: str, text: str, user_id: int | None,
                 extra: dict[str, Any]) -> Turn:
         session_id = session["id"]
-        mode = session.get("mode") if session.get("mode") in ("chat", "mastery") else "chat"
+        mode = session.get("mode") if session.get("mode") in MODES else "chat"
         self.store.begin_turn(session_id, turn_id, user_id)
         turn = Turn(turn_id=turn_id, session_id=session_id, mode=mode, user_message_id=user_id,
                     limits=L.limits_for(mode, self.limits))
@@ -725,8 +801,11 @@ class TurnHub:
     # ---------------------------------------------------------------- the task
 
     async def _run(self, turn: Turn, session: dict[str, Any], text: str, extra: dict[str, Any]) -> None:
+        from .practice import bind_host
+
         run = _TurnRun(self, turn, session)
         reason = "end"
+        bind_host(run)  # v1.4: the chat tool practice_questions streams its cards into this turn
         if self.tool_env is not None:  # WP13-6: bound in this task, so the loop, the guard and the vet hook see it
             try:
                 self.tool_env(turn, session, text)
@@ -758,6 +837,9 @@ class TurnHub:
                 if finish:
                     return "end"
                 extra = {**extra, **more}
+        if turn.mode == "practice" and "quiz_reply" in extra and not extra.get("followup"):
+            # v1.4: an answer the grader did not take (a question about the card): a follow-up about it
+            extra = {**extra, "followup": str((extra["quiz_reply"] or {}).get("question_id") or "")}
         target = self.resolve("answerer")
         if target is None:
             return "no_model"
@@ -781,11 +863,11 @@ class TurnHub:
             if turn.cancelled:
                 return "cut"
             turn.inner = asyncio.create_task(run.drive(text, extra))
-            limit = turn.limits.seconds + turn.limits.grace_s
             while True:
                 done, _ = await asyncio.wait({turn.inner}, timeout=self.watch_s)
                 if done:
                     break
+                limit = turn.limits.seconds + turn.limits.grace_s  # read each time: a tool may extend it (v1.4)
                 if run.elapsed() > limit and not turn.inner.done():
                     turn.timed_out = True
                     turn.budget_hit = True
@@ -796,6 +878,8 @@ class TurnHub:
                 return "budget" if turn.timed_out and not turn.cancelled else "cut"
         if turn.ask_timed_out:
             return "timeout"
+        if turn.error is not None:  # v1.4: a practice set that came to nothing (its reason code)
+            return "error"
         return "budget" if turn.budget_hit else "end"
 
     async def _finish(self, run: _TurnRun, reason: str) -> None:
@@ -828,7 +912,8 @@ class TurnHub:
             try:
                 from .services.prompt import get_prompt_manager
 
-                digest = get_prompt_manager().digest("mastery_loop" if turn.mode == "mastery" else "agentic_chat")
+                pack = {"mastery": "mastery_loop", "practice": "question_pipeline"}.get(turn.mode, "agentic_chat")
+                digest = get_prompt_manager().digest(pack)
                 if digest:
                     usage["prompt"] = {"file": digest[0], "sha16": digest[1]}
             except Exception:  # noqa: BLE001 - the digest is a record, not a requirement
@@ -863,4 +948,5 @@ class TurnHub:
                         task.cancel()
 
 
-__all__ = ["CAP_TEXT", "ModelTarget", "Turn", "TurnError", "TurnHub", "TurnRefused", "hub_resolver"]
+__all__ = ["CAP_TEXT", "MODES", "ModelTarget", "Turn", "TurnError", "TurnHub", "TurnRefused", "hub_resolver",
+           "is_practice"]

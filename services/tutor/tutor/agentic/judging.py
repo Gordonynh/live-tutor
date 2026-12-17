@@ -16,6 +16,10 @@
   a model call (choice, value) and the card shows the result; open answers go to the ``task`` model once and are
   marked 「模型判分」. Graded check answers that were decided by code become learner evidence
   (``agentic/evidence.py``); model-graded ones never do.
+* v1.4 (docs/V14-ARCH.md §4.3, §5.3; WP14-3a): the same grader takes ``practice`` cards (a question of a practice
+  set, keyed in ``secret_json`` by the practice turn): choice and true / false by letter, value answers by the judge,
+  open ones by the ``task`` model once (「模型判分」, no evidence). Code-graded practice answers become evidence with
+  origin ``practice`` (they never move a guided-learning gate).
 
 Nothing here logs an answer, an expected answer or a question.
 """
@@ -265,9 +269,18 @@ class CheckGrader:
                  record: Callable[..., None] | None = None) -> None:
         self.store, self.aux, self.record = store, aux, record
 
+    CARD_KINDS = ("check", "practice")
+
+    def find(self, session_id: str, qid: str) -> tuple[int, dict[str, Any]] | None:
+        for kind in self.CARD_KINDS:
+            found = self.store.find_card(session_id, kind, "question_id", qid)
+            if found is not None:
+                return found
+        return None
+
     async def __call__(self, session: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any] | None:
         qid = str(reply.get("question_id") or "")
-        found = self.store.find_card(session["id"], "check", "question_id", qid) if qid else None
+        found = self.find(session["id"], qid) if qid else None
         if found is None:
             return None  # a guided-learning quiz: mastery_grade grades it in the loop
         message_id, extra = found
@@ -310,7 +323,7 @@ class CheckGrader:
                     self.record(session, card, secret, outcome)
                 except Exception as exc:  # noqa: BLE001 - evidence is an extra
                     log.info("check evidence not written (%s)", type(exc).__name__)
-        log.info("check %s graded (%s by %s)", qid, outcome, grader)
+        log.info("%s %s graded (%s by %s)", card.get("kind") or "check", qid, outcome, grader)
         out: dict[str, Any] = {"finish": True, "say": say or None}
         if outcome != "unclear":
             out["card"] = (message_id, card)

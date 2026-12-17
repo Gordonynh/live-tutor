@@ -28,7 +28,7 @@ from ..sessions.store import SessionStore
 log = logging.getLogger("tutor.agentic")
 
 CARD_KINDS = {"quiz": "quiz", "check": "check", "offer": "offer", "handoff": "handoff", "ask": "asku",
-              "lesson": "lesson"}
+              "lesson": "lesson", "practice": "practice", "practice_set": "practice_set"}  # v1.4: practice cards
 FINISHED = ("end", "cut", "budget", "cap", "no_model", "timeout", "error")
 
 
