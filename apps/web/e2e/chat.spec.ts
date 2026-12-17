@@ -8,8 +8,8 @@
 // The p01 text replays its fixture (no model call). The tutor prepares it in well under a second, so the test holds the
 // first session at 'preparing' in the session API answers until it lets it go; everything else is the real API. The
 // sessions made here are deleted at the end (the tutor's real data/sessions.db is used).
-import { expect, test, type Page, type Route } from '@playwright/test';
-import type { ChatSession, LessonState } from '@lt/contracts';
+import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import type { ChatSession, Learner, LessonState } from '@lt/contracts';
 import type { Player } from '@lt/board-runtime';
 import { dropSessions, remember } from './chat';
 
@@ -28,7 +28,22 @@ test.beforeEach(async ({ page, request }) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 });
-test.afterEach(({ request }) => dropSessions(request));
+test.afterEach(async ({ page, request }) => {
+  await dropSessions(request);
+  // 「先读一遍题目」 lives in the default learner's server prefs too (learner/prefs.ts): put them back, or the next run's
+  // first test starts at b0. The page goes first, so no debounced prefs push lands after the restore.
+  await page.close();
+  if (learner) await request.patch(`/api/learners/${learner.id}`, { data: { prefs: learner.prefs ?? {} } });
+  learner = null;
+});
+
+let learner: Learner | null = null;
+/** Sets read_first in the default learner's server prefs (the page writes the server copy to its keys at start). */
+async function readFirstOnServer(request: APIRequestContext, on: boolean | null): Promise<void> {
+  const list = await request.get('/api/learners').then((r) => (r.ok() ? (r.json() as Promise<Learner[]>) : []), () => [] as Learner[]);
+  learner = list.find((l) => l.default) ?? null;
+  if (learner) await request.patch(`/api/learners/${learner.id}`, { data: { prefs: { ...(learner.prefs ?? {}), read_first: on } } });
+}
 
 /** Holds the sessions created while `holding` at 'preparing' in every session API answer, until released. */
 async function holdSessions(page: Page): Promise<{ held: Set<string>; stop: () => void }> {
@@ -79,6 +94,7 @@ async function send(page: Page, text: string): Promise<string> {
 
 test('send a problem → 备课中 → a second session meanwhile → the first becomes ready → open → the lesson panel plays', async ({ page, request }) => {
   test.setTimeout(90_000);
+  await readFirstOnServer(request, null);
   await page.addInitScript(() => localStorage.removeItem('lt.pref.readFirst'));
   const hold = await holdSessions(page);
   await withReadingStanza(page);
@@ -190,7 +206,8 @@ test('send a problem → 备课中 → a second session meanwhile → the first 
   expect(errors).toEqual([]);
 });
 
-test('先读一遍题目 on: the lesson panel starts at the reading stanza', async ({ page }) => {
+test('先读一遍题目 on: the lesson panel starts at the reading stanza', async ({ page, request }) => {
+  await readFirstOnServer(request, true);
   await page.addInitScript(() => localStorage.setItem('lt.pref.readFirst', '1'));
   await withReadingStanza(page);
   const made = (await (await page.request.post('/api/sessions', { data: { lesson_id: 'p01' } })).json()) as ChatSession;

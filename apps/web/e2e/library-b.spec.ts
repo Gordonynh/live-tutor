@@ -92,6 +92,7 @@ const made = new Set<string>();
 let chosen: Sample | string = 'not picked';
 let errors: string[] = [];
 let queueBefore: QueueState | null = null;
+const batches: string[] = []; // prep batches queued here, cancelled afterwards (a failed run leaves none queued)
 
 /** Imports files through the API (each PDF a paper), waits until done, returns the paper ids; duplicates are removed first. */
 async function importViaApi(request: APIRequestContext, files: string[]): Promise<string[]> {
@@ -131,6 +132,7 @@ test.beforeEach(async ({ page, request }) => {
   page.on('pageerror', (e) => errors.push(String(e)));
 });
 test.afterEach(async ({ request }) => {
+  for (const b of batches.splice(0)) await request.post('/api/library/queue/cancel', { data: { batch_id: b } });
   // the queue as it was: not paused, the same concurrency
   if (queueBefore) await request.patch('/api/library/queue', { data: { paused: !!queueBefore.paused, concurrency: queueBefore.concurrency ?? 2 } });
   for (const pid of made) await request.delete(`/api/library/papers/${pid}`);
@@ -147,11 +149,20 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
   // the sample papers are mathematics; say so in case the guesser did not
   for (const pid of [text!, scan!]) await request.patch(`/api/library/papers/${pid}`, { data: { subject: 'math' } });
 
+  // A chat lesson an earlier test asked for without a model (C below, v04-flow's first test) stays parked in the queue
+  // (model_not_configured) and pauses it again whenever it is resumed (library/queue.py §6.3): count it, and resume
+  // until this batch is through.
+  const before = ((await (await request.get('/api/library/queue')).json()) as QueueState).jobs ?? [];
+  // batch jobs whose paper an earlier, failed run deleted have no question any more: cancel those batches
+  for (const b of new Set(before.filter((j) => j.question_id == null && j.batch_id).map((j) => j.batch_id!))) {
+    await request.post('/api/library/queue/cancel', { data: { batch_id: b } });
+  }
+  const strays = before.filter((j) => j.question_id == null && !j.batch_id && j.state === 'queued').length;
   await page.goto(HOME);
-  // the queue bar is there even when idle; pause it first, so the batch below waits in the queue
+  // the queue bar is there even when idle; pause it first (unless it is paused already), so the batch below waits
   const bar = page.getByTestId('queue-bar');
   await expect(bar).toBeVisible();
-  await page.getByTestId('queue-toggle').click();
+  if ((await bar.getAttribute('data-paused')) !== '1') await page.getByTestId('queue-toggle').click();
   await expect(bar).toHaveAttribute('data-paused', '1');
 
   // ---- search: the hit is marked, the address carries the query
@@ -186,11 +197,19 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
   await expect(page.getByTestId('sel-count')).toHaveText('已选 5 题');
 
   // ---- the bar's estimate and the dialog's numbers are the server's
-  const est = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/library/prep/estimate') && (r.request().postDataJSON() as { question_ids?: number[] }).question_ids?.length === 5);
+  const estimated = () => page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/library/prep/estimate') && (r.request().postDataJSON() as { question_ids?: number[] }).question_ids?.length === 5);
+  const est = estimated();
   await expect(page.getByTestId('sel-prep')).toContainText(/备课 \d+ 道/, { timeout: 10_000 });
-  const estimate = (await (await est).json()) as PrepEstimate;
+  const barEstimate = (await (await est).json()) as PrepEstimate;
+  expect(barEstimate.selected).toBe(5);
+  // A rerun on the same data dir re-imports the same papers, whose questions already have the earlier run's lessons
+  // (「备课 0 道（都已备好或在队列里）」): 重新备课 then, which sends them through the same dialog and queue.
+  const redo = barEstimate.to_prep === 0;
+  const dialogEst = estimated();
+  await page.getByTestId(redo ? 'sel-redo' : 'sel-prep').click();
+  const estimate = (await (await dialogEst).json()) as PrepEstimate;
   expect(estimate.selected).toBe(5);
-  await page.getByTestId('sel-prep').click();
+  if (!redo) expect(estimate.to_prep).toBe(barEstimate.to_prep);
   const dialog = page.getByTestId('prep-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('est-selected')).toHaveText('5 道');
@@ -202,6 +221,7 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
   const queued = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/library/prep');
   await page.getByTestId('prep-confirm').click();
   const out = (await (await queued).json()) as { queued: number; batch_id: string | null; cap: { amount: number } | null };
+  if (out.batch_id) batches.push(out.batch_id);
   expect(out.queued).toBe(estimate.to_prep);
   expect(out.cap?.amount).toBeCloseTo(estimate.cap.amount, 6);
   await expect(dialog).toHaveCount(0);
@@ -219,9 +239,23 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
 
   // ---- resume: every selected question becomes 可以听
   await page.getByTestId('queue-toggle').click();
-  await expect(bar).toHaveAttribute('data-paused', '0');
-  for (const id of ids) await expect(page.locator(`[data-testid=question-row][data-question="${id}"]`)).toHaveAttribute('data-prep', 'ready', { timeout: 240_000 });
-  await expect(page.getByTestId('queue-counts')).toHaveText('备课中 0 · 排队 0', { timeout: 30_000 });
+  if (!strays) await expect(bar).toHaveAttribute('data-paused', '0');
+  const resumeOverStrays = async (): Promise<void> => {
+    const q = (await (await request.get('/api/library/queue')).json()) as QueueState;
+    if (strays && q.paused && (q.pause_reason === 'model_not_configured' || q.pause_reason === 'model_auth')) await request.patch('/api/library/queue', { data: { paused: false } });
+  };
+  await expect
+    .poll(
+      async () => {
+        await resumeOverStrays();
+        const live = ((await (await request.get('/api/library/queue')).json()) as QueueState).jobs?.filter((j) => j.batch_id === out.batch_id) ?? [];
+        const states = await Promise.all(ids.map((id) => page.locator(`[data-testid=question-row][data-question="${id}"]`).getAttribute('data-prep')));
+        return live.length === 0 && states.every((x) => x === 'ready');
+      },
+      { timeout: 240_000, intervals: [1000] },
+    )
+    .toBe(true);
+  await expect(page.getByTestId('queue-counts')).toHaveText(new RegExp(`备课中 0 · 排队 ${strays}$`), { timeout: 30_000 });
 
   // ---- the details drawer: a topic, the difficulty, the similar questions
   const row = rows(page).first();
