@@ -242,6 +242,54 @@ paths with `deeptutor.` renamed to `tutor.agentic.`; each file's header names it
 | `apps/web/src/agent/askUser.ts` | `web/lib/ask-user-state.ts` | the pending-pause rule (unanswered ask card of this turn; question cards never count) and the two not-delivered sentences (in Chinese); draft helpers ours |
 | `apps/web/src/agent/askUser.test.ts` | `web/tests/ask-user-state.test.ts` | the pending / resolved / other-turn / question-card cases, rewritten for vitest |
 
+### WP13-3 Guided learning (v1.3)
+
+DeepTutor's guided learning (1.6.15: `deeptutor/learning`, `deeptutor/capabilities/mastery`, the mastery tools and
+their two zh prompt packs), ported into `services/tutor/tutor/agentic/` under the same relative paths with
+`deeptutor.` renamed to `tutor.agentic.`; storage moved onto the `mastery_*` tables of `data/learner.db`. Each file's
+header names its source and changes. `learning/seams.py`, `tests/agentic/mastery/conftest.py`, `mastery_fakes.py` and
+`test_wp13_3_acceptance.py` are live-tutor's own. Topic materials, topic generation from sources, visual practice,
+source lessons (`mastery_prepare_lesson`), reading records and the v2 JSON migration are not copied.
+
+| live-tutor file | DeepTutor source | What was changed |
+|---|---|---|
+| `services/tutor/tutor/agentic/learning/__init__.py` | `deeptutor/learning/__init__.py` | Reading-record models removed (no reading); otherwise copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/assessment.py` | `deeptutor/learning/assessment.py` `deeptutor/core/assessment.py` | The assessment values of core/assessment.py inlined; record_assessment hands the record to the assessment sink (learning/seams.py, WP13-6: our learner evidence) instead of upstream's question notebook; cross-surface linked retention and its reconciliation removed (v1.3: lesson checks do not move path gates, docs/V13-ARCH.md §5.3). |
+| `services/tutor/tutor/agentic/learning/event_hub.py` | `deeptutor/learning/event_hub.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/grading.py` | `deeptutor/learning/grading.py` | Copied; the value-answer judge hook added (the seam where WP13-6 installs live/judge.py, docs/V13-ARCH.md §6.3). |
+| `services/tutor/tutor/agentic/learning/identity.py` | `deeptutor/learning/identity.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/lesson_evidence.py` | `deeptutor/learning/lesson_evidence.py` | Replaces the PDF-page lesson preparation with a shim: no topic sources exist in live-tutor, so every objective's source scope is empty; objective_fingerprint and _json_response copied; preparation, page images and source packets raise LessonUnavailable. |
+| `services/tutor/tutor/agentic/learning/mastery.py` | `deeptutor/learning/mastery.py` | Re-exports tutor.learner.mastery, which is the same file copied in v1.0 (docs/V13-ARCH.md §3.2), so there is one copy of the scoring policy. |
+| `services/tutor/tutor/agentic/learning/models.py` | `deeptutor/learning/models.py` | Reading-record models removed; notion / remark renames (name table); TopicMetadata gains topic_id and rule_tags, PendingQuestion gains verify and answer_check (docs/V13-ARCH.md §4.3, §6.3). |
+| `services/tutor/tutor/agentic/learning/navigation.py` | `deeptutor/learning/navigation.py` | Session summaries read through the session-store seam (learning/seams.py); notion / outranks renames (name table). |
+| `services/tutor/tutor/agentic/learning/objective_relations.py` | `deeptutor/learning/objective_relations.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/outline_revision.py` | `deeptutor/learning/outline_revision.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/pending.py` | `deeptutor/learning/pending.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/learning/policy.py` | `deeptutor/learning/policy.py` | Import prefix renamed; name-table renames (notion for the knowledge type, remark). |
+| `services/tutor/tutor/agentic/learning/prompts.py` | `deeptutor/learning/prompts.py` | The pack is agentic/prompts/zh/learning.v1.yaml, read through the prompt manager (one zh pack for every language); the notebook prompts removed (no notebooks); the topic prompt takes library example questions instead of learning sources (docs/V13-ARCH.md §4.7). |
+| `services/tutor/tutor/agentic/learning/question_card.py` | `deeptutor/learning/question_card.py` | Import prefix renamed; the card says whether the answer key was checked, the grade result who graded (docs/V13-ARCH.md §6.3). |
+| `services/tutor/tutor/agentic/learning/scheduler.py` | `deeptutor/learning/scheduler.py` | Import prefix renamed; notion for the knowledge type (name table). |
+| `services/tutor/tutor/agentic/learning/semantic_assessment.py` | `deeptutor/learning/semantic_assessment.py` | exact_verdict asks the value-answer judge (grading.judge_value, WP13-6) before the model; receipts say who graded (rule / kernel / model); the model call goes through the auxiliary-model seam (task role); no source pages or images. |
+| `services/tutor/tutor/agentic/learning/service.py` | `deeptutor/learning/service.py` | Source-page presentation (present_sources) removed; the lesson-evidence and visual-practice branches stay and resolve against the shims (no sources, no visual tasks). |
+| `services/tutor/tutor/agentic/learning/storage.py` | `deeptutor/learning/storage.py` | The per-workspace mastery.sqlite3 is replaced by the mastery_* tables of data/learner.db (migration 0002_mastery.sql), every row scoped by learner_id; compare-and-swap, leases, membership and the evidence projection kept; legacy JSON import, topic sources and reading records removed. |
+| `services/tutor/tutor/agentic/learning/teaching.py` | `deeptutor/learning/teaching.py` | Import prefix renamed; name-table renames (remark for the trailing hint field, notion). |
+| `services/tutor/tutor/agentic/learning/topic_naming.py` | `deeptutor/learning/topic_naming.py` | The naming call goes through the auxiliary-model seam (task role, request name agent_aux); the language defaults to zh instead of the interface setting. |
+| `services/tutor/tutor/agentic/learning/visual_practice.py` | `deeptutor/learning/visual_practice.py` | Replaces source-bound visual practice with a shim: visual_hint_count and public_visual copied; everything that reads source images raises ValueError. |
+| `services/tutor/tutor/agentic/prompts/zh/learning.v1.yaml` | `deeptutor/learning/prompts/zh.yaml` | Notebook prompts removed (no notebooks); the topic prompt drafts a route from a library topic and its example questions instead of learning sources (docs/V13-ARCH.md §4.7); the knowledge type named for understanding is `notion` (name table); default_module_name moved to the top level. |
+| `services/tutor/tests/agentic/mastery/test_assessment.py` | `deeptutor/learning/tests/test_assessment.py` | Notebook-persistence and linked-retention tests replaced by tests of the assessment-sink hand-off. |
+| `services/tutor/tests/agentic/mastery/test_event_hub.py` | `deeptutor/learning/tests/test_event_hub.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_grading.py` | `deeptutor/learning/tests/test_grading.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_guided_mastery_updates.py` | `deeptutor/learning/tests/test_guided_mastery_updates.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_models.py` | `deeptutor/learning/tests/test_models.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_objective_relations.py` | `deeptutor/learning/tests/test_objective_relations.py` | The append test resolves prerequisite refs only (no topic sources stored). |
+| `services/tutor/tests/agentic/mastery/test_policy.py` | `deeptutor/learning/tests/test_policy.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_prompt_language_fallback.py` | `deeptutor/learning/tests/test_prompt_language_fallback.py` | Rewritten for the zh-only pack: every language lands on it; the notebook prompt tests became topic-prompt tests. |
+| `services/tutor/tests/agentic/mastery/test_read_snapshots.py` | `deeptutor/learning/tests/test_read_snapshots.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_scheduler.py` | `deeptutor/learning/tests/test_scheduler.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_service_replace_merge.py` | `deeptutor/learning/tests/test_service_replace_merge.py` | Import prefix renamed; name-table renames (notion, remark); each test gets its own learner.db through the conftest. |
+| `services/tutor/tests/agentic/mastery/test_storage.py` | `deeptutor/learning/tests/test_storage.py` | Legacy JSON import, reading records and atomic-write tests cut; topic tests assert sources are not kept and topic_id / rule_tags are. |
+| `services/tutor/tests/agentic/mastery/test_topic_naming.py` | `deeptutor/learning/tests/test_topic_naming.py` | The failing model call goes through the auxiliary-model seam. |
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
