@@ -117,7 +117,8 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
         conn_id, _, model = (label or "").partition(":")
         return hub.model_price(conn_id, model) if model else None
 
-    queue = PrepQueue(library, runner, Spend(library.db, current_price=hub.writer_price, price_of=price_of))
+    prep_spend = Spend(library.db, current_price=hub.writer_price, price_of=price_of)  # v1.3: start_lesson reads its cap
+    queue = PrepQueue(library, runner, prep_spend)
     queue.attach()
     library.queue = queue
     app.state.queue = queue
@@ -144,13 +145,33 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt, on_close=clips.drop, learner_sink=sink))
     # v1.3 (docs/V13-ARCH.md §4.2, §4.4; WP13-5): agent turns, /api/sessions/{sid}/turns*; spend goes to the
     # library ledger's chat / mastery scopes under the tutoring cap
+    from .agentic import judging
+    from .agentic.api.lessons import build_lesson_router
     from .agentic.api.turns import build_turn_router
+    from .agentic.evidence import AgentEvidence
+    from .agentic.learning.seams import set_assessment_sink
     from .agentic.session_store import AgentSessionStore
+    from .agentic.tools.start_lesson import AgentDeps, env_factory
     from .agentic.turns import TurnHub, hub_resolver
+    from .agentic.vetmarks import LeakGuard, VetMarker
 
-    turns = TurnHub(AgentSessionStore(sessions), hub_resolver(hub), Spend(library.db))
+    # v1.3 (WP13-6): the project's tools and guards (start_lesson / library_questions / check_question, vet marks,
+    # the leak guard, deterministic grading, evidence, the <learner> and <lesson> blocks)
+    agent_store, agent_spend, resolve = AgentSessionStore(sessions), Spend(library.db), hub_resolver(hub)
+    agent_deps = AgentDeps(sessions=sessions, agent=agent_store, lessons=store, runner=runner, spend=prep_spend,
+                           library=library, learners=learners)
+    leak_guard = LeakGuard(store, learners)
+    agent_evidence = AgentEvidence(learners, sessions, store, leak_guard)
+    judging.install()
+    set_assessment_sink(agent_evidence.assessment_sink)
+    turns = TurnHub(agent_store, resolve, agent_spend, guard=leak_guard, vet=VetMarker(store),
+                    memory_of=agent_evidence.memory_of, memory_reader=agent_evidence.memory_reader,
+                    quiz_grader=judging.CheckGrader(agent_store, aux=judging.task_model(resolve, agent_spend),
+                                                    record=agent_evidence.record_check),
+                    tool_env=env_factory(agent_deps))
     app.state.turns = turns
     app.include_router(build_turn_router(turns))
+    app.include_router(build_lesson_router(agent_deps))  # /api/sessions/{sid}/lessons, …/offers/{mid}/dismiss
     app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
     app.include_router(build_voice_router(hub, clips))  # /api/settings/voice*, /api/sessions/{sid}/audio (v0.4)
     # v0.8 (WP8-G): /api/settings/pictures (the switch, default off) and /api/lessons/{id}/pics/{name}

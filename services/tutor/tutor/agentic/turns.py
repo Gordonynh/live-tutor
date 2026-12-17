@@ -271,6 +271,15 @@ class _TurnRun:
         self.emit("card", message_id=message_id, card=card)
         return message_id
 
+    def replace_card(self, message_id: int, card: dict[str, Any]) -> None:
+        """WP13-6: a card graded outside the loop (a check answer): stored and re-sent in place."""
+        extra = self.store.message_extra(message_id) or {}
+        fixed = safe_card(card)
+        if fixed is None:
+            return
+        self.store.update_message(message_id, extra={**extra, "card": fixed})
+        self.emit("card", message_id=message_id, card=fixed)
+
     def grade_card(self, grade: dict[str, Any]) -> None:
         """A ``mastery_grade`` result: the quiz card that asked the question shows it (stored and re-sent)."""
         result = grade_result(grade)
@@ -502,14 +511,19 @@ class TurnHub:
     ``spend``: the ledger (None: nothing recorded, no cap). Hooks (WP13-6 and later): ``guard`` (a paragraph →
     the paragraph to send, e.g. the leak check), ``vet`` (a paragraph → vet marks), ``memory_of`` (the session → the
     ``<learner>`` block), ``memory_reader`` (``read_memory``), ``quiz_grader`` (a card answer → metadata for the
-    turn). ``limits``: settings overrides per mode (``agentic/limits.py``)."""
+    turn; WP13-6: it may also return ``card`` = ``(message id, card)`` to store and re-send, ``say`` = a fixed
+    paragraph, and ``finish`` = end the turn without a model call), ``tool_env`` (WP13-6: ``(turn, session, text)``
+    binds the per-turn environment of the project's tools in the turn's task). ``limits``: settings overrides per
+    mode (``agentic/limits.py``)."""
 
     def __init__(self, store: AgentSessionStore, resolve: Resolver, spend: Any = None, *,
                  limits: dict[str, dict[str, Any]] | None = None, concurrency: int = L.GLOBAL_CONCURRENCY,
                  ask_wait_s: float = L.ASK_WAIT_S, keep_s: float = L.EVENTS_KEEP_S, guard: Guard | None = None,
                  vet: Vet | None = None, memory_of: Callable[[dict[str, Any]], str] | None = None,
                  memory_reader: Callable[[dict[str, Any]], str] | None = None,
-                 quiz_grader: QuizGrader | None = None, clock: Callable[[], float] = time.monotonic,
+                 quiz_grader: QuizGrader | None = None,
+                 tool_env: Callable[[Turn, dict[str, Any], str], None] | None = None,
+                 clock: Callable[[], float] = time.monotonic,
                  vet_wait_s: float = 2.0, watch_s: float = 0.25) -> None:
         self.store = store
         self.resolve = resolve
@@ -523,6 +537,7 @@ class TurnHub:
         self.memory_of = memory_of
         self.memory_reader = memory_reader
         self.quiz_grader = quiz_grader
+        self.tool_env = tool_env
         self.clock = clock
         self.vet_wait_s = vet_wait_s
         self.watch_s = watch_s
@@ -674,6 +689,11 @@ class TurnHub:
     async def _run(self, turn: Turn, session: dict[str, Any], text: str, extra: dict[str, Any]) -> None:
         run = _TurnRun(self, turn, session)
         reason = "end"
+        if self.tool_env is not None:  # WP13-6: bound in this task, so the loop, the guard and the vet hook see it
+            try:
+                self.tool_env(turn, session, text)
+            except Exception as exc:  # noqa: BLE001 - the tools then refuse politely
+                log.warning("turn %s: tool environment not bound (%s)", turn.turn_id, type(exc).__name__)
         try:
             reason = await self._prepare_and_drive(run, text, extra)
         except asyncio.CancelledError:
@@ -687,6 +707,19 @@ class TurnHub:
 
     async def _prepare_and_drive(self, run: _TurnRun, text: str, extra: dict[str, Any]) -> str:
         turn = run.turn
+        if self.quiz_grader is not None and "quiz_reply" in extra:
+            # WP13-6: a check answer is graded by code before any model is needed (§8.1: 0 calls)
+            more = await self.quiz_grader(run.session, extra["quiz_reply"])
+            if isinstance(more, dict):
+                more = dict(more)
+                card, say, finish = more.pop("card", None), more.pop("say", None), more.pop("finish", False)
+                if isinstance(card, tuple) and len(card) == 2:
+                    run.replace_card(card[0], card[1])
+                if isinstance(say, str) and say:
+                    run.release(say)
+                if finish:
+                    return "end"
+                extra = {**extra, **more}
         target = self.resolve("answerer")
         if target is None:
             return "no_model"
@@ -701,10 +734,6 @@ class TurnHub:
             if over:
                 run.release(CAP_TEXT)
                 return "cap"
-        if self.quiz_grader is not None and "quiz_reply" in extra:
-            more = await self.quiz_grader(run.session, extra["quiz_reply"])
-            if isinstance(more, dict):
-                extra = {**extra, **more}
         async with self.slots():
             turn.started = self.clock()
             if turn.cancelled:
