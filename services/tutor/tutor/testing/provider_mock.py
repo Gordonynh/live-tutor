@@ -61,6 +61,8 @@ v0.9c adds ``paper_split``, ``paper_split_bad`` and ``paper_tag`` (``tutor.testi
 a paper page and topic tagging), routed by their prompts' fixed phrases.
 v1.3 adds ``agent`` (``tutor.testing.scenarios_v13``): scripted tool-call rounds for the chat loop, chosen by fixed
 trigger phrases in the student's message (``apps/web/e2e/v13-agent.spec.ts`` wants ``cube,series,live_draw,agent``).
+v1.4 adds ``practice`` (``tutor.testing.scenarios_v14``): the question pipeline's requests by their fixed phrases, served
+together with ``agent`` (``apps/web/e2e/v14-practice.spec.ts`` wants ``cube,series,live_draw,agent,practice``).
 
 v1.3 (WP13-1) tool calls on both protocols. ``cfg.agent`` (a ``tutor.testing.agent_script.AgentScript``, or
 ``POST /_mock/agent {"rounds": [...]}``; ``{}`` clears it) answers chat requests with scripted rounds: text, tool
@@ -540,8 +542,11 @@ def make_app(cfg: MockConfig) -> FastAPI:
         drawing in live answers asserts that a page without ``caps.draw`` is still asked with live@v3).
         V13-FIX1: also ``model`` and ``step``, the prep step a request belongs to (``prep_step``: analyze, fig, scheme,
         dual, stanza, qa, review, script; None for anything else), so a browser test can count a lesson's calls per
-        step instead of hard-coding a total."""
+        step instead of hard-coding a total.
+        V14-5: also ``practice``, the question pipeline's stage of the request (``scenarios_v14.practice_info``:
+        explore, plan, question, repair, followup with whether the card's key was in it; None otherwise)."""
         from .scenarios_v11 import messages
+        from .scenarios_v14 import practice_info
 
         out = []
         for e in cfg.log:
@@ -551,7 +556,8 @@ def make_app(cfg: MockConfig) -> FastAPI:
             system, turns = messages(body)
             m = re.search(r"（([a-z_]+@v\d+)）", system)
             out.append({"path": e["path"], "prompt": m.group(1) if m else None, "messages": len(turns),
-                        "model": body.get("model"), "step": prep_step(json.dumps(body, ensure_ascii=False))})
+                        "model": body.get("model"), "step": prep_step(json.dumps(body, ensure_ascii=False)),
+                        "practice": practice_info(body)})
         return out
 
     # ------------------------------------------------------------------ Anthropic
@@ -1126,10 +1132,13 @@ def main() -> None:
     from .scenarios_v09 import register as register_v09
     from .scenarios_v11 import register as register_v11
     from .scenarios_v13 import register as register_v13
+    from .scenarios_v14 import chain
+    from .scenarios_v14 import register as register_v14
 
     register_v09(SCENARIOS)  # v0.9c: paper_split, paper_split_bad, paper_tag (split@v1 / tag@v1, library.assist)
     register_v11(SCENARIOS)  # v1.1: live_draw (drawing in live answers on p01, apps/web/e2e/v11-draw.spec.ts)
     register_v13(SCENARIOS)  # v1.3: agent (scripted tool-call rounds of the chat loop, apps/web/e2e/v13-agent.spec.ts)
+    register_v14(SCENARIOS)  # v1.4: practice (the question pipeline's requests, apps/web/e2e/v14-practice.spec.ts)
 
     ap.add_argument("--scenario", metavar="NAME[,NAME…]",
                     help="scripted model answers and STT transcript (tutor.testing.scenarios): one of "
@@ -1149,9 +1158,9 @@ def main() -> None:
         cfg.reply = first["reply"] if len(names) == 1 else combined(names)
         cfg.heard, cfg.scenario, cfg.scenarios = first["heard"], names[0], names
         cfg.problems = {n: SCENARIOS[n]["problem"] for n in names if SCENARIOS[n].get("problem")}
-        agent = next((SCENARIOS[n]["agent"] for n in names if SCENARIOS[n].get("agent") is not None), None)
-        if agent is not None:
-            cfg.agent = cfg.agent_scenario = agent.script()
+        agents = [SCENARIOS[n]["agent"] for n in names if SCENARIOS[n].get("agent") is not None]
+        if agents:  # v1.4: agent + practice are served together (scenarios_v14.chain: practice first)
+            cfg.agent = cfg.agent_scenario = agents[0].script() if len(agents) == 1 else chain(agents)
     srv = MockServer(cfg, port=args.port).start()
     print(f"provider mock on {srv.url}  key={KEY}  scenario={args.scenario or '-'}\n"
           f"  anthropic base_url {srv.anthropic_base}\n  openai base_url    {srv.openai_base}", flush=True)

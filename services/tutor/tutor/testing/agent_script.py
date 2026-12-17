@@ -200,9 +200,11 @@ class FakeChatClient:
     async def stream_events(self, req: ChatRequest) -> AsyncIterator[ChatEvent]:
         r = self._round(req)
         for event in events(r, self.script, chunk=self.chunk):
+            if event.kind == "usage" and req.on_usage is not None:
+                # as the real clients do (they read the whole wire stream first): usage is reported before the
+                # ``finish`` event, so a consumer that stops reading at ``finish`` still records it (V14-5)
+                req.on_usage(r.counts())
             yield event
-        if req.on_usage is not None:
-            req.on_usage(r.counts())
 
     async def aclose(self) -> None:
         return None
