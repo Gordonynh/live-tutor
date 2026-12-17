@@ -145,7 +145,20 @@ class LearnerService:
             self.sessions.reassign_learner(lid, None, delete=sessions == "delete")
         with self.db.connect() as conn:
             conn.execute("DELETE FROM learners WHERE id = ?", (lid,))
+        self._unlink_practice(lid)
         log.info("learner %s deleted (sessions %s)", lid, sessions)
+
+    def _unlink_practice(self, lid: str) -> None:
+        """v1.4 (V14-ARCH §4.5): the learner's generated practice batches lose ``learner_id``; the questions stay."""
+        library = getattr(self.lookup, "library", None)
+        if library is None:
+            return
+        try:
+            from ..library.generated import forget_learner
+
+            forget_learner(library, lid)
+        except Exception as e:  # noqa: BLE001 - the learner is gone either way
+            log.warning("learner %s: practice batches not unlinked (%s)", lid, type(e).__name__)
 
     # ------------------------------------------------------------------ evidence
 

@@ -131,6 +131,20 @@ def thumb_of(material_id: str | None, golden_dir: Path | None = None) -> str | N
     return f"/api/materials/{material_id}/pages/0.png"
 
 
+def _generated_extra(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict[str, Any]]:
+    """v1.4: ``generated`` / ``key_status`` of the generated questions among ``ids`` (``gen_keys.verified``: ok /
+    open / none), only the fields the contract has (none before WP14-0's contract lands). Other questions: nothing."""
+    fields = [f for f in ("generated", "key_status") if f in QuestionSummary.model_fields]
+    if not fields:
+        return {}
+    from .generated import generated_status
+
+    out: dict[int, dict[str, Any]] = {}
+    for qid, verified in generated_status(conn, ids).items():
+        out[qid] = {k: v for k, v in (("generated", True), ("key_status", verified)) if k in fields}
+    return out
+
+
 class LibraryStore:
     def __init__(self, db: LibraryDB, prep_of: PrepOf | None = None, golden_dir: Path | None = None) -> None:
         self.db = db
@@ -596,6 +610,7 @@ class LibraryStore:
             lst = topics.setdefault(r[0], [])
             if all(x.id != r[1] for x in lst):
                 lst.append(TopicTag(id=r[1], name=search.topic_name(r[1]), source=r[2]))
+        gen = _generated_extra(conn, ids)  # v1.4 (V14-ARCH §4.5): 「生成」 badge and 「答案已核对」, never the key
         titles: dict[str, str] = {}
         if paper_names:
             pids = list({r["paper_id"] for r in rows})
@@ -608,7 +623,7 @@ class LibraryStore:
             out.append(self._summary(
                 r, badges[r["id"]], options.get(r["id"], []), similar=similar.get(r["id"], 0),
                 topics=topics.get(r["id"], []), difficulty=set_ if set_ is not None else est,
-                difficulty_set=set_ is not None,
+                difficulty_set=set_ is not None, **gen.get(r["id"], {}),
                 **({"paper_name": titles.get(r["paper_id"]) or UNTITLED} if paper_names else {})))
         return out
 

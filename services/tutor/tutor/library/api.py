@@ -28,6 +28,10 @@ WP9-B; contracts in ``contracts.library``, handoff docs/handoff/V09-0.md and V09
     GET    /questions?find&subject&year_from&year_to&exam&qtype&topic&prep&has_figure&answer_known&paper&sort&cursor
            &limit → QuestionPage (the whole QuestionQuery: filters, full-text ``find``, hl / mode / capped / pieces)
     GET    /questions/{id}?answer=1      → QuestionDetail (the printed answer only with answer=1)
+                                         v1.4 (WP14-2): a generated question's key (source gen, with its
+                                         explanation) only once this learner (X-Learner) has done it — a graded card
+                                         naming it as library_question_id; before that answer is null (「做过以后显示」).
+                                         The 「生成」 filter: ``generated`` of QuestionQuery, ``GET /papers?source=gen``
     POST   /probe                        multipart `file` (a photo) → ProbeResult (how it splits; no paper is stored)
     POST   /questions/{id}/open          → QuestionOpen (the question's chat session, made on first open)
     POST   /questions/{id}/link          QuestionLink → QuestionState (attach a lesson started with POST /api/lessons)
@@ -52,7 +56,8 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from contracts.library import (PAPER_MAX_BYTES, ImportBatch, ImportCreate, ImportItem, ImportProgress, ImportText,
-                               PaperDetail, PaperList, PaperPatch, PaperSummary, ProbeResult, QuestionDetail, QuestionLink,
+                               PaperDetail, PaperList, PaperPatch, PaperSummary, ProbeResult, QuestionAnswer,
+                               QuestionDetail, QuestionLink,
                                QuestionOpen, QuestionPage, QuestionQuery, QuestionState, SplitAssist, SplitEditRequest,
                                SplitPlan, SplitUndo)
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -64,7 +69,7 @@ from starlette.datastructures import UploadFile
 from ..api.routes import DRAIN_FACTOR, FORM_OVERHEAD_BYTES, MAX_UPLOAD_BYTES
 from ..prep.store import LESSON_ID, LessonStore
 from ..sessions.store import SessionStore
-from . import dedup, legacy, search
+from . import dedup, generated, legacy, search
 from .db import DB_NAME, LibraryDB
 from .events import LibraryEvents, PrepWatcher
 from .imports import ImportRunner, IngestClient, IngestError
@@ -570,13 +575,37 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         except ValueError:
             raise _err(422, "bad_cursor", "翻页参数无效") from None
 
+    def learner_of(request: Request) -> tuple[str | None, bool]:
+        """The request's learner (``X-Learner``) and whether it is the default one; (None, False) without learners."""
+        learners = getattr(request.app.state, "learners", None)
+        if learners is None:
+            return None, False
+        lid = learners.resolve(request.headers.get("x-learner"))
+        return lid, lid == learners.default_id()
+
+    def generated_answer(qid: int, request: Request) -> QuestionAnswer | None:
+        """v1.4: a generated question's key as ``QuestionAnswer(source=gen)``, once this learner has done it."""
+        key = generated.read_key(lib.db, qid)
+        if key is None:
+            return None
+        try:
+            lid, default = learner_of(request)
+        except Exception:  # noqa: BLE001 - an unknown learner has done nothing
+            return None
+        if not generated.answered_by(lib.sessions, qid, lid, default=default):
+            return None
+        return QuestionAnswer(text=generated.answer_text(lib.db, key), source="gen",
+                              explanation=key.explanation or None)
+
     @router.get("/questions/{qid}")
-    async def get_question(qid: int, answer: int = 0) -> QuestionDetail:
+    async def get_question(qid: int, request: Request, answer: int = 0) -> QuestionDetail:
         question_or_404(qid)
         session = lib.sessions.by_question(qid)
         detail = store.question_detail(qid, answer=bool(answer), session_id=session["id"] if session else None)
         if detail is None:
             raise _err(404, "no_question", "没有这道题")
+        if answer and detail.answer is None and getattr(detail, "generated", None):
+            detail.answer = await asyncio.to_thread(generated_answer, qid, request)
         with lib.db.connect() as conn:
             return dedup.fill_detail(conn, detail)
 

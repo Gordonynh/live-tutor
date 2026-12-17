@@ -343,6 +343,9 @@ def _filters(q: QuestionQuery) -> tuple[list[str], list]:
         add("q.has_figure = ?", int(q.has_figure))
     if q.answer_known is not None:
         add("q.answer_known = ?", int(q.answer_known))
+    if getattr(q, "generated", None) is not None:  # v1.4 (WP14-2): 「生成」, the questions of gen papers
+        add(("" if q.generated else "NOT ") + "EXISTS (SELECT 1 FROM papers g WHERE g.id = q.paper_id"
+            " AND g.source = 'gen')")
     if q.topic:
         like = q.topic.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + ".%"
         add("EXISTS (SELECT 1 FROM tags t WHERE t.question_id = q.id AND t.weight > 0 AND (t.topic_id = ? OR "

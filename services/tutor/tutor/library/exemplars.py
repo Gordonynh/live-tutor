@@ -46,6 +46,7 @@ log = logging.getLogger("tutor.library")
 
 BANK, CHAT, PHOTO = "bank", "chat", "photo"
 CHAT_PAPER_SOURCE = "chat"  # papers.source of 「零散题目」
+GEN_PAPER_SOURCE = "gen"  # papers.source of a generated practice batch (v1.4)
 MARKS = ("pin", "ban")
 JSON_COLS = ("kinds", "ops", "topics", "chapters", "methods")
 COLS = ("lesson_id", "state", "why", "source", "question_id", "tier", "kind", "kinds", "ops", "topics", "chapters",
@@ -79,6 +80,11 @@ def origin(conn: Any, lesson_id: str) -> Origin | None:
     chat = [r for r in rows if r["psource"] == CHAT_PAPER_SOURCE]
     if chat:
         return Origin(PHOTO if any(r["material_id"] for r in chat) else CHAT, int(chat[0]["id"]))
+    # v1.4 (V14-ARCH §4.5): a generated practice question is never an exemplar's problem, like a chat one
+    bank = [r for r in rows if r["psource"] != GEN_PAPER_SOURCE]
+    if not bank:
+        return Origin(CHAT, int(rows[0]["id"]))
+    rows = bank
     q = sorted(rows, key=lambda r: (not (r["text"] or "").strip(), r["id"]))[0]
     tags = conn.execute("SELECT topic_id, weight FROM tags WHERE question_id = ? AND source = 'user'",
                         (q["id"],)).fetchall()
