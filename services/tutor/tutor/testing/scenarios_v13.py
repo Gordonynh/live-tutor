@@ -26,6 +26,18 @@ mock's ordinary reply. The browser test ``apps/web/e2e/v13-agent.spec.ts`` and
 | ``Q_RELOAD`` 分两步讲 | 1: text + ``library_questions`` → 2: waits ``RELOAD_S`` seconds, then a text (the page reloads) |
 | ``Q_BURN`` 把额度用完 | 1: a text that reports 5 million input tokens (pushes a priced answerer over the daily cap) |
 
+Guided learning (V13-FIX1, ``apps/web/e2e/v13-learn.spec.ts``): requests of the mastery loop (system prompt with
+「这一步是导学」), by a phrase in the student's message:
+
+| trigger | rounds |
+|---|---|
+| ``M_PLAN`` 排成一份学习大纲 (the plan opening) | 1: ``mastery_build`` (one module with the point ``M_POINT``) → 2: ``M_PLAN_DONE`` |
+| ``M_LEARN`` 开始学 / ``M_PRACTICE`` 再练一道 (the next-step button) | 1: ``mastery_quiz`` on that point (its id from the turn's status snapshot; short answer √2/2 with ``verify``; terminal) |
+| ``M_ANSWER`` 二分之根号二 (the quiz answer) | 1: ``mastery_grade`` → 2: ``M_GRADED`` |
+
+The engine's gate needs three right answers on a procedure point (``learner/mastery.py``: one or two cannot master
+it), so each ``mastery_quiz`` asks the next of ``M_QUIZZES``.
+
 Every scripted round also carries ``THINK`` as reasoning: on a thinking model (Anthropic) it travels as a signed
 thinking block, which must never reach the page or the SSE stream. The waits block the mock's event loop on purpose
 (one request at a time is all the browser test needs). Phrases are matched only in the current turn's student
@@ -43,6 +55,7 @@ from .agent_script import AgentScript, Call, Round
 
 AGENT_MARKER = "这一步是代理辅导"  # system prompt of the chat loop (docs/V13-ARCH.md §4.6)
 MASTERY_MARKER = "这一步是导学"
+MASTERY_SNAPSHOT = "[Current-turn mastery_status snapshot]"  # the runtime's fresh read at the start of a mastery turn
 THINK = "（mock 的思考 THINK-7f3a，不该出现在页面和网络响应里）"
 
 # ---------------------------------------------------------------- trigger phrases
@@ -62,6 +75,25 @@ Q_FOLLOW = "补充一句"
 Q_CANCEL = "讲慢一点"
 Q_RELOAD = "分两步讲"
 Q_BURN = "把额度用完"
+
+# guided learning (the mastery loop)
+M_PLAN = "排成一份学习大纲"
+M_POINT = "直线与平面所成的角"
+M_MODULE = "线面角"
+M_PLAN_DONE = f"大纲排好了：先学「{M_POINT}」，学会了再往下走。"
+M_LEARN = "开始学"
+M_PRACTICE = "再练一道"
+M_ANSWER = "二分之根号二"
+M_GRADED = "答对了，继续保持。"
+M_KEY = "\\frac{\\sqrt{2}}{2}"
+M_VERIFY = "\\frac{\\sqrt{2}}{2}=\\frac{1}{\\sqrt{2}}"
+M_QUIZZES = (
+    "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $A_1C$ 与底面 $ABCD$ 所成角的正切值是多少？",
+    "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $B_1D$ 与底面 $ABCD$ 所成角的正切值是多少？",
+    "棱长为 2 的正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $AC_1$ 与平面 $ABCD$ 所成角的正切值是多少？",
+)
+_KP_ID = re.compile(r'"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"[^{}]*?"name"\s*:\s*"' + M_POINT + '"'
+                    r'|"name"\s*:\s*"' + M_POINT + r'"[^{}]*?"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"')
 
 # the p01 problem (apps/web/e2e/chat.spec.ts): its lesson is a replay, prepared without a model
 P01_TEXT = ("如图，在四棱锥 P-ABCD 中，底面 ABCD 是边长为 2 的正方形，PA⊥底面 ABCD，PA=2。\n(1) 求证：BD⊥平面 PAC；\n"
@@ -162,7 +194,10 @@ def _turn(body: dict[str, Any]) -> tuple[str, str, int, list[str]]:
     for i in range(len(items) - 1, -1, -1):
         kind, text = items[i]
         after_tool = i > 0 and items[i - 1][0] == "tool"  # the loop's directive (settlement, budget, a drained message)
-        if kind == "user" and not after_tool and (not text.lstrip().startswith("[") or "[Runtime context:" in text):
+        if after_tool and MASTERY_SNAPSHOT in text:  # a guided-learning turn after a terminal tool (mastery_quiz): its
+            after_tool = False                       # result and the learner's reply travel in one user turn
+        if kind == "user" and not after_tool and (not text.lstrip().startswith("[") or "[Runtime context:" in text
+                                                  or MASTERY_SNAPSHOT in text):
             start = i
             break
     if start is None:
@@ -182,7 +217,7 @@ def current_turn(body: dict[str, Any]) -> tuple[str, str, int, list[str]]:
     ``<learner>`` / ``<lesson>`` blocks on the current one) come before the student's words; the loop's own directives
     (``[The user sent this while you were working…]``, settlement notices) start with ``[`` and only extend a turn."""
     system, raw, rounds, tools = _turn(body)
-    student = raw.rsplit("\n\n", 1)[-1] if "[Runtime context:" in raw else raw
+    student = raw.rsplit("\n\n", 1)[-1] if "[Runtime context:" in raw or MASTERY_SNAPSHOT in raw else raw
     return system, student, rounds, tools
 
 
@@ -237,6 +272,8 @@ class AgentScenario:
         if not isinstance(body, dict):
             return None
         system, student, n, tools = current_turn(body)
+        if MASTERY_MARKER in system:
+            return self.mastery(body, student, n, tools)
         if AGENT_MARKER not in system:
             return None
         q = self.trigger(student)
@@ -296,6 +333,40 @@ class AgentScenario:
             return _round(RELOAD_SECOND)
         if q == Q_BURN:
             return _round(BURN_TEXT, usage={"input_tokens": 5_000_000})
+        return _round(DEFAULT_TEXT)
+
+
+    def mastery(self, body: dict[str, Any], student: str, n: int, tools: list[str]) -> Round:
+        """A request of the guided-learning loop (see the module docstring)."""
+        squashed = "".join(student.split())
+        q = next((t for t in (M_PLAN, M_ANSWER, M_LEARN, M_PRACTICE) if t in squashed), "")
+        self.seen["mastery:" + q] = self.seen.get("mastery:" + q, 0) + 1
+        if tool_free(body):
+            return _round(DEFAULT_TEXT)
+        if q == M_PLAN:
+            if n == 0:
+                return _round("我先把大纲排出来。", (Call("mastery_build", {"path_name": M_POINT, "modules": [
+                    {"name": M_MODULE, "objective": "能在正方体里找出并算出直线与平面所成的角",
+                     "knowledge_points": [{"name": M_POINT, "type": "procedure"}]}]}),))
+            return _round(M_PLAN_DONE)
+        if q in (M_LEARN, M_PRACTICE):
+            # the point's id: from the turn's mastery_status snapshot (the runtime reads it before the first round),
+            # else from a mastery_status call of this turn
+            kp = next((m.group(1) or m.group(2) for t in (*reversed(tools), turn_context(body))
+                       if (m := _KP_ID.search(t))), None)
+            if kp is None and n == 0:
+                return _round("", (Call("mastery_status", {}),))
+            if kp is None or n > 1:
+                return _round(DEFAULT_TEXT)
+            k = self.seen.get("mastery:quiz", 0)
+            self.seen["mastery:quiz"] = k + 1
+            return _round("来一道题。", (Call("mastery_quiz", {
+                "knowledge_point_id": kp, "question": M_QUIZZES[k % len(M_QUIZZES)], "expected_answer": M_KEY,
+                "question_type": "short", "explanation": "高比射影长。", "difficulty": "medium", "verify": M_VERIFY}),))
+        if q == M_ANSWER:
+            if n == 0:
+                return _round("", (Call("mastery_grade", {"answer": student.strip()}),))
+            return _round(M_GRADED)
         return _round(DEFAULT_TEXT)
 
 

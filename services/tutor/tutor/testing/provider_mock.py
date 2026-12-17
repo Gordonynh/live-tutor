@@ -315,9 +315,13 @@ def anthropic_tool_problem(body: dict[str, Any], thinks: bool, signatures: set[s
         isinstance(b, dict) and b.get("type") == "tool_use" for b in m.get("content") or [])), default=None)
     # WP13-10: the thinking block is required only while the tool loop goes on. A later user message without
     # tool_result blocks starts a new turn, and thinking blocks of earlier turns may be left out (the API strips them).
-    turn_start = max((i for i, m in enumerate(messages) if m.get("role") == "user" and not any(
-        isinstance(b, dict) and b.get("type") == "tool_result" for b in (
-            m.get("content") if isinstance(m.get("content"), list) else []))), default=-1)
+    # V13-FIX1: so does a user message that carries the learner's words after the results of a terminal tool
+    # (mastery_quiz ends the turn; its result travels with the reply). The real API accepted those requests with the
+    # quiz call's thinking dropped (docs/handoff/V13-EVAL.md, question 1); only a message of tool results alone
+    # continues the loop.
+    turn_start = max((i for i, m in enumerate(messages) if m.get("role") == "user" and (
+        not isinstance(m.get("content"), list)
+        or any(isinstance(b, dict) and b.get("type") != "tool_result" for b in m["content"]))), default=-1)
     if last_caller is not None and last_caller < turn_start:
         last_caller = None
     for i, m in enumerate(messages):

@@ -10,8 +10,8 @@
 // lessons prepared (p01 for the offer, p03-poll for the leak guard), tutor / ingest / Vite on other ports, and
 //   LT_E2E_BASE_URL=http://127.0.0.1:5373 LT_E2E_MOCK_URL=http://127.0.0.1:7971 pnpm --filter web exec playwright test v13-agent
 // The test adds its own connection, binds the answerer to it and puts both back when it ends. Skipped unless the
-// tutor's settings API answers and the mock serves the `agent` scenario. The guided-learning cases (§10 item 7) wait
-// for WP13-7 / WP13-9 and are skipped.
+// tutor's settings API answers and the mock serves the `agent` scenario. Guided learning (§10 item 7): one case here
+// through the turn API, the page flow in v13-learn.spec.ts.
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
 import { dropSessions, remember } from './chat';
 
@@ -361,8 +361,53 @@ test('§10.8 in a session whose lesson has an unanswered check question, the par
 
 // ---------------------------------------------------------------- §10.7 guided learning (WP13-7 / WP13-9)
 
-test.skip('§10.7 guided learning: pick 「空间角」 → mastery_build → outline → study → mastery_quiz (√2/2, verified) → 「二分之根号二」 → mastery_grade ✓ → the ring changes', () => {
-  // waits for the guided-learning API (WP13-7) and pages (WP13-9)
+// The page side (topic tree, outline, mode switch, quiz card, the point mastered) is v13-learn.spec.ts; this case drives the
+// same scripted rounds (scenarios_v13 M_*) through the turn API and reads the atlas ring. The library topic tree has no
+// 「空间角」 node: 「直线与平面所成的角」 (math.solid.line_plane) stands in.
+type Ev = { t: string; text?: string; card?: { kind: string; question_id: string; verified?: boolean; result?: { outcome: string; grader: string } } };
+async function apiTurn(request: APIRequestContext, sid: string, body: Record<string, unknown>): Promise<{ events: Ev[]; raw: string }> {
+  const r = await request.post(`/api/sessions/${sid}/turns`, { data: body });
+  expect(r.ok(), await r.text().catch(() => '')).toBe(true);
+  const raw = await r.text();
+  return { events: raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5)) as Ev), raw };
+}
+
+test('§10.7 guided learning: 「线面角」 → mastery_build → outline → learn → mastery_quiz (√2/2, verified) → 「二分之根号二」 → mastery_grade ✓ → the ring changes', async ({ page, request }) => {
+  const POINT = '直线与平面所成的角';
+  const made = (await (await request.post('/api/mastery/topics/from-library', { data: { topic_id: 'math.solid.line_plane' } })).json()) as { session_id: string; topic: { path_id: string } };
+  const sid = made.session_id;
+  const pid = made.topic.path_id;
+  remember(sid);
+  const ring = async (): Promise<number> => {
+    await page.goto('/learn');
+    const r = page.locator(`[data-testid=path-card][data-path="${pid}"] [data-testid=ring]`);
+    await expect(r).toBeVisible();
+    return Number(await r.getAttribute('data-value'));
+  };
+  try {
+    const plan = await apiTurn(request, sid, { text: `帮我把「${POINT}」排成一份学习大纲。`, stage: 'plan' });
+    expect(plan.events.filter((e) => e.t === 'para').map((e) => e.text)).toContain(`大纲排好了：先学「${POINT}」，学会了再往下走。`);
+    const outline = (await (await request.get(`/api/mastery/topics/${pid}/outline`)).json()) as { cards: { name: string; status: string }[] };
+    expect(outline.cards.map((c) => c.name)).toContain(POINT);
+    const before = await ring();
+
+    // the ring counts mastered points; a procedure point needs three right answers (learner/mastery.py)
+    for (let k = 0; k < 3; k++) {
+      expect(before).toBe(0);
+      const learn = await apiTurn(request, sid, { text: k ? `再练一道「${POINT}」。` : `开始学「${POINT}」。`, stage: 'learn' });
+      const card = learn.events.find((e) => e.t === 'card' && e.card?.kind === 'quiz')!.card!;
+      expect(card.verified).toBe(true);
+      for (const key of ['\\frac{\\sqrt{2}}{2}', '√2/2']) expect(learn.raw).not.toContain(key); // the key stays on the server
+
+      const graded = await apiTurn(request, sid, { quiz: { question_id: card.question_id, answer: '二分之根号二' }, stage: 'learn' });
+      const result = graded.events.find((e) => e.t === 'card' && e.card?.result)!.card!.result!;
+      expect(result).toMatchObject({ outcome: 'right', grader: 'judge' });
+      for (const t of [plan.raw, learn.raw, graded.raw]) expect(t).not.toContain(THINK);
+    }
+    expect(await ring()).toBe(100);
+  } finally {
+    await request.delete(`/api/mastery/topics/${encodeURIComponent(pid)}`);
+  }
 });
 
 // ---------------------------------------------------------------- the daily cap, then no answerer at all

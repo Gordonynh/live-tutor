@@ -64,3 +64,20 @@ def test_prep_step_names_each_current_prep_prompt():
     assert prep_step(text["review"] + text["stanza"]) == "review"
     assert prep_step(text["scheme"] + text["fig"]) == "scheme"
     assert prep_step("讲到一半，学生问：为什么") is None
+
+
+def test_a_terminal_tool_result_with_the_learners_reply_starts_a_new_turn():
+    """V13-FIX1: mastery_quiz ends the turn on its own result, which then travels in one user message with the learner's
+    reply; the earlier call's thinking may be dropped there (as the real API accepted, docs/handoff/V13-EVAL.md). A
+    message of tool results alone still continues the loop and needs the signed thinking block."""
+    from tutor.testing.provider_mock import anthropic_tool_problem
+
+    tools = [{"name": "mastery_quiz", "input_schema": {"type": "object"}}]
+    call = {"role": "assistant", "content": [{"type": "text", "text": "来一道。"},
+                                             {"type": "tool_use", "id": "t1", "name": "mastery_quiz", "input": {}}]}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "this turn ends here"}
+    first = {"role": "user", "content": "开始学"}
+    reply = {"role": "user", "content": [result, {"type": "text", "text": "二分之根号二"}]}
+    assert anthropic_tool_problem({"tools": tools, "messages": [first, call, reply]}, True, set()) is None
+    alone = {"role": "user", "content": [result]}
+    assert "thinking" in (anthropic_tool_problem({"tools": tools, "messages": [first, call, alone]}, True, set()) or "")
