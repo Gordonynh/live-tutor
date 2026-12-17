@@ -212,7 +212,13 @@ def _handoff_card(h: dict[str, Any]) -> dict[str, Any]:
 
 
 def grade_result(g: dict[str, Any]) -> dict[str, Any]:
-    """Upstream's ``mastery_grade`` result as ``QuizResult``."""
+    """Upstream's ``mastery_grade`` result as ``QuizResult``. WP13-7: the tool's metadata is its whole payload, with
+    the card's grade (``build_grade_result``: grader, learner answer, released key) under ``result``; a short / open
+    answer's key is the right answer in words, not an option label."""
+    if isinstance(g.get("result"), dict):
+        g = {**g, **g["result"]}
+    if g.get("correct_label") and not g.get("correct_body") and len(str(g["correct_label"]).strip()) > 1:
+        g = {**g, "correct_body": g["correct_label"], "correct_label": ""}
     verdict = g.get("result")
     if verdict not in ("correct", "partial", "incorrect"):
         verdict = None if g.get("is_correct") is None else ("correct" if g.get("is_correct") else "incorrect")

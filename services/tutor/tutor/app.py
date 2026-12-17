@@ -164,12 +164,24 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     agent_evidence = AgentEvidence(learners, sessions, store, leak_guard)
     judging.install()
     set_assessment_sink(agent_evidence.assessment_sink)
+    # v1.3 (WP13-7): guided learning's seams (learner scope, session store, task-role aux model charged to mastery)
+    # and the turn hook (scope, path binding and lease, mode, topic brief, rule tags); /api/mastery
+    from .agentic import mastery_wiring
+    from .agentic.api.mastery import MasteryApi, build_mastery_router
+
+    hub_ref: list[TurnHub] = []
+    mastery = mastery_wiring.install(learners=learners, sessions=sessions, resolve=resolve, spend=agent_spend,
+                                     running=lambda sid: hub_ref[0].running.get(sid) if hub_ref else None,
+                                     library=library)
     turns = TurnHub(agent_store, resolve, agent_spend, guard=leak_guard, vet=VetMarker(store),
                     memory_of=agent_evidence.memory_of, memory_reader=agent_evidence.memory_reader,
                     quiz_grader=judging.CheckGrader(agent_store, aux=judging.task_model(resolve, agent_spend),
                                                     record=agent_evidence.record_check),
-                    tool_env=env_factory(agent_deps))
+                    tool_env=env_factory(agent_deps), around=mastery.around)
+    hub_ref.append(turns)
     app.state.turns = turns
+    app.include_router(build_mastery_router(MasteryApi(learners, sessions, mastery,
+                                                       learner_of_request=REQUEST_LEARNER.get)))
     app.include_router(build_turn_router(turns))
     app.include_router(build_lesson_router(agent_deps))  # /api/sessions/{sid}/lessons, …/offers/{mid}/dismiss
     app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
