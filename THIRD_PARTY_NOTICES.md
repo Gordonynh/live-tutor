@@ -412,6 +412,16 @@ live-tutor's components drawn after looking at DeepTutor's `web/components/quiz/
 `library_question_id`) keep their rows above; their headers name the v1.4 change. `tools/practice_questions.py`,
 `tools/library_questions.py` and `tests/agentic/test_practice_tool.py` are written for this repository.
 
+### V14-FIX1 Fixes after the real-model eval (v1.4)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/agentic/prompts/zh/question_pipeline.v2.yaml` | `deeptutor/agents/question/prompts/zh/pipeline.yaml` | As question_pipeline.v1.yaml, plus no figure references (`figure_missing` in the repair rules) and the explore loop's last-round notice. |
+| `services/tutor/tutor/agentic/prompts/zh/agentic_chat.v3.yaml` | `deeptutor/agents/chat/prompts/zh/agentic_chat.yaml` | As agentic_chat.v2.yaml, with the mimic rule made explicit (a problem the student typed is passed as mimic_message_id). |
+
+`agents/question/pipeline.py` keeps its WP14-1 row; its header names the FIX1 change (a strict explore cap). The
+other FIX1 files and tests are written for this repository.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks

@@ -5,7 +5,7 @@
 # in the per-question system prompt, counts in the user message); answers kept off the stream (answer-free question
 # events and result envelope, server-side part through the `on_question` sink); `verify`, length checks, an injectable
 # key check, batch budget and `explore=False` added; errors carry reason codes, not upstream text (docs/V14-ARCH.md
-# §3.1, §4.4, §6).
+# §3.1, §4.4, §6). V14-FIX1: the explore rounds are a strict cap (no forced-finish call after them).
 """QuestionPipeline — explore → plan → one loop per question.
 
 Phase shape (upstream's, unchanged):
@@ -101,7 +101,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "deep_question"
 FEATURE = "deep_question"
-#: The prompt pack (``tutor/agentic/prompts/zh/question_pipeline.v1.yaml``).
+#: The prompt pack (``tutor/agentic/prompts/zh/question_pipeline.v<N>.yaml``, the highest version; v2 since V14-FIX1).
 PROMPT_AGENT = "question_pipeline"
 
 STAGE_EXPLORING = "exploring"
@@ -157,6 +157,9 @@ DEFAULT_MAX_EXPLORE_ITERATIONS = 2
 DEFAULT_MAX_QUIZ_ITERATIONS_PER_QUESTION = 3
 # Token budgets live in ``services/config/loader.py`` (``DEFAULT_QUESTION_PARAMS``), one entry per stage.
 FINALIZATION_REPAIR_ATTEMPTS = 2
+#: V14-FIX1: the explore rounds are a hard cap on its calls (no forced finish after them); the last round is told so.
+STRICT_EXPLORE_CAP = True
+EXPLORE_LAST_ROUND = "这是探索的最后一轮：不要再调用工具，第一行写 ``FINISH``，接着写给学生的出题前言。"
 # Tool-result summarizer (Phase 1 reflection step), off by default here (§8.3): one extra call per tool result.
 TOOL_SUMMARIZER_TEMPERATURE = 0.2
 
@@ -383,6 +386,7 @@ class QuestionPipeline:
         # live-tutor has no knowledge bases; the argument is accepted for upstream callers and ignored.
         _ = kb_name
         self.enabled_tools = None if enabled_tools is None else list(enabled_tools)
+        self.strict_explore_cap = STRICT_EXPLORE_CAP
         self.runtime_config: dict[str, Any] = dict(runtime_config or {})
 
         # Pull the exploring sub-config. Direct kwargs win for callers that
@@ -2296,12 +2300,35 @@ class _ExploreLoopHost(_BaseLoopHost):
             metadata=merge_trace_metadata(final_meta, {"trace_kind": "llm_output"}),
         )
 
+    async def before_iteration(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        iteration: int,
+        max_iterations: int,
+    ) -> None:
+        # V14-FIX1: the explore cap is strict (docs/V14-ARCH.md §8.3: rounds = calls). The last round is told to end
+        # with FINISH and no tools, so that it is the preface instead of one more tool round.
+        if max_iterations > 1 and iteration == max_iterations - 1:
+            messages.append({"role": "user", "content": self._pipeline._t("protocol.last_round",
+                                                                         default=EXPLORE_LAST_ROUND)})
+
     async def force_finalize(
         self,
         *,
         messages: list[dict[str, Any]],
         start_iteration: int,
     ) -> tuple[str, bool, int]:
+        # V14-FIX1: no forced-finish call once the explore rounds are spent (upstream adds up to two). The plan reads
+        # the exploration trace, which keeps every tool result; the student just gets no preface this time.
+        if self._pipeline.strict_explore_cap:
+            await self._stream.progress(
+                self._pipeline._t("notices.max_iterations_reached"),
+                source=SOURCE,
+                stage=STAGE_EXPLORING,
+                metadata={"trace_kind": "warning"},
+            )
+            return "", False, 0
         return await self._pipeline._force_finish(
             client=self._client,
             messages=messages,

@@ -269,7 +269,7 @@ async def test_fast_path_event_order_and_storage(store) -> None:
     assert msgs[1]["id"] == events[-2]["message_id"] and msgs[1]["extra"]["turn_id"] == events[0]["turn_id"]
     turn = store.get_turn(events[0]["turn_id"])
     assert turn["status"] == "end" and turn["usage"]["calls"] == 1 and turn["usage"]["input_tokens"] == 100
-    assert turn["usage"]["prompt"]["file"] == "agentic_chat.v2.yaml"  # V14-3b
+    assert turn["usage"]["prompt"]["file"] == "agentic_chat.v3.yaml"  # V14-FIX1
     assert store.model_turn(events[0]["turn_id"])["messages"][-1]["role"] == "assistant"
     assert spend.rows and spend.rows[0][:3] == ("chat", sid, "wtok")
     assert store.sessions.get(sid)["title"] == "什么是二面角"  # the default title gave way to the first message

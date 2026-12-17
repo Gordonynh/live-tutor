@@ -6,7 +6,8 @@ and the turn ends. What the tool decides and what it hands to the practice runti
 
 * **Arguments** (the model's): ``topic``, ``count`` (1–5, default 3; the chat cap is ``PracticeBatch.max_questions_chat``),
   ``question_types``, ``difficulty``, and what to mimic: ``mimic_question_ids`` (library questions) or
-  ``mimic_message_id`` (a message the student sent in this session). A mimicked message is read **by id** from the
+  ``mimic_message_id`` (a message the student sent in this session; 0, V14-FIX1: the message that started this turn
+  when it reads as a problem, else the student's latest problem). A mimicked message is read **by id** from the
   session (the student's own words; the model cannot rewrite it, as with ``start_lesson``) and goes into the library's
   「零散题目」 paper like any problem sent in chat (an equal question already there is reused); mimicking then runs on
   that library question.
@@ -43,6 +44,7 @@ COUNT_DEFAULT = 3
 COUNT_MAX = 5  # §5.2 / §8.3: the chat tool's cap (``limits.PracticeBatch.max_questions_chat``)
 SESSION_DAILY_PRACTICE = 5  # §5.2: sets per session and day
 MIMIC_MAX = 5
+CURRENT_MESSAGE = 0  # V14-FIX1: mimic_message_id = 0 → the problem the student just sent
 TRACE_MESSAGES = 6
 TRACE_CHARS = 300
 TOPIC_MAX = 200
@@ -140,6 +142,22 @@ def sets_today(deps: Any, session_id: str, now: float | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 - a library before migration 0006
             log.info("practice_questions: batches not counted (%s)", type(exc).__name__)
     return max(int(cards or 0), int(batches or 0))
+
+
+def current_problem_message(env: Any) -> int:
+    """``mimic_message_id = 0`` (V14-FIX1): the student's message that started this turn when it reads as a problem,
+    else the student's latest message that does (as ``start_lesson`` picks its default). The model never sees message
+    ids, so 0 is how it names "the problem the student just typed"; the text is still read from the store."""
+    from .start_lesson import route_of
+
+    starter = LessonStarter(env.deps)
+    cur = getattr(env, "user_message_id", None)
+    if cur is not None and route_of(starter.user_message(env.session_id, int(cur)) or "") == "lesson":
+        return int(cur)
+    latest = starter.latest_problem_message(env.session_id)
+    if latest is None:
+        raise Refused("no_message", "这个会话里没有学生自己发的题；要仿题库里的题，用 mimic_question_ids。")
+    return int(latest)
 
 
 def message_question(deps: Any, session_id: str, message_id: int) -> int:
@@ -251,9 +269,10 @@ class PracticeQuestionsTool(BaseTool):
                 "Make a short practice set (1-5 questions) for the student and END the turn: the system writes the "
                 "questions, checks their answers and shows them one by one as answer cards (the student answers "
                 "on the cards; the system grades). Use it only when the student asks to practise. topic: what to "
-                "practise. To make questions like one the student sent, give mimic_message_id (that message's id); "
-                "like library questions, give mimic_question_ids (ids from library_questions). Never write the "
-                "questions or answers in your text."
+                "practise. When the student typed a problem and wants questions like it, ALWAYS pass "
+                "mimic_message_id: 0 means the student's current message (or their latest problem), and the system "
+                "reads the problem itself; never retell the problem in topic. Like library questions: "
+                "mimic_question_ids (ids from library_questions). Never write the questions or answers in your text."
             ),
             parameters=[
                 ToolParameter(name="topic", type="string", required=False, nullable=True,
@@ -268,9 +287,10 @@ class PracticeQuestionsTool(BaseTool):
                 ToolParameter(name="mimic_question_ids", type="array", required=False, nullable=True,
                               items={"type": "integer"}, max_items=MIMIC_MAX,
                               description="library question ids to make similar questions to"),
-                ToolParameter(name="mimic_message_id", type="integer", required=False, nullable=True,
-                              description="id of a message in which the student sent a problem to make similar "
-                                          "questions to"),
+                ToolParameter(name="mimic_message_id", type="integer", required=False, nullable=True, minimum=0,
+                              description="the student's message holding a problem to make similar questions to: 0 = "
+                                          "the student's current message (or latest problem); else that message's "
+                                          "id"),
             ],
         )
 
@@ -288,9 +308,12 @@ class PracticeQuestionsTool(BaseTool):
         mid = kwargs.get("mimic_message_id")
         if mid is not None and not isinstance(mid, bool):
             try:
-                ids = [message_question(env.deps, env.session_id, int(mid))]
+                mid = int(mid)
+                if mid == CURRENT_MESSAGE:
+                    mid = current_problem_message(env)
+                ids = [message_question(env.deps, env.session_id, mid)]
             except (TypeError, ValueError):
-                raise Refused("no_message", "mimic_message_id 要是学生消息的 id。") from None
+                raise Refused("no_message", "mimic_message_id 要是学生消息的 id（0 = 学生刚发的这条）。") from None
         if ids:
             request.update(mode="mimic", question_ids=ids)
         elif not topic:

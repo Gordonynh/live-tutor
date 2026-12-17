@@ -31,6 +31,10 @@ reference (copying the reference), ≥ 0.92 with any other library question (``K
 Lengths (§6.4): question 20–800 characters, an option ≤ 300, the explanation ≤ 1 500; longer ones are cut and the
 issue counted.
 
+V14-FIX1: a stem or option that refers to a figure (「如图」「下图」, a card has none) is ``figure_missing``: repaired
+once, then dropped like any issue left. A ``verify`` earns 「答案已核对」 only when it depends on the key
+(:func:`references_key`): an identity that would hold for another value, or an equation without the key, is ``open``.
+
 Nothing here logs a question, an answer or an option.
 """
 
@@ -73,6 +77,11 @@ QUESTION_TOO_SHORT = "question_too_short"
 QUESTION_TOO_LONG = "question_too_long"
 OPTION_TOO_LONG = "option_too_long"
 EXPLANATION_TOO_LONG = "explanation_too_long"
+FIGURE_MISSING = "figure_missing"
+
+#: V14-FIX1: a card carries no figure, so a stem or option that points at one (「如图」「下图」「图中」「图 2」) cannot be
+#: answered as written. 「图像」「图象」 (a function's graph, described in words) do not count.
+_FIGURE_REF = re.compile(r"(?:如|下|上|左|右|见|附|由|据|依)\s*图(?![像象形表])|图\s*中|图\s*[0-9０-９]+|如图所示|示意图中")
 
 
 def up_type_of(raw: Any) -> str:
@@ -259,10 +268,110 @@ def _option_of(value_text: str, options: list[tuple[str, str]]) -> str | None:
     return None
 
 
-def _run_verify(equation: str, question: str) -> str:
+def _run_verify(equation: str, question: str, key: str = "") -> str:
+    """The vet layer's state of ``verify``; with ``key`` (V14-FIX1), an ``ok`` that does not depend on the key is
+    ``open`` (:func:`references_key`)."""
     if not equation.strip():
         return ""
-    return verify(equation, question) or "open"
+    state = verify(equation, question) or "open"
+    if state == "ok" and key and not references_key(equation, key, question):
+        return "open"
+    return state
+
+
+# ---------------------------------------------------------------- V14-FIX1: does ``verify`` depend on the key?
+
+_NAMED = re.compile(r"^\s*[A-Za-z](?:_\{?\w+\}?)?\s*=\s*(?=[^=]+$)")
+SHIFTS = (7, 13, 19, 29, 37, 43)
+
+
+def _numbers(value: Any) -> list[Any]:
+    """The distinct finite rational numbers a key's value is made of (a number, the members of a set or point, an
+    interval's ends), by absolute value."""
+    import sympy as sp
+
+    try:
+        ex = sp.sympify(value.exact)
+    except Exception:  # noqa: BLE001 - a value sympy cannot read back has no numbers here
+        return []
+    out: list[Any] = []
+
+    def walk(x: Any) -> None:
+        if isinstance(x, (set, frozenset, list, tuple, sp.FiniteSet, sp.Tuple, sp.Union)):
+            for e in (x.args if isinstance(x, sp.Basic) else x):
+                walk(e)
+        elif isinstance(x, sp.Interval):
+            walk(x.start)
+            walk(x.end)
+        elif (getattr(x, "is_Rational", False) or getattr(x, "is_Float", False)) and abs(x) not in out:
+            out.append(abs(x))
+
+    walk(ex)
+    return sorted(out)
+
+
+def _spellings(n: Any) -> list[str]:
+    """Integer, fraction and decimal spellings of a non-negative rational (the minus stays outside: ``-11`` is found
+    in ``…-11=7``)."""
+    import sympy as sp
+
+    if getattr(n, "is_Integer", False):
+        return [str(n)]
+    if getattr(n, "is_Rational", False):
+        p, q = int(n.p), int(n.q)
+        out = [f"\\frac{{{p}}}{{{q}}}", f"\\dfrac{{{p}}}{{{q}}}", f"\\tfrac{{{p}}}{{{q}}}", f"{p}/{q}"]
+        if all(f in (2, 5) for f in sp.factorint(q)):
+            out.append(format(float(n), "g"))
+        return out
+    return [format(float(n), "g")]
+
+
+def _pattern(text: str) -> str:
+    edge_l = r"(?<![\d.])" if text[0].isdigit() else ""
+    edge_r = r"(?![\d.])" if text[-1].isdigit() else ""
+    return edge_l + r"\s*".join(re.escape(ch) for ch in text) + edge_r
+
+
+def _forms(key: str) -> list[tuple[str, int]]:
+    """``(regex source, shift)`` for the ways a key is written inside an equation: its own text (without 「x=」), and
+    each of its numbers in its usual spellings. Each number moves by its own shift, so that a relation between two of
+    them (「…+5=1」 for the key [1, 5]) does not survive the move by accident."""
+    raw = _NAMED.sub("", (key or "").strip().strip("$").strip())
+    value = read_value(raw)
+    if value is None:
+        return []
+    out: list[tuple[str, int]] = []
+    spelled: set[str] = set()
+    for i, n in enumerate(_numbers(value)):
+        for t in sorted(_spellings(n), key=len, reverse=True):
+            spelled.add(t)
+            out.append((_pattern(t), SHIFTS[i % len(SHIFTS)]))
+    compact = re.sub(r"\s+", "", raw)
+    if len(compact) >= 2 and compact not in spelled:
+        out.insert(0, (_pattern(compact), SHIFTS[0]))
+    return out
+
+
+def references_key(equation: str, key: str, question: str = "") -> bool:
+    """Whether a ``verify`` that holds depends on the key (V14-FIX1). The key is found in the equation (its text, or
+    each of its numbers in any usual spelling) and every occurrence is moved (``k`` → ``(k+7)``); if the equation still
+    holds, it would hold for a wrong key too (「36=36」, 「0\\cdot 36=0」), and if the key is not in it at all, it
+    checks something else (「3+(10-1)\\cdot 4=39」 for the key 36). Either way it earns no 「答案已核对」. A key's own
+    number that is also a constant of the problem moves with it (text cannot tell them apart): such a check is open
+    too. When the moved equation cannot be read, it counts as depending on the key (no false demotion)."""
+    forms = _forms(key)
+    eq = (equation or "").strip().strip("$").strip()
+    if not forms or not eq:
+        return False
+    pattern = re.compile("|".join(f"({f})" for f, _ in forms))
+    if not pattern.search(eq):
+        return False
+
+    def move(m: re.Match[str]) -> str:
+        shift = forms[m.lastindex - 1][1] if m.lastindex else SHIFTS[0]
+        return "{(" + m.group(0) + f"+{shift})}}"
+
+    return verify(pattern.sub(move, eq), question) != "ok"
 
 
 # ---------------------------------------------------------------- the check
@@ -317,7 +426,7 @@ def check(payload: dict[str, Any], question_type: Any = None, ctx: KeyContext | 
                 answer = lab
                 body = dict(options)[lab]
                 if equation and read_value(body) is not None:
-                    vstate = _run_verify(equation, question)
+                    vstate = _run_verify(equation, question, body)
                     # WP14-6: an equation true on its own (「3+(10-1)\cdot 4=39」) said nothing about the key (A = 36).
                     # When what it computes is another option's value, the key is wrong. (A substitution check such as
                     # 「1/3*3 = 1」 computes no option's value and keeps its state.)
@@ -342,14 +451,16 @@ def check(payload: dict[str, Any], question_type: Any = None, ctx: KeyContext | 
             else:
                 issues.append(BLANK_NOT_VALUE)
         if equation and card_type == "short":
-            vstate = _run_verify(equation, question)
+            vstate = _run_verify(equation, question, answer)
     elif up == "short_answer":
         if answer and read_value(answer) is not None:
             card_type, grader = "short", "judge"
         if equation:
-            vstate = _run_verify(equation, question)
+            vstate = _run_verify(equation, question, answer)
     # written: open, graded by the model, nothing more to check
 
+    if any(_FIGURE_REF.search(t) for t in (question, *(b for _, b in options))):
+        issues.append(FIGURE_MISSING)
     if vstate == "bad":
         issues.append(ANSWER_FAILS_VERIFY)
     if question and _duplicate(question, ctx):

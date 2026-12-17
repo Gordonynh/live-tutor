@@ -264,6 +264,41 @@ def test_mimic_message_reads_the_students_own_text(world, runtime) -> None:
     assert pq.PracticeQuestionsTool().request_of(env, {"mimic_message_id": mid})["question_ids"] == [qid]
 
 
+def test_mimic_message_zero_is_the_problem_the_student_just_sent(world, runtime) -> None:
+    """V14-FIX1: the model never sees message ids, so ``mimic_message_id = 0`` names the turn's own message (the eval:
+    Haiku retold the student's problem in ``topic`` instead, 0/2)."""
+    sid = new_session(world)
+    asked = STUDENT + "。给我出两道类似的题练练"
+    turn(world, sid, asked, Call("practice_questions", {"mimic_message_id": 0, "count": 2}))
+    [call] = runtime.calls
+    [qid] = call["request"]["question_ids"]
+    assert call["request"]["mode"] == "mimic" and "topic" not in call["request"]
+    with world.store.db.connect() as conn:
+        row = conn.execute("SELECT paper_id, text FROM questions WHERE id = ?", (qid,)).fetchone()
+    assert (row["paper_id"], row["text"]) == (CHAT_PAPER_ID, asked)
+
+
+def test_mimic_message_zero_falls_back_to_the_latest_problem(world, runtime) -> None:
+    sid = new_session(world)
+    world.sessions.add_message(sid, "user", "chat", STUDENT)
+    turn(world, sid, "照刚才那道题出两道", Call("practice_questions", {"mimic_message_id": 0}))
+    [call] = runtime.calls
+    [qid] = call["request"]["question_ids"]
+    with world.store.db.connect() as conn:
+        assert conn.execute("SELECT text FROM questions WHERE id = ?", (qid,)).fetchone()["text"] == STUDENT
+    # no problem anywhere in the session: refused, nothing run
+    other = new_session(world)
+    events, _ = turn(world, other, "出几道题", Call("practice_questions", {"mimic_message_id": 0}))
+    assert tool_done(events)[-1]["ok"] is False and len(runtime.calls) == 1
+
+
+def test_the_tool_tells_the_model_to_pass_the_message() -> None:
+    spec = pq.PracticeQuestionsTool().get_definition()
+    assert "ALWAYS pass mimic_message_id" in spec.description and "0 means" in spec.description
+    param = next(p for p in spec.parameters if p.name == "mimic_message_id")
+    assert param.minimum == 0 and "0 =" in param.description
+
+
 def test_mimic_message_must_be_the_students_message_in_this_session(world, runtime) -> None:
     sid, other = new_session(world), new_session(world)
     world.sessions.add_message(other, "user", "chat", STUDENT)
@@ -525,7 +560,7 @@ def test_the_new_prompt_versions_are_loaded() -> None:
     from tutor.agentic.services.prompt.manager import get_prompt_manager
 
     pm = get_prompt_manager()
-    assert pm.resolve("agentic_chat").name == "agentic_chat.v2.yaml"
+    assert pm.resolve("agentic_chat").name == "agentic_chat.v3.yaml"  # V14-FIX1
     assert pm.resolve("mastery_loop").name == "mastery_loop.v3.yaml"
     chat = pm.load_prompts("chat", "agentic_chat", "zh")
     loop = pm.load_prompts("capabilities.mastery", "mastery_loop", "zh")
@@ -534,4 +569,7 @@ def test_the_new_prompt_versions_are_loaded() -> None:
     root = Path(pm.resolve("agentic_chat")).parent
     v1 = (root / "agentic_chat.v1.yaml").read_text(encoding="utf-8")
     v2 = (root / "agentic_chat.v2.yaml").read_text(encoding="utf-8")
+    v3 = (root / "agentic_chat.v3.yaml").read_text(encoding="utf-8")
     assert "practice_questions" not in v1 and v2.count("\n") == v1.count("\n") + 3
+    # V14-FIX1: v3 = v2 + the explicit mimic rule (a typed problem → mimic_message_id 0, not retold in topic)
+    assert v3.count("\n") == v2.count("\n") + 3 and "mimic_message_id：就是学生刚发的这条消息写 0" in v3
