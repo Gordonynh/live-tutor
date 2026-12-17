@@ -338,6 +338,15 @@ source lessons (`mastery_prepare_lesson`), reading records and the v2 JSON migra
 | `services/tutor/tests/agentic/mastery/test_storage.py` | `deeptutor/learning/tests/test_storage.py` | Legacy JSON import, reading records and atomic-write tests cut; topic tests assert sources are not kept and topic_id / rule_tags are. |
 | `services/tutor/tests/agentic/mastery/test_topic_naming.py` | `deeptutor/learning/tests/test_topic_naming.py` | The failing model call goes through the auxiliary-model seam. |
 
+### WP13-7 Guided-learning API (v1.3)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/agentic/api/mastery.py` | `deeptutor/api/routers/mastery_path.py`, `deeptutor/learning/topic_generation.py` | The topic routes (list, index, draft, create, detail, rename, delete, review settings, map edit, learner override, objective report, progress, events, sessions, mode switch, skip question, redo, the board as the outline) under `/api/mastery/topics`, `materialize_modules` and the draft call; books, reading, notebooks, the websocket, the ask hint and topic sources cut; per-learner scope, library topics and the path lease as a 409 added. |
+| `services/tutor/tests/agentic/test_mastery_api.py` | `deeptutor/learning/tests/test_api_endpoints.py` | The cases of the kept routes, moved to `/api/mastery/topics/{pid}`; source, book, notebook, reading and websocket cases cut; library-topic, learner, export / delete / reset and scripted-turn tests added. |
+
+The seam wiring and the turn hook (`agentic/mastery_wiring.py`) are written for live-tutor and copy no DeepTutor code.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
