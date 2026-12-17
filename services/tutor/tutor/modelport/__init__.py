@@ -32,9 +32,11 @@ class ModelRequest(BaseModel):
     # ``vision``) and "tag" (topic tagging, ``task``), docs/V09-ARCH.md §3.6, §4.4.
     # v1.3 adds "agent_chat" / "agent_mastery" (agent loop rounds, ``answerer``) and "agent_aux" (its side calls,
     # ``task``), docs/V13-ARCH.md §4.1; the loop calls providers directly, eval scripts use these names.
+    # v1.4 adds "agent_practice" (the question pipeline) and "agent_practice_followup" (a follow-up on one question),
+    # both ``answerer``, docs/V14-ARCH.md §4.1.
     # Provider role: tutor.providers.REQUEST_ROLE.
     role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory", "split", "tag",
-                  "agent_chat", "agent_mastery", "agent_aux"]
+                  "agent_chat", "agent_mastery", "agent_aux", "agent_practice", "agent_practice_followup"]
     system: str
     messages: list[Msg]
     max_tokens: int = 4096

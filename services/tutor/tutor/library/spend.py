@@ -24,6 +24,10 @@ id) are the agent loop's turns and their side calls, priced at the model of the 
 one daily cap, "tutoring" (``agent_cap``: 3 yuan unless the user set one), read with ``agent_total``.
 Prep keeps its own cap: ``day_total`` / ``today`` leave the agent scopes out.
 
+v1.4 (docs/V14-ARCH.md §4.1, §8.2; WP14-0): scope ``practice`` (ref = practice session id) is the question pipeline of a
+practice session (a set, a follow-up); it shares the tutoring cap with ``chat`` and ``mastery``. The pipeline run by
+the chat tool ``practice_questions`` is part of a chat turn and counts as ``chat``.
+
 V13-FIX2 (docs/handoff/V13-FIX2.md §5; docs/DEPLOY.md): without a price for the answerer the spend is counted in wtok,
 and the default cap in wtok is about 3 yuan at that model's list input price: ``AGENT_WTOK_PRICES`` (a static table,
 yuan per million input tokens, by model name), ``3 / price`` million wtok. A wtok is one input token's worth at the
@@ -55,10 +59,10 @@ DEFAULT_PER_LESSON = {"cny": 0.3, "wtok": 100_000.0}
 DEFAULT_DAILY_CAP = {"cny": 30.0, "wtok": 5_000_000.0}
 BATCH_CAP_FACTOR = 1.5  # a batch may spend 1.5 × its estimate
 OUT_WEIGHT, CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT = 5.0, 0.1, 1.25
-SCOPES = ("job", "split", "tag", "vision", "memory", "chat", "mastery")
+SCOPES = ("job", "split", "tag", "vision", "memory", "chat", "mastery", "practice")
 DEFAULT_MEMORY_CAP = {"cny": 0.5, "wtok": 100_000.0}  # per learner and day (v1.0)
-AGENT_SCOPES = ("chat", "mastery")  # v1.3: the tutoring cap, apart from the prep cap
-DEFAULT_AGENT_CAP = {"cny": 3.0, "wtok": 3_000_000.0}  # per day, chat + mastery together (v1.3; wtok: V13-FIX2)
+AGENT_SCOPES = ("chat", "mastery", "practice")  # v1.3: the tutoring cap, apart from the prep cap (v1.4: + practice)
+DEFAULT_AGENT_CAP = {"cny": 3.0, "wtok": 3_000_000.0}  # per day, the agent scopes together (v1.3; wtok: V13-FIX2)
 # V13-FIX2: list input prices, yuan per million tokens (USD at 7.2), checked 2026-12-16; first matching name wins.
 # Only used to size the no-price cap; enter a price in the settings for real accounting.
 USD_CNY = 7.2
@@ -208,7 +212,7 @@ class Spend:
         return float(row["s"])
 
     def agent_total(self, unit: str, now: float | None = None) -> float:
-        """v1.3: today's tutoring spend (``chat`` + ``mastery``) in ``unit``."""
+        """v1.3: today's tutoring spend (``chat`` + ``mastery``; v1.4 + ``practice``) in ``unit``."""
         return sum(self.scope_total(scope, unit, now=now) for scope in AGENT_SCOPES)
 
     def agent_cap(self, unit: str, model: str | None = None) -> Cost:

@@ -262,6 +262,10 @@ lesson); ``ChatSession.path_id``; ``ChatMessage.kind`` gains chat (the student's
 agent's answer of one turn), quiz / check (question cards), offer (a lesson offer), handoff (to guided learning), asku
 (an ``ask_user`` card; the lesson's typed question stays ``ask``), and ``ChatMessage.extra`` (``MessageExtra``). New
 fields are left out when absent, so v1.2 messages and sessions keep their bytes.
+
+v1.4 (docs/V14-ARCH.md §1.2, §4.2; WP14-0): ``mode`` practice (``AgentMode``) and ``ChatStatus`` practice;
+``ChatMessage.kind`` gains practice_req (user: the request card of a practice set, ``extra.practice``), practice (tutor:
+one practice question card) and practice_set (tutor: the card closing a set).
 */
 
 /*
@@ -341,6 +345,13 @@ What a page sees: only text that was let through paragraph by paragraph (``para`
 and cards. Never the model's thinking, never an expected answer: a quiz or check card carries ``result`` (with the
 right answer) only once it was graded or revealed. The same cards are stored with the thread messages
 (``ChatMessage.extra``); expected answers live in the server-only ``messages.secret_json``, which no route returns.
+
+v1.4 (docs/V14-ARCH.md §4.2, §4.3, §6.1; WP14-0): a third mode ``practice`` runs the question pipeline ported from
+DeepTutor. ``TurnCreate.practice`` (``PracticeRequest``) asks for a set of questions, ``TurnCreate.followup`` asks
+about one question card. Practice question cards are ``AgentQuiz`` with ``kind`` practice (``set_id``, ``index``,
+``total``, ``library_question_id``) and the set closes with an ``AgentPracticeSet`` card. As before, no card carries
+an expected answer or an explanation until it was graded (``result``); the keys stay in ``secret_json`` and in the
+library's ``gen_keys``. New fields are left out when absent, so v1.3 cards, events and requests keep their bytes.
 */
 
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
@@ -395,21 +406,27 @@ export type NoticeCode = "model_fallback" | "vet_cut" | "tts_silent" | "stt_degr
 
 export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "failed";
 
-export type ChatStatus = "preparing" | "ready" | "failed" | "missing" | "chat" | "mastery";
+export type ChatStatus = "preparing" | "ready" | "failed" | "missing" | "chat" | "mastery" | "practice";
 
-export type AgentMode = "chat" | "mastery";
+export type AgentMode = "chat" | "mastery" | "practice";
 
 export type MasteryStage = "plan" | "learn" | "review";
 
 export type DoneReason = "end" | "cut" | "cap" | "budget" | "no_model" | "timeout" | "error";
 
-export type AgentErrorCode = "model_not_configured" | "model_auth" | "model_rate_limited" | "model_error" | "tool_error" | "busy" | "internal";
+export type AgentErrorCode = "model_not_configured" | "model_auth" | "model_rate_limited" | "model_error" | "tool_error" | "busy" | "internal" | "plan_unusable" | "quiz_failed" | "topic_required" | "mimic_empty";
 
 export type Grader = "choice" | "judge" | "model";
 
 export type QuizOutcome = "right" | "wrong" | "partial" | "unclear";
 
 export type MarkState = "ok" | "bad";
+
+export type PracticeMode = "custom" | "mimic";
+
+export type PracticeQType = "choice" | "true_false" | "fill_in_blank" | "short_answer" | "written";
+
+export type PracticeDifficulty = "easy" | "medium" | "hard";
 
 export type ConnKind = "anthropic" | "openai";
 
@@ -430,7 +447,7 @@ export type QType = "choice" | "multi" | "blank" | "answer" | "judge" | "other";
 
 export type Subject = "math" | "physics" | "chem" | "bio" | "chinese" | "english" | "history" | "geo" | "politics" | "other";
 
-export type PaperSource = "upload" | "text" | "chat";
+export type PaperSource = "upload" | "text" | "chat" | "gen";
 
 export type PaperStatus = "importing" | "ready" | "review" | "partial" | "failed";
 
@@ -467,6 +484,8 @@ export type QueuePauseReason = "user" | "model_auth" | "model_not_configured" | 
 export type PrepJobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
 export type AnswerCheck = "agree" | "differ" | "unknown";
+
+export type KeyStatus = "ok" | "open" | "none";
 
 export type MarkTarget = "question" | "answer" | "ignore";
 
@@ -513,7 +532,7 @@ export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utt
 
 export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed | LiveFig;
 
-export type AgentCard = AgentQuiz | AgentOffer | AgentLesson | AgentHandoff | AgentAsk;
+export type AgentCard = AgentQuiz | AgentPracticeSet | AgentOffer | AgentLesson | AgentHandoff | AgentAsk;
 
 export type AgentEvent = TurnEv | StageEv | ParaEv | MarksEv | ToolEv | ToolDoneEv | CardEv | ProgressEv | WaitEv | ResultEv | ErrorEv | DoneEv;
 
@@ -589,12 +608,41 @@ export interface AgentOffer {
 }
 
 /**
+ * v1.4: the card that closes a practice set (§4.3): what was asked for, what came out, where it was stored.
+ * Never an answer.
+ */
+export interface AgentPracticeSet {
+  kind: "practice_set";
+  /** the generation batch, "gb" + 12 hex */
+  set_id: string;
+  mode: PracticeMode;
+  /** the topic as the student wrote it, or the knowledge point's name */
+  topic?: string;
+  /** questions asked for */
+  requested: number;
+  /** questions that came out right and were shown */
+  completed: number;
+  /** questions dropped (unrepaired issues, a bad key, a duplicate) */
+  failed?: number;
+  /** mimic: reference questions skipped because they have figures */
+  skipped?: number;
+  /** the set's practice cards, in order */
+  question_ids?: string[];
+  /** the library's gen paper holding the set; absent = not stored */
+  paper_id?: string | null;
+  /** e.g. 「练习 · 等差数列 · 12-17」 */
+  paper_title?: string | null;
+}
+
+/**
  * A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``
- * (chat). Posing it ends the turn; the answer comes back as ``TurnCreate.quiz``. Never holds the expected answer
- * until ``result``.
+ * (chat), ``practice`` (v1.4) = one question of a practice set (the pipeline, or ``practice_questions`` in chat).
+ * Posing a quiz or check card ends the turn; practice cards of a set stream one by one and are answered one by one.
+ * The answer comes back as ``TurnCreate.quiz``. Never holds the expected answer or the explanation until
+ * ``result``.
  */
 export interface AgentQuiz {
-  kind: "quiz" | "check";
+  kind: "quiz" | "check" | "practice";
   question_id: string;
   /** the question (Markdown with $…$ maths) */
   prompt: string;
@@ -610,6 +658,14 @@ export interface AgentQuiz {
   /** the expected answer was checked by the vet layer (「答案已核对」) */
   verified?: boolean;
   result?: QuizResult | null;
+  /** practice: the set (generation batch) it belongs to, "gb" + 12 hex */
+  set_id?: string | null;
+  /** practice: its number within the set, from 1 (「第 2/5 题」) */
+  index?: number | null;
+  /** practice: questions asked for in the set */
+  total?: number | null;
+  /** practice: the question's id in the library (its gen paper); absent when it was not stored */
+  library_question_id?: number | null;
 }
 
 export interface AnchorBlock {
@@ -844,12 +900,13 @@ export interface CardQuantity {
  *     the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
  * was asked aloud (its recognised text) and the answer is the one given to it; never audio. v1.3 agent kinds: ``chat``
  * (user: a message to the agent), ``reply`` (tutor: the text of one turn, ``extra.tools`` / ``marks``), ``quiz`` /
- * ``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``).
+ * ``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``). v1.4: ``practice_req`` (user: the
+ * request of a practice set, ``extra.practice``), ``practice`` / ``practice_set`` (tutor: a card in ``extra.card``).
  */
 export interface ChatMessage {
   id: number;
   role: "user" | "tutor";
-  kind: "problem" | "lesson" | "ask" | "answer" | "chat" | "reply" | "quiz" | "check" | "offer" | "handoff" | "asku";
+  kind: "problem" | "lesson" | "ask" | "answer" | "chat" | "reply" | "quiz" | "check" | "offer" | "handoff" | "asku" | "practice_req" | "practice" | "practice_set";
   text?: string;
   material_id?: string | null;
   lesson_id?: string | null;
@@ -907,7 +964,7 @@ export interface ChatSessionCreate {
   text?: string | null;
   material_id?: string | null;
   title?: string | null;
-  /** v1.3: chat or mastery; absent = a lesson session */
+  /** v1.3: chat or mastery (v1.4: or practice); absent = a lesson session */
   mode?: AgentMode | null;
   /** v1.3, mode mastery: the mastery path (absent: chosen in the session) */
   path_id?: string | null;
@@ -2210,8 +2267,9 @@ export interface MemoryEntry {
 
 /**
  * ``ChatMessage.extra``: display data of an agent message (``reply``, ``quiz``, ``check``, ``offer``,
- * ``handoff``, ``asku``, a ``lesson`` card started from the thread). Absent fields are left out. Never an expected
- * answer (that is ``secret_json``, server only).
+ * ``handoff``, ``asku``, a ``lesson`` card started from the thread; v1.4 ``practice`` / ``practice_set`` cards and
+ * the student's ``practice_req``). Absent fields are left out. Never an expected answer (that is ``secret_json``,
+ * server only).
  */
 export interface MessageExtra {
   turn_id?: string | null;
@@ -2222,6 +2280,10 @@ export interface MessageExtra {
   marks?: VetMark[] | null;
   /** reply: the turn was cancelled */
   cut?: boolean | null;
+  /** v1.4, practice_req (user): the request the form sent */
+  practice?: PracticeRequest | null;
+  /** v1.4, chat (user): the practice card the message asks about */
+  followup?: string | null;
 }
 
 /** ``mode AR``: the inheritance mode the problem text states. */
@@ -3449,6 +3511,38 @@ export interface Pos {
   rate?: number | null;
 }
 
+/** v1.4: a knowledge point of a mastery path (the topic page's 「给这个知识点出几道题」). */
+export interface PracticePointRef {
+  path_id: string;
+  point_id: string;
+}
+
+/**
+ * v1.4 (§4.2, §5.1): what ``TurnCreate.practice`` asks the question pipeline for. custom: ``topic`` (one
+ * sentence), ``topic_ids`` (topic tree ids) and / or ``point_ref``; an empty topic is answered at run time with the
+ * error code topic_required. mimic: ``question_ids`` (library questions) or ``paper_id`` (a whole paper, its first
+ * questions without figures), not both. ``count`` is at most 10 (the chat tool allows 5).
+ */
+export interface PracticeRequest {
+  mode?: PracticeMode;
+  /** custom: the topic in the student's words */
+  topic?: string;
+  /** custom: topic ids, "math.seq.arith"; the questions are tagged with them */
+  topic_ids?: string[];
+  /** custom: a knowledge point of a mastery path */
+  point_ref?: PracticePointRef | null;
+  /** mimic: library questions */
+  question_ids?: number[];
+  /** mimic: a library paper */
+  paper_id?: string | null;
+  /** questions in the set (mimic: one per reference question) */
+  count?: number;
+  /** allowed types; empty = the planner chooses */
+  question_types?: PracticeQType[];
+  /** absent = the planner chooses */
+  difficulty?: PracticeDifficulty | null;
+}
+
 /** Questions of a paper by badge; ``queued`` includes paused ones. */
 export interface PrepCounts {
   none?: number;
@@ -3630,9 +3724,16 @@ export interface Qa {
   utts: Utt[];
 }
 
+/**
+ * A question's answer (``QuestionDetail?answer=1``): the printed one, or (v1.4, source gen) a generated
+ * question's key, only once this learner answered it.
+ */
 export interface QuestionAnswer {
   text: string;
-  source: AnswerSource;
+  /** AnswerSource of a printed answer; v1.4 gen = a generated question's key */
+  source: "key_section" | "inline" | "gen";
+  /** v1.4, gen only: the worked explanation */
+  explanation?: string | null;
 }
 
 /** ``GET /api/library/questions/{id}?answer=1``. */
@@ -3676,6 +3777,10 @@ export interface QuestionDetail {
   difficulty_set?: boolean | null;
   /** v0.9c: printed answer vs the lesson's answer; null / absent = not compared */
   answer_check?: AnswerCheck | null;
+  /** v1.4: written by the question pipeline (its paper's source is gen); absent = not generated */
+  generated?: boolean | null;
+  /** v1.4, generated only: the key's check (never the key itself) */
+  key_status?: KeyStatus | null;
   paper_title: string;
   /** the whole question text (no answers) */
   text: string;
@@ -3768,6 +3873,8 @@ export interface QuestionQuery {
   answer_known?: boolean | null;
   /** paper id */
   paper?: string | null;
+  /** v1.4: true = only generated questions, false = none of them */
+  generated?: boolean | null;
   sort?: QuestionSort;
   /** opaque, from the previous page's next_cursor */
   cursor?: string | null;
@@ -3825,6 +3932,10 @@ export interface QuestionSummary {
   difficulty_set?: boolean | null;
   /** v0.9c: printed answer vs the lesson's answer; null / absent = not compared */
   answer_check?: AnswerCheck | null;
+  /** v1.4: written by the question pipeline (its paper's source is gen); absent = not generated */
+  generated?: boolean | null;
+  /** v1.4, generated only: the key's check (never the key itself) */
+  key_status?: KeyStatus | null;
 }
 
 /** One ``POST /prep`` batch. */
@@ -4677,6 +4788,10 @@ export interface TurnCreate {
   quiz?: QuizReply | null;
   /** mastery: switch the path to this mode first */
   stage?: MasteryStage | null;
+  /** v1.4, practice: make a set of questions */
+  practice?: PracticeRequest | null;
+  /** v1.4, practice: ``text`` asks about this practice card (its question_id) */
+  followup?: string | null;
 }
 
 export interface TurnEnd {

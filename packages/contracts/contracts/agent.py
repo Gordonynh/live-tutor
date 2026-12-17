@@ -14,19 +14,28 @@ What a page sees: only text that was let through paragraph by paragraph (``para`
 and cards. Never the model's thinking, never an expected answer: a quiz or check card carries ``result`` (with the
 right answer) only once it was graded or revealed. The same cards are stored with the thread messages
 (``ChatMessage.extra``); expected answers live in the server-only ``messages.secret_json``, which no route returns.
+
+v1.4 (docs/V14-ARCH.md §4.2, §4.3, §6.1; WP14-0): a third mode ``practice`` runs the question pipeline ported from
+DeepTutor. ``TurnCreate.practice`` (``PracticeRequest``) asks for a set of questions, ``TurnCreate.followup`` asks
+about one question card. Practice question cards are ``AgentQuiz`` with ``kind`` practice (``set_id``, ``index``,
+``total``, ``library_question_id``) and the set closes with an ``AgentPracticeSet`` card. As before, no card carries
+an expected answer or an explanation until it was graded (``result``); the keys stay in ``secret_json`` and in the
+library's ``gen_keys``. New fields are left out when absent, so v1.3 cards, events and requests keep their bytes.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .common import Model
 
-AgentMode = Literal["chat", "mastery"]
+AgentMode = Literal["chat", "mastery", "practice"]
 """How an agent session is driven: chat = the exploring chat loop; mastery = guided learning along a mastery path
-(the same loop with the tutor's prompt pack and the mastery tools)."""
+(the same loop with the tutor's prompt pack and the mastery tools); practice (v1.4) = the question pipeline: a message
+asks for a set of practice questions (``TurnCreate.practice``, or plain text taken as the topic) or about one of them
+(``TurnCreate.followup``)."""
 
 MasteryStage = Literal["plan", "learn", "review"]
 """The three modes of a mastery path (upstream ``mode.py``): plan the outline, learn objective by objective, review
@@ -39,9 +48,12 @@ marked ``cut``); cap = the daily tutoring spend cap was reached (no model call w
 configured; timeout = an ``ask_user`` card waited 10 minutes; error = see the ``error`` event before it."""
 
 AgentErrorCode = Literal["model_not_configured", "model_auth", "model_rate_limited", "model_error", "tool_error",
-                         "busy", "internal"]
+                         "busy", "internal", "plan_unusable", "quiz_failed", "topic_required", "mimic_empty"]
 """Reason code of an ``error`` event (never upstream text): the first four as ``LessonState.reason``; tool_error = a
-tool failed in a way the loop could not recover from; busy = the session already runs a turn (also HTTP 409)."""
+tool failed in a way the loop could not recover from; busy = the session already runs a turn (also HTTP 409).
+v1.4 practice: plan_unusable = the plan held no usable question template; quiz_failed = no question of the set came
+out right; topic_required = a set was asked for without a topic, topic ids or knowledge point; mimic_empty = none of
+the reference questions could be used (all missing or with figures)."""
 
 Grader = Literal["choice", "judge", "model"]
 """Who grades a quiz or check answer (§6.3): choice = by option letter (or the option said by value); judge = the
@@ -54,6 +66,60 @@ QuizOutcome = Literal["right", "wrong", "partial", "unclear"]
 MarkState = Literal["ok", "bad"]
 """A formula's vet mark in an answer: ok = checked (✓); bad = shown wrong (red, with the kernel's counterexample).
 Formulas that could not be checked get no mark."""
+
+PracticeMode = Literal["custom", "mimic"]
+"""v1.4: how a practice set is made (upstream ``mode``): custom = from a topic, topic ids or a knowledge point
+(explore → plan → one call per question); mimic = one new question per reference question of the library (no explore
+or plan)."""
+
+PracticeQType = Literal["choice", "true_false", "fill_in_blank", "short_answer", "written"]
+"""v1.4: the pipeline's question types (upstream, without coding; upstream's true/false type is named true_false
+here). Graded as choice (choice, true_false), judge (fill_in_blank, short_answer that read as a value) or model
+(written and other open answers)."""
+
+PracticeDifficulty = Literal["easy", "medium", "hard"]
+"""v1.4: difficulty of a practice question (upstream values)."""
+
+
+# ---------------------------------------------------------------- v1.4 practice request (``TurnCreate.practice``)
+
+
+class PracticePointRef(Model):
+    """v1.4: a knowledge point of a mastery path (the topic page's 「给这个知识点出几道题」)."""
+
+    path_id: str = Field(min_length=1, max_length=64)
+    point_id: str = Field(min_length=1, max_length=64)
+
+
+class PracticeRequest(Model):
+    """v1.4 (§4.2, §5.1): what ``TurnCreate.practice`` asks the question pipeline for. custom: ``topic`` (one
+    sentence), ``topic_ids`` (topic tree ids) and / or ``point_ref``; an empty topic is answered at run time with the
+    error code topic_required. mimic: ``question_ids`` (library questions) or ``paper_id`` (a whole paper, its first
+    questions without figures), not both. ``count`` is at most 10 (the chat tool allows 5)."""
+
+    mode: PracticeMode = "custom"
+    topic: str = Field(default="", max_length=200, description="custom: the topic in the student's words")
+    topic_ids: list[str] = Field(default_factory=list, max_length=10,
+                                 description='custom: topic ids, "math.seq.arith"; the questions are tagged with them')
+    point_ref: PracticePointRef | None = Field(default=None, exclude_if=lambda v: v is None,
+                                               description="custom: a knowledge point of a mastery path")
+    question_ids: list[int] = Field(default_factory=list, max_length=10, description="mimic: library questions")
+    paper_id: str | None = Field(default=None, exclude_if=lambda v: v is None, max_length=64,
+                                 description="mimic: a library paper")
+    count: int = Field(default=5, ge=1, le=10, description="questions in the set (mimic: one per reference question)")
+    question_types: list[PracticeQType] = Field(default_factory=list, max_length=5,
+                                                description="allowed types; empty = the planner chooses")
+    difficulty: PracticeDifficulty | None = Field(default=None, exclude_if=lambda v: v is None,
+                                                  description="absent = the planner chooses")
+
+    @model_validator(mode="after")
+    def _source_fits_mode(self) -> "PracticeRequest":
+        if self.mode == "mimic":
+            if bool(self.question_ids) == (self.paper_id is not None):
+                raise ValueError("mimic needs question_ids or paper_id (not both)")
+        elif self.question_ids or self.paper_id is not None:
+            raise ValueError("question_ids / paper_id need mode mimic")
+        return self
 
 
 # ---------------------------------------------------------------- cards (SSE ``card`` and ``ChatMessage.extra.card``)
@@ -80,10 +146,12 @@ class QuizResult(Model):
 
 class AgentQuiz(Model):
     """A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``
-    (chat). Posing it ends the turn; the answer comes back as ``TurnCreate.quiz``. Never holds the expected answer
-    until ``result``."""
+    (chat), ``practice`` (v1.4) = one question of a practice set (the pipeline, or ``practice_questions`` in chat).
+    Posing a quiz or check card ends the turn; practice cards of a set stream one by one and are answered one by one.
+    The answer comes back as ``TurnCreate.quiz``. Never holds the expected answer or the explanation until
+    ``result``."""
 
-    kind: Literal["quiz", "check"]
+    kind: Literal["quiz", "check", "practice"]
     question_id: str
     prompt: str = Field(description="the question (Markdown with $…$ maths)")
     question_type: Literal["choice", "short", "open"]
@@ -97,6 +165,35 @@ class AgentQuiz(Model):
     verified: bool = Field(default=False, description="the expected answer was checked by the vet layer "
                                                       "(「答案已核对」)")
     result: QuizResult | None = Field(default=None, exclude_if=lambda v: v is None)
+    # v1.4 practice cards (absent on quiz / check cards)
+    set_id: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                               description='practice: the set (generation batch) it belongs to, "gb" + 12 hex')
+    index: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None,
+                              description="practice: its number within the set, from 1 (「第 2/5 题」)")
+    total: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None,
+                              description="practice: questions asked for in the set")
+    library_question_id: int | None = Field(default=None, exclude_if=lambda v: v is None,
+                                            description="practice: the question's id in the library (its gen paper); "
+                                                        "absent when it was not stored")
+
+
+class AgentPracticeSet(Model):
+    """v1.4: the card that closes a practice set (§4.3): what was asked for, what came out, where it was stored.
+    Never an answer."""
+
+    kind: Literal["practice_set"]
+    set_id: str = Field(description='the generation batch, "gb" + 12 hex')
+    mode: PracticeMode
+    topic: str = Field(default="", description="the topic as the student wrote it, or the knowledge point's name")
+    requested: int = Field(ge=0, description="questions asked for")
+    completed: int = Field(ge=0, description="questions that came out right and were shown")
+    failed: int = Field(default=0, ge=0, description="questions dropped (unrepaired issues, a bad key, a duplicate)")
+    skipped: int = Field(default=0, ge=0, description="mimic: reference questions skipped because they have figures")
+    question_ids: list[str] = Field(default_factory=list, description="the set's practice cards, in order")
+    paper_id: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                 description="the library's gen paper holding the set; absent = not stored")
+    paper_title: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                    description='e.g. 「练习 · 等差数列 · 12-17」')
 
 
 class AgentOffer(Model):
@@ -173,7 +270,8 @@ class AgentAsk(Model):
                                             description="once answered")
 
 
-AgentCard = Annotated[Union[AgentQuiz, AgentOffer, AgentLesson, AgentHandoff, AgentAsk], Field(discriminator="kind")]
+AgentCard = Annotated[Union[AgentQuiz, AgentPracticeSet, AgentOffer, AgentLesson, AgentHandoff, AgentAsk],
+                      Field(discriminator="kind")]
 
 
 class ToolRow(Model):
@@ -196,14 +294,19 @@ class VetMark(Model):
 
 class MessageExtra(Model):
     """``ChatMessage.extra``: display data of an agent message (``reply``, ``quiz``, ``check``, ``offer``,
-    ``handoff``, ``asku``, a ``lesson`` card started from the thread). Absent fields are left out. Never an expected
-    answer (that is ``secret_json``, server only)."""
+    ``handoff``, ``asku``, a ``lesson`` card started from the thread; v1.4 ``practice`` / ``practice_set`` cards and
+    the student's ``practice_req``). Absent fields are left out. Never an expected answer (that is ``secret_json``,
+    server only)."""
 
     turn_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
     card: AgentCard | None = Field(default=None, exclude_if=lambda v: v is None)
     tools: list[ToolRow] | None = Field(default=None, exclude_if=lambda v: v is None, description="reply: tool rows")
     marks: list[VetMark] | None = Field(default=None, exclude_if=lambda v: v is None, description="reply: vet marks")
     cut: bool | None = Field(default=None, exclude_if=lambda v: v is None, description="reply: the turn was cancelled")
+    practice: PracticeRequest | None = Field(default=None, exclude_if=lambda v: v is None,
+                                             description="v1.4, practice_req (user): the request the form sent")
+    followup: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                 description="v1.4, chat (user): the practice card the message asks about")
 
 
 # ---------------------------------------------------------------- requests
@@ -226,6 +329,19 @@ class TurnCreate(Model):
     quiz: QuizReply | None = Field(default=None, exclude_if=lambda v: v is None)
     stage: MasteryStage | None = Field(default=None, exclude_if=lambda v: v is None,
                                        description="mastery: switch the path to this mode first")
+    practice: PracticeRequest | None = Field(default=None, exclude_if=lambda v: v is None,
+                                             description="v1.4, practice: make a set of questions")
+    followup: str | None = Field(default=None, exclude_if=lambda v: v is None, min_length=1, max_length=64,
+                                 description="v1.4, practice: ``text`` asks about this practice card (its "
+                                             "question_id)")
+
+    @model_validator(mode="after")
+    def _one_kind_of_turn(self) -> "TurnCreate":
+        if sum(x is not None for x in (self.quiz, self.practice, self.followup)) > 1:
+            raise ValueError("quiz, practice and followup exclude each other")
+        if self.followup is not None and not self.text.strip():
+            raise ValueError("followup needs text")
+        return self
 
 
 class AskReply(Model):

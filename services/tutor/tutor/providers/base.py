@@ -50,6 +50,10 @@ REQUEST_ROLE: dict[str, Role] = {
     "agent_chat": "answerer",
     "agent_mastery": "answerer",
     "agent_aux": "task",
+    # v1.4 (docs/V14-ARCH.md §4.1): the question pipeline (explore, plan, one call per question, repair) and the
+    # follow-up on one question; both ``answerer`` (they must keep the JSON protocol), no new provider role
+    "agent_practice": "answerer",
+    "agent_practice_followup": "answerer",
 }
 
 # Retry policy copied from DeepTutor's LLMProvider: transient failures only, 1 / 2 / 4 s.

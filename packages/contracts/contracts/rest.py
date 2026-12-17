@@ -15,7 +15,11 @@ sends only ``lesson_id`` gets what it got before); ``ChatStatus`` gains chat / m
 lesson); ``ChatSession.path_id``; ``ChatMessage.kind`` gains chat (the student's message to the agent), reply (the
 agent's answer of one turn), quiz / check (question cards), offer (a lesson offer), handoff (to guided learning), asku
 (an ``ask_user`` card; the lesson's typed question stays ``ask``), and ``ChatMessage.extra`` (``MessageExtra``). New
-fields are left out when absent, so v1.2 messages and sessions keep their bytes."""
+fields are left out when absent, so v1.2 messages and sessions keep their bytes.
+
+v1.4 (docs/V14-ARCH.md §1.2, §4.2; WP14-0): ``mode`` practice (``AgentMode``) and ``ChatStatus`` practice;
+``ChatMessage.kind`` gains practice_req (user: the request card of a practice set, ``extra.practice``), practice (tutor:
+one practice question card) and practice_set (tutor: the card closing a set)."""
 
 from __future__ import annotations
 
@@ -117,9 +121,9 @@ class StanzaReady(Model):
 # in data/sessions.db (``tutor.sessions``). Only what the feature needs: problem text or material id, lesson id,
 # typed Q&A text, titles, timestamps; never audio.
 
-ChatStatus = Literal["preparing", "ready", "failed", "missing", "chat", "mastery"]
+ChatStatus = Literal["preparing", "ready", "failed", "missing", "chat", "mastery", "practice"]
 """A session's state, read from its lesson: preparing / ready / failed, missing = the lesson folder is gone. v1.3: an
-agent session with no lesson is chat or mastery (its mode)."""
+agent session with no lesson is chat or mastery (its mode); v1.4 adds practice."""
 
 ANSWER_BOARD_MAX_BYTES = 64 * 1024  # the server drops a board whose JSON is larger and keeps only the text (V11 §7)
 
@@ -168,11 +172,13 @@ class ChatMessage(Model):
     the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
 was asked aloud (its recognised text) and the answer is the one given to it; never audio. v1.3 agent kinds: ``chat``
 (user: a message to the agent), ``reply`` (tutor: the text of one turn, ``extra.tools`` / ``marks``), ``quiz`` /
-``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``)."""
+``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``). v1.4: ``practice_req`` (user: the
+request of a practice set, ``extra.practice``), ``practice`` / ``practice_set`` (tutor: a card in ``extra.card``)."""
 
     id: int
     role: Literal["user", "tutor"]
-    kind: Literal["problem", "lesson", "ask", "answer", "chat", "reply", "quiz", "check", "offer", "handoff", "asku"]
+    kind: Literal["problem", "lesson", "ask", "answer", "chat", "reply", "quiz", "check", "offer", "handoff", "asku",
+                  "practice_req", "practice", "practice_set"]
     text: str = ""
     material_id: str | None = None
     lesson_id: str | None = None
@@ -205,7 +211,8 @@ class ChatSessionCreate(Model):
     material_id: str | None = None
     title: str | None = Field(default=None, max_length=100)
     mode: AgentMode | None = Field(default=None, exclude_if=lambda v: v is None,
-                                   description="v1.3: chat or mastery; absent = a lesson session")
+                                   description="v1.3: chat or mastery (v1.4: or practice); absent = a lesson "
+                                               "session")
     path_id: str | None = Field(default=None, exclude_if=lambda v: v is None,
                                 description="v1.3, mode mastery: the mastery path (absent: chosen in the session)")
 

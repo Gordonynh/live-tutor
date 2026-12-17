@@ -96,6 +96,8 @@ ROOTS: dict[str, Any] = {
     "ask-reply": c.AskReply,
     "quiz-reply": c.QuizReply,
     "session-lesson-create": c.SessionLessonCreate,
+    # v1.4 practice (docs/V14-ARCH.md §4.2; WP14-0)
+    "practice-request": c.PracticeRequest,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -132,6 +134,9 @@ ALIASES: dict[str, Any] = {
     "Grader": c.Grader,
     "QuizOutcome": c.QuizOutcome,
     "MarkState": c.MarkState,
+    "PracticeMode": c.PracticeMode,
+    "PracticeQType": c.PracticeQType,
+    "PracticeDifficulty": c.PracticeDifficulty,
     "ConnKind": c.ConnKind,
     "Capability": c.Capability,
     "Role": c.Role,
@@ -160,6 +165,7 @@ ALIASES: dict[str, Any] = {
     "QueuePauseReason": c.QueuePauseReason,
     "PrepJobState": c.PrepJobState,
     "AnswerCheck": c.AnswerCheck,
+    "KeyStatus": c.KeyStatus,
     "MarkTarget": c.MarkTarget,
     "LearnerStyle": c.LearnerStyle,
     "EvidenceKind": c.EvidenceKind,

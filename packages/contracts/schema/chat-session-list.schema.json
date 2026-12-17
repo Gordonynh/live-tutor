@@ -76,7 +76,8 @@
             "failed",
             "missing",
             "chat",
-            "mastery"
+            "mastery",
+            "practice"
           ],
           "title": "Status",
           "type": "string"

@@ -31,7 +31,8 @@
         {
           "enum": [
             "chat",
-            "mastery"
+            "mastery",
+            "practice"
           ],
           "type": "string"
         },
@@ -40,7 +41,7 @@
         }
       ],
       "default": null,
-      "description": "v1.3: chat or mastery; absent = a lesson session",
+      "description": "v1.3: chat or mastery (v1.4: or practice); absent = a lesson session",
       "title": "Mode"
     },
     "path_id": {

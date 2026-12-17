@@ -1,5 +1,139 @@
 {
   "$defs": {
+    "PracticePointRef": {
+      "additionalProperties": false,
+      "description": "v1.4: a knowledge point of a mastery path (the topic page's 「给这个知识点出几道题」).",
+      "properties": {
+        "path_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Path Id",
+          "type": "string"
+        },
+        "point_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Point Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path_id",
+        "point_id"
+      ],
+      "title": "PracticePointRef",
+      "type": "object"
+    },
+    "PracticeRequest": {
+      "additionalProperties": false,
+      "description": "v1.4 (§4.2, §5.1): what ``TurnCreate.practice`` asks the question pipeline for. custom: ``topic`` (one\nsentence), ``topic_ids`` (topic tree ids) and / or ``point_ref``; an empty topic is answered at run time with the\nerror code topic_required. mimic: ``question_ids`` (library questions) or ``paper_id`` (a whole paper, its first\nquestions without figures), not both. ``count`` is at most 10 (the chat tool allows 5).",
+      "properties": {
+        "count": {
+          "default": 5,
+          "description": "questions in the set (mimic: one per reference question)",
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "enum": [
+                "easy",
+                "medium",
+                "hard"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "absent = the planner chooses",
+          "title": "Difficulty"
+        },
+        "mode": {
+          "default": "custom",
+          "enum": [
+            "custom",
+            "mimic"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "paper_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mimic: a library paper",
+          "title": "Paper Id"
+        },
+        "point_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PracticePointRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "custom: a knowledge point of a mastery path"
+        },
+        "question_ids": {
+          "description": "mimic: library questions",
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 10,
+          "title": "Question Ids",
+          "type": "array"
+        },
+        "question_types": {
+          "description": "allowed types; empty = the planner chooses",
+          "items": {
+            "enum": [
+              "choice",
+              "true_false",
+              "fill_in_blank",
+              "short_answer",
+              "written"
+            ],
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Question Types",
+          "type": "array"
+        },
+        "topic": {
+          "default": "",
+          "description": "custom: the topic in the student's words",
+          "maxLength": 200,
+          "title": "Topic",
+          "type": "string"
+        },
+        "topic_ids": {
+          "description": "custom: topic ids, \"math.seq.arith\"; the questions are tagged with them",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Topic Ids",
+          "type": "array"
+        }
+      },
+      "title": "PracticeRequest",
+      "type": "object"
+    },
     "QuizReply": {
       "additionalProperties": false,
       "description": "The answer to a quiz / check card.",
@@ -42,6 +176,33 @@
   "additionalProperties": false,
   "description": "``POST /api/sessions/{sid}/turns``: one student message (or a card answer) starts a turn. 409 while the\nsession runs one; a message sent then is read into the running turn instead (``drain_user_inputs``).",
   "properties": {
+    "followup": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.4, practice: ``text`` asks about this practice card (its question_id)",
+      "title": "Followup"
+    },
+    "practice": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PracticeRequest"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.4, practice: make a set of questions"
+    },
     "quiz": {
       "anyOf": [
         {

@@ -11,6 +11,10 @@ the code is refused. A migration file must not contain its own ``BEGIN`` / ``COM
 Connections follow ``tutor.sessions.store``: one short-lived connection per call behind a thread lock, WAL,
 ``foreign_keys = ON``, ``busy_timeout``, ``sqlite3.Row`` rows, file mode 600. Standard library only. Nothing here logs
 anything but version numbers.
+
+v1.4 (docs/V14-ARCH.md §4.5; WP14-0): ``0006_generated`` adds the generated practice questions (``gen_batches``,
+``gen_keys``). ``SCHEMA_VERSION`` is the version this code reads; ``LibraryDB`` refuses to work on its own migrations
+folder at any other version (a missing or extra migration file).
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 DB_NAME = "library.db"
 BUSY_MS = 30_000
 KEEP_BACKUPS = 2
+SCHEMA_VERSION = 6  # v1.4: 0006_generated; the version LibraryDB expects of its own migrations folder
 _NAME = re.compile(r"(\d{4})_([a-z0-9_]+)\.sql")
 _TXN = {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "VACUUM"}
 
@@ -224,6 +229,9 @@ class LibraryDB:
         """Migrate now (idempotent); returns the schema version."""
         with self._lock:
             version = migrate(self.path, self.migrations)
+            if self.migrations.resolve() == MIGRATIONS_DIR and version != SCHEMA_VERSION:
+                raise MigrationError(f"{self.path.name} is at version {version}; this code reads version "
+                                     f"{SCHEMA_VERSION}")
             self._ready = True
             return version
 

@@ -66,9 +66,10 @@ QType = Literal["choice", "multi", "blank", "answer", "judge", "other"]
 Subject = Literal["math", "physics", "chem", "bio", "chinese", "english", "history", "geo", "politics", "other"]
 """School subject of a paper. Topic trees (v0.9b) exist for math, physics, chem and bio only."""
 
-PaperSource = Literal["upload", "text", "chat"]
+PaperSource = Literal["upload", "text", "chat", "gen"]
 """upload: files (PDF / photos); text: pasted whole-paper text; chat: the virtual paper 「零散题目」 holding the
-problems sent in chat (one per library)."""
+problems sent in chat (one per library); gen (v1.4, docs/V14-ARCH.md §4.5): one virtual paper per generated practice
+set, 「练习 · {主题} · MM-DD」, status ready."""
 
 PaperStatus = Literal["importing", "ready", "review", "partial", "failed"]
 """importing: pages still being read; ready: every page done, none below ``REVIEW_BELOW``; review: done but some page
@@ -115,6 +116,10 @@ writing the library."""
 
 AnswerSource = Literal["key_section", "inline"]
 """Where a printed answer came from: the 「参考答案」 zone at the end, or 【答案】【解析】 lines in the question."""
+
+KeyStatus = Literal["ok", "open", "none"]
+"""v1.4: the check of a generated question's key (``gen_keys.verified``): ok = the vet layer confirmed it
+(「答案已核对」); open = it could not be checked (an open answer, no ``verify``); none = never checked."""
 
 TagSource = Literal["rule", "card", "model", "user"]
 """Where a topic tag came from (§4.4): ``rule`` keyword rules, ``card`` harvested from the lesson's card.json,
@@ -550,8 +555,13 @@ class QuestionPart(Model):
 
 
 class QuestionAnswer(Model):
+    """A question's answer (``QuestionDetail?answer=1``): the printed one, or (v1.4, source gen) a generated
+    question's key, only once this learner answered it."""
+
     text: str
-    source: AnswerSource
+    source: Literal["key_section", "inline", "gen"] = Field(description="AnswerSource of a printed answer; v1.4 gen = "
+                                                                        "a generated question's key")
+    explanation: str | None = Field(None, exclude_if=_unset, description="v1.4, gen only: the worked explanation")
 
 
 class TopicTag(Model):
@@ -613,6 +623,12 @@ class QuestionSummary(Model):
     # v0.9c (WP9-I0)
     answer_check: AnswerCheck | None = Field(None, exclude_if=_unset, description="v0.9c: printed answer vs the lesson's "
                                                                                   "answer; null / absent = not compared")
+    # v1.4 (WP14-0, docs/V14-ARCH.md §4.5)
+    generated: bool | None = Field(None, exclude_if=_unset, description="v1.4: written by the question pipeline (its "
+                                                                        "paper's source is gen); absent = not "
+                                                                        "generated")
+    key_status: KeyStatus | None = Field(None, exclude_if=_unset, description="v1.4, generated only: the key's check "
+                                                                              "(never the key itself)")
 
 
 class QuestionDetail(QuestionSummary):
@@ -698,6 +714,7 @@ class QuestionQuery(Model):
     has_figure: bool | None = None
     answer_known: bool | None = None
     paper: str | None = Field(None, description="paper id")
+    generated: bool | None = Field(None, description="v1.4: true = only generated questions, false = none of them")
     sort: QuestionSort = "relevance"
     cursor: str | None = Field(None, description="opaque, from the previous page's next_cursor")
     limit: int = Field(50, ge=1, le=100)

@@ -126,7 +126,8 @@
           "enum": [
             "upload",
             "text",
-            "chat"
+            "chat",
+            "gen"
           ],
           "title": "Source",
           "type": "string"

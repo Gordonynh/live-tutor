@@ -55,6 +55,19 @@
       "description": "the search text",
       "title": "Find"
     },
+    "generated": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.4: true = only generated questions, false = none of them",
+      "title": "Generated"
+    },
     "has_figure": {
       "anyOf": [
         {

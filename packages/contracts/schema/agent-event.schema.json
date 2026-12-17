@@ -293,9 +293,108 @@
       "title": "AgentOffer",
       "type": "object"
     },
+    "AgentPracticeSet": {
+      "additionalProperties": false,
+      "description": "v1.4: the card that closes a practice set (§4.3): what was asked for, what came out, where it was stored.\nNever an answer.",
+      "properties": {
+        "completed": {
+          "description": "questions that came out right and were shown",
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "failed": {
+          "default": 0,
+          "description": "questions dropped (unrepaired issues, a bad key, a duplicate)",
+          "minimum": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "practice_set",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "custom",
+            "mimic"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "paper_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the library's gen paper holding the set; absent = not stored",
+          "title": "Paper Id"
+        },
+        "paper_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "e.g. 「练习 · 等差数列 · 12-17」",
+          "title": "Paper Title"
+        },
+        "question_ids": {
+          "description": "the set's practice cards, in order",
+          "items": {
+            "type": "string"
+          },
+          "title": "Question Ids",
+          "type": "array"
+        },
+        "requested": {
+          "description": "questions asked for",
+          "minimum": 0,
+          "title": "Requested",
+          "type": "integer"
+        },
+        "set_id": {
+          "description": "the generation batch, \"gb\" + 12 hex",
+          "title": "Set Id",
+          "type": "string"
+        },
+        "skipped": {
+          "default": 0,
+          "description": "mimic: reference questions skipped because they have figures",
+          "minimum": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "topic": {
+          "default": "",
+          "description": "the topic as the student wrote it, or the knowledge point's name",
+          "title": "Topic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "set_id",
+        "mode",
+        "requested",
+        "completed"
+      ],
+      "title": "AgentPracticeSet",
+      "type": "object"
+    },
     "AgentQuiz": {
       "additionalProperties": false,
-      "description": "A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``\n(chat). Posing it ends the turn; the answer comes back as ``TurnCreate.quiz``. Never holds the expected answer\nuntil ``result``.",
+      "description": "A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``\n(chat), ``practice`` (v1.4) = one question of a practice set (the pipeline, or ``practice_questions`` in chat).\nPosing a quiz or check card ends the turn; practice cards of a set stream one by one and are answered one by one.\nThe answer comes back as ``TurnCreate.quiz``. Never holds the expected answer or the explanation until\n``result``.",
       "properties": {
         "attempt": {
           "anyOf": [
@@ -331,13 +430,41 @@
           "title": "Grader",
           "type": "string"
         },
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "practice: its number within the set, from 1 (「第 2/5 题」)",
+          "title": "Index"
+        },
         "kind": {
           "enum": [
             "quiz",
-            "check"
+            "check",
+            "practice"
           ],
           "title": "Kind",
           "type": "string"
+        },
+        "library_question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "practice: the question's id in the library (its gen paper); absent when it was not stored",
+          "title": "Library Question Id"
         },
         "objective": {
           "anyOf": [
@@ -388,6 +515,33 @@
             }
           ],
           "default": null
+        },
+        "set_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "practice: the set (generation batch) it belongs to, \"gb\" + 12 hex",
+          "title": "Set Id"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "practice: questions asked for in the set",
+          "title": "Total"
         },
         "verified": {
           "default": false,
@@ -523,6 +677,8 @@
               "handoff": "#/$defs/AgentHandoff",
               "lesson": "#/$defs/AgentLesson",
               "offer": "#/$defs/AgentOffer",
+              "practice": "#/$defs/AgentQuiz",
+              "practice_set": "#/$defs/AgentPracticeSet",
               "quiz": "#/$defs/AgentQuiz"
             },
             "propertyName": "kind"
@@ -530,6 +686,9 @@
           "oneOf": [
             {
               "$ref": "#/$defs/AgentQuiz"
+            },
+            {
+              "$ref": "#/$defs/AgentPracticeSet"
             },
             {
               "$ref": "#/$defs/AgentOffer"
@@ -622,7 +781,11 @@
             "model_error",
             "tool_error",
             "busy",
-            "internal"
+            "internal",
+            "plan_unusable",
+            "quiz_failed",
+            "topic_required",
+            "mimic_empty"
           ],
           "title": "Code",
           "type": "string"
@@ -1027,7 +1190,8 @@
         "mode": {
           "enum": [
             "chat",
-            "mastery"
+            "mastery",
+            "practice"
           ],
           "title": "Mode",
           "type": "string"

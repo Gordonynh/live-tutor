@@ -202,7 +202,8 @@
           "enum": [
             "upload",
             "text",
-            "chat"
+            "chat",
+            "gen"
           ],
           "title": "Source",
           "type": "string"
@@ -369,6 +370,19 @@
           "title": "Excerpt",
           "type": "string"
         },
+        "generated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.4: written by the question pipeline (its paper's source is gen); absent = not generated",
+          "title": "Generated"
+        },
         "has_figure": {
           "default": false,
           "title": "Has Figure",
@@ -404,6 +418,24 @@
           "description": "library id; never reused after a delete",
           "title": "Id",
           "type": "integer"
+        },
+        "key_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "open",
+                "none"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.4, generated only: the key's check (never the key itself)",
+          "title": "Key Status"
         },
         "label": {
           "description": "printed number, \"17\"",

@@ -2,11 +2,27 @@
   "$defs": {
     "QuestionAnswer": {
       "additionalProperties": false,
+      "description": "A question's answer (``QuestionDetail?answer=1``): the printed one, or (v1.4, source gen) a generated\nquestion's key, only once this learner answered it.",
       "properties": {
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.4, gen only: the worked explanation",
+          "title": "Explanation"
+        },
         "source": {
+          "description": "AnswerSource of a printed answer; v1.4 gen = a generated question's key",
           "enum": [
             "key_section",
-            "inline"
+            "inline",
+            "gen"
           ],
           "title": "Source",
           "type": "string"
@@ -244,6 +260,19 @@
       "title": "Excerpt",
       "type": "string"
     },
+    "generated": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.4: written by the question pipeline (its paper's source is gen); absent = not generated",
+      "title": "Generated"
+    },
     "has_figure": {
       "default": false,
       "title": "Has Figure",
@@ -279,6 +308,24 @@
       "description": "library id; never reused after a delete",
       "title": "Id",
       "type": "integer"
+    },
+    "key_status": {
+      "anyOf": [
+        {
+          "enum": [
+            "ok",
+            "open",
+            "none"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.4, generated only: the key's check (never the key itself)",
+      "title": "Key Status"
     },
     "label": {
       "description": "printed number, \"17\"",
