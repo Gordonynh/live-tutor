@@ -176,7 +176,7 @@ def test_migration_on_a_v4_database_is_idempotent_and_repeatable(tmp_path):
     assert conn.execute("SELECT lesson_id, mark FROM exemplar_marks").fetchall() == [("l0000000001", "pin")]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO exemplar_marks (lesson_id, mark, at) VALUES ('l2', 'love', 1)")
-    assert user_version(conn) == 5
+    assert user_version(conn) == 6  # re-running 0005 leaves the version alone
     conn.close()
 
 
