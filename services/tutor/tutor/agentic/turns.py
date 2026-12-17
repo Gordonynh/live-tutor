@@ -837,6 +837,12 @@ class TurnHub:
                 if finish:
                     return "end"
                 extra = {**extra, **more}
+        if extra.get("practice") is not None:
+            # v1.4 (§1.3): 「做这道题」 on generated questions: their stored cards, no model, no cap, no answerer
+            from .practice import serve_stored
+
+            if serve_stored(run, extra["practice"]) is not None:
+                return "end"
         if turn.mode == "practice" and "quiz_reply" in extra and not extra.get("followup"):
             # v1.4: an answer the grader did not take (a question about the card): a follow-up about it
             extra = {**extra, "followup": str((extra["quiz_reply"] or {}).get("question_id") or "")}

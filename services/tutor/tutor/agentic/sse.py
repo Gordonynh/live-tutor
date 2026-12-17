@@ -202,6 +202,9 @@ def _quiz_card(q: dict[str, Any]) -> dict[str, Any]:
         card["difficulty"] = str(q["difficulty"])
     if isinstance(q.get("attempt"), int):
         card["attempt"] = q["attempt"]
+    lqid = q.get("library_question_id")  # v1.4 (WP14-3b): posed from the library; its answer counts as done there
+    if isinstance(lqid, int) and not isinstance(lqid, bool):
+        card["library_question_id"] = lqid
     return card
 
 

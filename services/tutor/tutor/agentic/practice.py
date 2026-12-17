@@ -8,7 +8,9 @@ instead of the chat loop, on the same ``TurnHub``: same SSE, cancel, read-on, sp
 * **a follow-up** (``TurnCreate.followup`` = a card's ``question_id``): one ``FollowupAgent`` call about that card;
   before the card is graded its context holds no answer (§5.4) and the reply passes the pending-answer guard
   (``agentic/keyguard.py``);
-* **an answer** to a practice card (``TurnCreate.quiz``): graded by ``judging.CheckGrader`` before any model call.
+* **an answer** to a practice card (``TurnCreate.quiz``): graded by ``judging.CheckGrader`` before any model call;
+* **「做这道题」** (a mimic request naming only generated library questions): :func:`serve_stored` streams their stored
+  cards (keys from ``gen_keys``, server side) and a set card, with no model call and no answerer needed (§1.3).
 
 What :class:`PracticeSet` does with the pipeline's stream (§4.3): explore text → ``para`` (paragraph gate, cleaning,
 the guard chain), tool rows as in chat, ``stage`` events as they come; each question reaches
@@ -423,6 +425,76 @@ class PracticeSet:
         return out
 
 
+# ---------------------------------------------------------------- 「做这道题」: stored questions, no model
+
+
+def _stored_card(conn: Any, key: Any, *, set_id: str, index: int, total: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    row = conn.execute("SELECT text, difficulty_est FROM questions WHERE id = ?", (key.question_id,)).fetchone()
+    if row is None or not str(row[0] or "").strip():
+        return None
+    options = [{"label": str(r[0]), "body": str(r[1] or "")} for r in conn.execute(
+        "SELECT label, text FROM question_opts WHERE question_id = ? ORDER BY label", (key.question_id,))]
+    choice = key.up_type in CHOICE_TYPES
+    if choice and not options:
+        return None
+    card_type = "choice" if choice else ("short" if key.grader == "judge" else "open")
+    public = {"question": row[0], "card_type": card_type, "options": options if choice else [],
+              "grader": "choice" if choice else key.grader, "verified": key.verified == "ok",
+              "difficulty": {1: "easy", 2: "medium", 3: "hard"}.get(row[1], "")}
+    card = practice_card(public, set_id=set_id, index=index, total=total, library_question_id=key.question_id)
+    secret = {"answer": key.answer, "correct_answer": key.answer, "explanation": key.explanation, "verify": key.verify,
+              "verified": key.verified, "grader": card["grader"], "up_type": key.up_type,
+              "ref_question_id": key.ref_question_id}
+    return card, secret
+
+
+def serve_stored(host: Any, request: PracticeRequest | dict[str, Any]) -> PracticeOutcome | None:
+    """「做这道题」 (§1.3): a mimic request whose every question is a generated one (a ``gen_keys`` row) is answered
+    from the library without a model: its stored card(s), answer held in ``secret_json``, then the set card. No
+    model call, no spend, no answerer needed. None when the request is anything else (the pipeline runs)."""
+    try:
+        req = request if isinstance(request, PracticeRequest) else PracticeRequest.model_validate(request)
+    except ValidationError:
+        return None
+    if req.mode != "mimic" or not req.question_ids:
+        return None
+    deps = _deps()
+    library = getattr(deps, "library", None) if deps is not None else None
+    if library is None:
+        return None
+    from tutor.library.generated import keys_of, new_batch_id
+
+    ids = list(dict.fromkeys(int(q) for q in req.question_ids))[:req.count]
+    db = library.store.db
+    with db.connect() as conn:
+        keys = keys_of(conn, ids)
+        if not ids or any(q not in keys or keys[q].issues for q in ids):
+            return None
+        set_id = new_batch_id()
+        made = [_stored_card(conn, keys[q], set_id=set_id, index=i, total=len(ids)) for i, q in enumerate(ids, 1)]
+        papers = {r[0]: r[1] for r in conn.execute(
+            f"SELECT p.id, p.title FROM questions q JOIN papers p ON p.id = q.paper_id WHERE q.id IN"
+            f" ({','.join('?' for _ in ids)})", ids)}
+    if any(m is None for m in made):
+        return None
+    out = PracticeOutcome(set_id=set_id, mode="mimic", topic="", requested=len(ids), completed=0,
+                          library_question_ids=list(ids))
+    for i, (card, secret) in enumerate(made, 1):  # type: ignore[misc]
+        host.emit("progress", **practice_progress(i, len(ids)))
+        if host.save_card(card, secret) is not None:
+            out.completed += 1
+            out.question_ids.append(card["question_id"])
+    if len(papers) == 1:
+        out.paper_id, out.paper_title = next(iter(papers.items()))
+    if out.completed:
+        out.card = practice_set_card(set_id=set_id, mode="mimic", topic="", requested=out.requested,
+                                     completed=out.completed, question_ids=out.question_ids, paper_id=out.paper_id,
+                                     paper_title=out.paper_title)
+        host.save_card(out.card)
+    log.info("practice: %d stored question(s) served without a model (turn %s)", out.completed, host.turn.turn_id)
+    return out
+
+
 # ---------------------------------------------------------------- running it
 
 
@@ -591,4 +663,4 @@ async def drive_turn(host: Any, text: str, extra: dict[str, Any]) -> None:
 
 
 __all__ = ["ERROR_CODES", "PracticeOutcome", "PracticeSet", "bind_host", "current_host", "drive_turn",
-           "find_card", "followup_context", "request_of", "run_followup", "run_set", "user_text"]
+           "find_card", "followup_context", "request_of", "run_followup", "run_set", "serve_stored", "user_text"]

@@ -495,17 +495,51 @@ async def test_mimic_from_stored_questions(world) -> None:
     hub = make_hub(world, model)
     sid = practice_session(world)
     first = await run(hub, sid, ask_set())
-    ids = [c["card"]["library_question_id"] for c in cards(first) if "library_question_id" in c["card"]]
+    paper_id = cards(first, "practice_set")[0]["card"]["paper_id"]
     model.counts.clear()
     model.questions = (json.dumps({"question_type": "choice", "question": "已知等差数列 $a_2=4$，$a_6=12$，则 $S_7$ 等于多少？",
                                    "options": {"A": "56", "B": "63", "C": "70", "D": "77"}, "correct_answer": "A",
                                    "explanation": "公差为二。"}, ensure_ascii=False),
                        json.dumps({"question_type": "fill_in_blank", "question": "等差数列 $2, 5, 8, \\dots$ 的第 $6$ 项是 ____，请写出数值。",
                                    "correct_answer": "17", "explanation": "首项加五个公差。"}, ensure_ascii=False))
-    events = await run(hub, sid, TurnCreate(practice=PracticeRequest(mode="mimic", question_ids=ids)))
-    assert "explore" not in model.counts and "plan" not in model.counts
+    events = await run(hub, sid, TurnCreate(practice=PracticeRequest(mode="mimic", paper_id=paper_id, count=2)))
+    assert model.counts == {"question": 2}
     set_card = cards(events, "practice_set")[0]["card"]
     assert set_card["mode"] == "mimic" and set_card["completed"] == 2
+
+
+async def test_do_this_question_serves_the_stored_card_without_a_model(world) -> None:
+    """§1.3 「做这道题」: a mimic request naming generated questions only: their stored cards, 0 calls, no answerer."""
+    model = Model()
+    sid = practice_session(world)
+    first = await run(make_hub(world, model), sid, ask_set())
+    stored = [c["card"] for c in cards(first) if "library_question_id" in c["card"]]
+    blank = stored[1]
+
+    hub = make_hub(world, None, spend=FakeSpend(total=9.0, cap=3.0))  # no answerer, over the cap: still served
+    other = practice_session(world)
+    events = await run(hub, other, TurnCreate(practice=PracticeRequest(
+        mode="mimic", question_ids=[blank["library_question_id"]], count=1)))
+    assert model.calls == 5  # only the first set's calls
+    assert events[-1]["reason"] == "end" and [e["t"] for e in events].count("error") == 0
+    card = cards(events)[0]["card"]
+    assert card["prompt"] == STEM_2 and card["question_type"] == "short" and card["grader"] == "judge"
+    assert card["library_question_id"] == blank["library_question_id"] and card["question_id"] != blank["question_id"]
+    assert cards(events, "practice_set")[0]["card"]["paper_id"] == cards(first, "practice_set")[0]["card"]["paper_id"]
+    no_secret(json.dumps(events, ensure_ascii=False))
+    secret = json.loads([r for r in all_rows(world, other) if r["kind"] == "practice"][0]["secret_json"])
+    assert secret["answer"] == ANSWER_2 and secret["explanation"] == EXPL_2
+
+    graded = await run(hub, other, TurnCreate(quiz=QuizReply(question_id=card["question_id"], answer="37/7")))
+    assert cards(graded)[0]["card"]["result"]["outcome"] == "right" and model.calls == 5
+
+    choice = await run(hub, other, TurnCreate(practice=PracticeRequest(
+        mode="mimic", question_ids=[stored[0]["library_question_id"]], count=1)))
+    assert [o["body"] for o in cards(choice)[0]["card"]["options"]] == ["72", "81", "90", "99"]
+    # a request naming a question that is not generated goes to the pipeline (here: no answerer)
+    mixed = await run(hub, other, TurnCreate(practice=PracticeRequest(
+        mode="mimic", question_ids=[stored[0]["library_question_id"], 99999], count=2)))
+    assert mixed[-1]["reason"] == "no_model" and not cards(mixed)
 
 
 async def test_logs_carry_no_text(world, caplog) -> None:
@@ -518,8 +552,19 @@ async def test_logs_carry_no_text(world, caplog) -> None:
     await run(hub, sid, TurnCreate(text="FOLLOWUPWORDS这题怎么想", followup=first["question_id"]))
     await run(hub, sid, TurnCreate(quiz=QuizReply(question_id=first["question_id"], answer="B")))
     logs = "\n".join(r.getMessage() for r in caplog.records)
-    for text in (TOPIC, "等差数列求和", STEM_1, "81", EXPL_1, VERIFY_1, ANSWER_2, "FOLLOWUPWORDS"):
+    for text in (TOPIC, "等差数列求和", STEM_1, "$S_9$", EXPL_1, VERIFY_1, ANSWER_2, "FOLLOWUPWORDS"):
         assert text not in logs, text
+
+
+def test_mastery_quiz_card_keeps_its_library_question() -> None:
+    from tutor.agentic.sse import card_of
+
+    meta = {"mastery_question": {"question_id": "mq1", "prompt": "题面", "question_type": "short",
+                                 "library_question_id": 42}}
+    card, _ = card_of("mastery_quiz", "c1", meta)
+    assert card["kind"] == "quiz" and card["library_question_id"] == 42
+    meta["mastery_question"]["library_question_id"] = True
+    assert "library_question_id" not in card_of("mastery_quiz", "c1", meta)[0]
 
 
 # ---------------------------------------------------------------- sessions/api.py
