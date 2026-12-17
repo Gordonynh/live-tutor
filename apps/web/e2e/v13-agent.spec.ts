@@ -13,7 +13,7 @@
 // tutor's settings API answers and the mock serves the `agent` scenario. Guided learning (§10 item 7): one case here
 // through the turn API, the page flow in v13-learn.spec.ts.
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
-import { dropSessions, remember } from './chat';
+import { dropEvidenceSince, dropSessions, evidenceClock, remember } from './chat';
 
 const MOCK = (process.env.LT_E2E_MOCK_URL ?? 'http://127.0.0.1:7871').replace(/\/$/, '');
 const MOCK_FOR_TUTOR = (process.env.LT_E2E_MOCK_FROM_TUTOR ?? MOCK).replace(/\/$/, '');
@@ -82,7 +82,9 @@ async function putConn(request: APIRequestContext, opts: { price?: { input: numb
 
 test.describe.configure({ mode: 'serial' });
 
+let since = 0;
 test.beforeAll(async ({ request }) => {
+  since = evidenceClock();
   const api = await request.get('/api/settings/providers').then((r) => r.status(), () => 0);
   const scenarios = await request
     .get(`${MOCK}/_mock/info`)
@@ -104,6 +106,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
+  if (since) await dropEvidenceSince(request, since); // the graded answers of these tests
   if (!connId) return;
   await request.put('/api/settings/roles', { data: { assign: [{ role: 'answerer', binding: answererBefore }] } });
   await request.delete(`/api/settings/connections/${connId}`);

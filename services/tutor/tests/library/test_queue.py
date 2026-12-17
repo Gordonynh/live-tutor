@@ -1177,3 +1177,24 @@ def test_rest_open_enqueues_first_in_line_and_returns_the_lesson(client):
 def test_app_wires_the_runner_and_the_queue(client):
     assert client.app.state.queue.runner is client.app.state.runner
     assert client.app.state.library.queue is client.app.state.queue
+
+
+def test_a_chat_lesson_without_a_model_fails_and_is_not_parked(data):
+    """V13-FIX1: a chat problem asked for without a model pauses the queue as a batch job would, but its row is failed,
+    not parked: the chat card says why, and a parked row would start again (and pause again) at every resume."""
+    async def go():
+        env = Env(data)
+        await env.start()
+        env.fake.script["lchat000003"] = ["model_not_configured"]
+        await env.runner.request("lchat000003", None, "聊天发来的题")
+        await env.pump()
+        s = env.queue.state()
+        assert s.paused and s.pause_reason == "model_not_configured"
+        [row] = [r for r in env.rows() if r["lesson_id"] == "lchat000003"]
+        assert row["state"] == "failed" and row["reason"] == "model_not_configured"
+        env.queue.patch(QueuePatch(paused=False))
+        await env.pump()
+        assert not env.queue.state().paused and env.fake.started.count("lchat000003") == 1
+        await env.stop()
+
+    run(go())

@@ -18,8 +18,9 @@ Scheduling (§6.2)
 Retry (§6.3)
     ``model_rate_limited`` / ``model_timeout`` / ``model_unreachable`` / ``ingest_unavailable``: back to ``queued``
     after 1, 5, 30 minutes; the 4th failure is ``failed``. Three rate-limit failures within a minute pause the queue
-    10 minutes (``rate_limited``). ``model_auth`` / ``model_not_configured``: the job goes back to ``queued`` and the
-    whole queue is paused until the user resumes it. Any other reason is ``failed`` (the user can redo it with
+    10 minutes (``rate_limited``). ``model_auth`` / ``model_not_configured``: the job goes back to ``queued`` (a chat lesson's
+    row, no question and no batch, is ``failed``: its card says why) and the whole queue is paused until the user
+    resumes it. Any other reason is ``failed`` (the user can redo it with
     ``force``).
 Caps (§6.4)
     Before a job starts: today's spend + the estimates of the running jobs + its own estimate must not pass the daily
@@ -776,8 +777,11 @@ class PrepQueue:
                                 reason=reason, started_at=None)
                 return
         elif reason in PAUSING_REASONS:  # the user must fix the connection: nothing starts until they resume
-            self._set_state(row, "queued", reason=reason, started_at=None)
-            if not self.paused:
+            if row["question_id"] is not None or row["batch_id"] is not None:
+                self._set_state(row, "queued", reason=reason, started_at=None)
+            else:  # V13-FIX1: a chat lesson's card shows the reason and the student asks again; parked, it would rerun
+                self._set_state(row, "failed", reason=reason, ended_at=now)  # unasked at the next resume (and pause
+            if not self.paused:                                               # the queue again when still no model)
                 self._set_pause(True, reason)
             return
         self._set_state(row, "failed", reason=reason, ended_at=now)

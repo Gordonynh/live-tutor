@@ -149,15 +149,24 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
   // the sample papers are mathematics; say so in case the guesser did not
   for (const pid of [text!, scan!]) await request.patch(`/api/library/papers/${pid}`, { data: { subject: 'math' } });
 
-  // A chat lesson an earlier test asked for without a model (C below, v04-flow's first test) stays parked in the queue
-  // (model_not_configured) and pauses it again whenever it is resumed (library/queue.py §6.3): count it, and resume
-  // until this batch is through.
-  const before = ((await (await request.get('/api/library/queue')).json()) as QueueState).jobs ?? [];
-  // batch jobs whose paper an earlier, failed run deleted have no question any more: cancel those batches
-  for (const b of new Set(before.filter((j) => j.question_id == null && j.batch_id).map((j) => j.batch_id!))) {
+  // Settle what earlier tests left in the queue: batch jobs whose paper a failed run deleted (no question any more) are
+  // cancelled; a chat lesson asked for without a model (C below, v04-flow's first test) fails at the next resume and
+  // pauses the queue (model_not_configured, library/queue.py §6.3), so resume until none is left queued.
+  const queueNow = async (): Promise<QueueState> => (await (await request.get('/api/library/queue')).json()) as QueueState;
+  for (const b of new Set(((await queueNow()).jobs ?? []).filter((j) => j.question_id == null && j.batch_id).map((j) => j.batch_id!))) {
     await request.post('/api/library/queue/cancel', { data: { batch_id: b } });
   }
-  const strays = before.filter((j) => j.question_id == null && !j.batch_id && j.state === 'queued').length;
+  await expect
+    .poll(
+      async () => {
+        const q = await queueNow();
+        const left = (q.jobs ?? []).filter((j) => !j.batch_id && j.question_id == null).length;
+        if (left && q.paused) await request.patch('/api/library/queue', { data: { paused: false } });
+        return left;
+      },
+      { timeout: 60_000, intervals: [500, 1000] },
+    )
+    .toBe(0);
   await page.goto(HOME);
   // the queue bar is there even when idle; pause it first (unless it is paused already), so the batch below waits
   const bar = page.getByTestId('queue-bar');
@@ -239,23 +248,18 @@ test('A: search 二面角 → filter 数学 / 解答 → select 5 → estimate d
 
   // ---- resume: every selected question becomes 可以听
   await page.getByTestId('queue-toggle').click();
-  if (!strays) await expect(bar).toHaveAttribute('data-paused', '0');
-  const resumeOverStrays = async (): Promise<void> => {
-    const q = (await (await request.get('/api/library/queue')).json()) as QueueState;
-    if (strays && q.paused && (q.pause_reason === 'model_not_configured' || q.pause_reason === 'model_auth')) await request.patch('/api/library/queue', { data: { paused: false } });
-  };
+  await expect(bar).toHaveAttribute('data-paused', '0');
   await expect
     .poll(
       async () => {
-        await resumeOverStrays();
-        const live = ((await (await request.get('/api/library/queue')).json()) as QueueState).jobs?.filter((j) => j.batch_id === out.batch_id) ?? [];
+        const live = (await queueNow()).jobs?.filter((j) => j.batch_id === out.batch_id) ?? [];
         const states = await Promise.all(ids.map((id) => page.locator(`[data-testid=question-row][data-question="${id}"]`).getAttribute('data-prep')));
         return live.length === 0 && states.every((x) => x === 'ready');
       },
       { timeout: 240_000, intervals: [1000] },
     )
     .toBe(true);
-  await expect(page.getByTestId('queue-counts')).toHaveText(new RegExp(`备课中 0 · 排队 ${strays}$`), { timeout: 30_000 });
+  await expect(page.getByTestId('queue-counts')).toHaveText('备课中 0 · 排队 0', { timeout: 30_000 });
 
   // ---- the details drawer: a topic, the difficulty, the similar questions
   const row = rows(page).first();

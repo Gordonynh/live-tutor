@@ -60,3 +60,16 @@ export async function silentLesson(request: APIRequestContext, id: string): Prom
   const utts = state.lesson.stanzas.flatMap((s) => s.utts);
   return utts.length && utts.every((u) => !u.audio) ? `lesson ${id} is silent (prepared with --tts silent): this test needs real audio (tutor-prep ${id} with a voice)` : null;
 }
+
+/** Now, in the server's evidence clock (seconds): pass it to `dropEvidenceSince` at the end. */
+export const evidenceClock = (): number => Date.now() / 1000;
+
+/**
+ * Deletes the default learner's evidence recorded since `since` (graded checks and quiz answers of guided learning
+ * land there), so learner.spec's 「依据 1 条」 still holds on the next run of the suite.
+ */
+export async function dropEvidenceSince(request: APIRequestContext, since: number): Promise<void> {
+  const list = (await request.get('/api/learners').then((r) => (r.ok() ? r.json() : []), () => [])) as { id: string; default?: boolean }[];
+  const me = list.find((l) => l.default);
+  if (me) await request.post(`/api/learners/${me.id}/evidence/delete`, { data: { after: since } });
+}

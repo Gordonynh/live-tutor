@@ -17,7 +17,7 @@
 //     (PRACTICE), so the test practises until then.
 // Every round may carry the scenario's THINK reasoning; it must never reach the page or a turn response.
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
-import { dropSessions, remember } from './chat';
+import { dropEvidenceSince, dropSessions, evidenceClock, remember } from './chat';
 
 const MOCK = (process.env.LT_E2E_MOCK_URL ?? 'http://127.0.0.1:7871').replace(/\/$/, '');
 const MOCK_FOR_TUTOR = (process.env.LT_E2E_MOCK_FROM_TUTOR ?? MOCK).replace(/\/$/, '');
@@ -56,7 +56,9 @@ async function bindAnswerer(request: APIRequestContext, on: boolean): Promise<vo
 
 test.describe.configure({ mode: 'serial' });
 
+let since = 0;
 test.beforeAll(async ({ request }) => {
+  since = evidenceClock();
   const api = await request.get('/api/settings/providers').then((r) => r.status(), () => 0);
   const scenarios = await request
     .get(`${MOCK}/_mock/info`)
@@ -75,6 +77,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
+  if (since) await dropEvidenceSince(request, since); // the graded answers of these tests
   if (!ready) return;
   for (const p of paths) await request.delete(`/api/mastery/topics/${encodeURIComponent(p)}`).catch(() => {});
   if (!connId) return;
