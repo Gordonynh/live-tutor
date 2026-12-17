@@ -364,6 +364,32 @@ The seam wiring and the turn hook (`agentic/mastery_wiring.py`) are written for 
 The other screens under `apps/web/src/learn/` (atlas, new path, path page, outline, objective, conversation) were rebuilt in
 live-tutor's components after looking at DeepTutor's learning pages and copy no DeepTutor code.
 
+### WP14-1 Question generation pipeline (v1.4)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/agentic/agents/question/pipeline.py` | `deeptutor/agents/question/pipeline.py` | The explore → plan → per-question pipeline: label protocols, plan parsing and its reasoning-only retry, payload parsing / normalising / issue checks, the one repair, exploration-trace rendering, summarizer, forced finish, loop hosts. Changed: tool surface `library_questions` only; no knowledge-base, PageIndex, workspace, sandbox or image branches; no coding type, true/false type renamed `true_false`; byte-stable plan and per-question system prompts (shared batch block); answer-free question events and envelope, answers to an `on_question` sink; `verify`, length checks, injectable key check, batch budget, `explore=False`; reason codes instead of exception text. |
+| `services/tutor/tutor/agentic/agents/question/capability.py` | `deeptutor/agents/question/capability.py` | Routing between follow-up, custom and mimic, and the trace bridge. Changed: PracticeRequest overrides, mimic from library questions (no MinerU, temp files or uploads), hooks from the turn context, reason codes, default key check over `practice_keys`. |
+| `services/tutor/tutor/agentic/agents/question/mimic_source.py` | `deeptutor/agents/question/mimic_source.py` | The type / difficulty coercion and the template shape. Changed: templates come from library rows (text with options, printed answer, qtype and difficulty mapping, figures skipped and counted) instead of a parsed PDF. |
+| `services/tutor/tutor/agentic/agents/question/history.py` | `deeptutor/agents/question/history.py` | The history loader contract (chronological, unanswered → unknown, fail closed). Changed: reads graded practice / check cards in sessions.db instead of notebook entries; cap 12. |
+| `services/tutor/tutor/agentic/agents/question/request_config.py` | `deeptutor/agents/question/request_config.py` | Copied unchanged apart from the header and one docstring reference. |
+| `services/tutor/tutor/agentic/agents/question/__init__.py` | `deeptutor/agents/question/__init__.py` | The lazy exports, without AgentCoordinator (cut with the WebSocket routes); the capability added. |
+| `services/tutor/tutor/agentic/agents/question/agents/__init__.py` | `deeptutor/agents/question/agents/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/question/agents/followup_agent.py` | `deeptutor/agents/question/agents/followup_agent.py` | The one-call follow-up and its question-context rendering. Changed: no BaseAgent (one streamed call through the turn client, trace callback kept); no reference answer or explanation before the question is graded. |
+| `services/tutor/tutor/agentic/agents/_shared/tool_runtime.py` | `deeptutor/agents/_shared/tool_runtime.py` | Shim: the three names the pipeline imports; no workspace binding, generation tools always dropped. |
+| `services/tutor/tutor/agentic/i18n/__init__.py` | `deeptutor/i18n/__init__.py`, `deeptutor/i18n/status_i18n.py` | Shim: StatusI18n reading a pack's `status` section. |
+| `services/tutor/tutor/agentic/runtime/request_contracts.py` | `deeptutor/runtime/request_contracts.py` | Shim: the question request schema from `contracts.PracticeRequest` (local stand-in while it is missing) and tolerant validation. |
+| `services/tutor/tutor/agentic/services/config/loader.py` | `deeptutor/services/config/loader.py` | Shim: `DEFAULT_QUESTION_PARAMS` and `get_capability_params` with docs/V14-ARCH.md §8.3 budgets and batch limits; the base config for the runtime-config builder. |
+| `services/tutor/tutor/agentic/services/llm/reasoning_params.py` | `deeptutor/services/llm/reasoning_params.py` | Shim: `RETRY_REASONING_EFFORT = "low"` only. |
+| `services/tutor/tutor/agentic/prompts/zh/question_pipeline.v1.yaml` | `deeptutor/agents/question/prompts/zh/pipeline.yaml` | Key structure and protocol text. Changed: knowledge-base, retrieval, coding and citation parts removed; static plan and per-question system prompts plus a shared block; maths, exact-value, `verify`, learner-level and mimic rules; fixed phrases for the mock. |
+| `services/tutor/tutor/agentic/prompts/zh/question_followup.v1.yaml` | `deeptutor/agents/question/prompts/zh/followup_agent.yaml` | The follow-up prompt. Changed: answer in Chinese (upstream typo), no answer before grading, fixed phrase. |
+| `services/tutor/tutor/agentic/prompts/zh/question_status.v1.yaml` | `deeptutor/agents/question/prompts/zh/deep_question.yaml` | The status section; PDF strings removed, live-tutor's reason codes added. |
+| `services/tutor/tests/agentic/question/test_pipeline.py` | `tests/agents/question/test_pipeline.py` | The pipeline cases, rewritten for the port (Chinese pack, library tool surface, sessions.db history, answer-free emission); knowledge-base and MinerU cases replaced. |
+| `services/tutor/tests/agentic/question/test_mimic_source.py` | `tests/agents/question/test_mimic_source.py` | The coercion cases; the parsed-paper cases rewritten against library rows; the upload case cut. |
+| `services/tutor/tests/agentic/question/test_language_prompts.py` | `tests/agents/question/test_language_prompts.py` | The language-directive case on the ported agent; the before-answering case added. |
+
+`services/tutor/tests/agentic/question/conftest.py` and `test_v14_pipeline_acceptance.py` are written for this repository.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
