@@ -1,0 +1,340 @@
+{
+ "about": "routeOf (apps/web/src/chat/Composer.tsx) and route_of (services/tutor/tutor/agentic/tools/start_lesson.py) must give `route` for every `text` (docs/V13-ARCH.md §1.3, §5.2).",
+ "cases": [
+  {
+   "text": "已知等差数列 a_1=2，公差 3，求 a_10",
+   "route": "lesson",
+   "remark": "已知 + 求"
+  },
+  {
+   "text": "求函数 f(x)=x^2-2x 的最小值",
+   "route": "lesson",
+   "remark": "求"
+  },
+  {
+   "text": "证明：三角形内角和等于180度",
+   "route": "lesson",
+   "remark": "证明"
+  },
+  {
+   "text": "如图，在正方体中，求异面直线所成角",
+   "route": "lesson",
+   "remark": "如图"
+  },
+  {
+   "text": "已知 sinα=3/5",
+   "route": "lesson",
+   "remark": "已知 alone"
+  },
+  {
+   "text": "求导",
+   "route": "lesson",
+   "remark": "a bare 求 still reads as a problem"
+  },
+  {
+   "text": "请求你讲讲导数",
+   "route": "lesson",
+   "remark": "求 inside 请求 (a known false positive, kept the same on both sides)"
+  },
+  {
+   "text": "怎么证明一个函数是奇函数",
+   "route": "lesson",
+   "remark": "证明 in a question"
+  },
+  {
+   "text": "已知集合A={1,2,3}，B={2,3,4}，求A∩B",
+   "route": "lesson",
+   "remark": "set problem"
+  },
+  {
+   "text": "如图所示的电路中电阻R1=4Ω",
+   "route": "lesson",
+   "remark": "如图 physics"
+  },
+  {
+   "text": "下列函数中是奇函数的是 A. y=x^2 B. y=x^3 C. y=|x| D. y=cosx",
+   "route": "lesson",
+   "remark": "four options"
+  },
+  {
+   "text": "下面哪个对 A.甲 B.乙 C.丙",
+   "route": "lesson",
+   "remark": "three options"
+  },
+  {
+   "text": "选 A. 还是 B.",
+   "route": "chat",
+   "remark": "two option letters only"
+  },
+  {
+   "text": "A、苹果 B、香蕉 C、梨",
+   "route": "lesson",
+   "remark": "options with 、"
+  },
+  {
+   "text": "（A）1 （B）2 （C）3 （D）4",
+   "route": "lesson",
+   "remark": "options in full-width brackets"
+  },
+  {
+   "text": "A: x B: y C: z",
+   "route": "lesson",
+   "remark": "options with colons"
+  },
+  {
+   "text": "ABCD是正方形吗",
+   "route": "chat",
+   "remark": "letters without option marks"
+  },
+  {
+   "text": "我选A",
+   "route": "chat",
+   "remark": "one letter"
+  },
+  {
+   "text": "A. 对 A. 错 A. 都不对",
+   "route": "chat",
+   "remark": "the same letter three times"
+  },
+  {
+   "text": "看看 A) B) C) 哪个好",
+   "route": "lesson",
+   "remark": "options with half-width parens"
+  },
+  {
+   "text": "（1）写出通项 （2）算前十项的和",
+   "route": "lesson",
+   "remark": "two numbered parts"
+  },
+  {
+   "text": "(1) 画图 (2) 解释",
+   "route": "lesson",
+   "remark": "two half-width parts"
+  },
+  {
+   "text": "①先化简 ②再代入",
+   "route": "lesson",
+   "remark": "circled numbers"
+  },
+  {
+   "text": "(i) 化简 (ii) 代入",
+   "route": "lesson",
+   "remark": "roman i / ii"
+  },
+  {
+   "text": "（Ⅰ）化简（Ⅱ）代入",
+   "route": "lesson",
+   "remark": "upper-case roman numerals"
+  },
+  {
+   "text": "(I) 化简 (II) 代入",
+   "route": "lesson",
+   "remark": "latin capital I as roman"
+  },
+  {
+   "text": "（1）这一步我没懂",
+   "route": "chat",
+   "remark": "only one part"
+  },
+  {
+   "text": "① 这是什么意思",
+   "route": "chat",
+   "remark": "one circled number"
+  },
+  {
+   "text": "(iv) 和 (iii) 有什么区别",
+   "route": "lesson",
+   "remark": "iv and iii"
+  },
+  {
+   "text": "(10) 和 (11)",
+   "route": "chat",
+   "remark": "two-digit labels are not parts"
+  },
+  {
+   "text": "一个数加上3等于7再乘以2是多少呢这个数到底是几呀",
+   "route": "lesson",
+   "remark": "two numbers, 25+ chars"
+  },
+  {
+   "text": "3和5哪个大",
+   "route": "chat",
+   "remark": "two numbers but short"
+  },
+  {
+   "text": "2的平方根是多少",
+   "route": "chat",
+   "remark": "one number"
+  },
+  {
+   "text": "我今天做了12道题错了3道，感觉函数这部分特别弱怎么办",
+   "route": "lesson",
+   "remark": "two numbers in a long chat line (heuristic)"
+  },
+  {
+   "text": "1.5 加 2.5 等于多少",
+   "route": "chat",
+   "remark": "decimals, short"
+  },
+  {
+   "text": "一辆车以60千米每小时的速度行驶了2.5小时，一共走了多远的路程呢",
+   "route": "lesson",
+   "remark": "rate problem without 求"
+  },
+  {
+   "text": "x^2+2x+1=0怎么解",
+   "route": "chat",
+   "remark": "two digits, short"
+  },
+  {
+   "text": "圆的半径是3，周长和面积分别是多少？请一步一步算出来给我看看",
+   "route": "chat",
+   "remark": "one number only, however long"
+  },
+  {
+   "text": "12345",
+   "route": "chat",
+   "remark": "one long number"
+  },
+  {
+   "text": "第3章第5节讲了什么内容我有点不记得了你可以帮我回忆一下吗",
+   "route": "lesson",
+   "remark": "chapter numbers count as numbers"
+  },
+  {
+   "text": "什么是二面角",
+   "route": "chat",
+   "remark": "a notion question"
+  },
+  {
+   "text": "二面角和线面角有什么区别",
+   "route": "chat",
+   "remark": "comparison"
+  },
+  {
+   "text": "讲讲导数的几何意义",
+   "route": "chat",
+   "remark": "explain"
+  },
+  {
+   "text": "为什么sin²x+cos²x=1",
+   "route": "chat",
+   "remark": "why with symbols"
+  },
+  {
+   "text": "你好",
+   "route": "chat",
+   "remark": "greeting"
+  },
+  {
+   "text": "我想学立体几何",
+   "route": "chat",
+   "remark": "goal"
+  },
+  {
+   "text": "帮我复习一下三角函数",
+   "route": "chat",
+   "remark": "review"
+  },
+  {
+   "text": "能不能出一道题给我练练",
+   "route": "chat",
+   "remark": "ask for practice"
+  },
+  {
+   "text": "这一步为什么要移项",
+   "route": "chat",
+   "remark": "a step"
+  },
+  {
+   "text": "谢谢老师",
+   "route": "chat",
+   "remark": "thanks"
+  },
+  {
+   "text": "hi there",
+   "route": "chat",
+   "remark": "english greeting"
+  },
+  {
+   "text": "what is a derivative",
+   "route": "chat",
+   "remark": "english question"
+  },
+  {
+   "text": "",
+   "route": "lesson",
+   "remark": "empty text: the default route"
+  },
+  {
+   "text": "   ",
+   "route": "lesson",
+   "remark": "blank text"
+  },
+  {
+   "text": "\n\n",
+   "route": "lesson",
+   "remark": "newlines only"
+  },
+  {
+   "text": "  什么是函数  ",
+   "route": "chat",
+   "remark": "trimmed"
+  },
+  {
+   "text": "Prove that 2 is prime",
+   "route": "chat",
+   "remark": "english prove is not a problem word"
+  },
+  {
+   "text": "向量的数量积怎么算",
+   "route": "chat",
+   "remark": "how-to"
+  },
+  {
+   "text": "给我讲讲这道题",
+   "route": "chat",
+   "remark": "no problem in the text itself"
+  },
+  {
+   "text": "用白板讲一节课吧",
+   "route": "chat",
+   "remark": "a request, not a problem"
+  },
+  {
+   "text": "已知",
+   "route": "lesson",
+   "remark": "the word alone"
+  },
+  {
+   "text": "求求你了",
+   "route": "lesson",
+   "remark": "求 in an exclamation (heuristic)"
+  },
+  {
+   "text": "等比数列前n项和公式是什么",
+   "route": "chat",
+   "remark": "formula question"
+  },
+  {
+   "text": "an=2n+1的前10项和",
+   "route": "chat",
+   "remark": "short with numbers"
+  },
+  {
+   "text": "an=2n+1，那么它前10项的和是多少，第20项又是多少呢",
+   "route": "lesson",
+   "remark": "numbers, long"
+  },
+  {
+   "text": "如何理解极限的定义",
+   "route": "chat",
+   "remark": "如何 is not 如图"
+  },
+  {
+   "text": "如果x大于1",
+   "route": "chat",
+   "remark": "如果 is not 如图"
+  }
+ ]
+}
