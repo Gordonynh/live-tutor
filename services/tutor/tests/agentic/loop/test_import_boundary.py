@@ -18,16 +18,8 @@ import tutor
 AGENTIC = Path(tutor.__file__).resolve().parent / "agentic"
 PREFIX = "tutor.agentic"
 
-# Added by later packages (WP13-3 mastery and learning, WP13-6 tools).
-PENDING = (
-    "tutor.agentic.capabilities.mastery",
-    "tutor.agentic.learning",
-    "tutor.agentic.tools.mastery_nav",
-    "tutor.agentic.tools.mastery_tool",
-    "tutor.agentic.tools.library_questions",
-    "tutor.agentic.tools.start_lesson",
-    "tutor.agentic.tools.check_question",
-)
+# Every package that was pending has landed (WP13-3 mastery, WP13-6 tools): nothing is exempt any more.
+PENDING: tuple[str, ...] = ()
 
 # Upstream modules deliberately not ported. A reference to any of them is a port bug.
 CUT = (

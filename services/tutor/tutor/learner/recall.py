@@ -301,6 +301,45 @@ def question_topics(topics: Iterable[Any]) -> list[str]:
     return [tid for _, tid in sorted(set(out))][:MAX_TOPICS]
 
 
+# ---------------------------------------------------------------- the agent chat side (v1.3, WP13-6)
+
+
+def agent_block(db: Any, lid: str, *, question_id: int | None = None, lesson_id: str | None = None,
+                topics: Sequence[str] = (), leaks: Callable[[str], bool] | None = None,
+                now: float | None = None) -> str | None:
+    """v1.3 (docs/V13-ARCH.md §4.3): the ``<learner>`` block of an agent turn. The same block as a live answer's,
+    for a learner known by id (the session's), with the question's topics when the session has one, else the topics
+    the caller gives (a mastery path's rule tags): the entry for "no question id, the session's topics"."""
+    with db.connect() as conn:
+        r = gather(conn, lid, topics=list(topics)[:MAX_TOPICS], question_id=question_id, lesson_id=lesson_id,
+                   now=time.time() if now is None else now)
+    return render(r, leaks=leaks)
+
+
+MEMORY_TEXT_MAX = 1500
+SECTION_NAMES = {"goals": "目标与背景", "style": "讲法偏好", "habits": "学习习惯", "stuck": "卡住的地方"}
+
+
+def memory_text(db: Any, lid: str, limit: int = MEMORY_TEXT_MAX) -> str:
+    """v1.3: the learner's active memory entries as text for the agent's ``read_memory`` (read only), every line
+    through ``as_data``; empty when there are none."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT section, text, source FROM entries WHERE learner_id = ? AND status = 'active'"
+                            " ORDER BY section, updated_at DESC, id", (lid,)).fetchall()
+    lines = [LEAD]
+    for r in sorted(rows, key=lambda r: (list(SECTION_NAMES).index(r["section"]) if r["section"] in SECTION_NAMES
+                                         else 9, SOURCE_ORDER.get(r["source"], 9))):
+        text = as_data(r["text"], ENTRY_CHARS)
+        if text:
+            lines.append(f"{SECTION_NAMES.get(r['section'], r['section'])}：{text}")
+    out = ""
+    for line in lines:
+        if len(out) + len(line) + 1 > limit:
+            break
+        out += line + "\n"
+    return out.strip() if len(lines) > 1 else ""
+
+
 # ---------------------------------------------------------------- the live session side
 
 

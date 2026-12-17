@@ -90,6 +90,23 @@ def target_difficulty(mastery: float | None) -> int:
     return 1 if mastery < 0.4 else 2 if mastery < 0.7 else 3
 
 
+def difficulty_fit(difficulty: int | None, target: int) -> float:
+    """``max(0, 1 - 0.2 × |difficulty - target|)`` (no difficulty = 2). Shared with the agent's ``library_questions``
+    (docs/V13-ARCH.md §4.7)."""
+    return max(0.0, 1.0 - DIFFICULTY_PENALTY * abs((difficulty or 2) - target))
+
+
+def recent_questions(conn: sqlite3.Connection, lconn: sqlite3.Connection, lid: str, *, now: float) -> set[int]:
+    """Questions with evidence of learner ``lid`` in the last ``RECENT_S`` and their ``same`` twins. Shared with the
+    agent's ``library_questions`` (docs/V13-ARCH.md §4.7: studied in the last 7 days → ranked last)."""
+    recent = {r[0] for r in conn.execute("SELECT DISTINCT question_id FROM evidence WHERE learner_id = ? AND "
+                                         "question_id IS NOT NULL AND ts >= ?", (lid, now - RECENT_S))}
+    if recent:
+        recent |= {r[0] for r in _in(lconn, "SELECT other_id FROM similar WHERE kind = 'same' AND question_id IN "
+                                            "({marks})", sorted(recent))}
+    return recent
+
+
 @dataclass
 class Scored:
     """A scored candidate (``score_questions``); WP10-F's evaluation reads these."""
@@ -143,11 +160,7 @@ def score_questions(conn: sqlite3.Connection, lconn: sqlite3.Connection, lid: st
              and (not subjects or s.subject is None or s.subject in subjects)}
     if not needs:
         return []
-    recent = {r[0] for r in conn.execute("SELECT DISTINCT question_id FROM evidence WHERE learner_id = ? AND "
-                                         "question_id IS NOT NULL AND ts >= ?", (lid, now - RECENT_S))}
-    if recent:
-        recent |= {r[0] for r in _in(lconn, "SELECT other_id FROM similar WHERE kind = 'same' AND question_id IN "
-                                            "({marks})", sorted(recent))}
+    recent = recent_questions(conn, lconn, lid, now=now)
     wrong = sorted({r[0] for r in conn.execute(
         "SELECT DISTINCT question_id FROM evidence WHERE learner_id = ? AND question_id IS NOT NULL AND kind IN "
         "('check', 'self') AND quality IS NOT NULL AND quality < ?", (lid, WRONG_BELOW))})
@@ -178,7 +191,7 @@ def score_questions(conn: sqlite3.Connection, lconn: sqlite3.Connection, lid: st
         diff = row["difficulty_set"] if row["difficulty_set"] is not None else row["difficulty_est"]
         ready = row["prep"] == "ready" and row["lesson_id"] is not None
         bonus = 1.0 + (NEAR_BONUS if qid in near_of else 0.0) + (READY_BONUS if ready else 0.0)
-        fit = max(0.0, 1.0 - DIFFICULTY_PENALTY * abs((diff or 2) - target_difficulty(mastery)))
+        fit = difficulty_fit(diff, target_difficulty(mastery))
         score = sum(v for _, v in parts) * bonus * fit
         head = needs[parts[0][0]]
         out.append(Scored(qid, round(score, 6), ready, parts, near_of.get(qid), review(head) > gap(head)))
@@ -275,5 +288,5 @@ def recommend(conn: sqlite3.Connection, store: Any, lid: str, *, now: float | No
     return out
 
 
-__all__ = ["Scored", "gap", "known", "last_topics", "need", "recommend", "review", "score_questions",
-           "target_difficulty"]
+__all__ = ["Scored", "difficulty_fit", "gap", "known", "last_topics", "need", "recent_questions", "recommend",
+           "review", "score_questions", "target_difficulty"]

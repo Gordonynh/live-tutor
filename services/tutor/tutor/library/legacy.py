@@ -62,6 +62,37 @@ def chat_hook(store: LibraryStore, on_added: Callable[[int, str | None], None] |
     return hook
 
 
+PRACTICE_PAPER_ID = "pp000000000001"
+PRACTICE_PAPER_TITLE = "聊天里出的练习题"
+PRACTICE_SOURCE = "chat"  # contracts.PaperSource has upload | text | chat: a virtual paper is a chat paper
+
+
+def practice_question(store: LibraryStore, text: str, lesson_id: str | None, now: float | None = None) -> int:
+    """v1.3 (docs/V13-ARCH.md §4.7, §5.3; WP13-6): a practice problem the agent wrote and the student started a lesson
+    on, as the next question of the virtual paper 「聊天里出的练习题」 (id ``PRACTICE_PAPER_ID``, made on first use).
+    Its ``papers.source`` is ``chat`` like 「零散题目」 (the paper contract has no ``practice`` value), so
+    ``library.exemplars.origin`` already keeps it out of the exemplar index and no subject / year is guessed."""
+    from contracts.library import SplitQuestion
+
+    now = time.time() if now is None else now
+    with store.db.connect() as conn:
+        if conn.execute("SELECT 1 FROM papers WHERE id = ?", (PRACTICE_PAPER_ID,)).fetchone() is None:
+            conn.execute("INSERT INTO papers (id, title, source, sha, status, created_at, updated_at)"
+                         " VALUES (?, ?, ?, NULL, 'ready', ?, ?)",
+                         (PRACTICE_PAPER_ID, PRACTICE_PAPER_TITLE, PRACTICE_SOURCE, now, now))
+        nxt = conn.execute("SELECT COALESCE(MAX(ord) + 1, 0) FROM questions WHERE paper_id = ?",
+                           (PRACTICE_PAPER_ID,)).fetchone()[0]
+    q = SplitQuestion(key=f"q{nxt + 1}", label=str(nxt + 1), qtype="other", text=(text or "").strip(), regions=[],
+                      confidence=1.0)
+    prep = "none"
+    if lesson_id and store.prep_of is not None:
+        try:
+            prep = store.prep_of(lesson_id)[0]
+        except Exception:  # noqa: BLE001
+            prep = "none"
+    return store.add_question(PRACTICE_PAPER_ID, nxt, q, None, 0, lesson_id=lesson_id, prep=prep, now=now)
+
+
 async def fill_texts(store: LibraryStore, material_text: Callable) -> int:
     """Fill the text of the chat paper's photo questions from their materials. Returns how many were filled."""
     filled = 0
