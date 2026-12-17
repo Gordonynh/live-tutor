@@ -14,11 +14,28 @@ export class AgentFailed extends Error {
   constructor(
     readonly code: AgentFailCode,
     message: string = code,
+    /** the route's own reason code (`detail`), when it sent one */
+    readonly detail: string | null = null,
   ) {
     super(message);
     this.name = 'AgentFailed';
   }
 }
+
+/** What the lesson routes' `detail` codes mean to the student (`POST /api/sessions/{sid}/lessons`, `…/offers/{mid}/
+ * dismiss`; WP13-6): shown on the offer card instead of a status number. */
+export const LESSON_FAIL_TEXT: Readonly<Record<string, string>> = {
+  preparing: '这个会话里已经有一节课在备，等它备好再开下一节。',
+  not_a_problem: '这条消息读不成一道完整的题，没法讲成一节课。',
+  bad_offer: '这张卡读不出要讲的题，换一道再试。',
+  cap: '今天备课的额度用完了，新课明天再备；题库里已经备好的课可以直接听。',
+  session_cap: '这个会话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。',
+  no_prep: '现在备不了课（讲题服务的备课没有准备好），稍后再试。',
+  no_offer: '这张卡找不到了，刷新一下再试。',
+  no_message: '这张卡对应的题找不到了。',
+  no_question: '题库里找不到这道题了。',
+  no_session: '这个会话已经不在了。',
+};
 
 /** How a followed turn ended for this page. `drained`: the session was running a turn already and the message was
  * read into it — 202 `{turn_id, queued}` from WP13-5 (`queued`: a message that came after the turn's last round starts
@@ -164,11 +181,20 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
 const post = (url: string, body: unknown, signal?: AbortSignal): Promise<Response> =>
   fetch(url, { method: 'POST', headers: headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }), body: JSON.stringify(body), signal });
 
-function failOf(res: Response): AgentFailed {
-  if (res.status === 409) return new AgentFailed('busy');
-  if (res.status === 404) return new AgentFailed('not_found');
-  if (res.status === 410) return new AgentFailed('gone');
-  return new AgentFailed(`http_${res.status}`, `${res.status} ${res.statusText}`);
+/** The failure a refused request stands for. `detail`: the route's reason code; a known one (`LESSON_FAIL_TEXT`)
+ * becomes the message the page shows. */
+function failOf(res: Response, detail: string | null = null): AgentFailed {
+  const text = detail ? LESSON_FAIL_TEXT[detail] : undefined;
+  if (res.status === 409) return new AgentFailed('busy', text, detail);
+  if (res.status === 404) return new AgentFailed('not_found', text, detail);
+  if (res.status === 410) return new AgentFailed('gone', text, detail);
+  return new AgentFailed(`http_${res.status}`, text ?? `${res.status} ${res.statusText}`, detail);
+}
+
+/** The `detail` string of an error body (FastAPI's `{"detail": "…"}`), or null. */
+async function detailOf(res: Response): Promise<string | null> {
+  const b = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+  return typeof b?.detail === 'string' ? b.detail : null;
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -313,7 +339,7 @@ async function call<T>(url: string, init: RequestInit): Promise<T> {
   } catch (err) {
     throw new AgentFailed('network', err instanceof Error ? err.message : 'network');
   }
-  if (!res.ok) throw failOf(res);
+  if (!res.ok) throw failOf(res, await detailOf(res));
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -326,8 +352,13 @@ export const agentApi = {
   reply: (sid: string, tid: string, body: AskReply): Promise<void> => call<void>(`${turnAt(sid, tid)}/reply`, json(body)),
   /** Stops the turn; it ends with `done.reason = cut`, the text so far is kept. */
   cancel: (sid: string, tid: string): Promise<void> => call<void>(`${turnAt(sid, tid)}/cancel`, { method: 'POST' }),
-  /** Starts the lesson an offer card proposed; answers the lesson message (or anything carrying its lesson id). */
+  /** Starts the lesson an offer card proposed; answers the lesson message (or anything carrying its lesson id).
+   * Refusals carry the route's `detail` and a message from `LESSON_FAIL_TEXT`. */
   startLesson: (sid: string, body: SessionLessonCreate): Promise<unknown> => call<unknown>(`${at(sid)}/lessons`, json(body)),
+  /** 「先不了」: closes an offer card on the server (state `dismissed`); `start_lesson` then holds back new offers in
+   * this session for 3 turns. Answers `{message_id, card}`. */
+  dismissOffer: (sid: string, messageId: number): Promise<unknown> =>
+    call<unknown>(`${at(sid)}/offers/${encodeURIComponent(String(messageId))}/dismiss`, { method: 'POST' }),
   /** A new agent session (no lesson); the first message is then sent as a turn (the server titles the session from
    * it unless a title is given). */
   createSession: (mode: 'chat' | 'mastery', title?: string): Promise<ChatSession> =>

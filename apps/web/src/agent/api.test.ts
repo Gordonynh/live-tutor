@@ -3,7 +3,7 @@
 // cancel / offer, the X-Learner header, whether chat can run.
 import type { AgentEvent } from '@lt/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentFailed, TURN_KEEP_MS, agentApi, currentTurn, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
+import { AgentFailed, LESSON_FAIL_TEXT, TURN_KEEP_MS, agentApi, currentTurn, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
 
 const sse = (events: readonly object[]): string => events.map((e) => `event: ${(e as { t: string }).t}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 
@@ -222,6 +222,33 @@ describe('agentApi', () => {
   it('a reply nothing waits for is refused with a code', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 409 }));
     await expect(agentApi.reply('s1', 't1', { text: 'x' })).rejects.toMatchObject({ code: 'busy' });
+  });
+
+  it('「先不了」 posts the dismissal of the offer card', async () => {
+    const f = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ message_id: 9, card: { kind: 'offer', state: 'dismissed' } }), { status: 200 }));
+    await agentApi.dismissOffer('s1', 9);
+    expect(f.mock.calls.map(([u, i]) => [u, i?.method])).toEqual([['/api/sessions/s1/offers/9/dismiss', 'POST']]);
+  });
+
+  it('the lesson route\'s detail codes become the message the offer card shows', async () => {
+    const cases: [number, string, string][] = [
+      [409, 'preparing', 'busy'],
+      [422, 'not_a_problem', 'http_422'],
+      [429, 'cap', 'http_429'],
+      [429, 'session_cap', 'http_429'],
+      [503, 'no_prep', 'http_503'],
+    ];
+    for (const [status, detail, code] of cases) {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ detail }), { status }));
+      const err = await agentApi.startLesson('s1', { offer: 9 }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AgentFailed);
+      expect(err).toMatchObject({ code, detail, message: LESSON_FAIL_TEXT[detail] });
+      expect((err as Error).message).not.toMatch(/^\d|http_/);
+    }
+    expect(LESSON_FAIL_TEXT.session_cap).toContain('3 节');
+    // an unknown or missing detail keeps the status text
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('oops', { status: 500, statusText: 'Internal Server Error' }));
+    await expect(agentApi.startLesson('s1', { offer: 9 })).rejects.toMatchObject({ code: 'http_500', detail: null, message: '500 Internal Server Error' });
   });
 
   it('lessonIdOf finds the lesson in a card, a message extra or a session', () => {

@@ -220,6 +220,24 @@ describe('ChatApp with the agent', () => {
     expect(card.querySelector('[data-testid="close-lesson"]')).not.toBeNull();
   });
 
+  it('「先不了」 closes the offer here and on the server; a refused start shows the route\'s reason in words', async () => {
+    extra.push((method, url) =>
+      method === 'POST' && url.endsWith('/lessons') ? new Response(JSON.stringify({ detail: 'session_cap' }), { status: 429 }) : null,
+    );
+    extra.push((method, url) =>
+      method === 'POST' && url.endsWith('/offers/6/dismiss') ? new Response(JSON.stringify({ message_id: 6, card: { kind: 'offer', state: 'dismissed' } }), { status: 200 }) : null,
+    );
+    await open(`/?s=${CHAT_SESSION.id}`);
+    await act(async () => tid<HTMLButtonElement>('offer-start')!.click());
+    await settle();
+    expect(tid('offer-card')?.querySelector('[role="alert"]')?.textContent).toBe('这个会话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。');
+    expect(tid('lesson-stub')).toBeNull();
+    await act(async () => tid<HTMLButtonElement>('offer-dismiss')!.click());
+    await settle();
+    expect(tid('offer-card')).toBeNull();
+    expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/dismiss')).map((c) => c.url)).toEqual([`/api/sessions/${CHAT_SESSION.id}/offers/6/dismiss`]);
+  });
+
   it('a message sent while the turn runs gets 202; after done the follow-up turn (/turns/current) is read too', async () => {
     const first = controlled();
     const sid = CHAT_SESSION.id;

@@ -473,6 +473,16 @@ export function ChatApp() {
       if (st?.status === 'ready') openLesson(null, id);
     }
   };
+  // 「先不了」: hidden here at once; the server marks the card dismissed (the 3-turn cooldown of new offers)
+  const dismissOffer = (messageId: number): void => {
+    setDismissed((d) => new Set([...d, messageId]));
+    if (!active) return;
+    const sid = active;
+    void agentApi
+      .dismissOffer(sid, messageId)
+      .then(() => loadDetail(sid))
+      .catch(() => {});
+  };
   const followHandoff = (href: string): void => {
     const m = /^\/\?s=([^&]+)$/.exec(href);
     if (m) go(decodeURIComponent(m[1]!));
@@ -607,7 +617,7 @@ export function ChatApp() {
                     onQuiz: (card, answer) => turn.send(session.id, { text: '', quiz: { question_id: card.question_id, answer } }),
                     onAsk: (card, reply) => turn.reply(card, reply),
                     onOffer: (messageId) => startOffer(messageId),
-                    onDismissOffer: (messageId) => messageId !== null && setDismissed((d) => new Set([...d, messageId])),
+                    onDismissOffer: (messageId) => messageId !== null && dismissOffer(messageId),
                     dismissed,
                     onHandoff: followHandoff,
                     onAskInLesson: (text) => openLesson(text),
