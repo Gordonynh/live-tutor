@@ -21,8 +21,14 @@ export class AgentFailed extends Error {
 }
 
 /** How a followed turn ended for this page. `drained`: the session was running a turn already and the message was
- * read into it (HTTP 409 / 202); `gone`: the turn's events are no longer kept (read the thread's messages). */
-export type TurnOutcome = { kind: 'done'; reason: DoneReason } | { kind: 'drained' } | { kind: 'gone' } | { kind: 'aborted' };
+ * read into it — 202 `{turn_id, queued}` from WP13-5 (`queued`: a message that came after the turn's last round starts
+ * a follow-up turn once it ends: ask `currentTurn` after `done`), or 409 (treated the same, without the follow-up);
+ * `gone`: the turn's events are no longer kept (read the thread's messages). */
+export type TurnOutcome =
+  | { kind: 'done'; reason: DoneReason }
+  | { kind: 'drained'; queued: boolean; turnId: string | null }
+  | { kind: 'gone' }
+  | { kind: 'aborted' };
 
 export interface FollowOptions {
   signal?: AbortSignal;
@@ -253,10 +259,34 @@ export async function startTurn(sid: string, body: TurnCreate, onEvent: (e: Agen
     if (o.signal?.aborted) return { kind: 'aborted' };
     throw new AgentFailed('network', err instanceof Error ? err.message : 'network');
   }
-  if (res.status === 409 || res.status === 202) return { kind: 'drained' };
-  if (res.status === 404 || res.status === 405 || res.status === 501) throw new AgentFailed('unavailable');
+  if (res.status === 202 || res.status === 409) {
+    const b = (await res.json().catch(() => null)) as { turn_id?: unknown } | null;
+    return { kind: 'drained', queued: res.status === 202, turnId: typeof b?.turn_id === 'string' ? b.turn_id : null };
+  }
+  if (res.status === 405 || res.status === 501) throw new AgentFailed('unavailable');
+  // the turn routes answer 404 with their own detail (no such session); a server without them gives the default
+  if (res.status === 404) throw (await routeMissing(res)) ? new AgentFailed('unavailable') : new AgentFailed('not_found');
   if (!res.ok) throw failOf(res);
   return follow(sid, res, null, 0, onEvent, o);
+}
+
+/** A 404 from a server that has no such route at all (FastAPI's default body), not one the turn routes sent. */
+async function routeMissing(res: Response): Promise<boolean> {
+  const b = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+  return !b || b.detail === 'Not Found';
+}
+
+/** The session's running turn (`GET …/turns/current`): after a reload, or after a 202 for a follow-up turn. Null when
+ * none runs (404) or it cannot be read. `seq` = the events so far. */
+export async function currentTurn(sid: string, signal?: AbortSignal): Promise<{ turnId: string; seq: number } | null> {
+  try {
+    const res = await fetch(`${at(sid)}/turns/current`, { headers: headers(), signal });
+    if (!res.ok) return null;
+    const b = (await res.json()) as { turn_id?: unknown; seq?: unknown };
+    return typeof b.turn_id === 'string' ? { turnId: b.turn_id, seq: typeof b.seq === 'number' ? b.seq : 0 } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Reads a turn on from event `from` (0 after a reload: the whole turn is replayed and rebuilt). */
@@ -298,7 +328,8 @@ export const agentApi = {
   cancel: (sid: string, tid: string): Promise<void> => call<void>(`${turnAt(sid, tid)}/cancel`, { method: 'POST' }),
   /** Starts the lesson an offer card proposed; answers the lesson message (or anything carrying its lesson id). */
   startLesson: (sid: string, body: SessionLessonCreate): Promise<unknown> => call<unknown>(`${at(sid)}/lessons`, json(body)),
-  /** A new agent session (no lesson); the first message is then sent as a turn. */
+  /** A new agent session (no lesson); the first message is then sent as a turn (the server titles the session from
+   * it unless a title is given). */
   createSession: (mode: 'chat' | 'mastery', title?: string): Promise<ChatSession> =>
     call<ChatSession>('/api/sessions', json({ mode, ...(title ? { title } : {}) })),
 };

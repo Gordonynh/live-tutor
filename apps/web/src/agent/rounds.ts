@@ -139,6 +139,17 @@ export function reduceTurn(s: TurnState, e: AgentEvent): TurnState {
   }
 }
 
+/** Marks an ask card answered (the server stores the answers but does not send the card again). */
+export function answerAsk(s: TurnState, callId: string, answers: { question_id: string; text: string }[]): TurnState {
+  let hit = false;
+  const items = s.items.map((it) => {
+    if (it.kind !== 'card' || it.card.kind !== 'ask' || it.card.call_id !== callId) return it;
+    hit = true;
+    return { ...it, card: { ...it.card, answers } };
+  });
+  return hit ? { ...s, items, waiting: s.waiting === callId ? null : s.waiting } : s;
+}
+
 export const turnOf = (events: readonly AgentEvent[], from: TurnState = emptyTurn()): TurnState => events.reduce(reduceTurn, from);
 
 /** The cards of a turn, in place order. */

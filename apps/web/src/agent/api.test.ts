@@ -3,7 +3,7 @@
 // cancel / offer, the X-Learner header, whether chat can run.
 import type { AgentEvent } from '@lt/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentFailed, TURN_KEEP_MS, agentApi, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
+import { AgentFailed, TURN_KEEP_MS, agentApi, currentTurn, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
 
 const sse = (events: readonly object[]): string => events.map((e) => `event: ${(e as { t: string }).t}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 
@@ -128,18 +128,34 @@ describe('startTurn', () => {
     expect(savedTurn('s1', store)).toBeNull();
   });
 
-  it('refusals: 409 / 202 = read into the running turn; no turn routes = unavailable; others carry the status', async () => {
+  it('refusals: 202 {turn_id, queued} = read into the running turn (a follow-up may come); 409 the same without it; no turn routes = unavailable; a missing session = not_found', async () => {
     const f = vi.spyOn(globalThis, 'fetch');
+    f.mockResolvedValueOnce(new Response(JSON.stringify({ turn_id: 't000000000001', queued: true }), { status: 202 }));
+    expect(await startTurn('s1', { text: 'x' }, () => {})).toEqual({ kind: 'drained', queued: true, turnId: 't000000000001' });
     f.mockResolvedValueOnce(new Response('{}', { status: 409 }));
-    expect(await startTurn('s1', { text: 'x' }, () => {})).toEqual({ kind: 'drained' });
-    f.mockResolvedValueOnce(new Response(null, { status: 202 }));
-    expect(await startTurn('s1', { text: 'x' }, () => {})).toEqual({ kind: 'drained' });
+    expect(await startTurn('s1', { text: 'x' }, () => {})).toEqual({ kind: 'drained', queued: false, turnId: null });
     f.mockResolvedValueOnce(new Response('{"detail":"Not Found"}', { status: 404 }));
     await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'unavailable' });
-    f.mockResolvedValueOnce(new Response(null, { status: 422 }));
-    await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'http_422' });
+    f.mockResolvedValueOnce(new Response(null, { status: 405 }));
+    await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'unavailable' });
+    f.mockResolvedValueOnce(new Response('{"detail":"no such session"}', { status: 404 }));
+    await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'not_found' });
+    f.mockResolvedValueOnce(new Response('{"detail":"empty"}', { status: 400 }));
+    await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'http_400' });
     f.mockRejectedValueOnce(new TypeError('offline'));
     await expect(startTurn('s1', { text: 'x' }, () => {})).rejects.toMatchObject({ code: 'network' });
+  });
+
+  it('currentTurn: the running turn and its seq; none (404) or unreadable = null', async () => {
+    const f = vi.spyOn(globalThis, 'fetch');
+    f.mockResolvedValueOnce(new Response(JSON.stringify({ turn_id: 't000000000002', seq: 5 })));
+    expect(await currentTurn('s1')).toEqual({ turnId: 't000000000002', seq: 5 });
+    expect(f.mock.calls[0]![0]).toBe('/api/sessions/s1/turns/current');
+    expect((f.mock.calls[0]![1]?.headers as Record<string, string>)['X-Learner']).toBe('lr0123456789ab');
+    f.mockResolvedValueOnce(new Response('{"detail":"no running turn"}', { status: 404 }));
+    expect(await currentTurn('s1')).toBeNull();
+    f.mockRejectedValueOnce(new TypeError('offline'));
+    expect(await currentTurn('s1')).toBeNull();
   });
 
   it('an abort stops reading without an error', async () => {

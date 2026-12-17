@@ -5,9 +5,9 @@
 // session's; leaving the session stops reading (the turn runs on in the server and is picked up on return).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentAsk, AskReply, DoneReason, TurnCreate } from '@lt/contracts';
-import { AgentFailed, agentApi, forgetTurn, resumeTurn, savedTurn, startTurn, type TurnOutcome } from '../agent/api';
+import { AgentFailed, agentApi, currentTurn, forgetTurn, resumeTurn, startTurn, type TurnOutcome } from '../agent/api';
 import { REPLY_NOT_DELIVERED, REPLY_SENT_AS_NEW_MESSAGE, askReplyText, pendingAsk } from '../agent/askUser';
-import { emptyTurn, reduceTurn, turnCards, type TurnState } from '../agent/rounds';
+import { answerAsk, emptyTurn, reduceTurn, turnCards, type TurnState } from '../agent/rounds';
 
 export interface LiveTurn {
   sid: string;
@@ -74,6 +74,10 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
   const ctrl = useRef<AbortController | null>(null);
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  // a message got 202 while this session's turn ran: once it ends, a follow-up turn may answer it (`/turns/current`)
+  const queuedFor = useRef<string | null>(null);
+  // the live state as the running follow sees it (patched when an ask card is answered)
+  const stateRef = useRef<{ sid: string; state: TurnState } | null>(null);
 
   // leaving the session stops reading its turn (the server runs it on; `resume` picks it up)
   useEffect(() => {
@@ -91,13 +95,16 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
     const c = new AbortController();
     ctrl.current = c;
     let state = emptyTurn();
+    stateRef.current = { sid, state };
     setLive({ sid, state, pending });
     setNotice(null);
     let outcome: TurnOutcome | null = null;
     let failed: AgentFailed | null = null;
     try {
       outcome = await run((e) => {
+        if (stateRef.current?.sid === sid) state = stateRef.current.state; // keep local patches (answered ask cards)
         state = reduceTurn(state, e);
+        stateRef.current = { sid, state };
         if (!c.signal.aborted) setLive({ sid, state, pending });
       }, c.signal);
     } catch (err) {
@@ -112,6 +119,13 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
       return;
     }
     if (outcome?.kind === 'drained') {
+      // another page runs a turn in this session: read that one instead
+      const tid = outcome.turnId;
+      if (outcome.queued) queuedFor.current = sid;
+      if (tid) {
+        void follow(sid, (onEvent, signal) => resumeTurn(sid, tid, 0, onEvent, { signal }), null);
+        return;
+      }
       setLive(null);
       setNotice({ sid, text: TURN_TEXT.drained });
       return;
@@ -119,12 +133,29 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
     // the stored thread takes over; the live turn goes once it is there
     await optsRef.current.reload(sid).catch(() => {});
     if (ctrl.current !== null && ctrl.current !== c) return; // a newer turn started meanwhile
+    // a message read in after the last round: the server answers it in a follow-up turn
+    if (queuedFor.current === sid && outcome?.kind === 'done') {
+      queuedFor.current = null;
+      const next = await currentTurn(sid);
+      if (next && optsRef.current.active === sid && (ctrl.current === null || ctrl.current === c)) {
+        void follow(sid, (onEvent, signal) => resumeTurn(sid, next.turnId, 0, onEvent, { signal }), null);
+        return;
+      }
+    }
     setLive((l) => (l?.sid === sid && l.state === state ? null : l));
     if (failed) setNotice({ sid, text: TURN_TEXT.network });
     else if (outcome?.kind === 'done') {
       const n = doneNotice(outcome.reason, state);
       if (n) setNotice({ sid, ...n });
     }
+  }, []);
+
+  const patchAsk = useCallback((sid: string, callId: string, answers: { question_id: string; text: string }[]): void => {
+    const cur = stateRef.current;
+    if (!cur || cur.sid !== sid) return;
+    const state = answerAsk(cur.state, callId, answers);
+    stateRef.current = { sid, state };
+    setLive((l) => (l && l.sid === sid ? { ...l, state } : l));
   }, []);
 
   const send = useCallback(
@@ -136,6 +167,7 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
       if (ask && cur?.state.turnId && text.trim()) {
         try {
           await agentApi.reply(sid, cur.state.turnId, askReplyText(ask, text));
+          patchAsk(sid, ask.call_id, ask.questions[0] ? [{ question_id: ask.questions[0].id, text: text.slice(0, 2000) }] : []);
           return;
         } catch {
           setNotice({ sid, text: REPLY_SENT_AS_NEW_MESSAGE });
@@ -145,7 +177,10 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
         // a running turn: the message is read into it (the server answers 409 / 202), the live turn stays
         try {
           const out = await startTurn(sid, body, () => {});
-          if (out.kind === 'drained') setNotice({ sid, text: TURN_TEXT.drained });
+          if (out.kind === 'drained') {
+            if (out.queued) queuedFor.current = sid;
+            setNotice({ sid, text: TURN_TEXT.drained });
+          }
         } catch {
           setNotice({ sid, text: TURN_TEXT.network });
         }
@@ -153,18 +188,22 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
       }
       await follow(sid, (onEvent, signal) => startTurn(sid, body, onEvent, { signal }), text.trim() || null);
     },
-    [follow],
+    [follow, patchAsk],
   );
 
-  const reply = useCallback(async (card: AgentAsk, body: AskReply): Promise<void> => {
-    const cur = liveRef.current;
-    if (!cur?.state.turnId || cur.state.done) throw new Error(REPLY_NOT_DELIVERED);
-    try {
-      await agentApi.reply(cur.sid, cur.state.turnId, { ...body, call_id: card.call_id });
-    } catch {
-      throw new Error(REPLY_NOT_DELIVERED);
-    }
-  }, []);
+  const reply = useCallback(
+    async (card: AgentAsk, body: AskReply): Promise<void> => {
+      const cur = liveRef.current;
+      if (!cur?.state.turnId || cur.state.done) throw new Error(REPLY_NOT_DELIVERED);
+      try {
+        await agentApi.reply(cur.sid, cur.state.turnId, { ...body, call_id: card.call_id });
+      } catch {
+        throw new Error(REPLY_NOT_DELIVERED);
+      }
+      patchAsk(cur.sid, card.call_id, (body.answers ?? []).map((a) => ({ question_id: a.question_id, text: a.text })));
+    },
+    [patchAsk],
+  );
 
   const stop = useCallback((): void => {
     const cur = liveRef.current;
@@ -173,9 +212,13 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
 
   const resume = useCallback(
     (sid: string): void => {
-      const tid = savedTurn(sid);
-      if (!tid || liveRef.current?.sid === sid) return;
-      void follow(sid, (onEvent, signal) => resumeTurn(sid, tid, 0, onEvent, { signal }), null).catch(() => forgetTurn(sid));
+      if (liveRef.current?.sid === sid) return;
+      // the server knows the running turn (also one started by another page, or a follow-up turn)
+      void currentTurn(sid).then((cur) => {
+        if (!cur) return forgetTurn(sid);
+        if (liveRef.current?.sid === sid || optsRef.current.active !== sid) return;
+        void follow(sid, (onEvent, signal) => resumeTurn(sid, cur.turnId, 0, onEvent, { signal }), null).catch(() => forgetTurn(sid));
+      });
     },
     [follow],
   );

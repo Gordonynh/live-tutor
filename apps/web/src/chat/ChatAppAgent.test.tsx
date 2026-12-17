@@ -38,6 +38,20 @@ let calls: Call[];
 let answerer: boolean;
 let turnRoutes: boolean;
 let messages: Record<string, ChatMessage[]>;
+/** overrides for single routes (method + url → answer), tried before the default ones */
+let extra: Array<(method: string, url: string, body: unknown) => Response | null>;
+
+/** An SSE response the test writes to as it goes. */
+function controlled(): { res: Response; push: (events: readonly AgentEvent[]) => void; close: () => void } {
+  let ctl!: ReadableStreamDefaultController<Uint8Array>;
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({ start: (c) => void (ctl = c) });
+  return {
+    res: new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    push: (events) => ctl.enqueue(enc.encode(events.map((e) => `event: ${e.t}\nid: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`).join(''))),
+    close: () => ctl.close(),
+  };
+}
 
 const TURN: AgentEvent[] = [
   { t: 'turn', seq: 0, turn_id: 't1', message_id: 3, mode: 'chat' },
@@ -53,6 +67,7 @@ beforeEach(() => {
   answerer = true;
   turnRoutes = true;
   sessionStorage.clear();
+  extra = [];
   messages = {
     [LESSON_SESSION.id]: [
       { id: 1, role: 'user', kind: 'problem', text: '求二面角 B-PC-D 的大小', created_at: 1 },
@@ -70,6 +85,10 @@ beforeEach(() => {
       const method = (init?.method ?? 'GET').toUpperCase();
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
       calls.push({ method, url, body });
+      for (const fn of extra) {
+        const r = fn(method, url, body);
+        if (r) return r;
+      }
       const json = (v: unknown, status = 200): Response => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
       if (url === '/api/settings/providers') return json({ connections: [], presets: [], roles: [{ role: 'answerer', binding: answerer ? { connection: 'c', model: 'm' } : null, source: 'auto' }] });
       if (url === '/api/sessions' && method === 'GET') return json({ sessions: [LESSON_SESSION, CHAT_SESSION] });
@@ -184,7 +203,7 @@ describe('ChatApp with the agent', () => {
     expect(tid('route-buttons')?.dataset.route).toBe('chat');
     await submit(tid<HTMLFormElement>('problem-composer')!);
     const made = calls.find((c) => c.method === 'POST' && c.url === '/api/sessions');
-    expect(made?.body).toEqual({ mode: 'chat', title: '什么是二面角' });
+    expect(made?.body).toEqual({ mode: 'chat' }); // the server titles it from the first message
     expect(turnPosts().map((c) => [c.url, c.body])).toEqual([['/api/sessions/s000000000003/turns', { text: '什么是二面角' }]]);
     expect(location.search).toBe('?s=s000000000003');
     expect(calls.some((c) => c.url === '/api/lessons' && c.method === 'POST')).toBe(false);
@@ -199,5 +218,79 @@ describe('ChatApp with the agent', () => {
     expect(tid('lesson-stub')?.dataset.id).toBe('lB000000000');
     const card = host.querySelector<HTMLElement>('[data-testid="lesson-card"][data-lesson="lB000000000"]')!;
     expect(card.querySelector('[data-testid="close-lesson"]')).not.toBeNull();
+  });
+
+  it('a message sent while the turn runs gets 202; after done the follow-up turn (/turns/current) is read too', async () => {
+    const first = controlled();
+    const sid = CHAT_SESSION.id;
+    let posts = 0;
+    let current: Response = new Response('{"detail":"no running turn"}', { status: 404 });
+    extra.push((method, url) => {
+      if (method === 'POST' && url === `/api/sessions/${sid}/turns`) {
+        posts += 1;
+        return posts === 1 ? first.res : new Response(JSON.stringify({ turn_id: 't000000000001', queued: true }), { status: 202 });
+      }
+      if (method === 'GET' && url === `/api/sessions/${sid}/turns/current`) return current;
+      if (method === 'GET' && url === `/api/sessions/${sid}/turns/t000000000002/events?from=0`) {
+        messages[sid]!.push({ id: 10, role: 'tutor', kind: 'reply', text: '接着回答你补充的那句。', created_at: 10 });
+        return sse([
+          { t: 'turn', seq: 0, turn_id: 't000000000002', message_id: 9, mode: 'chat' },
+          { t: 'para', seq: 1, round: 0, index: 0, text: '接着回答你补充的那句。' },
+          { t: 'done', seq: 2, reason: 'end' },
+        ]);
+      }
+      return null;
+    });
+    await open(`/?s=${sid}`);
+    const form = tid<HTMLFormElement>('chat-composer')!;
+    typeInto(form.querySelector('textarea')!, '什么是二面角');
+    await submit(form);
+    first.push([
+      { t: 'turn', seq: 0, turn_id: 't000000000001', message_id: 8, mode: 'chat' },
+      { t: 'para', seq: 1, round: 0, index: 0, text: '二面角是……' },
+    ]);
+    await settle();
+    expect(tid('chat-composer')!.dataset.running).toBe('1');
+    typeInto(tid<HTMLFormElement>('chat-composer')!.querySelector('textarea')!, '再举个例子');
+    await submit(tid<HTMLFormElement>('chat-composer')!);
+    expect(tid('agent-notice')?.textContent).toContain('这一回合里读到');
+    // the turn ends; the server has started a follow-up for the late message
+    current = new Response(JSON.stringify({ turn_id: 't000000000002', seq: 1 }));
+    first.push([{ t: 'done', seq: 2, reason: 'end' }]);
+    first.close();
+    await settle(10);
+    expect(calls.some((c) => c.url === `/api/sessions/${sid}/turns/current` && c.method === 'GET')).toBe(true);
+    expect(calls.some((c) => c.url.endsWith('/turns/t000000000002/events?from=0'))).toBe(true);
+    expect(host.textContent).toContain('接着回答你补充的那句。');
+  });
+
+  it('a reload in the middle of a turn finds it through /turns/current and reads it from the start', async () => {
+    const sid = CHAT_SESSION.id;
+    const run = controlled();
+    extra.push((method, url) => {
+      if (url === `/api/sessions/${sid}/turns/current`) return new Response(JSON.stringify({ turn_id: 't000000000005', seq: 3 }));
+      if (url === `/api/sessions/${sid}/turns/t000000000005/events?from=0`) return run.res;
+      return null;
+    });
+    await open(`/?s=${sid}`);
+    run.push([
+      { t: 'turn', seq: 0, turn_id: 't000000000005', message_id: 5, mode: 'chat' },
+      { t: 'para', seq: 1, round: 0, index: 0, text: '刷新前已经写的一段。' },
+      { t: 'card', seq: 2, message_id: 40, card: { kind: 'ask', call_id: 'a9', questions: [{ id: 'q', prompt: '哪一种？', options: [{ label: '甲' }, { label: '乙' }] }] } },
+      { t: 'wait', seq: 3, call_id: 'a9' },
+    ]);
+    await settle();
+    expect(host.textContent).toContain('刷新前已经写的一段。');
+    expect(tid('chat-composer')!.dataset.running).toBe('1');
+    // answering the ask card closes it at once (the server stores the answers, it does not resend the card)
+    extra.unshift((method, url) => (method === 'POST' && url.endsWith('/turns/t000000000005/reply') ? new Response(null, { status: 204 }) : null));
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="ask-option"]')!.click());
+    await act(async () => tid<HTMLButtonElement>('ask-submit')!.click());
+    await settle();
+    expect(calls.find((c) => c.url.endsWith('/reply'))?.body).toEqual({ call_id: 'a9', answers: [{ question_id: 'q', text: '甲' }] });
+    expect(tid('ask-card')?.dataset.state).toBe('answered');
+    run.push([{ t: 'done', seq: 4, reason: 'end' }]);
+    run.close();
+    await settle();
   });
 });

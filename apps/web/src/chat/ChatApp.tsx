@@ -447,7 +447,7 @@ export function ChatApp() {
     setError('');
     setSending(text.slice(0, 20) || '新的对话');
     try {
-      const s = await agentApi.createSession('chat', text.slice(0, 30));
+      const s = await agentApi.createSession('chat'); // titled by the server from the first message
       statuses.current.set(s.id, s.status);
       setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
       go(s.id);
