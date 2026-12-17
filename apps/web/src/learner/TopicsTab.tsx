@@ -69,7 +69,10 @@ export function TopicsTab({ learner, onEvidence }: { learner: string; onEvidence
                 <td>
                   <button type="button" className="lib-link lr-topic" onClick={() => onEvidence(t)} title="看计入这个考点的记录">
                     {t.name}
-                  </button>
+                  </button>{' '}
+                  <a className="lib-link lr-learn" href={`/learn?topic=${encodeURIComponent(t.topic_id)}`} data-testid="topic-learn">
+                    带我学这个考点
+                  </a>
                 </td>
                 <td>
                   <Mastery value={t.mastery ?? null} />

@@ -78,6 +78,8 @@ describe('MeView', () => {
     expect(row.textContent).toContain('二面角');
     expect(row.textContent).toContain('依据 1 条，还说不准');
     expect(row.textContent).toContain('20%');
+    // §1.3 「带我学这个考点」: a new guided-learning path on this library topic
+    expect(row.querySelector('[data-testid=topic-learn]')!.getAttribute('href')).toBe('/learn?topic=math.solid.dihedral');
 
     click(row.querySelector('.lr-topic')!);
     await flush();

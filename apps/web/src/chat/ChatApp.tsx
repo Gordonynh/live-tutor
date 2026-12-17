@@ -20,6 +20,7 @@ import { readReadFirst, writeReadFirst } from '../lesson/prefs';
 import { sendProblem, sessionsApi } from './api';
 import { AskComposer, ChatComposer, ProblemComposer } from './Composer';
 import { agentApi, fetchAgentReady, lessonIdOf } from '../agent/api';
+import { sessionRoute } from '../agent/session';
 import { useTurn } from './useTurn';
 import { Sidebar } from './Sidebar';
 import { ImportCard, PhotoPicker, Thread } from './Thread';
@@ -568,7 +569,13 @@ export function ChatApp() {
             sending={sending}
             query={query}
             onQuery={setQuery}
-            onSelect={(id) => go(id)}
+            onSelect={(id) => {
+              // a guided-learning session opens on its path page (/learn), not in the chat thread
+              const row = (shown ?? []).find((x) => x.id === id);
+              const route = row ? sessionRoute(row) : '';
+              if (route.startsWith('/learn')) window.location.assign(route);
+              else go(id);
+            }}
             onNew={() => go(null)}
             onRename={rename}
             onPin={pin}
