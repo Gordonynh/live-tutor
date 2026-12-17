@@ -86,8 +86,8 @@ describe('Thread', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/lessons/l0123456789');
     const failure = host.querySelector('[data-testid="failure"]')!;
     expect(host.querySelector('[data-testid="lesson-card"]')?.textContent).toContain('这道题暂时讲不了');
-    expect(failure.textContent).toContain('还没有接入大模型');
-    expect(failure.querySelector('a[href="/settings"]')?.textContent).toBe('去接入大模型');
+    expect(failure.textContent).toContain('还没接上大模型');
+    expect(failure.querySelector('a[href="/settings"]')?.textContent).toBe('去模型设置');
   });
 
   it('a lesson that is gone says so', () => {

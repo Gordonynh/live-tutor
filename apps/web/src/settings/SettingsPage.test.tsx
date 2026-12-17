@@ -67,7 +67,7 @@ async function addMockConnection(url = 'http://127.0.0.1:7871/openai/v1', key = 
   await type(field('名称', form), '本机模拟');
   await type(field('接口地址', form), url);
   await type(field('API 密钥', form), key);
-  await click(byText('保存并探测模型', 'button', form));
+  await click(byText('保存并查模型', 'button', form));
 }
 
 describe('settings page', () => {
@@ -109,7 +109,7 @@ describe('settings page', () => {
     expect(state.log.at(-1)!.path).toBe(`/probe?connection=${state.conns[0]!.id}`);
     expect(form.textContent).toContain('找到 7 个模型');
     await type(field('名称', form), '改了名字');
-    await click(byText('保存并探测模型', 'button', form));
+    await click(byText('保存并查模型', 'button', form));
     const put = state.log.find((r) => r.method === 'PUT' && r.path.startsWith('/connections/'))!;
     expect(put.body).not.toHaveProperty('api_key');
     expect(state.conns[0]!.key).toBe(MOCK_KEY);
@@ -122,7 +122,7 @@ describe('settings page', () => {
     await click(byText('编辑'));
     const form = $('form[aria-label="编辑连接"]');
     await click(field('清除已保存的密钥', form));
-    await click(byText('保存并探测模型', 'button', form));
+    await click(byText('保存并查模型', 'button', form));
     const put = state.log.find((r) => r.method === 'PUT')!;
     expect((put.body as { api_key: string }).api_key).toBe('');
     expect(host.textContent).toContain('密钥：未设置');
@@ -260,7 +260,7 @@ describe('settings page', () => {
   it('shows a Chinese banner when the settings API is not there yet', async () => {
     state.forceStatus = 501;
     await mount();
-    expect($('.st-banner').textContent).toContain('设置接口还没有实现');
+    expect($('.st-banner').textContent).toContain('后台版本太旧，还没有这个设置');
   });
 
   it('a role the model cannot serve is refused with the server message', async () => {

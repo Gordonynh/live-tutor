@@ -55,7 +55,7 @@ TEXT_KINDS = ("chat", "problem", "ask", "reply", "answer")
 #: A terminal tool's result is shown to the student as the turn's last paragraph (the loop's final response, like
 #: check_question's and start_lesson's), and it stays in the history the model reads later: so it speaks to the
 #: student and carries no instruction for the model (WP14-6: the earlier wording told the student 「不要在正文里写题目或答案」).
-DONE_SAY = "题出好了：{completed} 道{failed}，就在下面的题卡里。先自己做，交了答案我们再接着说。"
+DONE_SAY = "题出好了：{completed} 道{failed}，就在下面。先自己做，交了答案我们再接着说。"
 NONE_SAY = "这次一道题也没有出成（{reason}）。跟学生说一声，换个说法或换个考点再试，或者先用聊天讲。"
 CAP_SAY = "这个会话今天已经出过 {n} 组练习题了，先不再出。用聊天讲，或者请学生去题库「出一组题」。"
 MASTERY_SAY = "导学里出题用 mastery_quiz；题库里的题可以用它的 library_question_id。"

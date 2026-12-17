@@ -31,6 +31,17 @@ TOPIC_LINES = 2
 CURRENT_S = 600.0
 
 
+_TENTHS = "一二三四五六七八九"
+
+
+def tenths(mastery: float) -> str:
+    """A mastery in words the student reads (「掌握了六成」), never a decimal (docs/COPY-STYLE.md)."""
+    n = round(max(0.0, min(1.0, mastery)) * 10)
+    if n <= 0:
+        return "还没掌握"
+    return "都掌握了" if n >= 10 else f"掌握了{_TENTHS[n - 1]}成"
+
+
 def ago(ts: float, now: float) -> str:
     days = int(max(0.0, now - ts) // DAY)
     return "今天" if days == 0 else "昨天" if days == 1 else f"{days} 天前"
@@ -72,12 +83,12 @@ def primer(conn: sqlite3.Connection, store: Any, lid: str, *, question_id: int |
             continue
         n, right = checks.get(tid, (0, 0))
         if n:
-            lines.append(f"你在『{s.name}』的检查题 {n} 次对 {right} 次。")
+            lines.append(f"你在「{s.name}」的检查题 {n} 次对 {right} 次。")
         elif s.mastery is not None:
-            unsure = "，还说不准" if s.graded < stats.UNSURE_BELOW else ""
-            lines.append(f"『{s.name}』掌握度 {s.mastery:.2f}（依据 {s.graded} 条{unsure}）。")
+            done = f"才做过 {s.graded} 次，还说不准" if s.graded < stats.UNSURE_BELOW else f"做过 {s.graded} 次"
+            lines.append(f"「{s.name}」{tenths(s.mastery)}（{done}）。")
         elif s.asks_30d:
-            lines.append(f"『{s.name}』近 30 天问过 {s.asks_30d} 次。")
+            lines.append(f"「{s.name}」近 30 天问过 {s.asks_30d} 次。")
         else:
             continue
         told += 1

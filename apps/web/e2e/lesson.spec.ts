@@ -126,7 +126,7 @@ test('a lesson of the tutor service plays its audio and answers through the sess
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/?lesson=p01&mic=0'); // real audible clock; no microphone in the test browser
   await page.waitForFunction(() => (window as unknown as { __lt?: { ready: boolean } }).__lt?.ready === true);
-  await expect(page.locator('.session')).toHaveText(/^(语音|文字)问答$/); // a session, not the local fallback
+  await expect(page.locator('.session')).toHaveText(/^(语音|打字)问答$/); // a session, not the local fallback
 
   await page.getByTestId('play').click();
   await expect(page.getByTestId('status')).toHaveText('讲解中');
@@ -156,8 +156,27 @@ test('a lesson of the tutor service plays its audio and answers through the sess
 
 test('an unknown lesson shows a clear message instead of crashing', async ({ page }) => {
   await page.goto('/?lesson=golden-nope');
-  await expect(page.getByTestId('failure')).toContainText('没有找到这节课');
-  await expect(page.getByTestId('failure')).toContainText('golden-p01');
+  await expect(page.getByTestId('failure')).toContainText('没有这节样例课');
+  await expect(page.getByTestId('failure')).toContainText('回首页从「样例课」里挑一节。');
+  await expect(page.getByTestId('failure')).not.toContainText('golden'); // no internal ids on screen
+});
+
+// COPY-1: the standalone lesson page has 「← 返回」 at the top left: back where the student came from, else home
+test('「← 返回」 goes back to the page the lesson was opened from', async ({ page }) => {
+  await page.goto('/library');
+  await page.evaluate(() => location.assign('/?lesson=golden-p01'));
+  await expect(page).toHaveURL(/\?lesson=golden-p01/);
+  const back = page.locator('header.top').getByTestId('back-link');
+  await expect(back).toHaveText('← 返回');
+  await back.click();
+  await expect(page).toHaveURL(/\/library$/);
+});
+
+test('「← 返回」 without history (a bookmark, a new tab) opens the home page', async ({ page }) => {
+  await page.goto('/?lesson=golden-p01');
+  await page.locator('header.top').getByTestId('back-link').click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('back-link')).toHaveCount(0);
 });
 
 test('the home page lists the demo lessons', async ({ page }) => {

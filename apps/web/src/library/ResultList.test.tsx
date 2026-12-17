@@ -83,7 +83,7 @@ describe('ResultList', () => {
     mockFetch([]);
     act(() => root.render(<Harness find="zzy" />));
     await flush();
-    expect(host.querySelector('[role=alert]')!.textContent).toContain('还没有题库功能');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('还用不了题库');
   });
 
   it('checkbox, X, Shift+X and ⌘A select; B asks to prepare; Esc is the page\'s', async () => {

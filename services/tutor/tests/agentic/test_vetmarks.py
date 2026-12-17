@@ -67,7 +67,7 @@ def test_lesson_conflict(tmp_path: Path) -> None:
     (folder / "kernel.json").write_text(json.dumps(KERNEL), encoding="utf-8")
     basis, facts = lesson_basis(lessons, "l0123456789")
     assert "W.a10" in basis.facts
-    assert lesson_conflict("a_{10}=30", facts) == "和课里核验过的结论不一致：a_{10} = 29"
+    assert lesson_conflict("a_{10}=30", facts) == "和课里核对过的结果不一样：a_{10} = 29"
     assert lesson_conflict("a_{10} = 29", facts) is None
     assert lesson_conflict("b=30", facts) is None
     marks = marks_of("所以 $a_{10}=30$，而 $a_{10}=29$", basis, facts)

@@ -117,8 +117,8 @@ describe('PaperList', () => {
     expect(onImport).toHaveBeenCalled();
     act(() => root.render(<PaperList {...props({ papers: null })} />));
     expect(host.textContent).toContain('加载中…');
-    act(() => root.render(<PaperList {...props({ papers: [], error: '这个讲题服务还没有题库功能（/api/library）。' })} />));
-    expect(host.querySelector('[role=alert]')!.textContent).toContain('/api/library');
+    act(() => root.render(<PaperList {...props({ papers: [], error: '后台版本太旧，还用不了题库。更新后重启再试。' })} />));
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('后台版本太旧');
   });
 });
 

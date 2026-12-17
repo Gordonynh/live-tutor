@@ -86,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if state.status != "ready":
         print(f"reason   {state.reason}\n{state.message}", file=sys.stderr)
+        if state.progress and state.progress.detail:  # the diagnostics (masked), which the page shows in debug only
+            print(state.progress.detail, file=sys.stderr)
         return 1
     _report(state, settings.lessons_dir / lesson_id)
     return 0

@@ -28,7 +28,7 @@ export async function importFiles(files: readonly File[]): Promise<Imported> {
     if ('error' in c) rejected.push({ name: f.name, error: c.error });
     else (c.kind === 'pdf' ? pdfs : photos).push(f);
   }
-  if (!pdfs.length && !photos.length) throw new Error(rejected[0]?.error ?? '没有可以导入的文件');
+  if (!pdfs.length && !photos.length) throw new Error(rejected[0]?.error ?? '这些文件导入不了：只收 PDF 和照片。');
   photos.sort((a, b) => naturalCompare(a.name, b.name));
   const batch = await libraryApi.createImport({ redact_names: true, photos: 'one' });
   try {

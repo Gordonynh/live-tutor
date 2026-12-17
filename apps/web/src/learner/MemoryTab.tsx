@@ -16,7 +16,7 @@ import { SECTIONS, SECTION_TEXT, SOURCE_TEXT, errorText, learnersApi, missing } 
 export function consolidateReason(est: ConsolidateEstimate | null): string {
   switch (est?.reason) {
     case 'no_model':
-      return '需要在设置里配一个模型。';
+      return '先去模型设置接上一个模型。';
     case 'no_new_evidence':
       return '上次整理以后没有新的记录。';
     case 'budget':
@@ -29,7 +29,7 @@ export function consolidateReason(est: ConsolidateEstimate | null): string {
       return '正在上课，下课后再整理。';
     case undefined:
     case null:
-      return est ? '' : '模型整理还没有开放；统计生成的条目照常更新。';
+      return est ? '' : '自动整理还没开放；统计出的条目照常更新。';
     default:
       return '现在不能整理。';
   }
@@ -201,7 +201,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
   return (
     <div className="lr-tab" data-testid="tab-memory">
       <div className="lr-tools">
-        <p className="lib-remark lr-grow">每条记忆都写着依据；点上标看引用的记录。改过的条目算你自己写的，以后不会被自动改动。</p>
+        <p className="lib-remark lr-grow">每条记忆都写着来源；点上标看引用的记录。改过的条目算你自己写的，以后不会被自动改动。</p>
         <span className="lr-consolidate">
           {runId ? (
             <span className="lr-running" data-testid="consolidate-running">
@@ -220,7 +220,7 @@ export function MemoryTab({ learner, pollMs = POLL_MS }: { learner: string; poll
           </small>
         </span>
       </div>
-      {noApi && <p className="lr-empty">讲题服务还没有提供记忆条目；考点和记录照常可用。</p>}
+      {noApi && <p className="lr-empty">后台版本太旧，还没有记忆条目；考点和记录照常可用。</p>}
       {!noApi && (
       <form className="lr-add" onSubmit={add}>
         <select value={section} onChange={(e) => setSection(e.target.value as EntrySection)} aria-label="小节">
@@ -332,7 +332,7 @@ export function EntryRow({ entry, onSave, onHide, onDelete, onKeep }: EntryRowPr
         {entry.text}
         {refs.map((r, i) => (
           <sup key={i}>
-            <button type="button" className="lr-ref" aria-expanded={open === i} onClick={() => setOpen((o) => (o === i ? null : i))} title="看依据">
+            <button type="button" className="lr-ref" aria-expanded={open === i} onClick={() => setOpen((o) => (o === i ? null : i))} title="看来源">
               {i + 1}
             </button>
           </sup>
@@ -340,7 +340,7 @@ export function EntryRow({ entry, onSave, onHide, onDelete, onKeep }: EntryRowPr
       </span>
       {entry.status === 'orphan' ? (
         <span className="lr-actions lr-orphan" data-testid="orphan">
-          <small className="lr-why">依据已删：留着就算你自己写的</small>
+          <small className="lr-why">来源记录已删：留着就算你自己写的</small>
           <button type="button" className="lib-link" onClick={() => void onKeep?.()}>
             保留
           </button>

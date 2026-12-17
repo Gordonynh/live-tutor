@@ -220,7 +220,7 @@ test.describe('polls on the lesson page (stubbed lesson, no service)', () => {
   test('notices stack at the top right and close; tutor.state thinking shows in the status', async ({ page }) => {
     await page.goto('/?lesson=golden-v06-poll&clock=fake');
     await ready(page);
-    await emit(page, { type: 'notice', code: 'model_fallback', text: '这个问题现场没答好，换成了预先准备的回答' });
+    await emit(page, { type: 'notice', code: 'model_fallback', text: '这个问题现场没答好，换成了课里备好的回答' });
     await emit(page, { type: 'notice', code: 'prep_tail', text: '后面几段没有备好，这节课先讲到这里' });
     const stack = page.getByTestId('notice-stack');
     await expect(stack.getByTestId('notice')).toHaveCount(2);
@@ -302,7 +302,7 @@ test.describe('preferences, shortcuts, IME (no service)', () => {
     });
     await advance(page, 200);
     await expect(page.getByTestId('lesson-tally')).toContainText('这节课讲完了');
-    await expect(page.getByTestId('lesson-tally')).toContainText('提问 0 次');
+    await expect(page.getByTestId('lesson-tally')).toContainText('你问了 0 次');
   });
 });
 
@@ -334,7 +334,7 @@ test.describe('acceptance 10: p03-poll through the tutor', () => {
     await expect
       .poll(() => page.evaluate(() => typeof ((window as unknown as { __lt: Hook }).__lt.voice as { reply?: unknown }).reply), { timeout: 8000 })
       .toBe('function');
-    await expect(page.locator('.session')).toHaveText(/语音问答|文字问答/);
+    await expect(page.locator('.session')).toHaveText(/语音问答|打字问答/);
 
     // open poll: typed 「负一」
     await playFrom(page, open.ask[0]!.id, open.ask.reduce((n, u) => n + u.dur, 0) + 1500);

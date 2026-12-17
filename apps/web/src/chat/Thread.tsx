@@ -15,7 +15,7 @@
 // card in a later turn) is folded into it rather than drawing the card again at the end.
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AgentAsk, AgentCard, AgentOffer, AgentQuiz, AskReply, ChatMessage, ChatSession, ChatStatus, LessonState } from '@lt/contracts';
-import { failureText, materialImage } from '../lessonSource';
+import { SETTINGS_REASONS, failureText, materialImage } from '../lessonSource';
 import { STEP_TEXT, prepLine, usePrep } from '../lesson/prepInfo';
 import { Logo } from '../Logo';
 import { isAsk } from '../agent/askUser';
@@ -134,9 +134,9 @@ export function LessonCard({ session, lessonId, open, onOpen, onClose }: LessonC
       {session.status === 'failed' && failure && (
         <div className="failure lc-failure" data-testid="failure">
           <p>{failure.body}</p>
-          {failure.reason.startsWith('model_') && (
+          {SETTINGS_REASONS.has(failure.reason) && (
             <a className="settings-link" href="/settings">
-              {failure.reason === 'model_not_configured' ? '去接入大模型' : '检查模型设置'}
+              去模型设置
             </a>
           )}
         </div>
@@ -399,7 +399,7 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
           {agent.notice.text}
           {agent.notice.settings && (
             <a className="settings-link" href="/settings">
-              去设置
+              去模型设置
             </a>
           )}
         </p>
@@ -451,7 +451,7 @@ export interface PhotoPickerProps {
   busy: boolean;
   error: string;
   onPick: (q: PickerQuestion) => void;
-  /** 「都要」: keep all in the library and queue them */
+  /** 「全部放进题库」: keep all in the library and queue them */
   onAll: () => void;
   /** 「当作一道题」: the whole picture as one problem, as before */
   onWhole: () => void;
@@ -493,7 +493,7 @@ export function PhotoPicker({ questions, busy, error, onPick, onAll, onWhole, on
       )}
       <div className="lc-actions">
         <button type="button" className="lc-secondary" disabled={busy} onClick={onAll} data-testid="picker-all">
-          都要（导入题库并排队）
+          全部放进题库
         </button>
         <button type="button" className="lc-secondary" disabled={busy} onClick={onWhole} data-testid="picker-whole">
           当作一道题

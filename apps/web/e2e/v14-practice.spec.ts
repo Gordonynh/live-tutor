@@ -276,7 +276,7 @@ test('§10.1–§10.4 「出一组题」 等差数列 × 3 → tool row, preface
   await idle(page);
   await answerText(cardN(page, 2), '二分之一');
   await expect(cardN(page, 2)).toHaveAttribute('data-outcome', 'right', { timeout: 10_000 });
-  await expect(cardN(page, 2).getByTestId('quiz-result')).toContainText('判分：内核');
+  await expect(cardN(page, 2).getByTestId('quiz-result')).toContainText('按算式判分');
   await idle(page);
   await answerChoice(cardN(page, 3), 'C');
   await expect(cardN(page, 3)).toHaveAttribute('data-outcome', 'right', { timeout: 10_000 });

@@ -95,7 +95,7 @@ describe('the practice dialog', () => {
 
   it('without a chat model: says so and cannot start; a refused start shows the server\'s reason', async () => {
     let d = dialog({ ready: false });
-    expect(byTid(host, 'pd-not-ready').textContent).toContain('需要在设置里配一个模型');
+    expect(byTid(host, 'pd-not-ready').textContent).toContain('先去模型设置接上一个模型');
     expect(byTid<HTMLButtonElement>(host, 'pd-start').disabled).toBe(true);
     act(() => root.unmount());
     root = createRoot(host);
@@ -128,7 +128,7 @@ describe('the 「生成」 filter and tags', () => {
     const row = (q: ReturnType<typeof question>): void =>
       act(() => root.render(<QuestionRow q={q} active open={false} onOpen={() => {}} onFocusRow={() => {}} />));
     row(question(1, { generated: true, key_status: 'ok' }));
-    expect(byTid(host, 'q-generated').textContent).toBe('生成');
+    expect(byTid(host, 'q-generated').textContent).toBe('练习题');
     expect(byTid(host, 'q-key-ok').textContent).toBe('答案已核对');
     row(question(1, { generated: true, key_status: 'open' }));
     expect(host.querySelector('[data-testid="q-key-ok"]')).toBeNull();
@@ -138,7 +138,7 @@ describe('the 「生成」 filter and tags', () => {
 
   it('a gen paper says 生成', () => {
     act(() => root.render(<PaperCard paper={paper('pg1', { source: 'gen', title: '练习 · 等差数列 · 12-17' })} active onOpen={() => {}} onFocusCard={() => {}} onKeyDown={() => {}} />));
-    expect(byTid(host, 'paper-generated').textContent).toBe('生成');
+    expect(byTid(host, 'paper-generated').textContent).toBe('练习题');
     expect(byTid(host, 'paper-card').dataset.source).toBe('gen');
   });
 });
@@ -213,7 +213,7 @@ describe('practice from the library', () => {
     await mount('/library');
     const b = byTid<HTMLButtonElement>(host, 'practice-open');
     expect(b.disabled).toBe(true);
-    expect(b.title).toBe('需要在设置里配一个模型，才能出题。');
+    expect(b.title).toBe('先去模型设置接上一个模型，才能出题。');
   });
 
   it('the drawer of a generated question not done yet: 「做过以后显示」 (no answer in the page) and 「做这道题」 opens it without a model', async () => {
@@ -264,7 +264,7 @@ describe('practice from the library', () => {
     await mount('/library?gen=1', { onPracticeSession: opened });
     await flush();
     expect(calls.find((c) => c.url.startsWith('/api/library/questions?'))?.url).toContain('generated=true');
-    expect(byTid(host, 'q-generated').textContent).toBe('生成');
+    expect(byTid(host, 'q-generated').textContent).toBe('练习题');
     click(byTid(host, 'q-detail'));
     await flush();
     await flush();

@@ -114,7 +114,7 @@ async function addConnection(page: Page, opts: { preset: string; name: string; u
   await form.getByLabel('名称', { exact: true }).fill(opts.name);
   await form.getByLabel('接口地址', { exact: true }).fill(opts.url);
   await form.getByLabel('API 密钥', { exact: true }).fill(KEY);
-  await form.getByRole('button', { name: '保存并探测模型' }).click();
+  await form.getByRole('button', { name: '保存并查模型' }).click();
   await expect(form).toBeHidden();
 }
 
@@ -125,8 +125,8 @@ test('with no model, a new problem says a model must be configured and links to 
   const writer = (await providers(request)).roles.find((r) => r.role === 'lesson_writer');
   test.skip(!!writer?.binding, 'a lesson_writer model is configured on this tutor');
   await paste(page, PROBLEM);
-  await expect(page.getByTestId('failure')).toContainText('还没有接入大模型', { timeout: 20_000 });
-  await page.getByRole('link', { name: '去接入大模型' }).click();
+  await expect(page.getByTestId('failure')).toContainText('还没接上大模型', { timeout: 20_000 });
+  await page.getByRole('link', { name: '去模型设置' }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole('heading', { name: '模型设置' })).toBeVisible();
 });

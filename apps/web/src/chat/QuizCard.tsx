@@ -63,7 +63,7 @@ function FollowupBox({ busy, onSend, onClose }: { busy: boolean; onSend: (text: 
         aria-label="问这道题"
       />
       <button type="button" className="lc-secondary" disabled={!can} onClick={() => void send()} data-testid="quiz-followup-send">
-        问
+        问老师
       </button>
       {error && (
         <p className="cp-error" role="alert">

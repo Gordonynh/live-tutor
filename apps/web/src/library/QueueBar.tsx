@@ -12,16 +12,16 @@ export const queueVisible = (s: QueueState | null): s is QueueState => !!s;
 
 const clock = (sec: number): string => new Date(sec * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** Why the queue is paused, in words (the 「去设置页」 link is added by the bar). */
+/** Why the queue is paused, in words (the 「去模型设置」 link is added by the bar). */
 export function pauseText(reason: QueuePauseReason | null | undefined, resumeAt?: number | null): string {
   switch (reason) {
     case 'model_auth':
     case 'model_not_configured':
-      return '模型连接有问题';
+      return '连不上模型，去模型设置看看';
     case 'budget':
       return '今天的花费上限已到';
     case 'rate_limited':
-      return resumeAt ? `模型限流，${clock(resumeAt)} 自动继续` : '模型限流，稍后自动继续';
+      return resumeAt ? `模型那边太忙，${clock(resumeAt)} 自动继续` : '模型那边太忙，稍后自动继续';
     default:
       return '已暂停';
   }
@@ -78,7 +78,7 @@ export function QueueBar({ state: s, onState }: QueueBarProps) {
         </span>
         {modelProblem && (
           <a className="settings-link" href="/settings">
-            去设置页
+            去模型设置
           </a>
         )}
         <span className="lib-queue-grow" />
@@ -86,7 +86,7 @@ export function QueueBar({ state: s, onState }: QueueBarProps) {
           {paused ? '继续' : '暂停'}
         </button>
         <button type="button" className="lib-link" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid="queue-details">
-          {open ? '收起' : '详情'}
+          {open ? '收起' : '看详情'}
         </button>
       </div>
       {error && (
@@ -125,7 +125,7 @@ export function QueueBar({ state: s, onState }: QueueBarProps) {
             </button>
             <span className="lib-remark">
               今天完成 {s.done_today ?? 0} · 失败 {s.failed_today ?? 0}
-              {!s.priced && '（没有单价，按加权 token 计）'}
+              {!s.priced && '（没填单价，按用量估算）'}
             </span>
           </div>
           <p className="lib-remark">正在跑的课不会被打断，所以一天的花费最多超出上限一节课。</p>
@@ -149,10 +149,10 @@ export function QueueBar({ state: s, onState }: QueueBarProps) {
           )}
           {!!s.jobs?.length && (
             <ul className="lib-queue-list" aria-label="接下来的课">
-              {s.jobs.map((j) => (
+              {s.jobs.map((j, n) => (
                 <li key={j.id} data-testid="queue-job" data-state={j.state}>
                   <span>
-                    {j.label ?? `任务 ${j.id}`} · {JOB_TEXT[j.state]}
+                    {j.label ?? `第 ${n + 1} 节`} · {JOB_TEXT[j.state]}
                     {j.reason === 'budget' ? '（超出批上限）' : ''}
                   </span>
                   {j.question_id != null && (j.state === 'queued' || j.state === 'running') && (

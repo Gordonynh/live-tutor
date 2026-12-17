@@ -34,10 +34,9 @@ export function MdText({ text, className }: { text: string; className?: string }
 }
 
 export const AGENT_TEXT = {
-  footnote: '聊天里的讲解没有逐步核验：带 ✓ 的式子核对过，标红的是算错的。要完整讲一道题，就开一节课。',
+  footnote: '聊天里的讲解没有逐步核对：带 ✓ 的式子核对过，标红的算错了。想完整讲一道题，就讲成一节课。',
   cut: '（已停止）',
   askInLesson: '到课堂里问',
-  tools: '工具',
 } as const;
 
 /** Splits a stored reply into the paragraphs the turn let through (blank lines; a `$$…$$` block is never cut). */
@@ -85,7 +84,8 @@ function Para({ text, index, marks }: { text: string; index: number; marks: read
   );
 }
 
-/** A round's tool rows, folded: one line (「用了 2 个工具」 / 「正在查题库…」), the rows when opened. Never arguments. */
+/** A round's tool rows, folded: one line (「老师做了：查题库」 / 「正在查题库…」), the rows when opened. Never arguments; a
+ *  failed row says 「没成功」 only (its summary is meant for the model, not for the student). */
 export function ToolRows({ rows }: { rows: readonly ToolRow[] }) {
   if (!rows.length) return null;
   const running = rows.some(isToolPending);
@@ -98,7 +98,7 @@ export function ToolRows({ rows }: { rows: readonly ToolRow[] }) {
         {rows.map((r) => (
           <li key={r.call_id} data-tool={r.name} data-ok={r.ok === null || r.ok === undefined ? 'running' : r.ok ? '1' : '0'}>
             <span className="at-tool-label">{toolLabel(r.name, r.label, (r as { show?: Record<string, string> }).show)}</span>
-            {r.summary && <span className="at-tool-sum">{r.summary}</span>}
+            {r.summary && r.ok !== false && <span className="at-tool-sum">{r.summary}</span>}
             {r.ok === false && <span className="at-tool-bad">没成功</span>}
           </li>
         ))}

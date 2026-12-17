@@ -58,13 +58,13 @@ const step = (page: Page, ms: number): Promise<void> =>
 test('the session socket drops: the page says so, answers from the lesson itself, and switches back on reconnect', async ({ page }) => {
   const svc = await service(page);
   const errors = await open(page, 'mic=0');
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await page.getByTestId('play').click();
 
   svc.down = true;
   await svc.sockets[0]!.close(); // the tutor process went away
-  await expect(page.locator('.msg.sys')).toContainText('和讲题服务的连接断了');
-  await expect(page.locator('.session')).toHaveText('本地问答');
+  await expect(page.locator('.msg.sys')).toContainText('和后台的连接断了');
+  await expect(page.locator('.session')).toHaveText('离线问答');
   await expect(page.getByTestId('interrupt')).toBeEnabled();
 
   // a chip, the space bar and a typed question all still do something
@@ -78,8 +78,8 @@ test('the session socket drops: the page says so, answers from the lesson itself
   await expect(page.getByTestId('status')).not.toHaveText('在听…');
 
   svc.down = false; // the service is back; the page reconnects by itself (1 s, 2 s, 4 s … apart)
-  await expect(page.locator('.msg.sys').last()).toHaveText('已经重新连上讲题服务。', { timeout: 15_000 });
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.msg.sys').last()).toHaveText('又连上后台了。', { timeout: 15_000 });
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await page.getByLabel('提问').fill('BE 怎么算');
   await page.getByLabel('提问').press('Enter');
   await expect(page.locator('.msg.tutor').last()).toHaveText(SERVICE_ANSWER);
@@ -90,8 +90,8 @@ test('the session socket drops: the page says so, answers from the lesson itself
 test('the session service cannot be reached at all: local answers, with a visible line', async ({ page }) => {
   const svc = await service(page, { down: true });
   const errors = await open(page, 'mic=0');
-  await expect(page.locator('.msg.sys')).toContainText('连不上讲题服务');
-  await expect(page.locator('.session')).toHaveText('本地问答');
+  await expect(page.locator('.msg.sys')).toContainText('连不上后台');
+  await expect(page.locator('.session')).toHaveText('离线问答');
   await page.getByRole('button', { name: QUESTION }).click();
   await expect(page.locator('.msg.tutor').first()).toContainText(LOCAL_ANSWER);
   expect(svc.asked).toEqual([]);
@@ -118,7 +118,7 @@ test('a question asked before the session is up is kept and answered, not droppe
 test('a question after the last sentence is answered and the lesson stays finished', async ({ page }) => {
   const svc = await service(page, { resume: { stanza: 'b4', utt: 'b4.u3' } }); // a server that still names the last sentence
   const errors = await open(page, 'mic=0');
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   const duration = await page.evaluate(() => (window as unknown as { __lt: Hook }).__lt.player.duration);
   await page.getByTestId('play').click();
   await step(page, duration + 1000);

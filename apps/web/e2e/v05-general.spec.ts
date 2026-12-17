@@ -125,7 +125,7 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await expect(rail.locator('li[data-state="done"]')).toHaveCount(4);
 
     // the template fallback is said as a sentence, not as its code
-    await expect(page.locator('.msg.sys').first()).toContainText('图形模板没能讲好这道题');
+    await expect(page.locator('.msg.sys').first()).toContainText('这道题的图没画顺');
     await expect(page.locator('.msg.sys').first()).not.toContainText('fig_fallback');
     await page.screenshot({ path: test.info().outputPath('v05-rail.png') });
   });
@@ -147,13 +147,13 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     const legend = page.getByTestId('vet-legend');
     await expect(legend).toHaveAttribute('data-ok', String(marks.ok));
     await expect(legend).toHaveAttribute('data-open', String(marks.open));
-    await expect(page.getByTestId('vet-ok')).toHaveText(`✓ 已核验 ${marks.ok}`);
-    await expect(page.getByTestId('vet-open')).toHaveText(`未核验 ${marks.open}`);
-    await expect(page.getByTestId('vet-dual')).toHaveText('这道题的答案没有被独立确认');
+    await expect(page.getByTestId('vet-ok')).toHaveText(`✓ 已核对 ${marks.ok}`);
+    await expect(page.getByTestId('vet-open')).toHaveText(`没核对 ${marks.open}`);
+    await expect(page.getByTestId('vet-dual')).toHaveText('答案没能再确认一遍');
     // the explanation opens on click
     await expect(legend.locator('.explain')).toBeHidden();
     await legend.locator('summary').click();
-    await expect(legend.locator('.explain')).toContainText('按对题目的理解，内核或符号计算核对过');
+    await expect(legend.locator('.explain')).toContainText('这一步用算式自动核对过');
     await expect(legend.locator('.explain')).toContainText('没能自动核对，请自己检查');
   });
 
@@ -162,7 +162,7 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await ready(page);
     await seek(page, (await startOf(page, { utt: OPEN_UTT })) + 300);
     await expect(page.getByTestId('caption-open')).toBeVisible();
-    await expect(page.getByTestId('caption-open')).toHaveAttribute('aria-label', '这句里有未核验的内容');
+    await expect(page.getByTestId('caption-open')).toHaveAttribute('aria-label', '这句里有没核对的内容');
     await seek(page, (await startOf(page, { utt: 'b2.u1' })) + 300);
     await expect(page.getByTestId('caption-open')).toHaveCount(0);
     await seek(page, (await startOf(page, { utt: 'b3.u1' })) + 300);
@@ -202,10 +202,10 @@ test.describe('general-tier lesson page (stubbed lesson, no service)', () => {
     await page.goto(`/?lesson=${id}&voice=local&clock=fake`);
     await expect(page.getByTestId('prep-general')).toHaveText('这道题不在模板里，用通用讲法。');
     await expect(page.getByTestId('prep-progress')).toContainText('配音');
-    await expect(page.getByTestId('prep-progress')).toHaveAttribute('data-seen', /建立图形 写课纲 写讲稿 核验 配音/);
+    await expect(page.getByTestId('prep-progress')).toHaveAttribute('data-seen', /画图 排讲解顺序 写讲稿 核对答案 配音/);
     const seen = await prepSeen(page);
-    expect(seen).toContain('写课纲');
-    expect(seen).toContain('核验');
+    expect(seen).toContain('排讲解顺序');
+    expect(seen).toContain('核对答案');
     open = true;
     await ready(page);
     await expect(page.getByTestId('scheme-aim')).toHaveText(AIM);
@@ -337,8 +337,8 @@ test.describe('acceptance 10: a pasted series problem is taught in the general t
       const n = countMarks(lesson);
       await expect(page.getByTestId('vet-legend')).toHaveAttribute('data-ok', String(n.ok));
       await expect(page.getByTestId('vet-legend')).toHaveAttribute('data-open', String(n.open));
-      await expect(page.getByTestId('vet-ok')).toHaveText(`✓ 已核验 ${n.ok}`);
-      await expect(page.getByTestId('vet-open')).toHaveText(`未核验 ${n.open}`);
+      await expect(page.getByTestId('vet-ok')).toHaveText(`✓ 已核对 ${n.ok}`);
+      await expect(page.getByTestId('vet-open')).toHaveText(`没核对 ${n.open}`);
       await page.screenshot({ path: test.info().outputPath('v05-general.png'), fullPage: true });
     } finally {
       // leave the tutor's settings as they were

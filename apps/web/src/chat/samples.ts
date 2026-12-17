@@ -15,8 +15,8 @@ export const DEMOS = [
 // the prepared lesson when the tutor has it, else the silent golden fixture
 // (fixtures/golden/p08|p09.lesson.json, compiled by fixtures/tools/build_golden_v05.py).
 export const GENERAL_DEMOS = [
-  { id: 'p08', title: '等差数列', blurb: '求通项和前 n 项和 · 通用讲法，带核验标记' },
-  { id: 'p09', title: '一元二次不等式', blurb: '解不等式并在数轴上表示 · 通用讲法，带核验标记' },
+  { id: 'p08', title: '等差数列', blurb: '求通项和前 n 项和 · 通用讲法，算式逐步核对' },
+  { id: 'p09', title: '一元二次不等式', blurb: '解不等式并在数轴上表示 · 通用讲法，算式逐步核对' },
 ];
 
 // v0.8 samples (hand-written): an exact plane-geometry figure (plane2d: foot of an altitude, midpoints, the
@@ -24,7 +24,7 @@ export const GENERAL_DEMOS = [
 // (fixtures/golden/p10|p11.lesson.json, compiled by fixtures/tools/build_golden_v08.py / build_golden_p11.py).
 export const V08_DEMOS = [
   { id: 'p10', title: '三角形的高与外接圆', blurb: '13-14-15 三角形：高、面积、中位线与外接圆半径 · 平面几何图' },
-  { id: 'p11', title: '竖直上抛', blurb: '最大高度、落地时间与离地 15 m 的时刻 · 带单位的演算与量纲核对' },
+  { id: 'p11', title: '竖直上抛', blurb: '最大高度、落地时间与离地 15 m 的时刻 · 带单位一步步算，量纲也核对' },
 ];
 
 /** What happens to a problem none of the templates fits (v0.5): said under the form. */

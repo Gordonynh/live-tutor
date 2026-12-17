@@ -71,7 +71,7 @@ describe('quiz cards (upstream mastery-question)', () => {
   });
 
   it('badges: model grading says so; a checked answer says 答案已核对', () => {
-    expect(quizBadge({ grader: 'model', verified: true })).toBe('模型判分');
+    expect(quizBadge({ grader: 'model', verified: true })).toBe('老师判分（仅供参考）');
     expect(quizBadge({ grader: 'judge', verified: true })).toBe('答案已核对');
     expect(quizBadge({ grader: 'choice', verified: false })).toBeNull();
   });

@@ -67,6 +67,9 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .stanzas { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .stanzas::-webkit-scrollbar { display: none; }
 .brand, .pill { flex: none; }
+/* 「← 返回」 at the start of the standalone lesson page's header (nav.tsx) */
+.top .back { flex: none; color: var(--muted); text-decoration: none; padding: 4px 10px; margin-left: -10px; border-radius: 999px; white-space: nowrap; }
+.top .back:hover { background: var(--hover); color: var(--ink); }
 .stanza { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 5px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap; }
 .stanza .n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--chip-bg); color: var(--chip-ink); font-size: 11px; font-weight: 700; }
 .stanza:hover { background: var(--hover); }
@@ -126,6 +129,7 @@ kbd { font: 12px/1 ui-monospace, Menlo, monospace; padding: 2px 6px; border-radi
 .failure p { color: var(--muted); margin: 0 0 12px; }
 .failure img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 12px; }
 .failure pre { text-align: left; white-space: pre-wrap; background: var(--sunk); padding: 12px; border-radius: 8px; }
+.failure pre.debug { font-size: 12px; color: var(--muted); max-height: 160px; overflow: auto; }
 .failure a { color: var(--accent); }
 
 .bottom { position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 22px 16px; min-width: 0; }

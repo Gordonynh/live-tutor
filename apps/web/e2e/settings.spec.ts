@@ -43,7 +43,7 @@ async function addConnection(page: Page, opts: { preset: string; name: string; u
   await form.getByLabel('名称', { exact: true }).fill(opts.name);
   await form.getByLabel('接口地址', { exact: true }).fill(opts.url);
   await form.getByLabel('API 密钥', { exact: true }).fill(opts.key);
-  await form.getByRole('button', { name: '保存并探测模型' }).click();
+  await form.getByRole('button', { name: '保存并查模型' }).click();
   await expect(form).toBeHidden();
 }
 
@@ -69,7 +69,7 @@ test.describe('settings page (stand-in API)', () => {
     await expect(edit.getByLabel('API 密钥', { exact: true })).toHaveValue('');
     await expect(edit.getByLabel('API 密钥', { exact: true })).toHaveAttribute('placeholder', '已保存（留空表示不改）');
     await edit.getByLabel('API 密钥', { exact: true }).fill(MOCK_KEY);
-    await edit.getByRole('button', { name: '保存并探测模型' }).click();
+    await edit.getByRole('button', { name: '保存并查模型' }).click();
     const card = conn(page, '模拟 OpenAI');
     await expect(card.getByRole('status')).toContainText('找到 7 个模型');
     await expect(card.locator('tr[data-model="whisper-1"]')).toContainText('字级时间戳');
@@ -117,7 +117,7 @@ test.describe('settings page (stand-in API)', () => {
     );
     await page.goto('/?lesson=nomodel&mic=0');
     await expect(page.getByTestId('failure')).toBeVisible();
-    await page.getByRole('link', { name: '去接入大模型' }).click();
+    await page.getByRole('link', { name: '去模型设置' }).click();
     await expect(page).toHaveURL(/\/settings$/);
   });
 
@@ -125,7 +125,7 @@ test.describe('settings page (stand-in API)', () => {
     const state = await standIn(page);
     state.forceStatus = 501;
     await page.goto('/settings');
-    await expect(page.getByRole('alert')).toContainText('设置接口还没有实现');
+    await expect(page.getByRole('alert')).toContainText('后台版本太旧，还没有这个设置');
   });
 });
 

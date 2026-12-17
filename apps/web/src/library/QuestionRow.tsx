@@ -15,7 +15,7 @@ const MARK: Record<QuestionPrep, string> = { none: 'none', queued: 'queued', pau
 
 /** The badge of §6.1: 未备 / 排队中 / 已暂停 / 备课中 / 可以听 / 失败 (always with text, never colour alone). */
 export function PrepBadge({ prep, reason }: { prep: QuestionPrep; reason?: string | null }) {
-  const why = prep === 'failed' && reason ? failureText(reason, '').title : undefined;
+  const why = prep === 'failed' && reason ? failureText(reason, '').body : undefined;
   return (
     <span className={`sb-mark q-mark ${MARK[prep]}`} data-prep={prep} title={why}>
       {prep === 'running' && <i className="spin" aria-hidden="true" />}
@@ -42,13 +42,13 @@ export function AnswerCheckMark({ check }: { check?: AnswerCheck | null }) {
   return null;
 }
 
-/** v1.4: 「生成」 and, when its key was checked, 「答案已核对」 (never the key itself). */
+/** v1.4: 「练习题」 and, when its key was checked, 「答案已核对」 (never the key itself). */
 export function GeneratedTags({ q }: { q: Pick<QuestionSummary, 'generated' | 'key_status'> }) {
   if (!q.generated) return null;
   return (
     <>
-      <span className="q-tag gen" data-testid="q-generated" title="出题模型按主题或参考题出的题">
-        生成
+      <span className="q-tag gen" data-testid="q-generated" title="老师按主题或例题出的题">
+        练习题
       </span>
       {q.key_status === 'ok' && (
         <span className="q-tag soft" data-testid="q-key-ok">
@@ -181,7 +181,7 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown, on
               onDetail(q);
             }}
           >
-            详情
+            看详情
           </button>
         )}
       </div>

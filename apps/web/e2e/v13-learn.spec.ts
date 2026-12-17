@@ -167,7 +167,7 @@ test('§10.7 pick a topic → mastery_build → outline → learn → mastery_qu
   await card.getByRole('textbox', { name: '你的答案' }).fill(ANSWER);
   await card.getByTestId('quiz-submit').click();
   await expect(card).toHaveAttribute('data-outcome', 'right', { timeout: 20_000 });
-  await expect(card.getByTestId('quiz-result')).toContainText('判分：内核');
+  await expect(card.getByTestId('quiz-result')).toContainText('按算式判分');
   await idle(page);
 
   // one right answer cannot master a point (learner/mastery.py caps it until three answers): practise twice more
@@ -185,7 +185,7 @@ test('§10.7 pick a topic → mastery_build → outline → learn → mastery_qu
     await expect(next).toHaveAttribute('data-outcome', 'right', { timeout: 20_000 });
     await idle(page);
   }
-  for (const text of await domSeen(page)) for (const k of KEY_FORMS) expect(text.split('判分：内核')[0]).not.toContain(k);
+  for (const text of await domSeen(page)) for (const k of KEY_FORMS) expect(text.split('按算式判分')[0]).not.toContain(k);
 
   // the outline is read again after the turn: the point is mastered (its colour)
   await expect(point).toHaveAttribute('data-status', 'mastered', { timeout: 10_000 });

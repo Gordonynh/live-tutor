@@ -349,7 +349,7 @@ describe('lesson page helpers', () => {
     expect(statusLabel('playing', 'idle', false, true)).toBe('想一想…');
     expect(statusLabel('playing', 'listening', true)).toBe('在听…');
     expect(statusLabel('ended', 'idle')).toBe('讲完了');
-    expect(tallyLines(EMPTY_TALLY)).toEqual(['提问 0 次']);
-    expect(tallyLines({ asked: 3, branches: 2, polls: 2, right: 1, hinted: 1 })).toEqual(['提问 3 次，其中 2 次用了预先准备的回答', '课堂提问 2 道：答对 2 道（1 道是提示后答对）']);
+    expect(tallyLines(EMPTY_TALLY)).toEqual(['你问了 0 次']);
+    expect(tallyLines({ asked: 3, branches: 2, polls: 2, right: 1, hinted: 1 })).toEqual(['你问了 3 次', '检查题 2 道：答对 2 道（1 道是提示后答对）']);
   });
 });

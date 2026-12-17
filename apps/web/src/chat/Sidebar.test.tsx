@@ -116,7 +116,7 @@ describe('Sidebar', () => {
     click(row('c').querySelector('[data-testid="session-menu"]'));
     click(menuItem('删除'));
     const dialog = host.querySelector('[role="alertdialog"]')!;
-    expect(dialog.textContent).toContain('删除这个会话？');
+    expect(dialog.textContent).toContain('删除这个对话？');
     expect(dialog.textContent).toContain('题目 c');
     click([...dialog.querySelectorAll('button')].find((b) => b.textContent === '取消')!);
     expect(p.onDelete).not.toHaveBeenCalled();

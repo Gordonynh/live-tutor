@@ -36,7 +36,7 @@ export function routeOf(text: string): Route {
 export const ROUTE_TEXT = {
   lesson: '讲成一节课',
   chat: '先聊聊',
-  noModel: '需要在设置里配一个模型',
+  noModel: '先去模型设置接上一个模型',
   fileOnly: '照片和 PDF 只能讲成一节课',
 } as const;
 

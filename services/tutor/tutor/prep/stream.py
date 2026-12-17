@@ -71,7 +71,7 @@ CLOSING_ID = "end"  # the stanza that carries it
 # prep_tail before the answer was said (§11 item 28): the closing sentence states the kernel's answer, so a lesson cut
 # short never ends without it
 CLOSING_ANSWER = "后面的步骤我还没有核对好，先告诉你结果：答案是{answer}。这节课先讲到这里。"
-POLL_DETAIL = "提问块（poll）没有通过检查"  # what a progress event says instead of a poll diagnostic
+POLL_DETAIL = "有一道检查题没写好，正在重写"  # what a progress event says instead of a poll diagnostic
 _SECTION = re.compile(r"^(stanza|qa|poll)\s+(\S+)")
 _STANZA_ID = re.compile(r"^stanza\s+(\S+)", re.M)
 _FENCE = re.compile(r"^\s*```")

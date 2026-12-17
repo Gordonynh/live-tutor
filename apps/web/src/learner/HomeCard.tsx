@@ -144,7 +144,7 @@ export function HomeCard({ learner, onLearner, onSession, onTopics }: HomeCardPr
                   {q.paper_name ? `${q.paper_name} · ` : ''}第 {q.label} 题
                   <small>{row.rec.reasons.join('；')}</small>
                 </span>
-                <span className="lr-home-why">{row.rec.estimate ? `点开要备课，约 ${costText(row.rec.estimate)}` : '有课'}</span>
+                <span className="lr-home-why">{row.rec.estimate ? `点开要先备课，约 ${costText(row.rec.estimate)}` : '课已备好'}</span>
                 {busy === i && <i className="spin" aria-label="正在打开" />}
               </button>
             </li>

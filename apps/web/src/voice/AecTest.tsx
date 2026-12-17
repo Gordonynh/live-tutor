@@ -1472,6 +1472,9 @@ export function AecTest() {
 
   return (
     <main style={{ maxWidth: 760, margin: '32px auto', padding: '0 16px', font: '16px/1.6 system-ui, sans-serif' }}>
+      <p style={{ margin: 0 }}>
+        <a href="/">回首页</a>
+      </p>
       <h1 style={{ fontSize: 22 }}>外放回声实测</h1>
       <p>
         用<strong>笔记本自带扬声器外放</strong>（拔掉耳机、断开蓝牙音箱），系统音量调到平时听课的大小，人坐在平时的位置。整个测试约 {totalMin} 分钟，按屏幕提示做：

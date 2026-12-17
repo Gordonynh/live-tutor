@@ -26,9 +26,9 @@ async function call(init?: RequestInit): Promise<PicSettings> {
   try {
     res = await fetch(URL_, init);
   } catch {
-    throw new SettingsError(0, '连不上讲题服务。先运行 pnpm dev（或者 tutor 服务）再刷新。');
+    throw new SettingsError(0, '连不上后台，稍后刷新再试。');
   }
-  if (res.status === 404 || res.status === 501) throw new SettingsError(res.status, '讲题服务还没有这个设置（需要 v0.8 的服务）。');
+  if (res.status === 404 || res.status === 501) throw new SettingsError(res.status, '后台版本太旧，还没有这个设置。更新后重启再试。');
   if (!res.ok) throw new SettingsError(res.status, await errorMessage(res));
   return (await res.json()) as PicSettings;
 }
@@ -94,10 +94,10 @@ export function PicturePanel({ api = picsApi }: { api?: PicsApi }) {
       </p>
       <p className="st-hint" data-caveat="content">
         插图只作示意，可能画得不准，讲解不会依赖图里的细节；精确的图形、函数图像和数据仍由板书画出。生图提示只取自讲稿里的图注，
-        不会带上学生说的话；不画真实人物，提示要求内容适合中学生，但生图结果无法逐张保证。
+        不会带上你说的话；不画真实人物，提示要求内容适合中学生，但生图结果无法逐张保证。
       </p>
       <p className="st-hint" data-caveat="minors">
-        学生多是未成年人：是否打开请由老师或家长决定。关掉以后，新备的课不再生成插图。
+        如果你未成年，请和家长商量后再打开。关掉以后，新备的课不再生成插图。
       </p>
 
       {!st && !error && <p className="st-muted">读取设置…</p>}

@@ -81,8 +81,8 @@ export function PaperCard({ paper: p, progress, active, onOpen, onFocusCard, onK
       <div className="lib-card-head">
         <strong className="lib-card-title">{p.title}</strong>
         {p.source === 'gen' && (
-          <span className="q-tag gen" data-testid="paper-generated" title="练习时出题模型出的一组题">
-            生成
+          <span className="q-tag gen" data-testid="paper-generated" title="练习时老师出的一组题">
+            练习题
           </span>
         )}
         <span className="lib-card-n">{p.question_count} 题</span>

@@ -43,14 +43,14 @@ export const quizOpen = (card: AgentQuiz): boolean => !card.result || card.resul
 
 /** The corner badge: who grades and whether the expected answer was checked (§6.3). */
 export function quizBadge(card: Pick<AgentQuiz, 'grader' | 'verified'>): string | null {
-  if (card.grader === 'model') return '模型判分';
+  if (card.grader === 'model') return '老师判分（仅供参考）';
   return card.verified ? '答案已核对' : null;
 }
 
 export const GRADER_TEXT: Readonly<Record<Grader, string>> = {
-  choice: '判分：按选项',
-  judge: '判分：内核',
-  model: '模型判分',
+  choice: '按选项判分',
+  judge: '按算式判分',
+  model: '老师判分（仅供参考）',
 };
 
 export const OUTCOME_TEXT: Readonly<Record<QuizOutcome, string>> = {

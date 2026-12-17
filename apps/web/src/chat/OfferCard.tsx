@@ -17,7 +17,7 @@ export const OFFER_TEXT = {
   prepared: '已备好，不花钱',
   start: '开始听课',
   dismiss: '先不了',
-  taken: '已经开课了，见下面的课卡',
+  taken: '已经讲成一节课了，在下面',
   dismissed: '这节课先不上',
   source: { user_message: '你发的题', library: '题库', practice: '练习题' } as Record<AgentOffer['source'], string>,
 } as const;

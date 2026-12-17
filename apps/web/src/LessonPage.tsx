@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { createPortal } from 'react-dom';
 import type { AnswerBoard, Lesson, LessonState, LessonStatus, Poll, PollResult, StanzaReady } from '@lt/contracts';
 import { FakeClock, Player, applyPageTheme, boardText, canvasMeasurer, loadBoardFont, readThemeMode, slideTo, systemDark, themeOf, watchSystemTheme, writeThemeMode, type Clock, type PlayerState, type Position, type ThemeMode } from '@lt/board-runtime';
-import { LessonFailed, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
+import { LessonFailed, SETTINGS_REASONS, STATUS_STEPS, failureText, loadLesson, materialImage, type LessonSource } from './lessonSource';
+import { BackLink } from './nav';
+import { debugOn } from './debug';
 import { PrepLine, usePrep } from './lesson/prepInfo';
 export { GENERAL_TIER_TEXT } from './lesson/prepInfo';
 import { SchemeRail, hasScheme } from './lesson/SchemeRail';
@@ -28,7 +30,7 @@ import type { PlaybackPos, VoiceBridge, VoiceEvent, VoicePhase } from './voiceBr
 type Load =
   | { phase: 'loading' }
   | { phase: 'preparing'; status: LessonStatus }
-  | { phase: 'failed'; reason: string; message: string }
+  | { phase: 'failed'; reason: string; message: string; detail?: string | undefined }
   | { phase: 'ready' };
 
 interface Msg {
@@ -62,9 +64,9 @@ const RESUME_HINT: Record<string, string> = {
 
 /** who answers changed (FailoverVoice): said in the chat, so a dead service is never silent */
 const ROUTE_HINT = {
-  unreachable: '连不上讲题服务，先用这节课自带的问答来回答；连上后自动切回。',
-  dropped: '和讲题服务的连接断了，先用这节课自带的问答来回答；连上后自动切回。',
-  restored: '已经重新连上讲题服务。',
+  unreachable: '连不上后台，先用这节课备好的回答；连上后自动切回来。',
+  dropped: '和后台的连接断了，先用这节课备好的回答；连上后自动切回来。',
+  restored: '又连上后台了。',
 } as const;
 
 // the faint dot after a caption whose sentence is open (Utt.vet): the text keeps its ellipsis, the dot stays visible
@@ -117,8 +119,8 @@ export interface Tally {
 export const EMPTY_TALLY: Tally = { asked: 0, branches: 0, polls: 0, right: 0, hinted: 0 };
 
 export function tallyLines(t: Tally): string[] {
-  const lines = [`提问 ${t.asked} 次${t.asked ? `，其中 ${t.branches} 次用了预先准备的回答` : ''}`];
-  if (t.polls) lines.push(`课堂提问 ${t.polls} 道：答对 ${t.right + t.hinted} 道${t.hinted ? `（${t.hinted} 道是提示后答对）` : ''}`);
+  const lines = [`你问了 ${t.asked} 次`];
+  if (t.polls) lines.push(`检查题 ${t.polls} 道：答对 ${t.right + t.hinted} 道${t.hinted ? `（${t.hinted} 道是提示后答对）` : ''}`);
   return lines;
 }
 
@@ -218,15 +220,10 @@ export function warningText(w: string): string {
   if (m[1] === 'vet_cut') return '有一步没能核对清楚，后面的计算先不讲。';
   // v0.6 streamed prep: the details name stanzas and rules, not for the student
   if (m[1] === 'prep_tail') return '这节课只备到这里：后面的步骤没能通过检查，先讲到这里。';
-  if (m[1] === 'poll_dropped') return '有一道课堂提问没能通过检查，这次先不问了。';
-  const why = m[2] ? (FALLBACK_WHY[m[2]] ?? '') : '';
-  return `图形模板没能讲好这道题${why ? `（${why}）` : ''}，这节课改用通用讲法。`;
+  if (m[1] === 'poll_dropped') return '有一道检查题没写好，这次先不问了。';
+  // fig_fallback (with or without its category): how the template figure failed is prep detail
+  return '这道题的图没画顺，这节课换成通用讲法。';
 }
-
-const FALLBACK_WHY: Record<string, string> = {
-  fig_failed: '模板图修改几轮仍没有通过检查',
-  unsupported: '模板表达不了这道题',
-};
 
 /**
  * The lesson inside the chat client (docs/handoff/CHAT.md): the board, the player controls, the stanza nav and the outline
@@ -933,7 +930,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         const failure = e instanceof LessonFailed ? e : new LessonFailed('load_error', String(e));
         if (failure.reason === 'cancelled') return;
         console.warn('[lesson] failed to load', failure.reason, failure.message);
-        setLoad({ phase: 'failed', reason: failure.reason, message: failure.message });
+        setLoad({ phase: 'failed', reason: failure.reason, message: failure.message, detail: failure.detail });
         const mid = params.get('material');
         if (mid) void materialImage(mid).then((m) => !dead && setFailedMaterial(m));
       }
@@ -1178,7 +1175,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
   // v0.4: finer prep status (repair rounds, the model writing the script) from the lesson's SSE stream
   const prep = usePrep(id, load.phase === 'preparing');
   // a failure the model settings can fix gets a link to /settings
-  const toSettings = load.phase === 'failed' && load.reason.startsWith('model_');
+  const toSettings = load.phase === 'failed' && SETTINGS_REASONS.has(load.reason);
+  const debug = debugOn();
   // v0.5: model-written lessons carry a scheme (aim, briefs); replayed hand-written ones do not
   const withRail = hasScheme(lesson);
   // v1.0 fix (§5.3): the learner has mastered the lesson's topics → the rail marks its recap stanzas (nothing skipped)
@@ -1240,6 +1238,8 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         {RAIL_CSS + PAGE_CSS + DOCK_CSS}
       </style>
       <header className="top">
+        {/* the standalone page (`/?lesson=…`: samples, 「上次没听完的课」): back to where the student came from */}
+        {!embed && <BackLink />}
         {!embed && (
           <a className="brand" href="/">
             巧课利
@@ -1380,18 +1380,29 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
                 <div className="failure" data-testid="failure">
                   <h2>{failure.title}</h2>
                   <p>{failure.body}</p>
+                  {debug && load.phase === 'failed' && (
+                    <pre className="debug" data-testid="failure-debug">
+                      {[load.reason, load.message, load.detail].filter(Boolean).join('\n')}
+                    </pre>
+                  )}
                   {failedMaterial?.url && <img src={failedMaterial.url} alt="上传的题目" />}
                   {failedMaterial && !failedMaterial.url && <pre>{failedMaterial.text}</pre>}
                   <p>
                     {toSettings && (
                       <>
                         <a className="settings-link" href="/settings">
-                          {load.reason === 'model_not_configured' ? '去接入大模型' : '检查模型设置'}
+                          去模型设置
                         </a>
                         {' · '}
                       </>
                     )}
-                    <a href="/?lesson=golden-p01">看样例：四棱锥二面角</a> · <a href="/">返回首页</a>
+                    {load.phase === 'failed' && load.reason !== 'sample_not_found' && (
+                      <>
+                        <a href="/?lesson=golden-p01">先听一节样例课</a>
+                        {' · '}
+                      </>
+                    )}
+                    <BackLink className="back-text" />
                   </p>
                 </div>
               )}
@@ -1419,7 +1430,7 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
               <span className="said" ref={saidRef} />
               <span className="rest" ref={restRef} />
             </span>
-            {capOpen && <span style={OPEN_DOT} data-testid="caption-open" role="img" aria-label="这句里有未核验的内容" title="这句里有没能自动核对的内容，请自己检查" />}
+            {capOpen && <span style={OPEN_DOT} data-testid="caption-open" role="img" aria-label="这句里有没核对的内容" title="这句里有没能自动核对的内容，请自己检查" />}
           </p>
           <div className="bar" onClick={onSeek} role="slider" aria-label="进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} tabIndex={-1}>
             <div className="fill" ref={fillRef} />
@@ -1432,12 +1443,13 @@ export function LessonPage({ id, embed }: { id: string; embed?: LessonEmbed }) {
         </span>
         <Dock view={view} mic={micView} frames={frames} listening={listening} onMic={onMic} onInterrupt={() => voiceRef.current?.interrupt()} />
         {session?.vad && (
-          <span style={{ flex: 'none', color: 'var(--muted)', fontSize: 12 }} data-testid="vad-hint" title="外放时讲解声可能被当成你在说话而打断讲解。戴耳机最稳；去掉地址里的 vad=1 就只用按钮和空格打断。">
+          <span style={{ flex: 'none', color: 'var(--muted)', fontSize: 12 }} data-testid="vad-hint" title="外放时讲解声可能被当成你在说话而打断讲解。戴耳机最稳。">
             语音打断已开，建议戴耳机
           </span>
         )}
-        <span className="session" title={session ? `配音 ${session.tts} · 模型 ${session.model}` : ''}>
-          {session ? (session.kind === 'local' ? '本地问答' : session.spoken ? '语音问答' : '文字问答') : ''}
+        {/* the voice and model ids are debug information (docs/COPY-STYLE.md) */}
+        <span className="session" title={session && debug ? `配音 ${session.tts} · 模型 ${session.model}` : undefined}>
+          {session ? (session.kind === 'local' ? '离线问答' : session.spoken ? '语音问答' : '打字问答') : ''}
         </span>
       </footer>
     </div>

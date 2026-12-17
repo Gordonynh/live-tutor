@@ -81,7 +81,7 @@ from ..modelport import ModelNotConfigured, ModelPort, ModelRequest, Msg
 from ..modelport.provider import CALLS, USAGE
 from ..providers.base import ProviderError
 from ..tts.base import TtsError, TtsUnavailable
-from . import generate, reading, stream
+from . import failure, generate, reading, stream
 from .causes import repair_causes
 from .config import exemplar_mode, repo_root
 from .materials import MaterialBundle, MaterialError, MaterialSource
@@ -110,7 +110,7 @@ PROVIDER_REASON = {
     "auth": "model_auth", "forbidden": "model_auth",
     "rate_limited": "model_rate_limited", "quota": "model_rate_limited",
     "timeout": "model_timeout", "unreachable": "model_unreachable",
-    "truncated": "model_truncated",
+    "truncated": "model_truncated", "not_configured": "model_not_configured",
 }
 
 
@@ -288,7 +288,7 @@ async def write_script(model: ModelPort, toolchain: Toolchain, req: ModelRequest
     except ModelNotConfigured as e:
         raise PrepFailed("model_not_configured", str(e)) from e
     except (asyncio.TimeoutError, OSError) as e:
-        raise PrepFailed("model_error", f"模型调用失败：{e!r}") from e
+        raise PrepFailed("model_error", type(e).__name__) from e
     raise AssertionError("unreachable")
 
 
@@ -582,20 +582,31 @@ async def _prepare(
 
     who: str | None = None  # LessonState.model, once the writer is known
     tier: str | None = None  # LessonState.tier, once the writing has decided (v0.5)
+    last_step: str = "script"  # the step a failure is reported under (its debug detail rides on PrepProgress)
+    problem = text or ""
 
     def emit(status: str, progress: PrepProgress | None = None, **kw) -> LessonState:
-        nonlocal tier
+        nonlocal tier, last_step
         tier = kw.pop("tier", tier)
+        if progress is not None:
+            last_step = progress.step
         state = LessonState(id=lesson_id, status=status, progress=progress, model=who, tier=tier, **kw)
         on_state(state)
         return state
+
+    def failed(reason: str, raw: str) -> LessonState:
+        """A short sentence for the student (prep/failure.py); the masked diagnostics for the debug view only."""
+        log.info("prep %s failed: %s %s", lesson_id, reason, failure.log_causes(raw) or "")
+        detail = failure.debug_detail(raw, problem)
+        progress = PrepProgress(step=last_step, detail=detail) if detail else None  # type: ignore[arg-type]
+        return emit("failed", progress, reason=reason, message=failure.student_message(reason, raw))
 
     folder = deps.lessons_dir / lesson_id
     publisher: _Publisher | None = None
     try:
         emit("ocr")
         bundle = await deps.materials.resolve(material_id, text)
-        problem = text if text and text.strip() else bundle.material.text
+        problem = text if text and text.strip() else bundle.material.text  # (also masks the failure's detail)
 
         writer = writer_of(deps.model, problem, hint)
         if material_id:
@@ -641,14 +652,14 @@ async def _prepare(
         return ready
     except ProviderError as e:  # docs/V04-ARCH.md §2.7: public text only, never the upstream body
         log.info("prep %s: model failed (%s)", lesson_id, e.code)
-        state = emit("failed", reason=PROVIDER_REASON.get(e.code, "model_error"), message=e.public)
+        state = failed(PROVIDER_REASON.get(e.code, "model_error"), e.public)
     except ModelNotConfigured as e:
-        state = emit("failed", reason="model_not_configured", message=str(e))
+        state = failed("model_not_configured", str(e))
     except (PrepFailed, MaterialError) as e:
-        state = emit("failed", reason=e.reason, message=str(e))
+        state = failed(e.reason, str(e))
     except Exception as e:  # a bug in a sibling package must not take the service down
         log.exception("prep %s crashed", lesson_id)
-        state = emit("failed", reason="internal_error", message=f"{type(e).__name__}: {e}")
+        state = failed("internal_error", type(e).__name__)
     finally:
         if publisher is not None:
             await publisher.close()
@@ -924,7 +935,7 @@ async def _prepare_streamed(pub: _Publisher, writer: ModelPort, material_id: str
         raise PrepFailed("script_error", f"{what}修复 {generate.MAX_FIXES} 次后仍未通过编译：\n"
                                          + "\n".join(safe[:20])) from e
     except asyncio.TimeoutError as e:
-        raise PrepFailed("model_timeout", "模型响应超时") from e
+        raise PrepFailed("model_timeout", "") from e
     try:
         written = outcome.written
         final = written.compiled.lesson
@@ -1086,7 +1097,7 @@ async def _write_unknown(writer: ModelPort, deps: PrepDeps, bundle: MaterialBund
         raise PrepFailed("script_error", f"{what}修复 {generate.MAX_FIXES} 次后仍未通过编译：\n"
                                          + "\n".join(e.diagnostics[:20])) from e
     except asyncio.TimeoutError as e:
-        raise PrepFailed("model_timeout", "模型响应超时") from e
+        raise PrepFailed("model_timeout", "") from e
 
 
 def _meta_files(deps: PrepDeps, bundle: MaterialBundle, who: str | None, prompts: dict[str, str],

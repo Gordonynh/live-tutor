@@ -17,7 +17,7 @@ export const TABS: [MeTab, string][] = [
   ['topics', '考点'],
   ['memory', '记忆'],
   ['evidence', '记录'],
-  ['settings', '设置'],
+  ['settings', '偏好'],
 ];
 
 export const isMePath = (path: string): boolean => path.replace(/\/$/, '') === '/me';
@@ -55,7 +55,7 @@ export function MeView({ learners, headStart }: { learners: UseLearners; headSta
 
   let body: ReactNode;
   if (!current || !list) {
-    body = learners.available ? <p className="lib-remark">加载中…</p> : <p className="lr-empty">讲题服务还没有学习记录功能（/api/learners 没有回应）。更新并重启 tutor 以后再来。</p>;
+    body = learners.available ? <p className="lib-remark">加载中…</p> : <p className="lr-empty">后台版本太旧，还看不了学习记录。更新后重启再来。</p>;
   } else if (tab === 'overview') body = <OverviewTab key={`${current.id}.${gen}`} learner={current.id} onTopics={() => go('topics')} />;
   else if (tab === 'topics')
     body = (
@@ -102,7 +102,7 @@ export function PausedBar({ onSettings }: { onSettings: () => void }) {
     <div className="lr-paused" role="status" data-testid="paused-bar">
       已暂停记录：现在学的内容不会记下来。
       <button type="button" className="lib-link" onClick={onSettings}>
-        去设置
+        去偏好
       </button>
     </div>
   );

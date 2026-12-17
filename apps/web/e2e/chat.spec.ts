@@ -180,22 +180,22 @@ test('send a problem → 备课中 → a second session meanwhile → the first 
   await row(page, first).hover();
   await row(page, first).getByTestId('session-menu').click();
   await page.getByRole('menuitem', { name: '重命名' }).click();
-  await row(page, first).getByRole('textbox', { name: '会话名称' }).fill('我的二面角');
-  await row(page, first).getByRole('textbox', { name: '会话名称' }).press('Enter');
+  await row(page, first).getByRole('textbox', { name: '对话名称' }).fill('我的二面角');
+  await row(page, first).getByRole('textbox', { name: '对话名称' }).press('Enter');
   await expect(row(page, first).locator('.sb-title')).toHaveText('我的二面角');
 
   await row(page, first).getByTestId('session-menu').click();
   await page.getByRole('menuitem', { name: '置顶' }).click();
   await expect(page.locator('.sb-group[data-group="pinned"]').locator(`[data-session="${first}"]`)).toBeVisible();
 
-  await page.getByRole('searchbox', { name: '搜索会话' }).fill('我的二面');
+  await page.getByRole('searchbox', { name: '搜索对话' }).fill('我的二面');
   await expect(page.locator('.sb-item')).toHaveCount(1);
-  await page.getByRole('searchbox', { name: '搜索会话' }).fill('');
+  await page.getByRole('searchbox', { name: '搜索对话' }).fill('');
 
   await row(page, second).hover();
   await row(page, second).getByTestId('session-menu').click();
   await page.getByRole('menuitem', { name: '删除' }).click();
-  const dialog = page.getByRole('alertdialog', { name: '删除这个会话？' });
+  const dialog = page.getByRole('alertdialog', { name: '删除这个对话？' });
   await dialog.getByRole('button', { name: '删除' }).click();
   await expect(row(page, second)).toHaveCount(0);
   expect((await request.get(`/api/sessions/${second}`)).status()).toBe(404);

@@ -20,7 +20,7 @@ const DIFFICULTY = [
   { n: 3, text: '难' },
 ];
 
-const SOURCE_TEXT = { rule: '规则', card: '题目卡', model: '模型', user: '手动' } as const;
+const SOURCE_TEXT = { rule: '自动', card: '自动', model: '自动', user: '手动' } as const;
 
 export interface QuestionDrawerProps {
   id: number;
@@ -247,7 +247,7 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
                   type="button"
                   className="lc-secondary"
                   disabled={!practiceReady || d.has_figure}
-                  title={!practiceReady ? '需要在设置里配一个模型' : d.has_figure ? '有图的题不能仿' : undefined}
+                  title={!practiceReady ? '先去模型设置接上一个模型' : d.has_figure ? '有图的题不能仿' : undefined}
                   onClick={() => onPractice('similar', d)}
                   data-testid="drawer-similar-practice"
                 >

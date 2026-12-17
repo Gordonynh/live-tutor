@@ -137,16 +137,16 @@ describe('Chinese errors', () => {
       expect(text).toMatch(/[一-鿿]/);
     }
     expect(errorText('auth')).toBe('密钥无效或已过期');
-    expect(errorText('something_new')).toBe('出错了（something_new）');
+    expect(errorText('something_new')).toBe('没成功，再试一次');
   });
 
   it('our own service errors become Chinese sentences', async () => {
     const r = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-    expect(await errorMessage(r(501, { detail: 'not_implemented' }))).toContain('设置接口还没有实现');
+    expect(await errorMessage(r(501, { detail: 'not_implemented' }))).toContain('后台版本太旧');
     expect(await errorMessage(r(422, { detail: [{ loc: ['body', 'base_url'] }, { loc: ['body', 'name'] }] }))).toBe('填写的内容不合格：base_url、name');
     expect(await errorMessage(r(400, { detail: '模型 x 没有这个角色需要的能力' }))).toBe('模型 x 没有这个角色需要的能力');
     expect(await errorMessage(r(409, {}))).toContain('环境变量');
-    expect(await errorMessage(new Response('<html>', { status: 500 }))).toBe('讲题服务出错了（HTTP 500）。');
+    expect(await errorMessage(new Response('<html>', { status: 500 }))).toBe('后台出错了，稍后再试。');
   });
 
   it('a network failure is a SettingsError with status 0', async () => {
@@ -156,7 +156,7 @@ describe('Chinese errors', () => {
       const e = await settingsApi.load().catch((x: unknown) => x);
       expect(e).toBeInstanceOf(SettingsError);
       expect((e as SettingsError).status).toBe(0);
-      expect((e as SettingsError).message).toContain('连不上讲题服务');
+      expect((e as SettingsError).message).toContain('连不上后台');
     } finally {
       globalThis.fetch = orig;
     }
@@ -164,11 +164,12 @@ describe('Chinese errors', () => {
 });
 
 describe('prep progress line', () => {
-  it('says the step, the repair round and the model', () => {
-    expect(prepText({ step: 'repair', attempt: 2, max_attempts: 3, detail: '第 12 行：数字没有来源' }, 'conn-1:deepseek-chat')).toBe(
-      '修改讲稿（第 2/3 次） · 第 12 行：数字没有来源 · 模型：conn-1:deepseek-chat',
-    );
-    expect(prepText({ step: 'tts' }, 'replay')).toBe('配音');
-    expect(prepText(null, null)).toBe('');
+  it('says the step and the repair round; the diagnostic and the model only with the debug switch', () => {
+    const p = { step: 'repair', attempt: 2, max_attempts: 3, detail: '第 12 行：数字没有来源' } as const;
+    expect(prepText(p, 'conn-1:deepseek-chat', false)).toBe('修改讲稿（第 2 次）');
+    expect(prepText({ ...p, attempt: 1 }, 'conn-1:deepseek-chat', false)).toBe('修改讲稿');
+    expect(prepText(p, 'conn-1:deepseek-chat', true)).toBe('修改讲稿（第 2/3 次） · 第 12 行：数字没有来源 · 模型：conn-1:deepseek-chat');
+    expect(prepText({ step: 'tts' }, 'replay', true)).toBe('配音');
+    expect(prepText(null, null, false)).toBe('');
   });
 });

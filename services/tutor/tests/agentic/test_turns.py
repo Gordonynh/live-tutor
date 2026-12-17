@@ -289,7 +289,7 @@ async def test_tool_rows_never_carry_arguments(store, probe) -> None:
     assert [e["round"] for e in events if e["t"] == "para"] == [0, 1]
     assert SECRET_ARG not in wire(events) and probe.calls == [{"query": SECRET_ARG}]
     reply = store.sessions.messages(sid)[1]
-    assert reply["extra"]["tools"] == [{"call_id": tool["call_id"], "name": "probe", "label": "probe", "ok": True,
+    assert reply["extra"]["tools"] == [{"call_id": tool["call_id"], "name": "probe", "label": "老师在准备", "ok": True,
                                         "summary": "1 条"}]
     assert SECRET_ARG not in json.dumps(reply, ensure_ascii=False)
 

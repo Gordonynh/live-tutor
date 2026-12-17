@@ -97,8 +97,8 @@ def test_question_and_repair_calls_have_room_for_thinking() -> None:
 
 def test_the_chat_tools_closing_text_speaks_to_the_student() -> None:
     say = practice_questions.DONE_SAY.format(completed=2, failed="（另有 1 道没通过检查，没有出）")
-    assert "题卡" in say and "2 道" in say
-    for model_words in ("不要", "回合", "学生", "正文"):
+    assert "就在下面" in say and "2 道" in say
+    for model_words in ("不要", "回合", "学生", "正文", "题卡"):
         assert model_words not in say
 
 

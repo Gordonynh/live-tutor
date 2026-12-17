@@ -80,7 +80,7 @@ describe('PrepDialog', () => {
     mockFetch([]);
     act(() => root.render(<PrepDialog key="again" request={{ question_ids: [2] }} title="x" onClose={() => {}} onQueued={() => {}} />));
     await flush();
-    expect(host.querySelector('[role=alert]')!.textContent).toContain('还没有题库功能');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('还用不了题库');
   });
 });
 
@@ -141,10 +141,10 @@ describe('QueueBar', () => {
 
   it('says why it is paused; a model problem links to the settings', () => {
     expect(pauseText('budget')).toBe('今天的花费上限已到');
-    expect(pauseText('model_auth')).toBe('模型连接有问题');
+    expect(pauseText('model_auth')).toBe('连不上模型，去模型设置看看');
     expect(pauseText('user')).toBe('已暂停');
-    expect(pauseText('rate_limited', null)).toBe('模型限流，稍后自动继续');
-    expect(pauseText('rate_limited', 1765700000)).toMatch(/^模型限流，\d\d:\d\d 自动继续$/);
+    expect(pauseText('rate_limited', null)).toBe('模型那边太忙，稍后自动继续');
+    expect(pauseText('rate_limited', 1765700000)).toMatch(/^模型那边太忙，\d\d:\d\d 自动继续$/);
     act(() => root.render(<QueueBar state={queueState({ paused: true, pause_reason: 'model_not_configured' })} onState={() => {}} />));
     expect(host.querySelector<HTMLAnchorElement>('a.settings-link')!.getAttribute('href')).toBe('/settings');
   });

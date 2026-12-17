@@ -39,7 +39,7 @@ export function ConnectionCard({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof SettingsError ? e.message : '操作失败。');
+      setError(e instanceof SettingsError ? e.message : '没成功，再试一次。');
     } finally {
       setBusy('');
     }
@@ -99,13 +99,13 @@ export function ConnectionCard({
             <code>{conn.base_url || '（没有地址）'}</code>
           </p>
           <p className="st-meta">
-            密钥：{keyText} · 模型 {models.length} 个{conn.detected_at && ` · 上次探测 ${timeText(conn.detected_at)}`}
+            密钥：{keyText} · 模型 {models.length} 个{conn.detected_at && ` · 上次查询 ${timeText(conn.detected_at)}`}
             {conn.last_error && <span className="st-bad"> · 上次出错：{errorText(conn.last_error)}</span>}
           </p>
         </div>
         <div className="st-actions">
           <button onClick={() => void runDetect()} disabled={!!busy}>
-            {busy === 'detect' ? '探测中…' : '探测模型'}
+            {busy === 'detect' ? '查询中…' : '查模型'}
           </button>
           {!readOnly && (
             <>

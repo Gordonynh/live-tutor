@@ -208,7 +208,7 @@ export function practiceStatus(stage: string | null, progress: ProgressEv | null
 /** What the pipeline's error codes (§4.3) mean to the student. */
 export const PRACTICE_ERROR_TEXT: Readonly<Partial<Record<AgentErrorCode, string>>> = {
   plan_unusable: '这次没定出一组合适的题，换个说法再试一次。',
-  quiz_failed: '这一组题没有出成（答案核对没有通过），换个主题或者再试一次。',
+  quiz_failed: '这组题没出成：答案没核对上。换个主题，或者再试一次。',
   topic_required: '先写一个想练的主题，比如「等差数列求和」。',
   mimic_empty: '选的题都带图或者读不出来，没法仿着出题。',
 };

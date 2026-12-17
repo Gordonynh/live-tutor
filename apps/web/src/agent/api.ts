@@ -11,6 +11,7 @@
 // the running turn on (`currentTurn` + `resumeTurn`). `followupTurn` asks about one practice card.
 import type { AgentEvent, AskReply, ChatSession, DoneReason, PracticeRequest, ProviderSettings, SessionLessonCreate, TurnCreate } from '@lt/contracts';
 import { learnerHeaders } from '../learner/api';
+import { studentText } from '../lessonSource';
 
 export type AgentFailCode = 'busy' | 'unavailable' | 'not_found' | 'gone' | 'network' | `http_${number}`;
 
@@ -29,16 +30,16 @@ export class AgentFailed extends Error {
 /** What the lesson routes' `detail` codes mean to the student (`POST /api/sessions/{sid}/lessons`, `…/offers/{mid}/
  * dismiss`; WP13-6): shown on the offer card instead of a status number. */
 export const LESSON_FAIL_TEXT: Readonly<Record<string, string>> = {
-  preparing: '这个会话里已经有一节课在备，等它备好再开下一节。',
+  preparing: '这个对话里已经有一节课在备，等它备好再开下一节。',
   not_a_problem: '这条消息读不成一道完整的题，没法讲成一节课。',
   bad_offer: '这张卡读不出要讲的题，换一道再试。',
   cap: '今天备课的额度用完了，新课明天再备；题库里已经备好的课可以直接听。',
-  session_cap: '这个会话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。',
-  no_prep: '现在备不了课（讲题服务的备课没有准备好），稍后再试。',
+  session_cap: '这个对话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。',
+  no_prep: '后台现在备不了课，稍后再试。',
   no_offer: '这张卡找不到了，刷新一下再试。',
   no_message: '这张卡对应的题找不到了。',
   no_question: '题库里找不到这道题了。',
-  no_session: '这个会话已经不在了。',
+  no_session: '这个对话已经不在了。',
 };
 
 /** How a followed turn ended for this page. `drained`: the session was running a turn already and the message was
@@ -256,9 +257,9 @@ async function follow(sid: string, first: Response, tid0: string | null, from: n
     const reason = await readEvents(res, take);
     if (reason) return { kind: 'done', reason };
     if (o.signal?.aborted) return { kind: 'aborted' };
-    if (!tid) throw new AgentFailed('network', '回合的连接断了');
+    if (!tid) throw new AgentFailed('network', '连接断了');
     tries += 1;
-    if (tries > retries) throw new AgentFailed('network', '回合的连接断了，重连没有成功');
+    if (tries > retries) throw new AgentFailed('network', '连接断了，没能重新连上');
     await sleep(backoff(tries), o.signal);
     if (o.signal?.aborted) return { kind: 'aborted' };
     try {
@@ -380,9 +381,9 @@ export function followupTurn(questionId: string, text: string): TurnCreate {
 /** v1.4: what a refused practice request means (the turn route's `detail`, else the status). */
 export const PRACTICE_FAIL_TEXT: Readonly<Record<string, string>> = {
   cap: '今天的辅导额度用完了，明天再出题；题库里出好的题可以直接做。',
-  busy: '这个会话正在出题，等这一组出完。',
-  no_model: '需要在设置里配一个模型，才能出题。',
-  model_not_configured: '需要在设置里配一个模型，才能出题。',
+  busy: '这个对话正在出题，等这一组出完。',
+  no_model: '先去模型设置接上一个模型，才能出题。',
+  model_not_configured: '先去模型设置接上一个模型，才能出题。',
   topic_required: '先写一个想练的主题。',
   mimic_empty: '选的题都带图或者读不出来，没法仿着出题。',
 };
@@ -405,7 +406,7 @@ export async function createPracticeSession(req: PracticeRequest, title?: string
   try {
     res = await post(`${at(session.id)}/turns`, { practice: req } satisfies TurnCreate, o.signal);
   } catch (err) {
-    throw new AgentFailed('network', err instanceof Error && err.message ? err.message : '连不上讲题服务。');
+    throw new AgentFailed('network', err instanceof Error && studentText(err.message) ? err.message : '连不上后台，稍后再试。');
   }
   if (res.status === 202 || res.status === 409) {
     const b = (await res.json().catch(() => null)) as { turn_id?: unknown } | null;

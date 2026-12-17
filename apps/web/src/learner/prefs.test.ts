@@ -150,8 +150,8 @@ describe('switching and saving', () => {
 
 describe('texts', () => {
   it('basis, due and evidence lines', () => {
-    expect(basisText(1)).toBe('依据 1 条，还说不准');
-    expect(basisText(4)).toBe('依据 4 条');
+    expect(basisText(1)).toBe('根据 1 次记录，还说不准');
+    expect(basisText(4)).toBe('根据 4 次记录');
     expect(dueText(1000, 1000)).toBe('今天');
     expect(dueText(1000 + 3 * 86400, 1000)).toBe('3 天后');
     expect(dueText(null)).toBe('—');

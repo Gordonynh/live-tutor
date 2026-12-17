@@ -268,7 +268,7 @@ function DataTools({ learner, onDone }: { learner: Learner; onDone: (l: Learner 
     f.text()
       .then((t) => {
         const data = JSON.parse(t) as LearnerExport;
-        if (data?.v !== 1 || !data.learner) throw new Error('不是本项目导出的学习记录文件。');
+        if (data?.v !== 1 || !data.learner) throw new Error('这不是巧课利导出的学习记录。');
         setFile(data);
       })
       .catch((err) => setError(err instanceof SyntaxError ? '文件不是 JSON。' : errorText(err)));
@@ -309,7 +309,7 @@ function DataTools({ learner, onDone }: { learner: Learner; onDone: (l: Learner 
         </a>
       </p>
       <label>
-        导入（只收本项目导出的 JSON）
+        导入（只收巧课利导出的文件）
         <input type="file" accept="application/json,.json" onChange={pick} aria-label="导入文件" />
       </label>
       {file && (
@@ -350,7 +350,7 @@ function DataTools({ learner, onDone }: { learner: Learner; onDone: (l: Learner 
         <div className="modal-scrim" onPointerDown={(e) => e.target === e.currentTarget && setClearing(false)}>
           <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="lr-clear-h">
             <h2 id="lr-clear-h">清空「{learner.name}」的记忆？</h2>
-            <p>记录、考点统计、记忆条目都会删除，不能恢复。会话和题库不受影响。</p>
+            <p>记录、考点统计、记忆条目都会删除，不能恢复。对话和题库不受影响。</p>
             <label className="lr-check">
               <input type="checkbox" checked={keepProfile} onChange={(e) => setKeepProfile(e.target.checked)} />
               保留「关于我」和播放设置
@@ -461,14 +461,14 @@ function LearnerList({ list, current, onReload, onSwitch }: { list: Learner[]; c
         <div className="modal-scrim" onPointerDown={(e) => e.target === e.currentTarget && setRemoving(null)}>
           <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="lr-del-h">
             <h2 id="lr-del-h">删除学习者「{removing.name}」？</h2>
-            <p>档案、记录和记忆会一起删除，不能恢复。</p>
+            <p>学习记录和记忆会一起删除，不能恢复。</p>
             <label className="lr-check">
               <input type="radio" name="lr-sessions" checked={sessions === 'move'} onChange={() => setSessions('move')} />
-              会话转给缺省学习者
+              对话转给缺省学习者
             </label>
             <label className="lr-check">
               <input type="radio" name="lr-sessions" checked={sessions === 'delete'} onChange={() => setSessions('delete')} />
-              会话一起删除
+              对话一起删除
             </label>
             <div className="modal-actions">
               <button type="button" onClick={() => setRemoving(null)}>
@@ -507,7 +507,7 @@ export function Consolidation({ settings, est, onPatch }: { settings: Partial<Le
   const cap = settings.daily_cap && settings.daily_cap.unit === unit ? settings.daily_cap : null;
   const [draft, setDraft] = useState(cap ? String(capValue(cap)) : '');
   useEffect(() => setDraft(cap ? String(capValue(cap)) : ''), [cap?.amount, cap?.unit]); // only when the saved cap changes
-  const why = !est ? '模型整理还没有开放' : hasModel ? '' : '需要在设置里配一个模型';
+  const why = !est ? '自动整理还没开放' : hasModel ? '' : '先去模型设置接上一个模型';
   const save = (ev: FormEvent): void => {
     ev.preventDefault();
     const v = draft.trim() === '' ? null : Number(draft);

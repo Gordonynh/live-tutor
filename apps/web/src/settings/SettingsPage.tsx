@@ -7,6 +7,8 @@ import { ConnectionCard } from './ConnectionCard';
 import { ConnectionForm } from './ConnectionForm';
 import { PicturePanel, picsApi, type PicsApi } from './PicturePanel';
 import { Logo } from '../Logo';
+import { BackLink } from '../nav';
+import { debugInUrl, debugStored, setDebugStored } from '../debug';
 import { RolesPanel } from './RolesPanel';
 import type { RecordOnce } from './VoicePanels';
 import './settings.css';
@@ -50,14 +52,13 @@ export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { ap
           巧课利
         </a>
         <h1>模型设置</h1>
-        <a href="/" className="st-link">
-          返回首页
-        </a>
+        {/* back to where the student came from (the library, /learn, a lesson), else home */}
+        <BackLink className="st-link" />
       </header>
 
       <p className="st-intro">
-        接上大模型以后，没有手写脚本的题目也能备课，学生问到预备之外的问题也能现场回答；接上语音模型可以换老师的声音、在服务端识别学生的话。
-        一个模型都不配时，一切照旧：只讲样例题，用免费的 edge-tts 和浏览器的语音识别。
+        接上大模型以后，样例之外的题也能备课，你问到课里没备的问题，老师也能现场回答；接上语音模型可以换老师的声音、由后台听你说话。
+        一个模型都不接时，一切照旧：只讲样例题，用免费的 edge-tts 和浏览器的语音识别。
       </p>
 
       {loadError && (
@@ -117,6 +118,37 @@ export function SettingsPage({ api = settingsApi, record, pics = picsApi }: { ap
           </section>
         </>
       )}
+
+      <DebugPanel />
     </div>
+  );
+}
+
+/**
+ * 「显示调试信息」 (docs/COPY-STYLE.md): voice and model ids under a lesson, prep diagnostics, the split editor's
+ * confidence. Kept in this browser only (localStorage); `?debug=1` in any address turns it on for that page too.
+ */
+export function DebugPanel() {
+  const [on, setOn] = useState(() => debugStored());
+  return (
+    <section className="st-block" aria-labelledby="st-debug" data-testid="st-debug">
+      <div className="st-block-head">
+        <h2 id="st-debug">调试</h2>
+      </div>
+      <label className="st-check">
+        <input
+          type="checkbox"
+          checked={on || debugInUrl()}
+          disabled={debugInUrl()}
+          onChange={(e) => {
+            setDebugStored(e.target.checked);
+            setOn(e.target.checked);
+          }}
+          data-testid="debug-toggle"
+        />
+        显示调试信息
+      </label>
+      <p className="st-hint">排查问题时用：课页下方显示配音和模型，备课时显示每一步的检查结果。只存在这个浏览器里。</p>
+    </section>
   );
 }

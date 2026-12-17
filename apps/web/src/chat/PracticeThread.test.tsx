@@ -264,7 +264,7 @@ describe('the practice thread', () => {
     expect(host.querySelectorAll('[data-question="pq2"]')).toHaveLength(1);
     const card = host.querySelector<HTMLElement>('[data-question="pq2"]')!;
     expect(card.dataset.outcome).toBe('right');
-    expect(card.querySelector('[data-testid="quiz-result"]')?.textContent).toContain('判分：内核');
+    expect(card.querySelector('[data-testid="quiz-result"]')?.textContent).toContain('按算式判分');
     expect(card.querySelector('[data-testid="quiz-result"]')?.textContent).toContain(SECRETS[1]!.explanation);
     // the order of the thread is unchanged: card 2 is still between card 1 and card 3
     const order = [...host.querySelectorAll<HTMLElement>('[data-testid="quiz-card"]')].map((c) => c.dataset.question);

@@ -56,7 +56,7 @@ describe('routes', () => {
 describe('MeView', () => {
   it('without the learner API: says so', async () => {
     act(() => root.render(<MeView learners={learners({ list: null, current: null, available: false })} />));
-    expect(host.textContent).toContain('还没有学习记录功能');
+    expect(host.textContent).toContain('还看不了学习记录');
   });
 
   it('overview → topics: 「依据 1 条，还说不准」; a topic opens its evidence; deleting it empties the list', async () => {
@@ -76,7 +76,7 @@ describe('MeView', () => {
     expect(location.search).toBe('?tab=topics');
     const row = host.querySelector('[data-topic="math.solid.dihedral"]')!;
     expect(row.textContent).toContain('二面角');
-    expect(row.textContent).toContain('依据 1 条，还说不准');
+    expect(row.textContent).toContain('根据 1 次记录，还说不准');
     expect(row.textContent).toContain('20%');
     // §1.3 「带我学这个考点」: a new guided-learning path on this library topic
     expect(row.querySelector('[data-testid=topic-learn]')!.getAttribute('href')).toBe('/learn?topic=math.solid.dihedral');
@@ -113,7 +113,7 @@ describe('MeView', () => {
     await flush();
     const cons = byTid<HTMLButtonElement>(host, 'consolidate');
     expect(cons.disabled).toBe(true);
-    expect(host.querySelector('#lr-cons-why')!.textContent).toBe('需要在设置里配一个模型。');
+    expect(host.querySelector('#lr-cons-why')!.textContent).toBe('先去模型设置接上一个模型。');
     const stuck = host.querySelector('[data-section="stuck"]')!;
     expect(stuck.querySelector('h3')!.textContent).toBe('常见卡点');
     expect(stuck.querySelector('.lr-source')!.textContent).toBe('统计');
@@ -166,7 +166,7 @@ describe('MeView', () => {
 
 describe('pure parts', () => {
   it('consolidateReason: the estimate’s reason, else not available yet', () => {
-    expect(consolidateReason(null)).toContain('还没有开放');
+    expect(consolidateReason(null)).toContain('还没开放');
     expect(consolidateReason({ new_evidence: 0, allowed: false, reason: 'no_new_evidence' })).toBe('上次整理以后没有新的记录。');
   });
   it('sortTopics: weak and due first', () => {

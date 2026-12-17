@@ -145,7 +145,7 @@ describe('SplitEditor', () => {
   it('opens on the first 待校对 page with boxes, lines and the status line', async () => {
     await mount();
     expect(byTid(host, 'rv-sheet').dataset.page).toBe('1');
-    expect(byTid(host, 'rv-status').textContent).toBe('本页置信度 0.62 · 缺号');
+    expect(byTid(host, 'rv-status').textContent).toBe('这页切得不太确定 · 缺号');
     expect([...host.querySelectorAll('[data-box]')].map((b) => (b as HTMLElement).dataset.box)).toEqual(['q3', 'q4']);
     expect(host.querySelectorAll('[data-line]').length).toBe(3);
     expect([...host.querySelectorAll('[data-testid=rv-question]')].map((x) => x.getAttribute('aria-selected'))).toEqual(['true', 'false']);
@@ -298,7 +298,7 @@ describe('SplitEditor', () => {
     click(byTid(host, 'rv-assist'));
     await flush();
     expect(calls2.at(-1)).toMatchObject({ method: 'POST', body: { pages: [1] } });
-    expect(byTid(host, 'rv-remark').textContent).toContain('模型重新切了这一页');
+    expect(byTid(host, 'rv-remark').textContent).toContain('已自动重切这一页');
   });
 
   it('shows a pasted paper as a list that merges', async () => {

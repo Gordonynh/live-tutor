@@ -13,7 +13,7 @@ import pytest
 from contracts import LessonState
 from tutor.modelport import ModelNotConfigured, ModelRequest, Msg
 from tutor.modelport.provider import ProviderModel, ReplayFirst
-from tutor.prep import generate
+from tutor.prep import failure, generate
 from tutor.prep.generate import MAX_ATTEMPTS, assemble, fig_part, public_detail
 from tutor.prep.pipeline import prepare
 from tutor.prep.prompts import KIND_EXAMPLE, cheatsheet, example, guess_kind, prompt
@@ -189,7 +189,8 @@ async def test_a_script_that_never_compiles_fails_after_bounded_repairs(deps, p0
     repairs = [s.progress.attempt for s in states if s.progress and s.progress.step == "repair"]
     assert repairs == [2, 3, 4, 2, 3, 2, 3, 4]  # fig, scheme, script
     assert final.tier == "general"
-    assert "修复 3 次后仍未通过编译" in final.message
+    assert final.message == failure.STUDENT["script_error"]  # no compiler text on screen
+    assert "仍未通过编译" not in final.progress.detail and final.progress.detail  # under the last step seen
     last = chat.calls[-1]
     assert [m.role for m in last.messages] == ["user", "assistant", "user"]
     assert "没有通过编译" in last.messages[-1].text and "| tier general" in last.messages[-1].text
@@ -225,7 +226,8 @@ async def test_the_script_step_is_repaired_on_its_own(deps, p01_text, p01_script
 async def test_provider_errors_map_to_reasons(deps, p01_text, code, reason):
     deps.model = writer(FakeChat(ProviderError(code, "公开的说明", detail="upstream body with secret")))
     final, _ = await run(deps, f"e-{code}", text=unknown(p01_text))
-    assert (final.status, final.reason, final.message) == ("failed", reason, "公开的说明")
+    assert (final.status, final.reason, final.message) == ("failed", reason, failure.STUDENT[reason])
+    assert final.progress.detail == "公开的说明" and "secret" not in final.model_dump_json()
 
 
 async def test_a_model_that_hangs_is_a_timeout(deps, p01_text, monkeypatch):

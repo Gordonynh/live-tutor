@@ -58,7 +58,7 @@ export function ConnectionForm({
     try {
       setProbe(await api.probe(toConnectionIn(d, editing), editing?.id));
     } catch (e) {
-      setError(e instanceof SettingsError ? e.message : '检测失败。');
+      setError(e instanceof SettingsError ? e.message : '没查到模型，再试一次。');
     } finally {
       setBusy('');
     }
@@ -82,7 +82,7 @@ export function ConnectionForm({
       }
       onDone(saved, detected);
     } catch (err) {
-      setError(err instanceof SettingsError ? err.message : '保存失败。');
+      setError(err instanceof SettingsError ? err.message : '没保存上，再试一次。');
     } finally {
       setBusy('');
     }
@@ -170,7 +170,7 @@ export function ConnectionForm({
               清除已保存的密钥
             </label>
           )}
-          <p className="st-hint">密钥只存在本机讲题服务的设置文件里，页面上不会再显示。</p>
+          <p className="st-hint">密钥只存在本机后台的设置文件里，页面上不会再显示。</p>
           {keyStored && movesSecrets(d, editing) && !d.api_key && (
             <p className="st-hint" role="status">接口地址换到了另一个主机：已保存的密钥不会发给新地址，请重新填写密钥。</p>
           )}
@@ -179,7 +179,7 @@ export function ConnectionForm({
         <div className="st-field">
           <label htmlFor={f('env')}>环境变量名</label>
           <input id={f('env')} value={d.key_env} onChange={(e) => set({ key_env: e.target.value })} placeholder="例如 DEEPSEEK_API_KEY" spellCheck={false} />
-          <p className="st-hint">讲题服务启动时的环境变量；改了要重启服务。</p>
+          <p className="st-hint">后台启动时的环境变量；改了要重启后台。</p>
         </div>
       )}
 
@@ -223,7 +223,7 @@ export function ConnectionForm({
           取消
         </button>
         <button type="submit" className="primary" disabled={!!busy}>
-          {busy === 'save' ? '保存中…' : '保存并探测模型'}
+          {busy === 'save' ? '保存中…' : '保存并查模型'}
         </button>
       </div>
     </form>

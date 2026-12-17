@@ -583,11 +583,13 @@ class LessonStarter:
 
 
 # ---------------------------------------------------------------- the tool
+# The *_SAY lines are shown in the chat as they are (docs/COPY-STYLE.md: name the button, never 「课卡」). A failed
+# call's `summary` is meant for the model: the thread shows only 「没成功」 for it.
 
-OFFER_SAY = "这道题适合讲成一节课，点下面的卡片就能开始。"
-START_SAY = "好，这节课开始准备了，点下面的课卡听课。"
-READY_SAY = "这节课已经备好了，点下面的课卡直接听。"
-REUSED_SAY = "这道题在这个会话里已经有课了，就是上面那张课卡。"
+OFFER_SAY = "这道题适合讲成一节课，点下面的「开始听课」就能开始。"
+START_SAY = "好，这节课开始准备了，备好后点下面的「开始听课」。"
+READY_SAY = "这节课已经备好了，点下面的「开始听课」直接听。"
+REUSED_SAY = "这道题已经讲成一节课了，就在上面。"
 COOL_SAY = "学生刚关掉了一张开课卡片：先不提开课，接着用聊天讲。"
 
 
@@ -653,7 +655,7 @@ class StartLessonTool(BaseTool):
             card, secret = starter.offer_card(plan, reason)
             return ToolResult(content=OFFER_SAY, terminate_turn=True,
                               metadata={"card": card, "secret": secret,
-                                        "summary": "已备好，不花钱" if plan.prepared else "提议开课"})
+                                        "summary": "已备好，不花钱" if plan.prepared else "建议讲一节课"})
         except Refused as r:
             log.info("start_lesson refused (%s)", r.code)
             return ToolResult(content=r.say, success=False, metadata={"summary": "没有开课", "refused": r.code})

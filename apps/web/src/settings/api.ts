@@ -34,7 +34,7 @@ export async function errorMessage(res: Response): Promise<string> {
   } catch {
     /* not JSON: a proxy page */
   }
-  if (res.status === 501) return '设置接口还没有实现：讲题服务的版本太旧，或者这部分还在开发。';
+  if (res.status === 501) return '后台版本太旧，还没有这个设置。更新后重启再试。';
   if (res.status === 422 && Array.isArray(detail)) {
     const fields = detail
       .map((d) => (d as { loc?: unknown[] }).loc?.filter((x) => typeof x === 'string' && x !== 'body').join('.'))
@@ -44,8 +44,8 @@ export async function errorMessage(res: Response): Promise<string> {
   if (typeof detail === 'string' && detail.trim() && detail !== 'not_implemented') return detail;
   if (res.status === 404) return '找不到这个连接，可能已经被删掉了。请刷新页面。';
   if (res.status === 409) return '这个连接来自环境变量，在页面上不能改或删。';
-  if (res.status >= 500) return `讲题服务出错了（HTTP ${res.status}）。`;
-  return `请求失败（HTTP ${res.status}）。`;
+  if (res.status >= 500) return '后台出错了，稍后再试。';
+  return '没成功，再试一次。';
 }
 
 async function call(path: string, init?: RequestInit): Promise<Response> {
@@ -54,10 +54,10 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
     res = await fetch(`${BASE}${path}`, init);
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    throw new SettingsError(0, '连不上讲题服务。先运行 pnpm dev（或者 tutor 服务）再刷新。');
+    throw new SettingsError(0, '连不上后台，稍后刷新再试。');
   }
   // the dev proxy answers 502/504 when nothing listens behind it
-  if (res.status === 502 || res.status === 504) throw new SettingsError(res.status, '连不上讲题服务。先运行 pnpm dev（或者 tutor 服务）再刷新。');
+  if (res.status === 502 || res.status === 504) throw new SettingsError(res.status, '连不上后台，稍后刷新再试。');
   if (!res.ok) throw new SettingsError(res.status, await errorMessage(res));
   return res;
 }

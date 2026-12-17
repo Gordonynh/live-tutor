@@ -29,10 +29,10 @@ export function answerConfirmed(lesson: Lesson): boolean {
 }
 
 export const VET_TEXT = {
-  ok: '✓ 已核验：按对题目的理解，内核或符号计算核对过',
-  okDual: '（答案另经两次独立理解对上）',
-  open: '未核验：没能自动核对，请自己检查',
-  dual: '这道题的答案没有被独立确认',
+  ok: '✓ 已核对：这一步用算式自动核对过',
+  okDual: '（答案两次独立算出来都一样）',
+  open: '没核对：没能自动核对，请自己检查',
+  dual: '答案没能再确认一遍',
 } as const;
 
 const CSS = `
@@ -58,13 +58,13 @@ export function VetLegend({ lesson }: { lesson: Lesson }) {
       <style href="lt-vet-legend" precedence="default">
         {CSS}
       </style>
-      <summary aria-label={`核验标记：已核验 ${n.ok} 处，未核验 ${n.open} 处${dual ? `；${VET_TEXT.dual}` : ''}。点开看说明`}>
+      <summary aria-label={`核对标记：已核对 ${n.ok} 处，没核对 ${n.open} 处${dual ? `；${VET_TEXT.dual}` : ''}。点开看说明`}>
         <span className="counts">
           <span className="ok" data-testid="vet-ok">
-            ✓ 已核验 {n.ok}
+            ✓ 已核对 {n.ok}
           </span>
           <span className="open" data-testid="vet-open">
-            未核验 {n.open}
+            没核对 {n.open}
           </span>
         </span>
         {dual && (
@@ -79,7 +79,7 @@ export function VetLegend({ lesson }: { lesson: Lesson }) {
           {answerConfirmed(lesson) ? VET_TEXT.okDual : ''}
         </p>
         <p>{VET_TEXT.open}</p>
-        {dual && <p>{VET_TEXT.dual}：两次独立理解题目得到的答案不一致，答案那一行标「未核验」。</p>}
+        {dual && <p>{VET_TEXT.dual}：两次独立算出的答案不一样，答案那行标「没核对」。</p>}
       </div>
     </details>
   );

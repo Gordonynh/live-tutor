@@ -58,8 +58,8 @@ describe('PicturePanel', () => {
     expect(host.textContent).toContain('默认关闭');
     expect(host.querySelector('[data-caveat="cost"]')!.textContent).toMatch(/计费.*4 张|4 张.*计费/s);
     expect(host.querySelector('[data-caveat="cost"]')!.textContent).toContain('15 秒');
-    expect(host.querySelector('[data-caveat="content"]')!.textContent).toContain('不会带上学生说的话');
-    expect(host.querySelector('[data-caveat="minors"]')!.textContent).toContain('未成年人');
+    expect(host.querySelector('[data-caveat="content"]')!.textContent).toContain('不会带上你说的话');
+    expect(host.querySelector('[data-caveat="minors"]')!.textContent).toContain('未成年');
     expect(host.textContent).toContain('打开后会用');
     expect(saves).toEqual([]);
   });

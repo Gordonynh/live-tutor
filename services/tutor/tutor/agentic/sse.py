@@ -107,13 +107,13 @@ class ParaGate:
 
 TOOL_LABELS: dict[str, str] = {
     "ask_user": "问你一个问题",
-    "read_memory": "看学习记录",
+    "read_memory": "看你的学习记录",
     "library_questions": "查题库",
     "start_lesson": "准备一节课",
     "check_question": "出一道检查题",
-    "mastery_open_session": "去导学",
-    "mastery_new_session": "去导学",
-    "mastery_status": "看学习进度",
+    "mastery_open_session": "打开导学",
+    "mastery_new_session": "新建导学",
+    "mastery_status": "看导学进度",
     "mastery_quiz": "出一道题",
     "mastery_grade": "判分",
     "mastery_mark_explained": "记下讲过的内容",
@@ -124,10 +124,10 @@ TOOL_LABELS: dict[str, str] = {
     "mastery_build": "建大纲",
     "mastery_revise": "改大纲",
     "mastery_mode": "切换模式",
-    "mastery_paths": "看学习路径",
-    "mastery_switch": "换一条路径",
+    "mastery_paths": "看我的导学",
+    "mastery_switch": "换一个导学",
     "mastery_leave": "离开导学",
-    "mastery_profile": "看学习档案",
+    "mastery_profile": "看你的学习记录",
     "practice_questions": "出一组练习题",
 }
 #: Display fields a tool row may show (§4.4): only the library search words.
@@ -143,8 +143,12 @@ def tool_show(name: str, args: Any) -> dict[str, str] | None:
     return shown or None
 
 
+#: A tool without a Chinese name is never shown by its id (docs/COPY-STYLE.md).
+UNNAMED_TOOL = "老师在准备"
+
+
 def tool_label(name: str, show: dict[str, str] | None = None) -> str:
-    label = TOOL_LABELS.get(name, name)
+    label = TOOL_LABELS.get(name, UNNAMED_TOOL)
     if show:
         label = f"{label} · {next(iter(show.values()))}"
     return label
@@ -270,7 +274,7 @@ def card_of(tool_name: str, call_id: str, meta: Any) -> tuple[dict[str, Any] | N
 
 #: The question pipeline's stages (``stage`` events) in the page's words.
 STAGE_LABELS: dict[str, str] = {"exploring": "看你的情况", "planning": "定题型", "quizzing": "出题",
-                                "generation": "回答追问"}
+                                "generation": "老师在想"}
 _CARD_TYPES = ("choice", "short", "open")
 _GRADERS = ("choice", "judge", "model")
 

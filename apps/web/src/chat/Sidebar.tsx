@@ -130,7 +130,7 @@ export function Sidebar(props: SidebarProps) {
 
   const groups = sessions ? groupSessions(sessions) : [];
   return (
-    <aside className="sb" aria-label="会话列表">
+    <aside className="sb" aria-label="对话列表">
       <div className="sb-head">
         <a
           className="brand"
@@ -189,7 +189,7 @@ export function Sidebar(props: SidebarProps) {
         </svg>
         <span>导学</span>
       </a>
-      <input className="sb-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索会话" aria-label="搜索会话" />
+      <input className="sb-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索对话" aria-label="搜索对话" />
 
       <nav className="sb-list" data-testid="session-list">
         {sending && (
@@ -206,7 +206,7 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
         {sessions === null && <p className="sb-empty">加载中…</p>}
-        {sessions?.length === 0 && !sending && <p className="sb-empty">{query.trim() ? '没有找到' : '还没有会话'}</p>}
+        {sessions?.length === 0 && !sending && <p className="sb-empty">{query.trim() ? '没有找到' : '还没有对话'}</p>}
         {groups.map((g) => (
           <section key={g.key} className="sb-group" data-group={g.key}>
             <h3>{g.label}</h3>
@@ -214,7 +214,7 @@ export function Sidebar(props: SidebarProps) {
               {g.items.map((s) => (
                 <li key={s.id} className={`sb-item${s.id === activeId ? ' on' : ''}${menuFor === s.id ? ' menu-open' : ''}`} data-session={s.id} data-status={s.status}>
                   {editing === s.id ? (
-                    <input className="sb-rename" value={draft} autoFocus maxLength={100} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onEditKey} aria-label="会话名称" />
+                    <input className="sb-rename" value={draft} autoFocus maxLength={100} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onEditKey} aria-label="对话名称" />
                   ) : (
                     <button type="button" className="sb-open" onClick={() => onSelect(s.id)} title={s.title} aria-current={s.id === activeId ? 'page' : undefined}>
                       <span className="sb-title">
@@ -239,7 +239,7 @@ export function Sidebar(props: SidebarProps) {
                         </svg>
                       </button>
                       {menuFor === s.id && (
-                        <div className="sb-menu" role="menu" aria-label="会话操作">
+                        <div className="sb-menu" role="menu" aria-label="对话操作">
                           <button type="button" role="menuitem" onClick={() => startEdit(s)}>
                             重命名
                           </button>
@@ -332,9 +332,9 @@ function ConfirmDelete({ title, onCancel, onConfirm }: { title: string; onCancel
   return (
     <div className="modal-scrim" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-del-h" aria-describedby="confirm-del-p">
-        <h2 id="confirm-del-h">删除这个会话？</h2>
+        <h2 id="confirm-del-h">删除这个对话？</h2>
         <p id="confirm-del-p">
-          「{title}」和里面的对话会一起删除，不能恢复。
+          「{title}」会一起删掉，删了找不回来。
         </p>
         <div className="modal-actions">
           <button type="button" ref={cancel} onClick={onCancel}>

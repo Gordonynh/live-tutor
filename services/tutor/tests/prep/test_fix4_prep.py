@@ -68,7 +68,8 @@ async def test_a_made_up_chinese_numeral_is_sent_back_for_repair(real):
 async def test_a_numeral_the_model_never_removes_fails_the_step(real):
     final, _, _ = await run(real, FakeChat(with_numeral(always=True)))
     assert final.status == "failed" and final.reason == "script_error"
-    assert "[规则2]" in final.message
+    # the student reads a sentence; the diagnostic is the debug view's (prep/failure.py)
+    assert "[规则2]" not in final.message and "[规则2]" in final.progress.detail
 
 
 async def test_the_writing_steps_ask_for_a_32k_budget(real):

@@ -291,7 +291,7 @@ def test_primer(ldb, lib):
         by_lesson = primer(conn, store, lid, lesson_id=lesson, now=NOW) if lesson else card
     assert card is not None and 2 <= len(card.lines) <= 4
     assert card.lines[0].startswith("这题考 ")
-    assert any(f"『{ltags.topic_name(WEAK)}』的检查题 4 次对 1 次" in x for x in card.lines)
+    assert any(f"「{ltags.topic_name(WEAK)}」的检查题 4 次对 1 次" in x for x in card.lines)
     assert "学过第" in card.lines[-1] and "（同考点）" in card.lines[-1]
     assert by_lesson == card
     app = FastAPI()

@@ -20,19 +20,23 @@ export const TOOL_NAMES: Readonly<Record<string, string>> = {
   start_lesson: '准备一节课',
   check_question: '出一道检查题',
   ask_user: '问你一个问题',
-  read_memory: '看学习记录',
+  read_memory: '看你的学习记录',
   mastery_status: '看导学进度',
   mastery_quiz: '出一道题',
   mastery_grade: '判分',
   mastery_build: '建大纲',
   mastery_revise: '改大纲',
-  mastery_open_session: '找到导学',
+  mastery_open_session: '打开导学',
   mastery_new_session: '新建导学',
 };
 
+/** Said for a call that has no Chinese name (never the raw tool id, docs/COPY-STYLE.md). */
+export const UNNAMED_TOOL = '老师在准备';
+
 /** The label of a call: the server's, else the tool's Chinese name, followed by the display fields (「查题库 · 二面角」). */
 export function toolLabel(name: string, label?: string | null, show?: Record<string, string> | null): string {
-  const base = (label ?? '').trim() || TOOL_NAMES[name] || name;
+  const own = (label ?? '').trim();
+  const base = (own && own !== name ? own : '') || TOOL_NAMES[name] || UNNAMED_TOOL;
   if (label?.includes('·')) return base; // the server already wrote the detail into the label
   const extra = Object.values(show ?? {})
     .map((v) => String(v).trim())
@@ -68,10 +72,12 @@ export function toolRowsOf(events: readonly { t: string }[]): ToolState[] {
 /** Started and not finished (upstream isTracePending). */
 export const isToolPending = (row: Pick<ToolRow, 'ok'>): boolean => row.ok === null || row.ok === undefined;
 
-/** The folded line over a turn's rows: 「用了 2 个工具」, 「正在查题库…」 while one runs. */
+/** The folded line over a turn's rows: what the tutor did, by name (「老师做了：查题库、出一道检查题」, the first three
+ *  different ones), 「，有一步没成功」 when one failed; 「正在查题库…」 while one runs. Never a count of tools. */
 export function toolsSummary(rows: readonly ToolRow[]): string {
   const running = rows.find(isToolPending);
   if (running) return `正在${toolLabel(running.name, running.label).split(' · ')[0]}…`;
-  const failed = rows.filter((r) => r.ok === false).length;
-  return `用了 ${rows.length} 个工具${failed ? `（${failed} 个没成功）` : ''}`;
+  const names = [...new Set(rows.map((r) => toolLabel(r.name, r.label).split(' · ')[0]!))];
+  const failed = rows.some((r) => r.ok === false);
+  return `老师做了：${names.slice(0, 3).join('、')}${names.length > 3 ? ' 等' : ''}${failed ? '，有一步没成功' : ''}`;
 }

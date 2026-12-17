@@ -157,10 +157,10 @@ _LIVE_QA = "_live"
 _FALLBACK_UTT = "qa._fallback."
 # notice texts: fixed, so a notice can never quote a question, an answer or a model's reply
 NOTICE_TEXT: dict[str, str] = {
-    "model_fallback": "这个问题现场没答好，换成了预先准备的回答",
-    "vet_cut": "有几步没有通过核验，已经略去",
+    "model_fallback": "这个问题现场没答好，换成了课里备好的回答",
+    "vet_cut": "有几步没核对上，先跳过了",
     "tts_silent": "语音合成暂时不可用，先看字幕",
-    "stt_degraded": "服务端语音识别出了问题，请改用浏览器识别或打字",
+    "stt_degraded": "语音识别出了问题，先打字提问",
     "prep_tail": "这道题只备到这里，后面的步骤先略过",
 }
 JUDGE_OUTCOMES = ("right", "wrong", "unclear", "question")
@@ -520,7 +520,7 @@ class Session:
             await self._error("bad_message", "binary frame without utter")
             return
         if refused == "asr_unavailable":
-            await self._error("asr_unavailable", "服务端没有配置语音识别，请用浏览器识别或打字")
+            await self._error("asr_unavailable", "没接语音识别，先打字提问")
             return
         if refused == "audio_too_long" or len(data) > MAX_AUDIO_BYTES:
             await self._error("audio_too_long", f"一次最多录 {MAX_AUDIO_MS // 1000} 秒")
@@ -530,7 +530,7 @@ class Session:
             return
         engine = self._stt_engine()
         if engine is None:
-            await self._error("asr_unavailable", "服务端没有配置语音识别，请用浏览器识别或打字")
+            await self._error("asr_unavailable", "没接语音识别，先打字提问")
             return
         self._asr_task = asyncio.create_task(self._recognise(engine, msg, data))
 
@@ -597,7 +597,7 @@ class Session:
         self._early = None
         if not self._streaming:
             self._sink = msg.id
-            await self._error("asr_unavailable", "服务端没有配置流式识别", msg.id)
+            await self._error("asr_unavailable", "没接语音识别，先打字提问", msg.id)
             return
         run = StreamRun(id=msg.id, pre_ms=msg.pre_ms, queue=asyncio.Queue(), pcm=bytearray())
         self._open_run = run

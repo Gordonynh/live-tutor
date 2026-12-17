@@ -93,7 +93,7 @@ test('learner: evidence, topics, delete, a second learner with its own sessions 
     await expect(page).toHaveURL(/\/me\?/);
     await page.locator('[data-tab="topics"]').click();
     const tags = new Set((q.topics ?? []).map((t) => t.id));
-    const row = page.locator('[data-topic]').filter({ hasText: '依据 1 条，还说不准' }).first();
+    const row = page.locator('[data-topic]').filter({ hasText: '根据 1 次记录，还说不准' }).first();
     await expect(row).toBeVisible({ timeout: 15_000 });
     const tid = (await row.getAttribute('data-topic'))!;
     expect(tags.has(tid)).toBe(true);
@@ -134,7 +134,7 @@ test('learner: evidence, topics, delete, a second learner with its own sessions 
     await page.getByRole('menuitemradio', { name: /小明/ }).click();
     await expect(page).toHaveURL(/\/\?voice=local&mic=0$/);
     await expect(page.getByTestId('learner-switch')).toContainText('小明');
-    await expect(page.getByTestId('session-list')).toContainText('还没有会话');
+    await expect(page.getByTestId('session-list')).toContainText('还没有对话');
     expect(await page.evaluate(() => [localStorage.getItem('lt.learner'), localStorage.getItem('lt.pref.speed')])).toEqual([other, null]);
 
     // ---- switch back: the session and the preference are there
@@ -176,7 +176,7 @@ test('learner: 现在整理 with the protocol mock → a model entry → 依据�
     await page.getByTestId('lesson-close').click();
     await page.goto(`/me?tab=memory&${PARAMS}`);
     await expect(page.getByTestId('consolidate')).toBeDisabled();
-    await expect(page.getByTestId('consolidate-why')).toHaveText('需要在设置里配一个模型。');
+    await expect(page.getByTestId('consolidate-why')).toHaveText('先去模型设置接上一个模型。');
 
     // ---- the mock as the task model: the estimate allows a run
     const r = await request.post('/api/settings/connections', {
@@ -205,7 +205,7 @@ test('learner: 现在整理 with the protocol mock → a model entry → 依据�
     await page.reload();
     const orphan = page.locator('[data-section="habits"] .lr-entry.orphan');
     await expect(orphan).toHaveCount(1);
-    await expect(orphan.getByTestId('orphan')).toContainText('依据已删');
+    await expect(orphan.getByTestId('orphan')).toContainText('来源记录已删');
     await orphan.getByRole('button', { name: '保留' }).click();
     const kept = page.locator('[data-section="habits"] [data-source="user"]');
     await expect(kept).toHaveCount(1);

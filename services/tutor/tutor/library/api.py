@@ -494,7 +494,7 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         row = paper_or_404(pid)
         mod = _assist_module()
         if mod is None:
-            raise _err(501, "assist_missing", "这个版本还没有模型辅助切题")
+            raise _err(501, "assist_missing", "这个版本还不能自动重切")
         if row["status"] == "importing":
             raise _err(409, "importing", "这份试卷还在导入，导入完再校对")
         before = store.split(pid)
@@ -504,7 +504,7 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         except Exception as e:  # noqa: BLE001 - the refusals of assist.py, by class name (it may not be there yet)
             names = {c.__name__ for c in type(e).__mro__}
             if "AssistUnavailable" in names:
-                raise _err(409, "assist_unavailable", "没有配置能看图的模型（vision），不能让模型再切") from None
+                raise _err(409, "assist_unavailable", "还没接能看图的模型，去模型设置里接一个才能自动重切") from None
             if "AssistConflict" in names:
                 raise _err(409, "split_rev_changed", "切分已经被改过了，页面会重新读一遍") from None
             if "AssistRefused" in names:
@@ -555,7 +555,7 @@ def build_library_router(lib: LibraryService) -> APIRouter:
         try:
             res = await assist.run_tag(store, hub, ids)
         except assist.AssistUnavailable:
-            raise _err(409, "tag_unavailable", "没有能打考点标签的模型（task）") from None
+            raise _err(409, "tag_unavailable", "还没接能打考点的模型，去模型设置里接一个") from None
         if res.tagged:
             with store.db.connect() as conn:
                 pids = [r[0] for r in conn.execute(

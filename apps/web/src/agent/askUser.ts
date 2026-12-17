@@ -10,7 +10,7 @@
 import type { AgentAsk, AgentCard, AskQuestion, AskReply } from '@lt/contracts';
 
 /** The card's own Submit found nothing waiting (the turn that asked is gone, e.g. a restart since). */
-export const REPLY_NOT_DELIVERED = '这个问题已经不在等你回答了，答案没有发出去。直接发一条新消息接着聊。';
+export const REPLY_NOT_DELIVERED = '这个问题已经过去了，答案没发出去。直接发消息接着聊。';
 /** A composer reply was refused and sent as a new message instead (nothing the student typed is lost). */
 export const REPLY_SENT_AS_NEW_MESSAGE = '那个问题已经不在等回答了，这句话作为新消息发出去了。';
 

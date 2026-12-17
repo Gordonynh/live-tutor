@@ -185,7 +185,7 @@ export function PollCard({ poll, written, waiting, results, pending, onPick, rem
   const last = results[results.length - 1];
   const done = !!last && railMark(last) !== null;
   const opts = poll.kind === 'choice' ? (poll.opts ?? cardOp(poll)?.op.opts ?? []) : [];
-  const label = stemText(stem) || '课堂提问';
+  const label = stemText(stem) || '检查题';
   return (
     <div className="poll-card" role="group" aria-label={label} data-lt-cover="" data-testid="poll-card" data-poll={poll.id} data-kind={poll.kind} data-written={written ? '1' : '0'}>
       <style href="lt-poll-card" precedence="default">

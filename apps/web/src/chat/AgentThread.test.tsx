@@ -240,7 +240,7 @@ describe('the agent thread', () => {
   });
 
   it('the pending message shows until the stored thread has it; a notice explains a turn that ended without an answer', async () => {
-    render({ pending: '什么是二面角', notice: { text: '需要在设置里配一个模型，才能和老师聊。', settings: true }, openLesson: null, onOpenLesson: () => {} }, [], session({ lesson_id: null, status: 'chat' }));
+    render({ pending: '什么是二面角', notice: { text: '先去模型设置接上一个模型，才能和老师聊。', settings: true }, openLesson: null, onOpenLesson: () => {} }, [], session({ lesson_id: null, status: 'chat' }));
     expect(host.querySelector('[data-pending="1"]')?.textContent).toBe('什么是二面角');
     expect(host.querySelector('[data-testid="agent-notice"] a')?.getAttribute('href')).toBe('/settings');
     render({ pending: '什么是二面角', openLesson: null, onOpenLesson: () => {} }, [{ id: 1, role: 'user', kind: 'chat', text: '什么是二面角', created_at: 1 }], session({ lesson_id: null, status: 'chat' }));

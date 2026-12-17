@@ -468,7 +468,7 @@ async def test_vet_cut_before_the_first_solving_stanza_is_a_script_error(v05):
     use(v05, series(script=[body(b3=B3_BAD)]))
     final, states, meta = await run(v05)
     assert (final.status, final.reason) == ("failed", "script_error")
-    assert "[核验]" in final.message and final.tier == "general"
+    assert "[核验]" in final.progress.detail and final.tier == "general" and "[核验]" not in final.message
 
 
 async def test_dual_differ_marks_the_answer_open(v05):

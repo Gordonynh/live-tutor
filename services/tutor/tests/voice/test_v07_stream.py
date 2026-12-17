@@ -635,7 +635,7 @@ async def test_stream_refused_when_not_streaming(p01):
     await speak(ws, "u5", tone(320))
     err = await ws.wait(lambda m: m["t"] == "error")
     await ws.settle()
-    assert err == {"t": "error", "code": "asr_unavailable", "message": "服务端没有配置流式识别", "id": "u5"}
+    assert err == {"t": "error", "code": "asr_unavailable", "message": "没接语音识别，先打字提问", "id": "u5"}
     assert len(ws.of("error")) == 1  # its frames and close are dropped silently
     await stop(ws, task)
 

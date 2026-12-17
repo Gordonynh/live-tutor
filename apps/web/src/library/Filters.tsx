@@ -152,8 +152,8 @@ export function Filters({ state, onChange, topics, exams, questionView, onView }
             data-testid="f-source"
           >
             <option value="">全部</option>
-            <option value="gen">生成的题</option>
-            <option value="paper">不含生成的题</option>
+            <option value="gen">练习题</option>
+            <option value="paper">试卷里的题</option>
           </select>
         </label>
         <label className="lib-check">

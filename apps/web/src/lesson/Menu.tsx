@@ -109,7 +109,7 @@ export function Menu({ prefs, speeds, speedLocked, onSpeed, onVolume, onSyncMs, 
       <style href="lt-menu" precedence="default">
         {CSS}
       </style>
-      <button ref={button} type="button" className="open" aria-haspopup="true" aria-expanded={open} aria-controls={id} aria-label="设置：倍速、音量、同步" title="倍速、音量、同步" onClick={() => setOpen((o) => !o)} data-testid="menu-open">
+      <button ref={button} type="button" className="open" aria-haspopup="true" aria-expanded={open} aria-controls={id} aria-label="播放设置" title="倍速、音量、同步" onClick={() => setOpen((o) => !o)} data-testid="menu-open">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <circle cx="5" cy="12" r="1.8" fill="currentColor" />
           <circle cx="12" cy="12" r="1.8" fill="currentColor" />

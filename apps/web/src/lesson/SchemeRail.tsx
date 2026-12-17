@@ -115,7 +115,7 @@ export function SchemeRail({
   }, [at]);
 
   return (
-    <nav className="card scheme-rail" aria-label="课纲" data-testid="scheme-rail">
+    <nav className="card scheme-rail" aria-label="这节课的几段" data-testid="scheme-rail">
       <style href="lt-scheme-rail" precedence="default">
         {CSS}
       </style>

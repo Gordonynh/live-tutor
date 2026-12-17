@@ -58,7 +58,7 @@ export function TopicsTab({ learner, onEvidence }: { learner: string; onEvidence
             <tr>
               <th>考点</th>
               <th>掌握度</th>
-              <th>依据</th>
+              <th>根据</th>
               <th>下次复习</th>
               <th>状态</th>
             </tr>

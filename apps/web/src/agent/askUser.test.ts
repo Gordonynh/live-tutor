@@ -60,7 +60,7 @@ describe('ask cards (upstream ask-user-state)', () => {
   });
 
   it('the not-delivered sentence is Chinese and tells the student what to do', () => {
-    expect(REPLY_NOT_DELIVERED).toContain('新消息');
+    expect(REPLY_NOT_DELIVERED).toContain('直接发消息');
   });
 });
 

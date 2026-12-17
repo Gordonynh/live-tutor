@@ -138,10 +138,10 @@ describe('entries', () => {
     ]);
     act(() => root.render(<MemoryTab learner={LID} pollMs={5} />));
     await flush();
-    expect(why()).toBe('需要在设置里配一个模型。');
+    expect(why()).toBe('先去模型设置接上一个模型。');
     const orphan = host.querySelector('[data-entry="m_o"]')!;
     expect(orphan.classList.contains('orphan')).toBe(true);
-    expect(orphan.textContent).toContain('依据已删');
+    expect(orphan.textContent).toContain('来源记录已删');
     click(button('保留', orphan));
     await flush();
     expect(calls.find((c) => c.method === 'PATCH' && c.url.endsWith('/m_o'))!.body).toEqual({ status: 'active' });
@@ -201,14 +201,14 @@ describe('settings: consolidation', () => {
     act(() => root.render(<Consolidation settings={{ auto_consolidate: true, daily_cap: { amount: 0.3, unit: 'cny' } }} est={est({ allowed: false, reason: 'no_model', cost: null })} onPatch={onPatch} />));
     expect(byTid<HTMLInputElement>(host, 'auto-consolidate').checked).toBe(false);
     expect(byTid<HTMLInputElement>(host, 'auto-consolidate').disabled).toBe(true);
-    expect(host.textContent).toContain('需要在设置里配一个模型');
+    expect(host.textContent).toContain('先去模型设置接上一个模型');
     expect(byTid<HTMLInputElement>(host, 'daily-cap').value).toBe('0.3');
   });
 });
 
 describe('pure parts', () => {
   it('texts', () => {
-    expect(consolidateReason(null)).toContain('还没有开放');
+    expect(consolidateReason(null)).toContain('还没开放');
     expect(consolidateReason(est({ allowed: false, reason: 'paused' }))).toBe('正在暂停记录，不整理。');
     expect(estimateText(est({ cost: null, new_evidence: 3 }))).toBe('有 3 条新记录');
   });

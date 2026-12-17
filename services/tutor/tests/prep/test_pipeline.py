@@ -69,7 +69,7 @@ async def test_unknown_problem_fails_with_model_not_configured(deps):
     final, statuses = await run(deps, "x1", text="已知数列 {an} 满足 a1=1，an+1=2an+1，求通项公式。")
     assert statuses == ["ocr", "model", "failed"]
     assert (final.status, final.reason, final.lesson) == ("failed", "model_not_configured", None)
-    assert "未配置大模型" in final.message
+    assert final.message == "还没接上大模型，这道题先讲不了。去模型设置接一个模型，再重新备课。"
     saved = LessonState.model_validate_json((deps.lessons_dir / "x1" / "state.json").read_text(encoding="utf-8"))
     assert saved == final and not (deps.lessons_dir / "x1" / "lesson.json").exists()
 
@@ -111,7 +111,7 @@ async def test_repair_loop_gives_up_after_two_repairs(deps, p01_text):
     deps.toolchain = picky = PickyToolchain(deps.toolchain)
     final, statuses = await run(deps, text=p01_text)
     assert (final.status, final.reason) == ("failed", "script_error")
-    assert "F.X 不存在" in final.message
+    assert "F.X 不存在" not in final.message and "F.X 不存在" in final.progress.detail  # debug view only
     assert len(deps.model.calls) == 1 + MAX_REPAIRS == 3
     assert [c["strict"] for c in picky.calls] == [True, True, False]  # last attempt: checks become warnings
     assert statuses.count("script") == 3 and statuses[-1] == "failed"
@@ -256,7 +256,8 @@ async def test_a_crash_in_a_sibling_package_is_reported_not_raised(deps, p01_tex
 
     deps.toolchain = Exploding(deps.toolchain)
     final, _ = await run(deps, text=p01_text)
-    assert (final.status, final.reason) == ("failed", "internal_error") and "boom" in final.message
+    assert (final.status, final.reason) == ("failed", "internal_error") and "boom" not in final.message
+    assert final.progress.detail == "ZeroDivisionError"  # the exception's type, never its text, for the debug view
 
 
 async def test_failed_rerun_keeps_the_earlier_package(deps, p01_text):

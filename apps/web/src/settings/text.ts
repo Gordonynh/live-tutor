@@ -5,12 +5,12 @@ import type { CapEvidence, Capability, ProviderErrorCode, Role, RoleSource } fro
 export const ROLES: readonly Role[] = ['lesson_writer', 'task', 'answerer', 'vision', 'tts', 'stt', 'align'];
 
 export const ROLE_TEXT: Record<Role, { label: string; hint: string }> = {
-  lesson_writer: { label: '备课', hint: '读题、写讲稿和板书脚本（没有手写脚本的题目才用）' },
+  lesson_writer: { label: '备课', hint: '读题、写讲稿和板书脚本（样例之外的题才用）' },
   task: { label: '备课小任务', hint: '审题抽取、自查这类小活，用便宜的快模型；不选就自动挑小模型，没有就用备课模型' },
-  answerer: { label: '临场回答', hint: '学生的问题对不上预备好的问答时，由它现场回答' },
+  answerer: { label: '临场回答', hint: '课里没备的问题由它现场回答' },
   vision: { label: '读题图', hint: '看懂题目照片里的图形（可选）' },
   tts: { label: '老师的声音', hint: '讲稿和临场回答的配音；不选就用免费的 edge-tts' },
-  stt: { label: '听学生说话', hint: '把学生的提问转成文字；不选就用浏览器自带的识别' },
+  stt: { label: '听你说话', hint: '把你的提问转成文字；不选就用浏览器自带的识别' },
   align: { label: '字幕对时', hint: '给不带字级时间戳的语音对上每个字的时间（只在备课时用）' },
 };
 
@@ -74,7 +74,7 @@ export const ERROR_TEXT: Record<ProviderErrorCode, string> = {
 export function errorText(code: string | null | undefined): string {
   if (!code) return '';
   if (code === 'ok') return '正常';
-  return (ERROR_TEXT as Record<string, string>)[code] ?? `出错了（${code}）`;
+  return (ERROR_TEXT as Record<string, string>)[code] ?? '没成功，再试一次';
 }
 
 export const KIND_TEXT = { anthropic: 'Anthropic 接口', openai: 'OpenAI 兼容接口' } as const;

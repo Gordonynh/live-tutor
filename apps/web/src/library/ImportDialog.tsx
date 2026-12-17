@@ -5,8 +5,8 @@
 // progress then shows in the paper list.
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import type { ImportBatch, ImportItem } from '@lt/contracts';
-import { LessonFailed } from '../lessonSource';
-import { classify, formatBytes, libraryApi, naturalCompare } from './api';
+import { LessonFailed, studentText } from '../lessonSource';
+import { TOO_OLD_TEXT, classify, formatBytes, libraryApi, naturalCompare } from './api';
 
 interface Entry {
   key: string;
@@ -127,9 +127,11 @@ export function ImportDialog({ initialFiles, onClose, onStarted }: ImportDialogP
           ? err.reason === 'http_413'
             ? '有文件太大了：PDF 最多 100 MB、200 页，照片 40 MB。'
             : err.reason === 'not_found'
-              ? '这个讲题服务还没有题库功能（/api/library）。'
-              : err.message || '导入没有开始。'
-          : '导入没有开始。',
+              ? TOO_OLD_TEXT
+              : studentText(err.message)
+                ? err.message
+                : '导入没开始，再试一次。'
+          : '导入没开始，再试一次。',
       );
     }
   };

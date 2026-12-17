@@ -111,7 +111,7 @@ export function PrepDialog({ request, title, onClose, onQueued }: PrepDialogProp
         )}
         {est && !est.priced && (
           <p className="lib-prep-remark" data-testid="est-unpriced">
-            还没有给写课模型填单价，花费按加权 token 估算（不是人民币）。可以在<a href="/settings">设置页</a>的模型表里填单价。
+            还没给备课模型填单价，花费先按用量估算（不是人民币）。可以在<a href="/settings">模型设置</a>的模型表里填单价。
           </p>
         )}
         {none && <p className="lib-prep-remark">没有需要新备的课。</p>}

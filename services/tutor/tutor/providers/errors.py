@@ -46,7 +46,7 @@ PUBLIC: dict[str, str] = {
     "unsupported": "这个接口不提供这项功能",
     "refused": "模型拒绝回答",
     "invalid_response": "返回的内容格式不对",
-    "not_configured": "未配置大模型",
+    "not_configured": "还没接上大模型",
     "truncated": "模型的输出到了长度上限，被截断了",
 }
 

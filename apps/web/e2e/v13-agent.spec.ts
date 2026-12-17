@@ -39,7 +39,7 @@ const BUDGET_FINAL = '查得够多了，先按已经查到的说。';
 const LIBRARY_NONE = '题库里暂时没有合适的题，我们先在聊天里讲。';
 const POLL_LEAK_SAY = '这个留给你在课里答，答完我们再聊。';
 const CAP = '今天的辅导额度用完了';
-const FOOTNOTE = '聊天里的讲解没有逐步核验';
+const FOOTNOTE = '聊天里的讲解没有逐步核对';
 
 interface RoleState {
   role: string;
@@ -252,7 +252,10 @@ test('§10.3 a rewritten problem never reaches the card; 「先不了」 closes 
   await expect(thread(page).getByTestId('offer-card')).toHaveCount(0);
   const rows = thread(page).getByTestId('tool-rows').last();
   await rows.locator('summary').click();
-  await expect(rows.locator('li[data-tool="start_lesson"]')).toContainText('先不提');
+  // the refused call says 「没成功」 only: its summary (「先不提」) is meant for the model
+  await expect(rows.locator('li[data-tool="start_lesson"]')).toHaveAttribute('data-ok', '0');
+  await expect(rows.locator('li[data-tool="start_lesson"]')).toContainText('没成功');
+  await expect(rows.locator('li[data-tool="start_lesson"]')).not.toContainText('先不提');
 });
 
 test('「讲成一节课」 starts the lesson at once: a lesson card, no second offer', async ({ page }) => {
@@ -441,7 +444,7 @@ test('§10.9 no answerer: 先聊聊 is greyed out with the reason; in a lesson s
     await page.goto('/');
     await page.getByRole('textbox', { name: '题目' }).fill(FAST_Q);
     await expect(page.getByTestId('route-chat')).toBeDisabled();
-    await expect(page.getByTestId('route-buttons')).toContainText('需要在设置里配一个模型');
+    await expect(page.getByTestId('route-buttons')).toContainText('先去模型设置接上一个模型');
     const lessons = (await (await request.get('/api/lessons')).json()) as string[];
     test.skip(!lessons.includes('p01'), 'needs `tutor-prep p01`');
     const s = (await (await request.post('/api/sessions', { data: { lesson_id: 'p01' } })).json()) as { id: string };

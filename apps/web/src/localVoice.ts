@@ -64,7 +64,7 @@ export class LocalVoice implements VoiceBridge {
     const lesson = this.lesson();
     const match = lesson && normalizeText(question).length >= 2 ? matchQa(lesson, question) : null;
     if (!match?.qa) {
-      if (match) this.emit({ type: 'error', code: 'no_qa', message: '这节课没有预制的问答分支，接入大模型后才能现场回答。' });
+      if (match) this.emit({ type: 'error', code: 'no_qa', message: '这节课没备这个问题的回答，接上大模型后老师才能现场答。' });
       this.setPhase('idle');
       this.emit({ type: 'resume', reason: match ? 'no_qa' : 'empty' });
       return;

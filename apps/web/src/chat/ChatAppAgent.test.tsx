@@ -230,7 +230,7 @@ describe('ChatApp with the agent', () => {
     await open(`/?s=${CHAT_SESSION.id}`);
     await act(async () => tid<HTMLButtonElement>('offer-start')!.click());
     await settle();
-    expect(tid('offer-card')?.querySelector('[role="alert"]')?.textContent).toBe('这个会话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。');
+    expect(tid('offer-card')?.querySelector('[role="alert"]')?.textContent).toBe('这个对话今天已经新备了 3 节课，先把它们听完；已经备好的课不受限制。');
     expect(tid('lesson-stub')).toBeNull();
     await act(async () => tid<HTMLButtonElement>('offer-dismiss')!.click());
     await settle();
@@ -271,7 +271,7 @@ describe('ChatApp with the agent', () => {
     expect(tid('chat-composer')!.dataset.running).toBe('1');
     typeInto(tid<HTMLFormElement>('chat-composer')!.querySelector('textarea')!, '再举个例子');
     await submit(tid<HTMLFormElement>('chat-composer')!);
-    expect(tid('agent-notice')?.textContent).toContain('这一回合里读到');
+    expect(tid('agent-notice')?.textContent).toContain('老师会接着看');
     // the turn ends; the server has started a follow-up for the late message
     current = new Response(JSON.stringify({ turn_id: 't000000000002', seq: 1 }));
     first.push([{ t: 'done', seq: 2, reason: 'end' }]);
@@ -305,7 +305,7 @@ describe('ChatApp with the agent', () => {
     await settle();
     typeInto(tid<HTMLFormElement>('chat-composer')!.querySelector('textarea')!, '补充一句');
     await submit(tid<HTMLFormElement>('chat-composer')!);
-    expect(tid('agent-notice')?.textContent).toContain('这一回合里读到');
+    expect(tid('agent-notice')?.textContent).toContain('老师会接着看');
     first.push([
       { t: 'para', seq: 1, round: 0, index: 0, text: '想好了。' },
       { t: 'done', seq: 2, reason: 'end' },

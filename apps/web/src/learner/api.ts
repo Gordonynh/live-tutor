@@ -36,12 +36,12 @@ import type {
   TopicStat,
   TopicState,
 } from '@lt/contracts';
-import { LessonFailed } from '../lessonSource';
+import { LessonFailed, studentText } from '../lessonSource';
 
 export const LEARNER_KEY = 'lt.learner';
 export const LEARNER_HEADER = 'X-Learner';
 const BASE = '/api/learners';
-const DOWN = '连不上讲题服务（127.0.0.1:7860）。先运行 pnpm dev。';
+const DOWN = '连不上后台，稍后刷新再试。';
 
 /** The part of Storage used here (tests pass a Map-backed stub). */
 export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -205,8 +205,8 @@ export function resolveLearner(list: readonly Learner[], wanted: string | null):
 
 /** The text of an error for the page. */
 export function errorText(err: unknown): string {
-  if (err instanceof LessonFailed) return err.message || '出错了。';
-  return err instanceof Error && err.message ? err.message : '出错了。';
+  if (err instanceof LessonFailed) return studentText(err.message) ? err.message : '没成功，再试一次。';
+  return err instanceof Error && studentText(err.message) ? err.message : '没成功，再试一次。';
 }
 
 /** The route is not there (a tutor without the learner API): the learner parts of the page stay hidden. */
@@ -244,10 +244,10 @@ export function dueText(ts: number | null | undefined, now: number = Date.now() 
   return days > 0 ? `${days} 天后` : `${-days} 天前`;
 }
 
-/** "依据 n 条", with 「还说不准」 below SURE_MIN. */
+/** 「根据 n 次记录」, with 「还说不准」 below SURE_MIN. */
 export function basisText(graded: number | undefined): string {
   const n = graded ?? 0;
-  return n < SURE_MIN ? `依据 ${n} 条，还说不准` : `依据 ${n} 条`;
+  return n < SURE_MIN ? `根据 ${n} 次记录，还说不准` : `根据 ${n} 次记录`;
 }
 
 /** One line about an evidence row (no question text: only ids, stanza kinds, results and the learner's own words). */

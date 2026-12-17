@@ -35,7 +35,7 @@ describe('PrepBadge', () => {
     expect(mark.textContent).toBe(text);
     expect(mark.getAttribute('data-prep')).toBe(prep);
     expect(!!mark.querySelector('.spin')).toBe(prep === 'running');
-    if (prep === 'failed') expect(mark.getAttribute('title')).toBe('这道题暂时讲不了');
+    if (prep === 'failed') expect(mark.getAttribute('title')).toContain('还没接上大模型');
   });
 });
 

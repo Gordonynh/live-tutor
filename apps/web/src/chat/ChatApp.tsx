@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnswerBoard, ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, ProbeQuestion } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
-import { LessonFailed } from '../lessonSource';
+import { LessonFailed, studentText } from '../lessonSource';
 import { Logo } from '../Logo';
 import { readReadFirst, writeReadFirst } from '../lesson/prefs';
 import { sendProblem, sessionsApi } from './api';
@@ -324,7 +324,9 @@ export function ChatApp() {
     go(s.id);
     void refresh();
   };
-  const sendError = (err: unknown): string => (err instanceof LessonFailed && err.message ? err.message : '连不上讲题服务。先运行 pnpm dev，或者直接看下面的样例。');
+  // the server's own sentence (an upload too large …) when it is one; never a status line or an address
+  const sendError = (err: unknown): string =>
+    err instanceof LessonFailed && studentText(err.message) ? err.message : '连不上后台，稍后刷新再试；也可以先看下面的样例课。';
 
   const send = async (input: { text?: string; file?: File }): Promise<void> => {
     setError('');
@@ -377,7 +379,7 @@ export function ChatApp() {
         kind: 'queued',
         text: r
           ? `已把这 ${r.questions || n} 道题放进题库${r.queued ? `，${r.queued} 节课排队备课` : '，它们都已经有课了'}。`
-          : `已把这张图放进题库（${n} 道题），导入还没读完；稍后在题库里选中备课。`,
+          : `已把这张图放进题库（${n} 道题），还在读；读完去题库选题备课。`,
       });
       setPicker(null);
     } catch (err) {
@@ -454,7 +456,7 @@ export function ChatApp() {
       go(s.id);
       void turn.send(s.id, { text });
     } catch (err) {
-      setError(err instanceof Error && err.message && !/^(http_|network|busy)/.test(err.message) ? err.message : '聊天没有开始，连不上讲题服务。');
+      setError(err instanceof Error && err.message && !/^(http_|network|busy)/.test(err.message) ? err.message : '没聊起来：连不上后台，稍后再试。');
     } finally {
       setSending(null);
     }
@@ -698,7 +700,7 @@ export function ChatApp() {
                     <a key={d.id} className="demo" href={`/?lesson=${hosted.includes(d.id) ? d.id : `golden-${d.id}`}`}>
                       <strong>{d.title}</strong>
                       <span>{d.blurb}</span>
-                      <span className="tag">{hosted.includes(d.id) ? '有配音 · 可打断提问' : '无声样例（讲题服务未就绪）'}</span>
+                      <span className="tag">{hosted.includes(d.id) ? '有配音 · 可打断提问' : '无声样例（后台没连上）'}</span>
                     </a>
                   ))}
                 </div>
@@ -713,12 +715,12 @@ export function ChatApp() {
                 <ChatComposer
                   enabled
                   running={turn.running}
-                  placeholder={turn.running ? '老师在回答；可以接着说，或者点停止' : session.status === 'practice' ? '写一个主题再出一组；想问某道题，点题卡上的「问这道题」' : session.lesson_id ? '有问题直接问老师；想在白板上听，点课卡的「开始听课」' : '接着聊，或者发一道题让老师讲一节课'}
+                  placeholder={turn.running ? '老师在回答；可以接着说，或者点停止' : session.status === 'practice' ? '写个主题再出一组；想问哪道题，点它的「问这道题」' : session.lesson_id ? '有问题直接问老师；想听白板讲解，点上面的「开始听课」' : '接着聊，或者发一道题让老师讲一节课'}
                   onSend={(text) => void turn.send(session.id, { text })}
                   onStop={turn.stop}
                 />
               ) : agentOnly(session.status) ? (
-                <AskComposer enabled={false} placeholder="需要在设置里配一个模型，才能和老师聊" onAsk={() => {}} />
+                <AskComposer enabled={false} placeholder="先去模型设置接上一个模型，才能和老师聊" onAsk={() => {}} />
               ) : (
                 <AskComposer
                   enabled={session.status === 'ready'}

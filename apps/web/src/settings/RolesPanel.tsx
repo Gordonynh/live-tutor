@@ -42,7 +42,7 @@ export function RolesPanel({
     try {
       onSettings(await api.roles({ assign: [{ role, binding }] }));
     } catch (e) {
-      setError({ role, text: e instanceof SettingsError ? e.message : '保存失败。' });
+      setError({ role, text: e instanceof SettingsError ? e.message : '没保存上，再试一次。' });
     } finally {
       setBusy(null);
     }
@@ -108,7 +108,7 @@ function RoleRow({
     try {
       setTrial(await api.test(b.connection, { role, model: b.model, voice: b.voice ?? null }));
     } catch (e) {
-      setTrial({ ok: false, message: e instanceof SettingsError ? e.message : '试连失败。' });
+      setTrial({ ok: false, message: e instanceof SettingsError ? e.message : '没连上，检查地址和密钥再试一次。' });
     } finally {
       setTrying(false);
     }
@@ -129,7 +129,7 @@ function RoleRow({
       {state.reason && <p className="st-hint">{state.reason}</p>}
       {role === 'answerer' && b && weakToolModel(b.model) && (
         <p className="st-hint" data-testid="answerer-weak-tools">
-          {b.model} 调用工具不够可靠：课堂里的临场回答可以用，聊天和导学要调工具（开课、出题、排大纲），请给这个角色选一个更强的模型。
+          {b.model} 做不好开课、出题、排大纲这些事：课堂里现场回答可以用它，聊天和导学请换一个更强的模型。
         </p>
       )}
       <div className="st-role-pick">
@@ -157,7 +157,7 @@ function RoleRow({
           </button>
         )}
       </div>
-      {list.length === 0 && <p className="st-hint">还没有能「{ROLE_TEXT[role].label}」的模型（需要能力：{capName(role)}）。先在上面添加连接并探测模型，或者手动改模型的能力。</p>}
+      {list.length === 0 && <p className="st-hint">还没有能「{ROLE_TEXT[role].label}」的模型（需要能力：{capName(role)}）。先在上面添加连接并查模型，或者手动改模型的能力。</p>}
       {busy && <p className="st-muted">保存中…</p>}
       {error && (
         <p className="st-result bad" role="alert">

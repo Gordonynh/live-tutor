@@ -71,7 +71,7 @@ test('p01: real audio clock, marks on the photo, dashed hidden edges, a typed qu
   test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p01&mic=0');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答'); // a live session (not the local fallback); mic=0, so questions are typed
+  await expect(page.locator('.session')).toHaveText('打字问答'); // a live session (not the local fallback); mic=0, so questions are typed
   await expect(page.locator('.lt-material img')).toHaveJSProperty('complete', true);
   // the canvas card does not wait for the photo before the lesson is ready: wait for it to decode
   await expect.poll(() => page.locator('.lt-material img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
@@ -139,7 +139,7 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
   if (answerer?.binding) test.setTimeout(180_000);
   await page.goto('/?lesson=p02&mic=0&clock=fake');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
   const step = (ms: number): Promise<void> =>
     page.evaluate((d) => {
@@ -198,7 +198,7 @@ test('p02: fake clock, the prism, a matched answer and the fallback answer both 
 test('p03: fake clock, trend table, function graph, a matched answer flashes the graph and the sentence replays', async ({ page }) => {
   await page.goto('/?lesson=p03&mic=0&clock=fake');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await expect(page.locator('.title')).toHaveText('函数的单调性与最值');
   const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
   const step = (ms: number): Promise<void> =>
@@ -273,7 +273,7 @@ test('p04: real audio clock, oxidation states, coefficients, a question draws th
   test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p04&mic=0');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await expect(page.locator('.title')).toHaveText('氧化还原方程式配平');
   const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
   const chem = page.locator('.lt-fig-chem');
@@ -348,7 +348,7 @@ test('p04: real audio clock, oxidation states, coefficients, a question draws th
 test('p05: fake clock, the chart drawn generation by generation, genotype tags, the cross table, a matched answer and the sentence replays', async ({ page, request }) => {
   await page.goto('/?lesson=p05&mic=0&clock=fake');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await expect(page.locator('.title')).toHaveText('遗传系谱与患病概率');
   const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
   const step = (ms: number): Promise<void> =>
@@ -434,7 +434,7 @@ test('p06: real audio clock, four molecules, lone pairs, bond angles, an early q
   test.skip(!!silent, silent ?? '');
   await page.goto('/?lesson=p06&mic=0');
   await ready(page);
-  await expect(page.locator('.session')).toHaveText('文字问答');
+  await expect(page.locator('.session')).toHaveText('打字问答');
   await expect(page.locator('.title')).toHaveText('分子的空间结构与键角');
   const seek = (ms: number): Promise<void> => page.evaluate((t) => (window as unknown as { __lt: Hook }).__lt.player.seek(t), ms);
   const fig = page.locator('.lt-fig-mol3d');
@@ -595,7 +595,7 @@ test('a problem one letter away from a sample is refused, not given the sample\'
   // the chat card says why; the sidebar marks the session 没讲成
   await expect(page.getByTestId('lesson-card')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
   await expect(page.getByTestId('failure')).toContainText('和样例 p05 很像，但不是同一道题');
-  await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
+  await expect(page.getByTestId('failure')).toContainText('还没接上大模型');
   await expect(page.locator('.sb-item.on .sb-mark')).toHaveText('没讲成');
   const state = (await (await page.request.get(`/api/lessons/${id}`)).json()) as { status: string; reason: string; message: string };
   expect([state.status, state.reason]).toEqual(['failed', 'model_not_configured']);
@@ -611,7 +611,7 @@ test('an unknown problem (photo or text) is stored and reported as model_not_con
   expect(existsSync(fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)))).toBe(true);
   const { lesson: id } = await sendProblem(page, { file: fileURLToPath(new URL('./assets/unknown-p07.png', import.meta.url)) });
   await expect(page.getByTestId('lesson-card')).toContainText('这道题暂时讲不了', { timeout: 30_000 });
-  await expect(page.getByTestId('failure')).toContainText('还没有接入大模型');
+  await expect(page.getByTestId('failure')).toContainText('还没接上大模型');
   const img = page.getByAltText('上传的题目');
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);

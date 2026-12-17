@@ -37,17 +37,22 @@ import type {
   TopicNode,
 } from '@lt/contracts';
 import { PAPER_MAX_BYTES } from '@lt/contracts';
-import { LessonFailed } from '../lessonSource';
+import { LessonFailed, studentText } from '../lessonSource';
 import { readFind, queryString, writeFind, type FindState } from './search';
 
 const BASE = '/api/library';
+
+/** The library's own error sentences (docs/COPY-STYLE.md: what happened, then what to do). */
+export const OFFLINE_TEXT = '连不上后台，稍后刷新再试。';
+export const TOO_OLD_TEXT = '后台版本太旧，还用不了题库。更新后重启再试。';
+export const RETRY_TEXT = '没成功，再试一次。';
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, init);
   } catch {
-    throw new LessonFailed('service_unavailable', '连不上讲题服务（127.0.0.1:7860）。先运行 pnpm dev。');
+    throw new LessonFailed('service_unavailable', OFFLINE_TEXT);
   }
   if (!res.ok) {
     let detail = '';
@@ -58,7 +63,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
       /* not JSON */
     }
     // the dev proxy answers 5xx when nothing listens on 7860
-    if (res.status >= 500 && !detail) throw new LessonFailed('service_unavailable', '连不上讲题服务（127.0.0.1:7860）。先运行 pnpm dev。');
+    if (res.status >= 500 && !detail) throw new LessonFailed('service_unavailable', OFFLINE_TEXT);
     throw new LessonFailed(res.status === 404 ? 'not_found' : `http_${res.status}`, detail || `${res.status} ${res.statusText}`);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
@@ -167,11 +172,11 @@ export async function openQuestion(q: Pick<QuestionSummary, 'id' | 'material_id'
 
 export function errorText(e: unknown): string {
   if (e instanceof LessonFailed) {
-    if (e.reason === 'not_found') return '这个讲题服务还没有题库功能（/api/library）。';
-    if (e.reason === 'service_unavailable') return e.message;
-    return e.message || '出错了。';
+    if (e.reason === 'not_found') return TOO_OLD_TEXT;
+    if (e.reason === 'service_unavailable') return OFFLINE_TEXT;
+    return studentText(e.message) ? e.message : RETRY_TEXT;
   }
-  return '出错了。';
+  return RETRY_TEXT;
 }
 
 // ---------------------------------------------------------------- labels shared by the views

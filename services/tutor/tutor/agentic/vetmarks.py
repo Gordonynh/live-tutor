@@ -37,7 +37,7 @@ CALL_MS = 800
 TURN_MS = 2000
 MAX_CLAIMS = 12
 POLL_LEAK_SAY = "这个留给你在课里答，答完我们再聊。"
-CONFLICT_WHY = "和课里核验过的结论不一致：{name} = {value}"
+CONFLICT_WHY = "和课里核对过的结果不一样：{name} = {value}"
 
 _DISPLAY = re.compile(r"\$\$(.+?)\$\$", re.S)
 _INLINE = re.compile(r"(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)")
@@ -261,7 +261,7 @@ class VetMarker:
             if state == "ok":
                 marks.append({"tex": tex, "state": "ok"})
             elif state == "bad":
-                marks.append({"tex": tex, "state": "bad", "why": (v.counter or "内核判定不成立")[:200]})
+                marks.append({"tex": tex, "state": "bad", "why": (v.counter or "这一步算得不对")[:200]})
             else:
                 why = lesson_conflict(tex, facts)
                 if why:

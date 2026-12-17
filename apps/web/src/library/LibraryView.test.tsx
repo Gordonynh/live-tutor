@@ -96,7 +96,7 @@ describe('the library home', () => {
   it('without a library API it says so', async () => {
     mockFetch([]);
     await mount('/library');
-    expect(host.querySelector('[role=alert]')!.textContent).toBe('这个讲题服务还没有题库功能（/api/library）。');
+    expect(host.querySelector('[role=alert]')!.textContent).toBe('后台版本太旧，还用不了题库。更新后重启再试。');
   });
 });
 
@@ -232,7 +232,9 @@ describe('the paper view', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/lessons')).toBe(false);
     const card = host.querySelector('[data-testid=lesson-card]')!;
     expect(card.getAttribute('data-status')).toBe('failed');
-    expect(card.textContent).toContain('讲稿没有通过检查');
+    expect(card.textContent).toContain('这道题没备成');
+    expect(card.textContent).toContain('讲稿写了几遍都没写对');
+    expect(card.textContent).not.toContain('讲稿第 3 行'); // the server's diagnostic is for the debug view
     status = 'model';
     act(() => host.querySelector<HTMLButtonElement>('[data-testid=prep-again]')!.click());
     await flush();
@@ -399,7 +401,7 @@ describe('search, selection, queue (v0.9b)', () => {
     expect(document.activeElement).toBe(byTid(host, 'search-input'));
   });
 
-  it('the paper view has the checkboxes and 「全部未备的题备课」, which asks about the whole paper', async () => {
+  it('the paper view has the checkboxes and 「把没备的题都备上」, which asks about the whole paper', async () => {
     const calls = api2();
     await mount(`/library/${PID}`);
     expect(host.querySelectorAll('[data-testid=q-check]')).toHaveLength(3);

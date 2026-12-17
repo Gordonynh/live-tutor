@@ -16,7 +16,7 @@ describe('VetLegend dual wording', () => {
   });
 
   it('keeps the parenthetical out of the base text', () => {
-    expect(VET_TEXT.ok).not.toContain('两次独立理解');
-    expect(VET_TEXT.okDual).toContain('两次独立理解');
+    expect(VET_TEXT.ok).not.toContain('两次独立');
+    expect(VET_TEXT.okDual).toContain('两次独立');
   });
 });

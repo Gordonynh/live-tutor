@@ -520,7 +520,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount, onPractic
     // 「做这道题」: the generated question itself, as one card (the server places it without a model call)
     void createPracticeSession({ mode: 'mimic', question_ids: [q.id], count: 1 }, label)
       .then(practiceStarted)
-      .catch((e: unknown) => setNotice(e instanceof Error && e.message ? e.message : '没有打开这道题。'));
+      .catch((e: unknown) => setNotice(e instanceof Error && e.message ? e.message : '这道题没打开，再点一次试试。'));
   };
   const practicePaper = (): void => {
     const p = detail?.paper;

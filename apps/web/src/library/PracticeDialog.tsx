@@ -39,7 +39,7 @@ export function topicName(roots: readonly TopicNode[] | null | undefined, id: st
   return id ? walk(roots ?? []) : '';
 }
 
-export const NOT_READY_TEXT = '需要在设置里配一个模型，才能出题。';
+export const NOT_READY_TEXT = '先去模型设置接上一个模型，才能出题。';
 
 const SOURCES: { key: PracticeForm['source']; label: string }[] = [
   { key: 'topic', label: '主题' },
@@ -195,7 +195,7 @@ export function PracticeDialog({ initial, mimicLabel, topics, ready, onClose, on
           <p className="lib-prep-warn" role="alert" data-testid="pd-not-ready">
             {NOT_READY_TEXT}
             <a className="settings-link" href="/settings">
-              去设置
+              去模型设置
             </a>
           </p>
         )}

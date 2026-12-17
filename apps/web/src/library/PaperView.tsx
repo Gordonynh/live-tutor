@@ -50,7 +50,7 @@ export interface PaperViewProps {
   onDetail?: (q: QuestionSummary) => void;
   /** B on a row */
   onPrep?: (q: QuestionSummary) => void;
-  /** 「全部未备的题备课」 */
+  /** 「把没备的题都备上」 */
   onPrepPaper?: (paper: { id: string; title: string }) => void;
   /** v0.9c 「校对切分」 (SplitEditor) */
   onReview?: () => void;
@@ -187,7 +187,7 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
           <div className="lib-paper-actions">
             {onPrepPaper && flat.length > 0 && (
               <button type="button" className="lc-secondary" onClick={() => onPrepPaper({ id: paper.id, title: paper.title })} data-testid="prep-paper">
-                全部未备的题备课
+                把没备的题都备上
               </button>
             )}
             {onReview && reviewable(paper) && (
@@ -243,7 +243,7 @@ export function PaperView({ pid, detail, error, openId, onOpen, onBack, onRename
         <div className="modal-scrim" onPointerDown={(e) => e.target === e.currentTarget && setConfirm(false)} onKeyDown={(e) => e.key === 'Escape' && setConfirm(false)}>
           <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="lib-del-h" aria-describedby="lib-del-p">
             <h2 id="lib-del-h">删除这份卷？</h2>
-            <p id="lib-del-p">「{paper.title}」和它的 {paper.question_count} 道题会从题库里删除。已经打开过的会话留在左栏。</p>
+            <p id="lib-del-p">「{paper.title}」和它的 {paper.question_count} 道题会从题库里删除。已经打开过的对话留在左栏。</p>
             <div className="modal-actions">
               <button type="button" autoFocus onClick={() => setConfirm(false)}>
                 取消

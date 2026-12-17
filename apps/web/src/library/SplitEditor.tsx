@@ -12,6 +12,7 @@
 // extends), M merge with the next question, S split before the selected line, A selected lines → answer, I → ignored,
 // R draw a redaction, ⌘Z / Ctrl+Z undo, Esc cancels a mode / the selection, then leaves. A pasted paper has no pages:
 // only merge, 改号 and confirm apply, so the editor shows its questions as a list.
+import { debugOn } from '../debug';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { PaperDetail, QType, SplitEdit, SplitPlan, SplitQuestion, SplitRelabel } from '@lt/contracts';
 import './review.css';
@@ -49,7 +50,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(url, init);
   } catch {
-    throw new ReviewFailed(0, 'service_unavailable', '连不上讲题服务。');
+    throw new ReviewFailed(0, 'service_unavailable', '连不上后台，稍后刷新再试。');
   }
   if (!res.ok) {
     let reason = `http_${res.status}`;
@@ -88,9 +89,17 @@ const FLAG_TEXT: Record<string, string> = {
   mid_column: '题号在栏中间',
   unassigned_lines: '有文字没归到题',
   no_questions: '这页没切出题',
-  assist_rejected: '模型的切法没采用',
+  assist_rejected: '自动重切没采用',
   failed: '这页没读出来',
 };
+
+/** Below this the page's split is called unsure; the number itself is debug information (docs/COPY-STYLE.md). */
+export const UNSURE_BELOW = 0.8;
+
+export function confidenceText(confidence: number, debug: boolean = debugOn()): string[] {
+  if (debug) return [`本页置信度 ${confidence.toFixed(2)}`];
+  return confidence < UNSURE_BELOW ? ['这页切得不太确定'] : [];
+}
 
 const QTYPE_TEXT: Record<QType, string> = { choice: '单选', multi: '多选', blank: '填空', answer: '解答', judge: '判断', other: '其他' };
 
@@ -271,7 +280,7 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
       setBusy(true);
       try {
         const next = await reviewApi.edit(pid, p.rev, edits);
-        take(next, `已保存：${edits.map((e) => OP_TEXT[e.op] ?? e.op).join('、')}（修订 ${next.rev}）`);
+        take(next, `已保存：${edits.map((e) => OP_TEXT[e.op] ?? e.op).join('、')}（第 ${next.rev} 版）`);
         return next;
       } catch (e) {
         await failed(e);
@@ -289,7 +298,7 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
     setBusy(true);
     try {
       const next = await reviewApi.undo(pid, p.rev);
-      take(next, `已撤销，回到修订 ${next.rev}`);
+      take(next, `已撤销，回到第 ${next.rev} 版`);
     } catch (e) {
       if (e instanceof ReviewFailed && e.reason === 'nothing_to_undo') setRemark('没有可以撤销的了。');
       else await failed(e);
@@ -312,7 +321,7 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
     setBusy(true);
     try {
       const next = await reviewApi.assist(pid, [page]);
-      take(next, next.author === 'model' ? `模型重新切了这一页（修订 ${next.rev}）` : '模型的切法没有采用，这页保持原样。');
+      take(next, next.author === 'model' ? `已自动重切这一页（第 ${next.rev} 版）` : '自动重切没采用，这页保持原样。');
     } catch (e) {
       await failed(e);
     } finally {
@@ -511,7 +520,7 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
         <h2>校对切分</h2>
         <span className="rv-sub">
           {detail.paper.title}
-          {plan ? ` · 修订 ${plan.rev}` : ''}
+          {plan ? ` · 第 ${plan.rev} 版` : ''}
         </span>
         <div className="rv-actions">
           {!textPaper && (
@@ -519,14 +528,14 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
               type="button"
               className="lc-secondary"
               disabled={!assistOk || busy || page == null}
-              title={assistOk ? '让模型把这一页再切一次' : '没有配置能看图的模型（vision），设置里加一个才能用'}
+              title={assistOk ? '把这一页自动再切一次' : '还没接能看图的模型，去模型设置里接一个才能用'}
               onClick={() => void assist()}
               data-testid="rv-assist"
             >
-              让模型再切一次
+              自动重切
             </button>
           )}
-          <button type="button" className="lc-secondary" disabled={busy || !plan?.base_rev} onClick={() => void undo()} title="撤销到上一修订（⌘Z）" data-testid="rv-undo">
+          <button type="button" className="lc-secondary" disabled={busy || !plan?.base_rev} onClick={() => void undo()} title="撤销到上一版（⌘Z）" data-testid="rv-undo">
             撤销
           </button>
           <button type="button" className="lc-primary" disabled={busy || !plan} onClick={() => void save()} title="确认看过的页，离开「待校对」" data-testid="rv-save">
@@ -711,7 +720,7 @@ export function SplitEditor({ pid, detail, onClose, onChanged }: SplitEditorProp
           {textPaper
             ? '粘贴的卷没有页面：可以合并（M）、改号'
             : pageInfo
-              ? [`本页置信度 ${pageInfo.confidence.toFixed(2)}`, ...flags].join(' · ')
+              ? [...confidenceText(pageInfo.confidence), ...flags].join(' · ')
               : plan
                 ? ''
                 : '加载中…'}

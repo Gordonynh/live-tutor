@@ -341,7 +341,7 @@ class PrepRunner:
                 marker.unlink(missing_ok=True)
                 if not (marker.parent / "lesson.json").is_file():  # else: the earlier good package stays
                     state = LessonState(id=lesson_id, status="failed", reason="internal_error",
-                                        message=f"备课任务被中断了 {run} 次，已放弃；请重新上传")
+                                        message=f"备课中途被中断了 {run} 次，这次没备成。回首页重新发一次题。")
                     (marker.parent / "state.json").write_text(state.model_dump_json(), encoding="utf-8")
                 continue
             log.info("resuming prep job %s (run %d)", lesson_id, run + 1)

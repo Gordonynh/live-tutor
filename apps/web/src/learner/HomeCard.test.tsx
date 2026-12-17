@@ -59,7 +59,7 @@ describe('HomeCard', () => {
     expect(card.textContent).toContain('该复习二面角上次 6 天前');
     const row = card.querySelector('[data-question="17"]')!;
     expect(row.textContent).toContain('期中 · 第 17 题');
-    expect(row.textContent).toContain('点开要备课，约 ¥0.30');
+    expect(row.textContent).toContain('点开要先备课，约 ¥0.30');
     click(row);
     await flush();
     expect(calls.at(-1)!.method).toBe('POST');
