@@ -14,7 +14,10 @@ import contracts as c
 from tutor.learner import ids
 from tutor.learner.db import (DEFAULT_NAME, LearnerDB, MigrationError, insert_learner, latest_version, migrate)
 
-TABLES = {"learners", "evidence", "evidence_topic", "topic_stats", "entries", "runs", "meta"}
+TABLES = {"learners", "evidence", "evidence_topic", "topic_stats", "entries", "runs", "meta",
+          # v1.3 (WP13-0): 0002_mastery
+          "mastery_paths", "mastery_path_sessions", "mastery_interactions", "mastery_events",
+          "mastery_learning_evidence", "mastery_path_leases", "mastery_topic_meta", "sqlite_sequence"}
 
 
 def cols(path: Path, table: str) -> list[str]:
@@ -42,7 +45,7 @@ def add_ev(conn: sqlite3.Connection, lid: str, *, kind: str = "check", conn_id: 
 
 
 def test_init_creates_every_table(ldb: LearnerDB):
-    assert ldb.ensure() == latest_version() == 1
+    assert ldb.ensure() == latest_version() == 2  # v1.3 (WP13-0): 0002_mastery
     conn = sqlite3.connect(ldb.path)
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert names == TABLES
@@ -66,7 +69,7 @@ def test_init_creates_every_table(ldb: LearnerDB):
 
 def test_migrate_is_idempotent_and_refuses_newer_files(ldb: LearnerDB, tmp_path: Path):
     ldb.ensure()
-    assert migrate(ldb.path) == 1
+    assert migrate(ldb.path) == 2
     assert not list(ldb.path.parent.glob("learner.db.bak-v*"))  # nothing pending: no backup
     conn = sqlite3.connect(ldb.path)
     conn.execute("PRAGMA user_version = 9")

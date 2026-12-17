@@ -365,3 +365,62 @@ def test_prompt_digest_and_name_roots_unchanged_by_this_package():
     digest = hashlib.sha256((ROOT / "services/tutor/tutor/prep/prompts/__init__.py").read_bytes()).hexdigest()
     assert digest.startswith("714c68c6afc39cb7")
     assert '"docs/V13-ARCH.md"' in (ROOT / "scripts" / "check-names.py").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- learner.db migration 0002 (tables only; WP13-3 reads)
+
+MASTERY_TABLES = {"mastery_paths", "mastery_path_sessions", "mastery_interactions", "mastery_events",
+                  "mastery_learning_evidence", "mastery_path_leases", "mastery_topic_meta"}
+
+
+def test_learner_db_migration_0002(tmp_path):
+    from tutor.learner.db import LearnerDB, insert_learner, latest_version, migrate
+
+    folder = tmp_path / "migs"
+    folder.mkdir()
+    src = ROOT / "services/tutor/tutor/learner/migrations"
+    (folder / "0001_init.sql").write_text((src / "0001_init.sql").read_text(encoding="utf-8"), encoding="utf-8")
+    old = LearnerDB(tmp_path / "learner.db", folder)
+    assert old.ensure() == 1  # a v1.0 file with a learner and its evidence
+    with old.connect() as conn:
+        lid = old.default_learner_id()
+        conn.execute("INSERT INTO evidence (id, learner_id, ts, kind, conn, ref) VALUES ('e1', ?, 1, 'check', 'c', 'k')",
+                     (lid,))
+    assert latest_version() == 2 and migrate(old.path) == 2 and migrate(old.path) == 2  # once, then nothing
+    assert (tmp_path / "learner.db.bak-v1").exists()
+
+    db = LearnerDB(old.path)
+    with db.connect() as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert MASTERY_TABLES <= names
+        assert not names & {"mastery_topic_sources", "reading_progress", "reading_activities",
+                            "mastery_schema_migrations"}
+        for t in MASTERY_TABLES:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+            assert "learner_id" in cols, t
+        assert conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0] == 1  # v1.0 data untouched
+
+        other = insert_learner(conn, "妹妹")
+        for pid, who in (("p1", lid), ("p2", other)):
+            conn.execute("INSERT INTO mastery_paths (path_id, learner_id, state_json, revision, created_at, updated_at)"
+                         " VALUES (?, ?, '{}', 0, 1, 1)", (pid, who))
+            conn.execute("INSERT INTO mastery_topic_meta (path_id, learner_id, topic_id, created_at, updated_at)"
+                         " VALUES (?, ?, 'T1', 1, 1)", (pid, who))
+            conn.execute("INSERT INTO mastery_interactions (interaction_id, path_id, learner_id, status, question_json,"
+                         " created_at, updated_at) VALUES (?, ?, ?, 'awaiting_input', '{}', 1, 1)", ("i" + pid, pid, who))
+        meta = conn.execute("SELECT rule_tags_json, emoji FROM mastery_topic_meta WHERE path_id = 'p1'").fetchone()
+        assert tuple(meta) == ("{}", "🧭")
+        # one open question per path; one path per conversation
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO mastery_interactions (interaction_id, path_id, learner_id, status, question_json,"
+                         " created_at, updated_at) VALUES ('ix', 'p1', ?, 'registered', '{}', 1, 1)", (lid,))
+        conn.execute("INSERT INTO mastery_path_sessions VALUES ('p1', ?, 's0123456789ab', 1, 1)", (lid,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO mastery_path_sessions VALUES ('p2', ?, 's0123456789ab', 1, 1)", (other,))
+        with pytest.raises(sqlite3.IntegrityError):  # a path belongs to a learner that exists
+            conn.execute("INSERT INTO mastery_paths (path_id, learner_id, state_json, revision, created_at, updated_at)"
+                         " VALUES ('p3', 'lrnobody', '{}', 0, 1, 1)")
+        # deleting a learner deletes its paths and everything under them, nobody else's
+        conn.execute("DELETE FROM learners WHERE id = ?", (other,))
+        for t in ("mastery_paths", "mastery_topic_meta", "mastery_interactions"):
+            assert [r[0] for r in conn.execute(f"SELECT DISTINCT learner_id FROM {t}")] == [lid], t
