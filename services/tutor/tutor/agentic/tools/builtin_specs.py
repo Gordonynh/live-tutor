@@ -1,7 +1,7 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/tools/builtin_specs.py, DeepTutor 1.6.15. Catalog cut to the tool surface of docs/V13-ARCH.md §3.3
 # (ask_user, read_memory, live-tutor's own tools, mastery tools); upstream's tool named for marking an
-# explanation done is renamed mastery_mark_explained; no aliases.
+# explanation done is renamed mastery_mark_explained; no aliases. V14 (WP14-3b): practice_questions added.
 """Import-cheap catalog of the agent loop's built-in tools.
 
 The runtime registry needs to know which names exist at process boot, but it
@@ -61,6 +61,8 @@ BUILTIN_TOOL_SPECS: tuple[BuiltinToolSpec, ...] = (
     BuiltinToolSpec("library_questions", "tutor.agentic.tools.library_questions:LibraryQuestionsTool"),
     BuiltinToolSpec("start_lesson", "tutor.agentic.tools.start_lesson:StartLessonTool"),
     BuiltinToolSpec("check_question", "tutor.agentic.tools.check_question:CheckQuestionTool"),
+    # v1.4 (docs/V14-ARCH.md §3.3, §5.2): a practice set in the chat (terminal).
+    BuiltinToolSpec("practice_questions", "tutor.agentic.tools.practice_questions:PracticeQuestionsTool"),
     *_specs(
         "tutor.agentic.tools.mastery_nav",
         (

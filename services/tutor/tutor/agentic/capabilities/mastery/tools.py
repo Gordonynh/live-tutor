@@ -5,6 +5,8 @@
 # through the session-store seam; no materials, rag or read_source in tool texts; name-table renames
 # (mastery_mark_explained, notion, remark). V13-FIX2: a shuffled choice card's order (as the learner sees it) goes
 # into mastery_quiz's tool result and mastery_grade's result (``_card_order``), so the tutor names the learner's labels.
+# V14 (WP14-3b): mastery_quiz takes an optional library_question_id; the stem, options and answer then come from the
+# library (generated: gen_keys; imported: a choice letter or a value), never from the model (docs/V14-ARCH.md §5.3).
 """Mastery Path tools — the seam between the chat-loop tutor and the pure
 mastery engine (:mod:`tutor.agentic.learning`).
 
@@ -1097,6 +1099,32 @@ class MasteryMarkExplainedTool(BaseTool):
         )
 
 
+_LIBRARY_DIFFICULTY = {1: "easy", 2: "medium", 3: "hard"}
+
+
+def _library_question_key(raw_id: Any) -> Any:
+    """V14 (§5.3): the library question ``raw_id`` with its server-side answer (``library_questions.question_key``),
+    or None (no such question, no library bound to the turn, no gradable answer)."""
+    if isinstance(raw_id, bool):
+        return None
+    try:
+        qid = int(raw_id)
+    except (TypeError, ValueError):
+        return None
+    from tutor.agentic.tools.library_questions import question_key
+    from tutor.agentic.tools.start_lesson import current_env
+
+    env = current_env()
+    library = getattr(getattr(env, "deps", None), "library", None) if env is not None else None
+    if library is None:
+        return None
+    try:
+        return question_key(library, qid)
+    except Exception as exc:  # noqa: BLE001 - an unreadable question is "cannot be posed"
+        logger.info("mastery_quiz: library question %s not read (%s)", qid, type(exc).__name__)
+        return None
+
+
 class MasteryQuizTool(BaseTool):
     """Register an objective-type question; the engine holds the answer."""
 
@@ -1240,6 +1268,18 @@ class MasteryQuizTool(BaseTool):
         )
         definition.parameters.extend(
             [
+                # V14 (§5.3): top level only, never a group leaf (leaf_parameters is read above).
+                ToolParameter(
+                    name="library_question_id",
+                    type="integer",
+                    required=False,
+                    description=(
+                        "Pose a question of the library instead of writing one: the id of a library_questions "
+                        "hit marked keyed. The system takes the stem, options and answer from the library; pass "
+                        "only knowledge_point_id (and difficulty) with it, never question or expected_answer. "
+                        "If the library has no gradable answer the call fails: then write the question yourself."
+                    ),
+                ),
                 ToolParameter(
                     name="questions",
                     type="array",
@@ -1309,6 +1349,7 @@ class MasteryQuizTool(BaseTool):
                 "questions",
                 "replace_question_id",
                 "replacement_request",
+                "library_question_id",
             }
             if (
                 not isinstance(resume_id, str)
@@ -1337,6 +1378,11 @@ class MasteryQuizTool(BaseTool):
                     success=False,
                 )
         raw_questions = kwargs.get("questions")
+        if raw_questions is not None and kwargs.get("library_question_id") is not None:
+            return ToolResult(
+                content="library_question_id poses one library question; do not combine it with questions.",
+                success=False,
+            )
         if pending_action == "resume":
             pending, echoed_options = None, False
         elif raw_questions is None:
@@ -1427,6 +1473,10 @@ class MasteryQuizTool(BaseTool):
                 objective, _, _ = find_knowledge_point(progress, leaf.knowledge_point_id)
                 leaf_card["objective"]["name"] = objective.name if objective else ""
                 leaf_card["attempt"] = attempt_number(progress, leaf.knowledge_point_id)
+        library_id = kwargs.get("library_question_id")
+        if created and library_id is not None and not pending.questions:
+            # V14 (§5.3): the card names its library question (WP14-2's answered_by reads it).
+            card["library_question_id"] = int(library_id)
         # The card is now the learner's to answer, which is the same commit the
         # old pause hook made before parking the turn.
         await asyncio.to_thread(
@@ -1554,25 +1604,53 @@ class MasteryQuizTool(BaseTool):
 
     async def _build_question(self, kwargs, progress):
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
-        question = str(kwargs.get("question") or "").strip()
-        expected = str(kwargs.get("expected_answer") or "").strip()
+        library_key = None
+        if kwargs.get("library_question_id") is not None:
+            # V14 (§5.3): the library's question and answer; whatever the model wrote for them is ignored.
+            if not kp_id:
+                return ToolResult(
+                    content="mastery_quiz with library_question_id needs knowledge_point_id.",
+                    success=False,
+                )
+            library_key = await asyncio.to_thread(_library_question_key, kwargs.get("library_question_id"))
+            if library_key is None:
+                return ToolResult(
+                    content=(
+                        "This library question cannot be posed: it does not exist or the library holds no answer "
+                        "the system can grade. Write the question yourself (question and expected_answer)."
+                    ),
+                    success=False,
+                )
+            question = library_key.prompt
+            expected = library_key.answer
+            raw_type, raw_options = library_key.question_type, library_key.options or None
+        else:
+            question = str(kwargs.get("question") or "").strip()
+            expected = str(kwargs.get("expected_answer") or "").strip()
+            raw_type, raw_options = kwargs.get("question_type"), kwargs.get("options")
         if not kp_id or not question or not expected:
             return ToolResult(
                 content="mastery_quiz needs knowledge_point_id, question, and expected_answer.",
                 success=False,
             )
         try:
-            q_type, options, expected = _normalize_quiz_contract(
-                kwargs.get("question_type"), kwargs.get("options"), expected
-            )
+            q_type, options, expected = _normalize_quiz_contract(raw_type, raw_options, expected)
         except ValueError as exc:
+            if library_key is not None:
+                logger.info("mastery_quiz: library question %s unusable (%s)", library_key.question_id,
+                            type(exc).__name__)
+                return ToolResult(
+                    content="This library question cannot be posed as a card. Write the question yourself.",
+                    success=False,
+                )
             return ToolResult(content=str(exc), success=False)
 
         question, echoed_options = strip_echoed_options(
             question, {option["label"]: option["body"] for option in options}
         )
 
-        if q_type == "choice":
+        true_false = library_key is not None and [o["body"] for o in options] == ["对", "错"]
+        if q_type == "choice" and not true_false:  # 对 / 错 keep their order
             options, expected = _shuffle_choice_options(options, expected, random.Random())
 
         scope = _review_scope_refusal(kwargs, progress, kp_id)
@@ -1592,14 +1670,21 @@ class MasteryQuizTool(BaseTool):
             question_type=q_type,
             expected_answer=expected,
             options=options,
-            explanation=str(kwargs.get("explanation") or "").strip()[:2000],
-            difficulty=_normalize_difficulty(kwargs.get("difficulty")),
-            verify=str(kwargs.get("verify") or "").strip()[:500],
+            explanation=(library_key.explanation if library_key is not None
+                         else str(kwargs.get("explanation") or "")).strip()[:2000],
+            difficulty=_normalize_difficulty(kwargs.get("difficulty"))
+            or (_LIBRARY_DIFFICULTY.get(library_key.difficulty, "") if library_key is not None else ""),
+            verify=(library_key.verify if library_key is not None else str(kwargs.get("verify") or "")).strip()[:500],
         )
         # live-tutor (§6.3): check the answer key against the tutor's ``verify`` equation.
         from tutor.agentic.learning.grading import verify_question
 
         check = verify_question(pending)
+        if check == "bad" and library_key is not None:
+            return ToolResult(
+                content="This library question's answer failed its check and was NOT posed. Write the question yourself.",
+                success=False,
+            )
         if check == "bad":
             return ToolResult(
                 content=(

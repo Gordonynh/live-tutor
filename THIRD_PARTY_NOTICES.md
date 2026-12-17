@@ -390,6 +390,17 @@ live-tutor's components after looking at DeepTutor's learning pages and copy no 
 
 `services/tutor/tests/agentic/question/conftest.py` and `test_v14_pipeline_acceptance.py` are written for this repository.
 
+### WP14-3b Chat practice tool and guided learning (v1.4)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/agentic/prompts/zh/agentic_chat.v2.yaml` | `deeptutor/agents/chat/prompts/zh/agentic_chat.yaml` | As agentic_chat.v1.yaml, plus when and how to use practice_questions (one rule). |
+| `services/tutor/tutor/agentic/prompts/zh/mastery_loop.v3.yaml` | `deeptutor/capabilities/mastery/prompts/zh/mastery_loop.yaml` | As mastery_loop.v2.yaml, plus posing a library question with mastery_quiz library_question_id (one rule). |
+
+`tools/builtin_specs.py` (one catalog entry) and `capabilities/mastery/tools.py` (`mastery_quiz` takes
+`library_question_id`) keep their rows above; their headers name the v1.4 change. `tools/practice_questions.py`,
+`tools/library_questions.py` and `tests/agentic/test_practice_tool.py` are written for this repository.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
