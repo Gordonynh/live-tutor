@@ -583,8 +583,10 @@ def build_pic_router(prefs_file: Path, hub: Any, folder_of: Callable[[str], Path
         log.info("pictures switched %s", "on" if prefs.on else "off")
         return pic_settings(hub, prefs, env)
 
-    @router.get("/lessons/{lesson_id}/pics/{name}")
-    async def lesson_pic(lesson_id: str, name: str) -> Response:
+    @router.get("/lessons/{lesson_id}/pics/{name}", response_class=Response)
+    # no return annotation: under future annotations it is the string "Response", which FastAPI cannot resolve
+    # from this function-local import and app.openapi() failed; response_class says the same thing
+    async def lesson_pic(lesson_id: str, name: str):  # type: ignore[no-untyped-def]
         folder = folder_of(lesson_id)
         path = folder / PIC_DIR / name if folder is not None and PIC_NAME.fullmatch(name) else None
         if path is None or not path.is_file():
