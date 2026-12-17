@@ -1,6 +1,7 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/agents/loop/agent_loop.py, DeepTutor 1.6.15. Knowledge-base seed, the TypeScript engine switch,
-# request-cache fingerprints, image dedupe on replay, session-id threading and the local-endpoint hint removed.
+# request-cache fingerprints, image dedupe on replay, session-id threading and the local-endpoint hint removed;
+# a `tool_args_started` progress event when a round's tool calls begin to stream (V13-EVAL2).
 """Single-loop chat agent.
 
 One chat turn = ONE agent loop over a single growing conversation:
@@ -702,6 +703,7 @@ class AgentLoop:
             call_started_at = monotonic()
             last_reasoning_progress_at = call_started_at
             action_started = False
+            tool_args_signalled = False  # live-tutor V13-EVAL2: one "tool calls started" progress per round
             finish_reason = ""
             reasoning_progress_task: asyncio.Task[None] | None = None
             think_filter = InlineThinkFilter()
@@ -925,6 +927,17 @@ class AgentLoop:
                             await _emit_segments(think_filter.feed(visible_content))
 
                     for tc_delta in getattr(delta, "tool_calls", None) or []:
+                        if not tool_args_signalled and not defer_visible_output:
+                            # live-tutor V13-EVAL2: the round's text is complete once its tool calls start; the
+                            # consumer releases a paragraph still waiting for a blank line instead of holding it
+                            # until the (long) tool arguments have streamed
+                            tool_args_signalled = True
+                            await self.stream.progress(
+                                "",
+                                source=self.source,
+                                stage=stage,
+                                metadata=merge_trace_metadata(trace_meta, {"trace_kind": "tool_args_started"}),
+                            )
                         fed_chars = tool_acc.feed(tc_delta)
                         tool_call_chars += fed_chars
                         output_chars += fed_chars

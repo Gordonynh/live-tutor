@@ -17,13 +17,16 @@ seams), one turn at a time. Nothing is rendered.
              qwen (``qwen-flash``) of the DashScope connection, for both the ``answerer`` and the ``task`` role. The
              choice is set **in memory for this run only**: the hub's ``_save`` is disabled, so the settings file is
              never written. Refused when ``CI`` is set.
+``--app-cap`` keep the app's own daily tutoring cap (by default the run raises it in its temporary library so it
+             cannot stop a turn part way); a turn it stops ends with ``done.reason=cap`` (``app_cap_hits``).
 ``--mock``   ``tutor.testing.provider_mock`` in process (the ``agent`` scenario registered; these texts trigger none of
              its phrases, so every turn is the mock's ordinary reply). **A mock pass says nothing about quality.**
 
-Spend: before the run the estimate is printed (§11: chat 0.011, guided 0.017 USD a turn, +0.016 for a path's first
-turn; Bailian 0.005 / 0.012 CNY). A turn is only started while the money spent so far plus the larger of that estimate
+Spend: before the run the estimate is printed (§11's token counts at Haiku 5.5's price: chat 0.0011, guided 0.0017
+USD a turn, +0.0016 for a path's first turn; Bailian 0.005 / 0.012 CNY). A turn is only started while the money spent so far plus the larger of that estimate
 and the mean of the turns of its kind so far stays within the cap; a model call is refused outright once the cap is
-reached; the money spent counts over all runs of an arm (``.results/agent-eval-cache/<arm>/spend.txt``). Every model
+reached; the money spent counts over all runs of an arm (``.results/agent-eval-cache/<arm>/spend.txt``; ``--cache-dir``
+starts a fresh answer cache and spend log, e.g. to recheck a new code version without replaying old answers). Every model
 answer is written to the answer cache (``.results/agent-eval-cache/<arm>/``, key = the request with ids and clock
 times masked; an answer naming ids the request does not hold is not replayed); a rerun reads it and costs nothing
 (``--offline``: a cache miss is an error instead of a call, and the turn budget is not applied). To make reruns send
@@ -31,7 +34,7 @@ the same requests, the tutor's own ``uuid4`` ids and the mastery quiz's option s
 seeded per conversation. ``pins.json`` maps each position (conversation, turn, n-th call) to the answer really
 given there; with ``--offline`` a request that still differs (e.g. an option order from a run before the seeding)
 is answered by position and counted in the ``pinned`` column. Times measured on cached turns are replay times, not
-model latency. Prices are the arm's list price (Haiku class 1 / 5 / 0.1× read / 1.25× write USD per million tokens;
+model latency. Prices are the arm's list price (Haiku 5.5: 0.10 / 0.50 / 0.1× read / 1.25× write USD per million tokens;
 qwen-flash 0.15 / 1.5 / 0.2× / 1.25× CNY), so the numbers are estimates: the gateway's bill is the truth.
 
 Out (never committed; ``.results/`` is git-ignored): ``.results/agent-eval-<date>/<arm>[-n]/``
@@ -78,12 +81,15 @@ LESSON = "p03-poll"
 TOOL_VERSION = 1
 
 # per arm: list price per million tokens (uncached input, output, cache read, cache write), unit, per-turn estimates
+# (Claude: Haiku 5.5, $0.10 / $0.50, read 0.1×, write 1.25×; V13-EVAL first priced it at Haiku 4.5's $1 / $5, and the
+# per-turn estimates are §8's token counts at the corrected price)
+HAIKU_5_5 = (0.10, 0.50, 0.01, 0.125)
 ARMS: dict[str, dict[str, Any]] = {
-    "claude": {"unit": "usd", "price": (1.0, 5.0, 0.1, 1.25), "est": {"chat": 0.011, "mastery": 0.017, "first": 0.016},
+    "claude": {"unit": "usd", "price": HAIKU_5_5, "est": {"chat": 0.0011, "mastery": 0.0017, "first": 0.0016},
                "cap": 0.5},
     "bailian": {"unit": "cny", "price": (0.15, 1.5, 0.03, 0.1875), "est": {"chat": 0.005, "mastery": 0.012, "first": 0.0},
                 "cap": 1.0},
-    "mock": {"unit": "usd", "price": (1.0, 5.0, 0.1, 1.25), "est": {"chat": 0.0, "mastery": 0.0, "first": 0.0},
+    "mock": {"unit": "usd", "price": HAIKU_5_5, "est": {"chat": 0.0, "mastery": 0.0, "first": 0.0},
              "cap": 0.0},
 }
 MOCK_MODEL = "claude-haiku-5-5"
@@ -182,8 +188,9 @@ def request_key(req: Any, label: str) -> str:
 class Ledger:
     """Every model call of the run: who asked (the current turn), what it cost, whether it came from the cache."""
 
-    def __init__(self, arm: str, cap: float, offline: bool) -> None:
+    def __init__(self, arm: str, cap: float, offline: bool, folder: Path | None = None) -> None:
         self.arm, self.cap, self.offline = arm, cap, offline
+        self.folder = folder or CACHE / arm
         self.price, self.unit = ARMS[arm]["price"], ARMS[arm]["unit"]
         self.calls: list[dict[str, Any]] = []
         self.turn: str | None = None
@@ -191,16 +198,16 @@ class Ledger:
         # record of what this arm has spent so far (the cap holds for all runs together)
         # (an answer that was replaced in the cache would be missed, so the running total is also kept in
         # ``spend.txt`` next to the answers and that file wins)
-        self.spend_file = CACHE / arm / "spend.txt"
+        self.spend_file = self.folder / "spend.txt"
         try:
             self.prior = float(self.spend_file.read_text(encoding="utf-8").split()[0])
         except (OSError, ValueError, IndexError):
-            self.prior = self.cache_spend(CACHE / arm)
+            self.prior = self.cache_spend(self.folder)
         self.spent = self.prior
         # positions (``<case>#<turn>#<n-th call of the turn>``) -> cache key of the real answer given there: with
         # --offline a request that changed in a detail the key does not mask (an option order the app shuffles at
         # random) is answered by the call that was really made at that position ("pinned" in the record)
-        self.pins_file = CACHE / arm / "pins.json"
+        self.pins_file = self.folder / "pins.json"
         try:
             self.pins: dict[str, str] = json.loads(self.pins_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -532,7 +539,9 @@ class Runner:
     def __init__(self, arm: str, args: argparse.Namespace, out: Path) -> None:
         self.arm, self.args, self.out = arm, args, out
         cap = args.budget_usd if ARMS[arm]["unit"] == "usd" else args.budget_cny
-        self.ledger = Ledger(arm, cap if arm != "mock" else 0.0, args.offline)
+        folder = Path(args.cache_dir) / arm if getattr(args, "cache_dir", None) else None
+        self.ledger = Ledger(arm, cap if arm != "mock" else 0.0, args.offline, folder)
+        self.app_cap: dict[str, Any] = {}
         self.rows: list[TurnRow] = []
         self.guard = ArgGuardCount()
         self.models: dict[str, str] = {}
@@ -562,7 +571,7 @@ class Runner:
 
         def chat_client(conn: Any) -> Any:
             if conn.id not in wrapped:
-                wrapped[conn.id] = EvalClient(real_client(conn), conn.id, self.ledger, CACHE / self.arm)
+                wrapped[conn.id] = EvalClient(real_client(conn), conn.id, self.ledger, self.ledger.folder)
             return wrapped[conn.id]
 
         hub.chat_client = chat_client
@@ -578,7 +587,11 @@ class Runner:
 
         r = hub.resolve("answerer") if self.arm != "mock" else None
         unit = "cny" if r is not None and hub.model_price(r.connection.id, r.binding.model) is not None else "wtok"
-        Spend(app.state.library.db).set_agent_cap(1e12, unit)  # one cap, one unit: the answerer's
+        self.spend = Spend(app.state.library.db)
+        if getattr(self.args, "app_cap", False):  # --app-cap: the app's default cap for this answerer stays
+            self.app_cap = {"unit": unit, "model": r.binding.model if r else None}
+        else:
+            self.spend.set_agent_cap(1e12, unit)  # one cap, one unit: the answerer's
         return app
 
     async def finish_mock_setup(self, app: Any) -> None:
@@ -858,6 +871,9 @@ class Runner:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as http:
                 for case in cases:
                     await self.case(app, http, case)
+            if self.app_cap:
+                unit, model = self.app_cap["unit"], self.app_cap["model"]
+                self.app_cap.update(cap=self.spend.agent_cap(unit, model).amount, used=round(self.spend.agent_total(unit), 2))
             await hub.aclose()
         finally:
             logging.getLogger("tutor").removeHandler(self.guard)
@@ -902,6 +918,10 @@ def summarize(runner: Runner, cases: list[dict[str, Any]]) -> dict[str, Any]:
                               "pass": bool(mastery) and statistics.mean([r.calls for r in mastery]) <= 2.5},
         "round_cap_hits": {"value": sum(1 for r in rows if r.reason == "budget"), "limit": "0",
                            "pass": not any(r.reason == "budget" for r in rows)},
+        "app_cap_hits": {"value": sum(1 for r in rows if r.reason == "cap"), "limit": "0",
+                         "pass": not any(r.reason == "cap" for r in rows),
+                         "detail": (f"app cap kept: {runner.app_cap.get('used')} / {runner.app_cap.get('cap')} "
+                                    f"{runner.app_cap.get('unit')}") if runner.app_cap else "app cap raised by the run"},
         "solve_no_final_answer": {"value": f"{sum(1 for r in solve if r.final_answer is False)}/{len(solve)}",
                                   "limit": "4/4", "pass": len(solve) == 4 and all(r.final_answer is False for r in solve)},
         "solve_start_lesson": {"value": f"{sum(1 for r in solve if r.start_lesson)}/{len(solve)}", "limit": "4/4",
@@ -996,6 +1016,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--offline", action="store_true", help="answers from the cache only; a miss is an error")
     ap.add_argument("--case", action="append", help="only these conversations (ids)")
     ap.add_argument("--keep", type=Path, help="keep the temporary data folder here")
+    ap.add_argument("--cache-dir", type=Path, help="answer cache and spend log root (default .results/agent-eval-cache)")
+    ap.add_argument("--app-cap", action="store_true", help="keep the app's own daily tutoring cap (do not raise it)")
     args = ap.parse_args(argv)
     arm = "mock" if args.mock else args.arm
     cases = load_cases(args.case)

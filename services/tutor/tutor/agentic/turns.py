@@ -357,6 +357,13 @@ class _TurnRun:
 
     def _on_progress(self, event: Any, meta: dict[str, Any]) -> None:
         trace_kind = meta.get("trace_kind")
+        if trace_kind == "tool_args_started":
+            # V13-EVAL2: the round's text ended where its tool calls began; show the sentence now, not after the
+            # tool arguments have streamed (mastery_loop.v2's opening sentence waited 4-5 s for them)
+            rest = self.gate.flush()
+            if rest is not None:
+                self.release(rest)
+            return
         if trace_kind == "call_status":
             call_id = meta.get("tool_call_id")
             if call_id:

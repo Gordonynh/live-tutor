@@ -306,6 +306,17 @@ def _unfence(text: str) -> str:
     return re.sub(r"(?<!\\)\$", " ", text)
 
 
+# V13-EVAL2: 「$x=\pm1$」 states both roots, but the answerer's test reads neither 1 nor -1 in it
+_PLUS_MINUS = re.compile(r"(?:\\pm|\\mp|±|∓)\s*(?=[0-9.\\{(])")
+
+
+def _polarity_readings(text: str) -> list[str]:
+    """``text`` with each ± / ∓ read as + and as −: ``x=\\pm1`` → ``x=+1``, ``x=-1`` (none when it has no ±)."""
+    if not _PLUS_MINUS.search(text):
+        return []
+    return [_PLUS_MINUS.sub("+", text), _PLUS_MINUS.sub("-", text)]
+
+
 def _scalar(poll: Any) -> bool:
     key = getattr(poll, "key", None)
     return key is not None and key.expect.kind not in ("set", "interval", "points")
@@ -472,18 +483,21 @@ class LeakGuard:
                 return True
         return False
 
+    def _leaks(self, paragraph: str, test: Any, polls: list[tuple[Any, Any]], functions: set[str]) -> bool:
+        # V13-FIX2: the answerer's test reads ``$-1$`` as one token and misses it; the agent writes math in $…$
+        bare = _unfence(paragraph)
+        lines = [ln for ln in bare.splitlines() if ln.strip()]
+        if not (any(test(ln) for ln in lines) or test(bare)):
+            return False
+        return self.states_answer(paragraph, polls, functions)  # the blunt test fired: stated as the answer?
+
     def check(self, paragraph: str, session: dict[str, Any]) -> str:
         state = self.state(session)
         if state is None:
             return paragraph
         test, polls, functions = state
-        # V13-FIX2: the answerer's test reads ``$-1$`` as one token and misses it; the agent writes math in $…$
-        bare = _unfence(paragraph)
-        lines = [ln for ln in bare.splitlines() if ln.strip()]
         try:
-            leaked = any(test(ln) for ln in lines) or test(bare)
-            if leaked:  # the blunt test fired: does a clause state the value as the answer?
-                leaked = self.states_answer(paragraph, polls, functions)
+            leaked = any(self._leaks(text, test, polls, functions) for text in [paragraph, *_polarity_readings(paragraph)])
         except Exception as exc:  # noqa: BLE001 - when the test cannot run, the paragraph is withheld
             log.info("leak guard failed (%s)", type(exc).__name__)
             leaked = True

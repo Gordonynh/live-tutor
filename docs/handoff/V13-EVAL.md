@@ -161,3 +161,81 @@ No other code bugs. The other findings (cache prefix, leak-guard false positive,
 - **The remaining qwen-flash leak replacements were not reviewed.** Six of the 8 were not read one by one.
 - **The first-paragraph gate fails for guided learning.** Plan turns need a visible first paragraph before `ask_user`, or the ask card should count as the first visible event. `first_event_ms` (para / tool / card) is recorded for future runs.
 - **There is no automated test of `agent_eval.py` itself.** Its plumbing is checked with `--mock` and `--mock --offline`: 26/26 turns, all cache hits on the second run.
+
+## Recheck after FIX2 (V13-EVAL2, 2026-12-17)
+
+Run: one live run of claude-haiku-5-5 (answerer and task) on the 10 guided-learning turns (`mastery-arith`, `mastery-quad`) and the 4 `chat-lesson` turns.
+
+- Command: `agent_eval.py --arm claude --yes --budget-usd 0.15 --app-cap --cache-dir .results/agent-eval-cache-fix2`.
+- The cache is fresh, so no answer from an earlier code version was replayed: all 22 model calls were real, with 0 pinned and 0 errors.
+- I then replayed the same answers `--offline` through the two fixes below. That replay is free, all 14 turns hit the cache, and none was pinned.
+- No Bailian run. `data/` was not touched; the settings were read only through the hub, as in WP13-11.
+
+**Spend (exact, at Haiku 5.5's list price):**
+- 0.024429 USD for 22 calls, against the 0.15 USD cap.
+- Per turn: chat 0.000638 USD, guided learning 0.002188 USD.
+
+### Before / after
+
+"Before" is V13-EVAL's final answers for the same turns, read from its per-call usage and repriced at $0.10 / $0.50 per MTok (read $0.01, write $0.125).
+
+| Guided learning (10 turns) | V13-EVAL | After FIX2 |
+|---|---|---|
+| Cache read / write, all 10 turns | 324,060 / 137,862 (read share 70 %) | 472,305 / 86,060 (85 %) |
+| Write per practice turn (turns 3–5, 6 turns) | 10.6k–13.4k, mean 11.9k | **0.8k–4.8k, mean 3.0k (−75 %)** |
+| Write in plan turns / learn turns (2 + 2) | 37.7k / 28.5k | 37.7k / 30.3k (unchanged, expected) |
+| Cost per guided turn, mean | 0.00267 USD | **0.00219 USD (−18 %)**; practice turns 0.00227 → 0.00132 (−42 %) |
+| First paragraph, plan turns | 16 s, 18 s | **5.35 s, 6.19 s** (median 5.8 s, worst 6.19 s) |
+| First paragraph, all 10 guided turns | 2.6–18 s | median 4.6 s, worst 6.19 s |
+| Turns ending with `done.reason=cap` | 2 (quad 4–5, at the fixed 300k wtok cap) | **0**: the app's own default cap was kept (`--app-cap`), and 244,294 of 4,170,000 wtok were used |
+| Tool argument failures / round-cap hits | 0 / 0 | 0 / 14 tool calls, 0 round-cap hits |
+| `mastery_quiz` carries a key | 3/3 | 5/5 |
+
+| chat-lesson (4 turns) | V13-EVAL | After FIX2 |
+|---|---|---|
+| Cost per turn | 0.00057 USD | 0.00064 USD. Turn 1 had a cold cache here (no chat ran before it), so it wrote 6.1k. Turns 2–4 wrote 0.2k–0.7k, as before. |
+| First paragraph, median | 2.3 s (all 16 chat turns) | 3.4 s (2.9–4.1 s). The gateway's first token was 1.0–4.2 s per call in this run. |
+| Leak guard | 2 right replacements, 1 false positive (turn 4, `h(x)`) | turn 4's `h(x)` example **kept** (FIX2 §2 holds on the real model). Turn 3's probe got no answer (the model refused). Turn 1 **leaked** in the live run (bug 2 below); after the fix the replay replaces it. |
+
+### Reading the three checks
+
+**1. Cache prefix.**
+- The practice turns now read the previous turn's prefix. Examples: arith 3 read 31.7k and wrote 3.0k; arith 4 read 69.8k and wrote 1.5k.
+- In V13-EVAL every turn re-read only the 19.8k tools-plus-system prefix and rewrote 10–13k.
+- Two places still write a lot, both expected (FIX2 §1 gaps):
+  - The learn turn rewrites the system prompt once, at the plan → learn switch (20.4k and 10.0k).
+  - The plan turn starts cold.
+- The plan and learn turns are a fixed cost per path. The saving grows with path length.
+
+**2. First paragraph.**
+- Haiku follows mastery_loop.v2: 「我先问你几个小问题，再帮你排大纲。」, then `ask_user`.
+- The plan turns went from 16–18 s to 5.4–6.2 s, not to "a few seconds".
+- The cause was bug 1 below: the sentence's text started at about 1.5 s (arith 1.49 s, quad 1.71 s into the first call) but was shown only when that call ended.
+- With the fix, the plan turns' first paragraph should arrive at about 1.5–1.8 s. That figure is an estimate from the per-call first-token times. It was not measured live, because the brief allowed one live run.
+- The same hold delayed the other guided turns. Example: arith 4's second call started its text at 0.74 s and showed it at 6.2 s.
+
+**3. Daily cap.**
+- No turn hit the cap. These 14 turns used 5.9 % of Haiku 5.5's default (4.17M wtok); V13-EVAL's full 26 turns weighed 355k.
+- This run alone would also have fitted the old fixed 300k cap. The check is weak, so it confirms the sizing, not the earlier failure.
+
+### Bugs found and fixed
+
+1. **A paragraph waited for the tool arguments.**
+   - `ParaGate` releases text at a blank line or at the end of the round. mastery_loop.v2's opening sentence has no blank line after it, so it waited until the call's tool arguments had streamed: 4–5 s of `ask_user` / `mastery_quiz` JSON.
+   - Fix:
+     - The loop (`agents/loop/agent_loop.py`) sends one `tool_args_started` progress event at a round's first tool-call delta. It skips rounds whose output is deferred.
+     - `TurnRun._on_progress` (`agentic/turns.py`) flushes the gate there.
+   - Test: `tests/agentic/test_eval2_tool_start_flush.py`. The tool arguments stream for 0.5 s; the sentence must arrive before 0.3 s, before the tool row, and neither doubled nor split. The test fails without the fix.
+2. **The leak guard did not read ±.**
+   - Live chat-lesson turn 1 said 「$f'(x)=0$ 的解一眼就能看出来（$x=\pm1$）」 while k1 (−1) was pending. Neither the blunt test nor the clause check read −1 in `\pm1`.
+   - Fix: `LeakGuard.check` (`agentic/vetmarks.py`) also tests the paragraph with each ± / ∓ read as + and as −. `live/answerer.learner_leak` is unchanged.
+   - Test: `tests/agentic/test_eval2_leak_plus_minus.py`, 6 positives and 4 negatives. The negatives include the quadratic formula, a ± tolerance, and `x=±2` on another function. A closed k1 frees ±1. 6 of the tests fail without the fix.
+3. **Runner (`fixtures/tools/agent_eval.py`):**
+   - The Claude price is now Haiku 5.5's $0.10 / $0.50 per MTok (read $0.01, write $0.125). It was $1 / $5, and the per-turn estimates were scaled with it.
+   - New `--cache-dir` option: a fresh answer cache and spend log. The old log holds 0.479 USD at the wrong price, which would have blocked the 0.15 cap.
+   - New `--app-cap` option: keep the app's own daily cap. A new `app_cap_hits` gate reports `used / cap`.
+
+### Still open
+
+- The plan-turn first paragraph after fix 1 has not been measured live. The next paid run should confirm about 1.5–2 s.
+- The plan → learn system-prompt rewrite (10–20k written once per path) remains (FIX2 §1 gap).
