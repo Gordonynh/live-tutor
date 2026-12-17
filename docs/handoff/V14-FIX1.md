@@ -9,10 +9,10 @@ Date: 2026-12-17. Not pushed.
 |---|---|---|---|
 | 1 | The key guard replaced 7 method hints out of 10 follow-up replacements | Before its tests, `keyguard.readable` reads a paragraph as the student does. Line-start list markers (「1.」「（2）」「③」) and 「第 n 步 / 题」 are dropped. 「选一个」 means "pick one". A numeric subscript in `$…$` (`a_3`) is an index. A lower-case `a`–`d` inside `$…$` is a symbol (choice keys only). A run of option letters (「A、B、C、D」「A 到 D」) names the options, not the answer. New: a run that is exactly the other options, ruled out in its clause (「排除 A、C、D」), leaks. | `agentic/keyguard.py` |
 | 2 | Explore sometimes took 3 calls | The explore rounds are now a strict cap. The last round gets `protocol.last_round` (finish now, no tools). Once the rounds are spent there is no forced-finish call (upstream adds 1–2), and the trace keeps every tool result. Flag: `pipeline.STRICT_EXPLORE_CAP`. | `agents/question/pipeline.py` |
-| 3 | 「如图」 with no figure | Prompt rule (`question_pipeline.v2.yaml`: quiz step, mimic note, repair rule). New issue `figure_missing` in `practice_keys.check` (stem or option says 如图 / 下图 / 图中 / 图 n; 图像 / 图象 / 图形 / 图表 do not count). It goes through the existing path: one repair, then dropped. | `agentic/practice_keys.py`, `prompts/zh/question_pipeline.v2.yaml` |
+| 3 | 「如图」 with no figure | Prompt rule (`question_pipeline.v2.yaml`: quiz step, mimic remark, repair rule). New issue `figure_missing` in `practice_keys.check` (stem or option says 如图 / 下图 / 图中 / 图 n; 图像 / 图象 / 图形 / 图表 do not count). It goes through the existing path: one repair, then dropped. | `agentic/practice_keys.py`, `prompts/zh/question_pipeline.v2.yaml` |
 | 4 | A true identity unrelated to the key earned ✓ | `practice_keys.references_key`: the key is found in `verify` (its text, or each of its numbers spelled as an integer, fraction or decimal). Every occurrence moves by a shift, a different shift per number. If the equation still holds, or the key is not in it, the state is `open` (no 「答案已核对」). An unreadable moved equation counts as depending on the key. WP14-6's "computes another option → bad" rule still wins. | `agentic/practice_keys.py` |
 | 5 | `mimic_message_id` unused (0/2) | Root cause: the model never sees message ids. Now `mimic_message_id: 0` means the student's current message (or, as with `start_lesson`, their latest message that reads as a problem); the text is still read from the store. The tool description says ALWAYS pass it and never retell the problem in `topic`. Chat prompt `agentic_chat.v3.yaml` adds one explicit rule. Tools stay in the same order; only description text changed. | `tools/practice_questions.py`, `prompts/zh/agentic_chat.v3.yaml` |
-| 6 | Stale caps | V14-ARCH §8.3: the explore row says rounds = calls; the worst case is recomputed (19 calls at the batch cap, about 52k output tokens, about 0.03 USD; the old text said 29 / 44k / 0.022). §15 has a FIX1 note. | `docs/V14-ARCH.md` |
+| 6 | Stale caps | V14-ARCH §8.3: the explore row says rounds = calls; the worst case is recomputed (19 calls at the batch cap, about 52k output tokens, about 0.03 USD; the old text said 29 / 44k / 0.022). §15 has a FIX1 remark. | `docs/V14-ARCH.md` |
 
 Prompt versions follow the earlier bumps: the new files are `question_pipeline.v2.yaml` and `agentic_chat.v3.yaml`; v1 and v2 are not touched (the manager loads the highest version). `prep/prompts/__init__.py` is untouched. THIRD_PARTY_NOTICES has a `V14-FIX1` subsection for the two adapted packs.
 
@@ -71,7 +71,7 @@ cache. **Spent 0.0450 USD** at list price (0.10 / 0.50 / 0.01 / 0.125 per MTok),
 | Cost of a 5-question topic set | max 0.0070 | max 0.0057 |
 | First card, median | 10.9 s | 12.0 s |
 
-Notes:
+Remarks:
 - t-deriv-mono shows 10 calls in `batches.csv`. Its tenth call is not the pipeline: it is the learner-memory consolidation (`learner/consolidate.py`, `MAX_OUTPUT = 800`, answered `{"ops": []}`). The runner files it under that set's turn as `other`, and it was there in run 2 too. That makes the runner's `calls_per_set` gate show "5 over".
 - The runner's `value_key_readable` gate (10/13) and `resolve_disagree` (1/24) were not targets here. The texts are local for review.
 
