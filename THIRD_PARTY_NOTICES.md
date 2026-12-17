@@ -89,6 +89,144 @@ above, which now say so.
 |---|---|---|
 | `services/tutor/tutor/learner/migrations/0002_mastery.sql` | `deeptutor/learning/storage.py` | the `mastery_*` table definitions and indexes, the one-open-question and one-path-per-conversation unique indexes; `learner_id` on every table, `owner_session_id` in the CREATE, `topic_id` / `rule_tags_json` added, no sources / reading / migration tables (v1.3, WP13-0) |
 
+### WP13-2 Agent loop (v1.3)
+
+The chat part of DeepTutor's agent loop (1.6.15), ported into `services/tutor/tutor/agentic/` under the same relative
+paths with `deeptutor.` renamed to `tutor.agentic.`; each file's header names its source and changes. Cut modules
+(knowledge bases, workspaces, sandbox, MCP, partners, notebooks, the TypeScript engine, guided learning) are not copied.
+
+| live-tutor file | DeepTutor source | What was changed |
+|---|---|---|
+| `services/tutor/tests/agentic/loop/agentic_loop_fakes.py` | `tests/agents/chat/test_agent_loop.py (_llm_chunk, _usage_only_chunk, _ScriptedChatClient)` `tests/capabilities/test_loop_registry.py (_DemoLoop)` | Turn/Call round builder added. |
+| `services/tutor/tests/agentic/loop/test_agent_loop.py` | `tests/agents/chat/test_agent_loop.py` | Cases for cut features removed (listed in docs/handoff/V13-2.md); the fixture uses upstream budgets; nudge and notice strings asserted in zh (one zh pack). |
+| `services/tutor/tests/agentic/loop/test_agentic_labels.py` | `tests/core/test_agentic_labels.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_agentic_loop_intermediate.py` | `tests/core/test_agentic_loop_intermediate.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_agentic_messages.py` | `tests/core/test_agentic_messages.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_ask_user.py` | `tests/tools/test_ask_user.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_ask_user_drafts.py` | `tests/agents/chat/test_ask_user_drafts.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_builtin_tools.py` | `tests/core/test_builtin_tools.py` | Only the registry-alias case is kept (rewritten for an empty alias table); every other case tests a cut tool. ReadMemoryTool and the §3.3 catalog cases are new. |
+| `services/tutor/tests/agentic/loop/test_context.py` | `tests/core/test_context.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_context_budget.py` | `tests/agents/chat/test_context_budget.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_context_builder.py` | `tests/services/session/test_context_builder.py` | The summary tests inject the summarizer instead of patching BaseAgent; two message sizes adjusted to the character-based token estimate. |
+| `services/tutor/tests/agentic/loop/test_context_window.py` | `tests/services/llm/test_context_window.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_context_window_guard.py` | `tests/agents/chat/test_context_window_guard.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_deferred_tools.py` | `tests/runtime/registry/test_deferred_tools.py` | The MCP persistence stub removed (loaded names are not persisted here). |
+| `services/tutor/tests/agentic/loop/test_dsml_tool_calls.py` | `tests/agents/chat/test_dsml_tool_calls.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_image_replay.py` | `tests/services/llm/test_image_replay.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_json_parser.py` | `tests/utils/test_json_parser.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_labeled_step_finish_usage.py` | `tests/core/test_labeled_step_finish_usage.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_labeled_step_image_fallback.py` | `tests/core/test_labeled_step_image_fallback.py` | The known-vision case declares the capability through set_capability_overrides (no upstream vision table). |
+| `services/tutor/tests/agentic/loop/test_labeled_step_think_prelude.py` | `tests/core/test_labeled_step_think_prelude.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_labeled_step_tool_fallback.py` | `tests/core/test_labeled_step_tool_fallback.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_language_directive.py` | `tests/services/prompt/test_language_directive.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_language_prompts.py` | `tests/agents/chat/test_language_prompts.py` | Mastery, ask-questions and workspace cases removed (cut or WP13-3); the persona check reads live-tutor's zh pack. |
+| `services/tutor/tests/agentic/loop/test_loop_reasoning_replay.py` | `tests/core/agentic/test_loop_reasoning_replay.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_loop_registry.py` | `tests/capabilities/test_loop_registry.py` | Entry-point plugin cases removed (no plugins); the built-in roster, activation and tool-owner cases kept against a demo spec. |
+| `services/tutor/tests/agentic/loop/test_message_build.py` | `tests/agents/chat/test_message_build.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_model_history.py` | `tests/services/session/test_model_history.py` | Summaries injected instead of patching BaseAgent; the SQLite branch case and the Anthropic-provider conversion leg removed (upstream store and provider not ported). |
+| `services/tutor/tests/agentic/loop/test_multimodal.py` | `tests/services/llm/test_multimodal.py` | Image-injection cases removed (no images in this version); the vision cases declare the capability instead of reading upstream's table. |
+| `services/tutor/tests/agentic/loop/test_parse_language.py` | `tests/services/test_parse_language.py` | The prompt-file fallback-chain cases removed (live-tutor ships one zh pack per name). |
+| `services/tutor/tests/agentic/loop/test_private_tool_projection.py` | `tests/core/agentic/test_private_tool_projection.py` | The SQLite replay leg and the read_source case removed (upstream store and tool not ported); the public events are checked directly. |
+| `services/tutor/tests/agentic/loop/test_prompt_identity.py` | `tests/agents/chat/test_prompt_identity.py` | The partner-identity cases removed (cut feature); a fixed-phrase case for live-tutor's pack added. |
+| `services/tutor/tests/agentic/loop/test_prompt_manager.py` | `tests/core/test_prompt_manager.py` `tests/services/test_prompt_manager.py` | The singleton, get_prompt and cache cases kept; module/language path cases replaced by the versioned zh layout. |
+| `services/tutor/tests/agentic/loop/test_provider_response_state.py` | `tests/services/session/test_provider_response_state.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_provider_state_thinking_blocks.py` | `tests/core/test_provider_state_thinking_blocks.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_record_streamed_usage.py` | `tests/core/test_record_streamed_usage.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_request_compat.py` | `tests/services/llm/test_request_compat.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_runtime_context.py` | `tests/agents/chat/test_runtime_context.py` | The shipped-pack cases read live-tutor's zh pack. |
+| `services/tutor/tests/agentic/loop/test_shared_json_output.py` | `tests/agents/test_shared_json_output.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_stream_bus.py` | `tests/core/test_stream_bus.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_text_display.py` | `tests/utils/test_text_display.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_tool_arg_guard.py` | `tests/core/agentic/test_tool_arg_guard.py` | Import prefix changed; name-table renames in test fixtures (greet, remark, vault). |
+| `services/tutor/tests/agentic/loop/test_tool_call_stream.py` | `tests/core/agentic/test_tool_call_stream.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_tool_dispatch_events.py` | `tests/core/agentic/test_tool_dispatch_events.py` | The sandbox Mount is a local stand-in (sandbox not ported). |
+| `services/tutor/tests/agentic/loop/test_tool_dispatch_pause_ordering.py` | `tests/core/agentic/test_tool_dispatch_pause_ordering.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_tool_failure_reaches_the_model.py` | `tests/core/agentic/test_tool_failure_reaches_the_model.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_tool_provider_trace.py` | `tests/core/agentic/test_tool_provider_trace.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_tool_registry_execute.py` | `tests/runtime/registry/test_tool_registry_execute.py` | Only the import prefix changed. |
+| `services/tutor/tests/agentic/loop/test_usage_frame.py` | `tests/services/llm/test_usage_frame.py` | Only the import prefix changed. |
+| `services/tutor/tutor/agentic/agents/__init__.py` | `deeptutor/agents/__init__.py` | BaseAgent export removed (not ported). |
+| `services/tutor/tutor/agentic/agents/_shared/__init__.py` | `deeptutor/agents/_shared/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/_shared/capability_result.py` | `deeptutor/agents/_shared/capability_result.py` | The process-wide usage collector branch removed (live-tutor records spend through the per-call usage callback). |
+| `services/tutor/tutor/agentic/agents/_shared/json_output.py` | `deeptutor/agents/_shared/json_output.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/_shared/tool_composition.py` | `deeptutor/agents/_shared/tool_composition.py` | Cut to live-tutor's surface (docs/V13-ARCH.md §3.3): memory, check question and mastery hand-off gates plus always-on tools; workspace, knowledge-base, notebook, sandbox, partner and plugin composition removed; gates read the turn context instead of global stores. |
+| `services/tutor/tutor/agentic/agents/chat/__init__.py` | `deeptutor/agents/chat/__init__.py` | Copied unchanged apart from this header and the docstring. |
+| `services/tutor/tutor/agentic/agents/chat/agentic_pipeline.py` | `deeptutor/agents/chat/agentic_pipeline.py` | Knowledge-base seed constants removed. |
+| `services/tutor/tutor/agentic/agents/chat/capability.py` | `deeptutor/agents/chat/capability.py` | Request-schema registration removed (no upstream request contracts here). |
+| `services/tutor/tutor/agentic/agents/loop/__init__.py` | `deeptutor/agents/loop/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/loop/agent_loop.py` | `deeptutor/agents/loop/agent_loop.py` | Knowledge-base seed, the TypeScript engine switch, request-cache fingerprints, image dedupe on replay, session-id threading and the local-endpoint hint removed. |
+| `services/tutor/tutor/agentic/agents/loop/ask_user_drafts.py` | `deeptutor/agents/loop/ask_user_drafts.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/loop/context_budget.py` | `deeptutor/agents/loop/context_budget.py` | The knowledge-base block mapping removed; otherwise copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/loop/dsml_tool_calls.py` | `deeptutor/agents/loop/dsml_tool_calls.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/loop/loop_host.py` | `deeptutor/agents/loop/loop_host.py` | The TypeScript scheduler branch removed; the Python scheduler always runs. |
+| `services/tutor/tutor/agentic/agents/loop/loop_state.py` | `deeptutor/agents/loop/loop_state.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/agents/loop/pipeline.py` | `deeptutor/agents/loop/pipeline.py` | Knowledge-base seed and manifests, PageIndex, MCP/CLI provider views, workspace and sandbox binding, notebooks, partners, the TypeScript engine and per-tool kwargs of cut tools removed; tool surface per docs/V13-ARCH.md §3.3; settlement budget read from the chat params. |
+| `services/tutor/tutor/agentic/agents/loop/prompt_blocks.py` | `deeptutor/agents/loop/prompt_blocks.py` | Knowledge-base, notebook, workspace and partner blocks removed; the rest copied unchanged. |
+| `services/tutor/tutor/agentic/agents/loop/python_scheduler.py` | `deeptutor/agents/loop/python_scheduler.py` | The only scheduler here (the TypeScript engine is not ported); copied unchanged apart from this header and the docstring. |
+| `services/tutor/tutor/agentic/capabilities/__init__.py` | `deeptutor/capabilities/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/capabilities/protocol.py` | `deeptutor/capabilities/protocol.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/capabilities/registry.py` | `deeptutor/capabilities/registry.py` | Built-in list cut to the mastery loop; no entry-point plugins and no capability catalog (extensions are created per call). |
+| `services/tutor/tutor/agentic/core/__init__.py` | `deeptutor/core/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/core/capability_protocol.py` | `deeptutor/core/capability_protocol.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/core/context.py` | `deeptutor/core/context.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/core/errors.py` | `deeptutor/core/errors.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/core/stream.py` | `deeptutor/core/stream.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/core/tool_protocol.py` | `deeptutor/core/tool_protocol.py` | Import prefix renamed; the hint field for a trailing remark is renamed `remark` (name table). |
+| `services/tutor/tutor/agentic/core/trace.py` | `deeptutor/core/trace.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/prompts/zh/agentic_chat.v1.yaml` | `deeptutor/agents/chat/prompts/zh/agentic_chat.yaml` | Identity changed to this product's tutor; knowledge-base, web, skill, notebook, workspace and partner text removed; live-tutor's rules added (math, start_lesson instead of full solutions, verified lesson facts, <learner>); fixed phrase for mocks. 单 loop 驱动的聊天辅导提示词（docs/V13-ARCH.md §4.6）：一个代理循环；停止调用工具的那一轮就是正式答案。 |
+| `services/tutor/tutor/agentic/runtime/__init__.py` | `deeptutor/runtime/__init__.py` | Run-mode and orchestrator exports removed. |
+| `services/tutor/tutor/agentic/runtime/agentic/__init__.py` | `deeptutor/runtime/agentic/__init__.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/client.py` | `deeptutor/runtime/agentic/client.py` | Reduced to the seam the loop imports (LLMClientConfig, build_completion_kwargs, can_use_native_tool_calling, build_openai_client); the provider adapter over live-tutor's ChatClient is installed by the turn runtime (docs/V13-ARCH.md §4.1). |
+| `services/tutor/tutor/agentic/runtime/agentic/labeled_step.py` | `deeptutor/runtime/agentic/labeled_step.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/labels.py` | `deeptutor/runtime/agentic/labels.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/loop.py` | `deeptutor/runtime/agentic/loop.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/messages.py` | `deeptutor/runtime/agentic/messages.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/think_stream.py` | `deeptutor/runtime/agentic/think_stream.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/tool_arg_guard.py` | `deeptutor/runtime/agentic/tool_arg_guard.py` | Import prefix renamed; docstring examples reworded (name table). |
+| `services/tutor/tutor/agentic/runtime/agentic/tool_call_stream.py` | `deeptutor/runtime/agentic/tool_call_stream.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/tool_dispatch.py` | `deeptutor/runtime/agentic/tool_dispatch.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/runtime/agentic/usage.py` | `deeptutor/runtime/agentic/usage.py` | The upstream pricing table is replaced by an optional cost callback; the BaseAgent adapter (add_usage) removed. |
+| `services/tutor/tutor/agentic/runtime/providers/__init__.py` | `deeptutor/runtime/providers/__init__.py` | Only the text helpers are ported; external tool providers (MCP, CLI apps, allowlists, scoped views) are not. |
+| `services/tutor/tutor/agentic/runtime/providers/text.py` | `deeptutor/runtime/providers/text.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/runtime/registry/__init__.py` | `deeptutor/runtime/registry/__init__.py` | Capability registry export removed (not ported). |
+| `services/tutor/tutor/agentic/runtime/registry/deferred_tools.py` | `deeptutor/runtime/registry/deferred_tools.py` | Loaded names are no longer persisted through the MCP session state (live-tutor registers no deferred tools by default). |
+| `services/tutor/tutor/agentic/runtime/registry/tool_registry.py` | `deeptutor/runtime/registry/tool_registry.py` | Plugin and entry-point loading removed; the registry holds the built-in descriptors and tools registered by live-tutor code. |
+| `services/tutor/tutor/agentic/runtime/stream_bus.py` | `deeptutor/runtime/stream_bus.py` | Import prefix renamed; docstring example reworded (name table). |
+| `services/tutor/tutor/agentic/services/__init__.py` | `deeptutor/services/__init__.py` | Only the services the loop needs are ported; lazy exports of the rest removed. |
+| `services/tutor/tutor/agentic/services/config/__init__.py` | `deeptutor/services/config/loader.py` | Replaces the YAML settings loader with a shim: parse_language copied; get_chat_params returns the chat loop budget from docs/V13-ARCH.md §8.2. |
+| `services/tutor/tutor/agentic/services/llm/__init__.py` | `deeptutor/services/llm/__init__.py` | Replaces the LLM service facade with a shim that re-exports only what the agent loop imports; the provider factory and clients are live-tutor's providers/. |
+| `services/tutor/tutor/agentic/services/llm/capabilities.py` | `deeptutor/services/llm/capabilities.py` | Replaces the provider capability tables with a shim over live-tutor: defaults plus per-(binding, model) overrides set by the turn runtime from model discovery. |
+| `services/tutor/tutor/agentic/services/llm/config.py` | `deeptutor/services/llm/config.py` | Replaces the settings resolver with a shim: the turn runtime scopes an LLMConfig (binding = live-tutor provider id, model, limits) for the turn; token-limit rule kept. |
+| `services/tutor/tutor/agentic/services/llm/context_window.py` | `deeptutor/services/llm/context_window.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/llm/exceptions.py` | `deeptutor/services/llm/exceptions.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/llm/image_replay.py` | `deeptutor/services/llm/image_replay.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/llm/multimodal.py` | `deeptutor/services/llm/multimodal.py` | Image injection from attachments removed (no images in this version); image detection, stripping and the text-degrade decision copied unchanged. |
+| `services/tutor/tutor/agentic/services/llm/request_compat.py` | `deeptutor/services/llm/request_compat.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/llm/types.py` | `deeptutor/services/llm/types.py` | Only the finish-reason helpers are kept; response models removed. |
+| `services/tutor/tutor/agentic/services/llm/usage_frame.py` | `deeptutor/services/llm/usage_frame.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/llm/utils.py` | `deeptutor/services/llm/utils.py` | Only clean_thinking_tags is kept (copied unchanged). |
+| `services/tutor/tutor/agentic/services/prompt/__init__.py` | `deeptutor/services/prompt/__init__.py` | Copied unchanged apart from this header and the docstring. |
+| `services/tutor/tutor/agentic/services/prompt/language.py` | `deeptutor/services/prompt/language.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/prompt/lookup.py` | `deeptutor/services/prompt/lookup.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/prompt/manager.py` | `deeptutor/services/prompt/manager.py` | Reads only tutor/agentic/prompts/zh/ with versioned file names (<agent>.v<N>.yaml, highest N wins) and reports each pack's sha256 prefix. |
+| `services/tutor/tutor/agentic/services/session/__init__.py` | `deeptutor/services/session/__init__.py` | Store backends and the turn runtime manager removed: live-tutor implements SessionStoreProtocol over sessions.db (agentic/session_store.py). |
+| `services/tutor/tutor/agentic/services/session/ask_user_trace.py` | `deeptutor/services/session/ask_user_trace.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/session/context_builder.py` | `deeptutor/services/session/context_builder.py` | The summary model call goes through an injected summarizer (the turn runtime binds it to the `task` role) instead of BaseAgent; token counts are a character estimate (one CJK character = one token, else four characters); the TypeScript history branch removed. |
+| `services/tutor/tutor/agentic/services/session/model_history.py` | `deeptutor/services/session/model_history.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/session/protocol.py` | `deeptutor/services/session/protocol.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/services/session/provider_response_state.py` | `deeptutor/services/session/provider_response_state.py` | Copied unchanged apart from this header. |
+| `services/tutor/tutor/agentic/tools/__init__.py` | `deeptutor/tools/__init__.py` | Lazy exports of tools that are not ported removed. |
+| `services/tutor/tutor/agentic/tools/ask_user.py` | `deeptutor/tools/ask_user.py` | Copied unchanged apart from the import prefix. |
+| `services/tutor/tutor/agentic/tools/builtin/__init__.py` | `deeptutor/tools/builtin/__init__.py` | Only AskUserTool (unchanged) and ReadMemoryTool (reads live-tutor's learner memory entries through a reader the turn runtime injects; read-only) are kept. |
+| `services/tutor/tutor/agentic/tools/builtin_specs.py` | `deeptutor/tools/builtin_specs.py` | Catalog cut to the tool surface of docs/V13-ARCH.md §3.3 (ask_user, read_memory, live-tutor's own tools, mastery tools); upstream's tool named for marking an explanation done is renamed mastery_mark_explained; no aliases. |
+| `services/tutor/tutor/agentic/tools/prompting/__init__.py` | `deeptutor/tools/prompting/__init__.py` | Hints ship in Chinese only (hints/zh); other languages fall back to zh instead of en; the trailing hint field is `remark` (name table). |
+| `services/tutor/tutor/agentic/tools/prompting/hints/zh/ask_user.yaml` | `deeptutor/tools/prompting/hints/zh/ask_user.yaml` | Its last key is renamed `remark` (name table). |
+| `services/tutor/tutor/agentic/tools/prompting/hints/zh/mastery_new_session.yaml` | `deeptutor/tools/prompting/hints/zh/mastery_new_session.yaml` | Its last key is renamed `remark` (name table). |
+| `services/tutor/tutor/agentic/tools/prompting/hints/zh/mastery_open_session.yaml` | `deeptutor/tools/prompting/hints/zh/mastery_open_session.yaml` | Its last key is renamed `remark` (name table). |
+| `services/tutor/tutor/agentic/tools/prompting/hints/zh/read_memory.yaml` | `deeptutor/tools/prompting/hints/zh/read_memory.yaml` | Reworded for live-tutor's read-only learner memory entries; last key renamed `remark`. |
+| `services/tutor/tutor/agentic/utils/json_parser.py` | `deeptutor/utils/json_parser.py` | Copied unchanged apart from the import prefix. !/usr/bin/env python |
+| `services/tutor/tutor/agentic/utils/text_display.py` | `deeptutor/utils/text_display.py` | Copied unchanged apart from the import prefix. |
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks

@@ -35,7 +35,10 @@ class PromptManager:
     _instance: "PromptManager | None" = None
     _cache: dict[str, dict[str, Any]] = {}
 
-    def __new__(cls) -> "PromptManager":
+    def __new__(cls, root: Path | None = None) -> "PromptManager":
+        if root is not None:
+            # An explicit root is a separate manager (tests, tools), never the shared singleton.
+            return super().__new__(cls)
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
