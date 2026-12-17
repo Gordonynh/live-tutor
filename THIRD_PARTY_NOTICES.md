@@ -23,13 +23,13 @@ rows are added whenever code is copied (v0.4: docs/handoff/V04.md §4).
 
 | live-tutor file | DeepTutor source | What was taken |
 |---|---|---|
-| `services/tutor/tutor/providers/base.py` | `deeptutor/services/llm/provider_core/base.py`, `deeptutor/services/llm/exceptions.py` | provider interface, transient-error retry policy, error classes (reduced) |
+| `services/tutor/tutor/providers/base.py` | `deeptutor/services/llm/provider_core/base.py`, `deeptutor/services/llm/exceptions.py` | provider interface, transient-error retry policy, error classes (reduced); v1.3 (WP13-1): tool calls, tool results and thinking blocks as message fields, the streamed-event type |
 | `services/tutor/tutor/providers/presets.py` | `deeptutor/services/provider_registry.py` | vendor names and default base URLs |
 | `services/tutor/tutor/providers/errors.py` | `deeptutor/services/llm/error_mapping.py`, `deeptutor/services/llm/provider_core/base.py` | error classification by SDK class name and status, Retry-After parsing, transient retry loop |
-| `services/tutor/tutor/providers/discovery.py` | `deeptutor/services/settings/provider_probe.py`, `deeptutor/services/llm/utils.py`, `deeptutor/services/llm/capabilities.py` | model listing probe, discovery URLs, metadata classification, auth headers, vision name prefixes |
+| `services/tutor/tutor/providers/discovery.py` | `deeptutor/services/settings/provider_probe.py`, `deeptutor/services/llm/utils.py`, `deeptutor/services/llm/capabilities.py` | model listing probe, discovery URLs, metadata classification, auth headers, vision name prefixes; v1.3 (WP13-1): tool support per vendor (`supports_tools`) |
 | `services/tutor/tutor/providers/store.py` | `deeptutor/services/config/model_catalog.py` | atomic settings write, secret mask and restore, connection ids |
-| `services/tutor/tutor/providers/anthropic.py` | `deeptutor/services/llm/provider_core/anthropic_provider.py` | client construction, message and image conversion, turn merging, streamed event loop with idle guard |
-| `services/tutor/tutor/providers/openai_compat.py` | `deeptutor/services/llm/provider_core/openai_compat_provider.py`, `deeptutor/services/provider_registry.py` | client construction, message sanitising, temperature and max_completion_tokens rules, stream chunk parsing |
+| `services/tutor/tutor/providers/anthropic.py` | `deeptutor/services/llm/provider_core/anthropic_provider.py` | client construction, message and image conversion, turn merging, streamed event loop with idle guard; v1.3 (WP13-1): tool definitions and choice, `tool_use` / `tool_result` blocks, thinking-block replay, tool cache marker |
+| `services/tutor/tutor/providers/openai_compat.py` | `deeptutor/services/llm/provider_core/openai_compat_provider.py`, `deeptutor/services/provider_registry.py` | client construction, message sanitising, temperature and max_completion_tokens rules, stream chunk parsing; v1.3 (WP13-1): tools and tool choice, tool-call id normalising, `reasoning_content` replay, streamed `delta.tool_calls` accumulation, forced-choice fallback (also `deeptutor/services/llm/request_compat.py`) |
 | `services/tutor/tutor/providers/api.py` | `deeptutor/api/routers/settings.py` | masked-key restore for unsaved forms, no upstream text in errors |
 | `services/tutor/tutor/tts/openai_compat.py` | `deeptutor/services/voice/adapters/openai_compat.py`, `deeptutor/services/voice/config.py` | `/audio/speech` request, format table, JSON-labelled audio |
 | `services/tutor/tutor/voice/stt.py` | `deeptutor/services/voice/adapters/openai_compat.py`, `deeptutor/services/voice/base.py` | `/audio/transcriptions` multipart upload, text / json / verbose_json parsing, content-type normalisation |
@@ -67,6 +67,13 @@ Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinki
 `web/vendor/thinking-orbs/`). None of those parts is copied here, so none of their notices
 applies; anyone copying from those DeepTutor files must add the matching MIT notice to this file.
 
+### WP13-1 Provider tool calls (v1.3)
+
+No new files from DeepTutor. The tool-calling code restored into `providers/base.py`, `anthropic.py`,
+`openai_compat.py` and `discovery.py` (from `deeptutor/services/llm/provider_core/{base,anthropic_provider,openai_compat_provider}.py`,
+`deeptutor/services/llm/capabilities.py`, `deeptutor/services/llm/request_compat.py`) is covered by those files' rows
+above, which now say so.
+
 ### WP13-4 Markdown and maths (v1.3)
 
 | live-tutor file | DeepTutor source | What was taken |
@@ -75,6 +82,12 @@ applies; anyone copying from those DeepTutor files must add the matching MIT not
 | `apps/web/src/chat/mathNormalize.test.ts` | `web/tests/latex-normalize.test.ts` | the normaliser cases, rewritten for vitest |
 | `apps/web/src/chat/markdownFix.ts` | `web/lib/markdown-display.ts` | Chinese emphasis boundary repair (with the streaming variant), malformed bold labels, ATX headings, dense `\uXXXX` runs, invisible-control stripping, the URL transform (narrowed to http / https / mailto) |
 | `apps/web/src/chat/markdownFix.test.ts` | `web/tests/markdown-display.test.ts` | the cases of the functions taken, rewritten for vitest |
+
+### WP13-0 Contracts, storage, names (v1.3)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/learner/migrations/0002_mastery.sql` | `deeptutor/learning/storage.py` | the `mastery_*` table definitions and indexes, the one-open-question and one-path-per-conversation unique indexes; `learner_id` on every table, `owner_session_id` in the CREATE, `topic_id` / `rule_tags_json` added, no sources / reading / migration tables (v1.3, WP13-0) |
 
 ## Binary assets shipped with the web app (v0.7)
 

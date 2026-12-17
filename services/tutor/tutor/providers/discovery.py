@@ -1,8 +1,9 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/services/settings/provider_probe.py (probe_provider, discovery_request,
 # model_services, endpoint-suffix table, status classes), services/llm/utils.py (build_auth_headers,
-# collect_model_names), services/llm/capabilities.py (MODEL_OVERRIDES vision prefixes), DeepTutor
-# 1.6.15. httpx instead of aiohttp, Anthropic cursor pages, our error codes, per-model capabilities.
+# collect_model_names), services/llm/capabilities.py (MODEL_OVERRIDES vision prefixes; v1.3 WP13-1:
+# PROVIDER_CAPABILITIES "supports_tools" per vendor), DeepTutor 1.6.15. httpx instead of aiohttp, Anthropic
+# cursor pages, our error codes, per-model capabilities; tool support keyed by our presets, not a binding table.
 """Model discovery and capability classification (docs/V04-ARCH.md §2.4). Read-only: one ``GET``
 of the models listing (plus its pages), no billable call, no settings written here.
 
@@ -213,6 +214,33 @@ def caps_from_name(model_id: str) -> list[Capability]:
     return ["chat"]
 
 
+# v1.3 (docs/V13-ARCH.md §4.1): which connections get ``tools``. DeepTutor ``PROVIDER_CAPABILITIES["supports_tools"]``
+# by preset: the hosted vendors call functions, the local servers (Ollama, vLLM) are off by default there because
+# tool calling depends on how the model was served. An unknown OpenAI-compatible address counts as hosted
+# (DeepTutor's ``custom``). Zhipu and Qianfan are not in DeepTutor's table; both document function calling.
+_TOOLS_BY_PRESET: dict[str, bool] = {
+    "anthropic": True, "custom_anthropic": True, "openai": True, "deepseek": True, "dashscope": True,
+    "siliconflow": True, "moonshot": True, "zhipu": True, "volcengine": True, "minimax": True, "qianfan": True,
+    "custom": True, "ollama": False, "vllm": False,
+}
+# Chat models that cannot call functions whatever the endpoint: the first reasoning previews.
+_NO_TOOLS = re.compile(r"^o1-(?:mini|preview)")
+
+
+def takes_tools(kind: ConnKind, preset: str | None, model: str, info: ModelInfo | None = None) -> bool:
+    """Whether a request to ``model`` on this connection may carry ``tools``. Computed from the connection's preset
+    and the model (its listed capabilities when known), so the answer is the same at discovery and at call time.
+    A model known not to chat never takes tools."""
+    if info is not None and info.caps and "chat" not in info.caps:
+        return False
+    name = model.lower().rsplit("/", 1)[-1]
+    if _NO_TOOLS.search(name) or (info is None and "chat" not in (caps_from_name(model) or ["chat"])):
+        return False
+    if kind == "anthropic":
+        return True
+    return _TOOLS_BY_PRESET.get(preset or "custom", True)
+
+
 def _anthropic_caps(caps: Any) -> bool:
     """The Anthropic Models API ``capabilities`` tree: a dict whose leaves are ``{"supported": bool}``.
     Another gateway's own ``capabilities`` dict (``{"vision": true}``) is not read with that schema
@@ -388,4 +416,4 @@ async def probe(conn: ResolvedConnection, *, timeout_s: float = PAGE_TIMEOUT_S,
 
 
 __all__ = ["auth_headers", "caps_from_name", "classify", "discovery_request", "merge_models", "model_services",
-           "normalize_base_url", "probe", "valid_url"]
+           "normalize_base_url", "probe", "takes_tools", "valid_url"]

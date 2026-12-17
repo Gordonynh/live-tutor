@@ -59,6 +59,22 @@ runs every browser flow test (``pnpm test:e2e`` expects ``cube,series``; v1.1's 
 ``live_draw``, ``tutor.testing.scenarios_v11``, so ``cube,series,live_draw`` serves them all).
 v0.9c adds ``paper_split``, ``paper_split_bad`` and ``paper_tag`` (``tutor.testing.scenarios_v09``: the model pass over
 a paper page and topic tagging), routed by their prompts' fixed phrases.
+
+v1.3 (WP13-1) tool calls on both protocols. ``cfg.agent`` (a ``tutor.testing.agent_script.AgentScript``, or
+``POST /_mock/agent {"rounds": [...]}``; ``{}`` clears it) answers chat requests with scripted rounds: text, tool
+calls, a finish reason and usage with cache counts. Anthropic: ``tool_use`` blocks whose input streams as
+``input_json_delta`` pieces, ``stop_reason: "tool_use"``, ``cache_read_input_tokens`` /
+``cache_creation_input_tokens``; a thinking model's round starts with a signed thinking block. OpenAI:
+``delta.tool_calls`` pieces (optionally interleaved between parallel calls), ``finish_reason: "tool_calls"``,
+``prompt_tokens_details.cached_tokens``. A script function may return ``None`` for the ordinary reply. Requests are
+checked the way the APIs check them (written from the tool-use references as remembered, not re-fetched):
+Anthropic — tool definitions need a name and an object ``input_schema``; a thinking model refuses a forced
+``tool_choice`` (any / tool); every ``tool_use`` must be answered by ``tool_result`` blocks at the start of the next
+user turn and every ``tool_result`` must answer one; with thinking, the last assistant turn that called tools must
+start with a thinking block whose signature the mock issued. OpenAI — tools need ``type: function`` and a name;
+``cfg.no_forced_tool_choice`` models (deepseek-reasoner) refuse a named ``tool_choice``; every ``tool_calls`` id must
+be answered by a following ``tool`` message and every ``tool`` message must answer one; deepseek-reasoner wants
+``reasoning_content`` back on assistant turns with calls.
 """
 
 from __future__ import annotations
@@ -79,11 +95,13 @@ import uuid
 import wave
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+
+from .agent_script import AgentScript, anthropic_events, anthropic_message, openai_chunks, openai_message, script_from
 
 KEY = "lt-mock-key"  # the only key the mock accepts; not a real credential
 
@@ -176,6 +194,10 @@ class MockConfig:
     image_delay_s: float = 0.0
     image_refuse: bool = False  # 400 content_policy_violation
     images: dict[str, bytes] = field(default_factory=dict)  # served by GET /_mock/images/<name>.png (url answers)
+    # v1.3 tool calls (tutor.testing.agent_script)
+    agent: AgentScript | None = None  # scripted rounds for chat requests
+    no_forced_tool_choice: set[str] = field(default_factory=lambda: {"deepseek-reasoner"})  # refuse a named choice
+    signatures: set[str] = field(default_factory=set)  # thinking signatures handed out (a replay must use one)
 
     def thinking_for(self, effort: str | None) -> int:
         if self.thinking_tokens is not None:
@@ -264,6 +286,108 @@ def word_times(text: str, total_ms: int) -> list[dict[str, Any]]:
             for i, t in enumerate(tokens)]
 
 
+_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def anthropic_tool_problem(body: dict[str, Any], thinks: bool, signatures: set[str]) -> str | None:
+    """The first thing the Messages API would refuse about tools in this request, else None."""
+    tools = body.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list):
+            return "tools: Input should be a valid list"
+        for i, t in enumerate(tools):
+            if not isinstance(t, dict) or not _TOOL_NAME.match(str(t.get("name", ""))):
+                return f"tools.{i}.name: String should match pattern '^[a-zA-Z0-9_-]{{1,64}}$'"
+            schema = t.get("input_schema")
+            if not isinstance(schema, dict) or schema.get("type") != "object":
+                return f"tools.{i}.input_schema: input_schema must be a JSON Schema object of type 'object'"
+    choice = body.get("tool_choice")
+    if choice is not None:
+        if not tools:
+            return "tool_choice: tool_choice may only be specified while providing tools"
+        if thinks and choice.get("type") in ("any", "tool"):
+            return "Thinking may not be enabled when tool_choice forces tool use."
+    messages = body.get("messages") or []
+    last_caller = max((i for i, m in enumerate(messages) if m.get("role") == "assistant" and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" for b in m.get("content") or [])), default=None)
+    for i, m in enumerate(messages):
+        content = m.get("content") if isinstance(m.get("content"), list) else []
+        if m.get("role") == "assistant":
+            ids = [b.get("id") for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+            if not ids:
+                continue
+            if thinks and i == last_caller:
+                first = content[0] if content else {}
+                if first.get("type") not in ("thinking", "redacted_thinking"):
+                    return (f"messages.{i}.content.0.type: Expected `thinking` or `redacted_thinking`, but found "
+                            f"`{first.get('type')}`. When `thinking` is enabled, a final `assistant` message must start "
+                            "with a thinking block")
+                if first.get("type") == "thinking" and first.get("signature") not in signatures:
+                    return f"messages.{i}.content.0: Invalid `signature` in `thinking` block"
+            nxt = messages[i + 1] if i + 1 < len(messages) else None
+            answered: list[Any] = []
+            for b in (nxt.get("content") if nxt and isinstance(nxt.get("content"), list) else []):
+                if not isinstance(b, dict) or b.get("type") != "tool_result":
+                    break
+                answered.append(b.get("tool_use_id"))
+            if nxt is not None and (nxt.get("role") != "user" or set(ids) - set(answered)):
+                return (f"messages.{i + 1}: `tool_use` ids were found without `tool_result` blocks immediately after: "
+                        f"{', '.join(str(x) for x in ids if x not in answered)}")
+        elif m.get("role") == "user":
+            results = [b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"]
+            if not results:
+                continue
+            prev = messages[i - 1] if i > 0 else {}
+            offered = {b.get("id") for b in (prev.get("content") if isinstance(prev.get("content"), list) else [])
+                       if isinstance(b, dict) and b.get("type") == "tool_use"} if prev.get("role") == "assistant" else set()
+            extra = [r for r in results if r not in offered]
+            if extra:
+                return f"messages.{i}.content: unexpected `tool_use_id` found in `tool_result` blocks: {extra[0]}"
+    return None
+
+
+def openai_tool_problem(body: dict[str, Any], forced_refused: bool) -> str | None:
+    """The first thing a chat-completions endpoint would refuse about tools in this request, else None."""
+    tools = body.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list):
+            return "Invalid type for 'tools': expected an array"
+        for i, t in enumerate(tools):
+            fn = t.get("function") if isinstance(t, dict) else None
+            if not isinstance(t, dict) or t.get("type") != "function" or not isinstance(fn, dict) \
+                    or not _TOOL_NAME.match(str(fn.get("name", ""))):
+                return f"Invalid 'tools[{i}]': expected a function tool with a valid name"
+    choice = body.get("tool_choice")
+    if choice is not None and not tools:
+        return "Invalid value for 'tool_choice': 'tool_choice' is only allowed when 'tools' are specified."
+    if isinstance(choice, dict) and forced_refused:
+        return "Thinking mode does not support this tool_choice"
+    messages = body.get("messages") or []
+    for i, m in enumerate(messages):
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            ids = [c.get("id") for c in m["tool_calls"]]
+            after = []
+            for n in messages[i + 1:]:
+                if n.get("role") != "tool":
+                    break
+                after.append(n.get("tool_call_id"))
+            missing = [x for x in ids if x not in after]
+            if missing:
+                return ("An assistant message with 'tool_calls' must be followed by tool messages responding to each "
+                        f"'tool_call_id'. The following tool_call_ids did not have response messages: {missing[0]}")
+            if body.get("model") == "deepseek-reasoner" and not m.get("reasoning_content"):
+                return "Missing `reasoning_content` field in the assistant message at message index " + str(i)
+        if m.get("role") == "tool":
+            j = i - 1
+            while j >= 0 and messages[j].get("role") == "tool":
+                j -= 1
+            prev = messages[j] if j >= 0 else {}
+            offered = {c.get("id") for c in prev.get("tool_calls") or []} if prev.get("role") == "assistant" else set()
+            if m.get("tool_call_id") not in offered:
+                return "Invalid parameter: messages with role 'tool' must be a response to a preceeding message with 'tool_calls'."
+    return None
+
+
 def make_app(cfg: MockConfig) -> FastAPI:
     app = FastAPI(title="lt-provider-mock")
 
@@ -340,6 +464,21 @@ def make_app(cfg: MockConfig) -> FastAPI:
         elif "reply" in scripted:
             cfg.reply = scripted.pop("reply")
         return {"ok": True}
+
+    @app.post("/_mock/agent")
+    async def agent_script(request: Request):
+        """v1.3: ``{"rounds": [{"text", "calls": [{"name", "args", "id"}], "finish", "usage", "reasoning", "pieces",
+        "interleave"}, ...]}`` answers chat requests with these rounds in order (the last repeats); ``{}`` clears the
+        script. Answers ``{"ok": true, "served": n}`` with the number of rounds the previous script served."""
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) - {"rounds"}:
+            return JSONResponse({"error": "keys: ['rounds']"}, status_code=400)
+        served = cfg.agent.served if cfg.agent is not None else 0
+        try:
+            cfg.agent = script_from(body["rounds"]) if body.get("rounds") else None
+        except (KeyError, TypeError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return {"ok": True, "served": served}
 
     @app.post("/_mock/images")
     async def images_script(request: Request):
@@ -436,6 +575,27 @@ def make_app(cfg: MockConfig) -> FastAPI:
         max_tokens = body.get("max_tokens")
         if not isinstance(max_tokens, int) or max_tokens < 1 or max_tokens > spec["max_tokens"]:
             return a_error(400, "invalid_request_error", f"max_tokens: must be between 1 and {spec['max_tokens']}")
+        problem = anthropic_tool_problem(body, thinks, cfg.signatures)
+        if problem:
+            return a_error(400, "invalid_request_error", problem)
+        scripted_round = cfg.agent.next(body) if cfg.agent is not None else None
+        if scripted_round is not None:
+            mid = f"msg_{uuid.uuid4().hex[:24]}"
+            signature = hashlib.sha256(mid.encode()).hexdigest() if thinks else None
+            if signature:
+                cfg.signatures.add(signature)
+            if not body.get("stream"):
+                await asyncio.sleep(cfg.delay_s)
+                return anthropic_message(scripted_round, model=model, mid=mid, signature=signature, script=cfg.agent)
+            script_events = anthropic_events(scripted_round, model=model, mid=mid, signature=signature,
+                                             chunk=cfg.chunk_chars, script=cfg.agent)
+
+            async def scripted():
+                await asyncio.sleep(cfg.delay_s)
+                for name, data in script_events:
+                    yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+
+            return StreamingResponse(scripted(), media_type="text/event-stream")
         text = "" if cfg.refuse else _reply(cfg, body)
         stop = "refusal" if cfg.refuse else "end_turn"
         think = min(cfg.thinking_for((body.get("output_config") or {}).get("effort")), max_tokens) if thinks else 0
@@ -444,6 +604,8 @@ def make_app(cfg: MockConfig) -> FastAPI:
         mid = f"msg_{uuid.uuid4().hex[:24]}"
         usage = {"input_tokens": 25, "output_tokens": max(1, think + len(text))}
         signature = hashlib.sha256(mid.encode()).hexdigest()
+        if thinks:
+            cfg.signatures.add(signature)
         if not body.get("stream"):
             await asyncio.sleep(cfg.delay_s)
             content = [{"type": "thinking", "thinking": "", "signature": signature}] if thinks else []
@@ -529,6 +691,30 @@ def make_app(cfg: MockConfig) -> FastAPI:
         reasoning = model in REASONING_OPENAI
         if body.get("reasoning_effort") is not None and not reasoning:
             return o_error(400, "Unrecognized request argument supplied: reasoning_effort")
+        problem = openai_tool_problem(body, model in cfg.no_forced_tool_choice)
+        if problem:
+            return o_error(400, problem)
+        scripted_round = cfg.agent.next(body) if cfg.agent is not None else None
+        if scripted_round is not None:
+            cid, created = f"chatcmpl-{uuid.uuid4().hex[:20]}", int(time.time())
+            field_name = "reasoning_content" if model == "deepseek-reasoner" else None
+            if field_name and not scripted_round.reasoning:  # the chain of thought a thinking model always writes
+                scripted_round = replace(scripted_round, reasoning="嗯" * cfg.thinking_for(body.get("reasoning_effort")))
+            if not body.get("stream"):
+                await asyncio.sleep(cfg.delay_s)
+                return openai_message(scripted_round, model=model, cid=cid, created=created,
+                                      reasoning_field=field_name, script=cfg.agent)
+            payloads = openai_chunks(scripted_round, model=model, cid=cid, created=created,
+                                     include_usage=bool((body.get("stream_options") or {}).get("include_usage")),
+                                     reasoning_field=field_name, chunk=cfg.chunk_chars, script=cfg.agent)
+
+            async def scripted_chunks():
+                await asyncio.sleep(cfg.delay_s)
+                for data in payloads:
+                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+                yield b"data: [DONE]\n\n"
+
+            return StreamingResponse(scripted_chunks(), media_type="text/event-stream")
         text = "" if cfg.refuse else _reply(cfg, body)
         finish = "content_filter" if cfg.refuse else "stop"
         think = cfg.thinking_for(body.get("reasoning_effort")) if reasoning else 0
