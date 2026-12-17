@@ -347,6 +347,22 @@ source lessons (`mastery_prepare_lesson`), reading records and the v2 JSON migra
 
 The seam wiring and the turn hook (`agentic/mastery_wiring.py`) are written for live-tutor and copy no DeepTutor code.
 
+### WP13-9 Guided-learning UI (v1.3)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `apps/web/src/agent/mode.ts` | `web/lib/mastery-mode.ts` | The three modes, unknown → the ordinary learning mode, one route builder that only sets a new conversation's mode, the opening message a mode sends (plan asks for the outline, review names what is due, learning sends nothing); our stage names next to the engine's, Chinese text, our routes, the server's admission rule mirrored. |
+| `apps/web/src/agent/mode.test.ts` | `web/tests/mastery-mode.test.ts` | The normalisation, opening-message and route cases, rewritten for vitest; the start-turn wiring case moved to `learn/LearnApp.test.tsx`. |
+| `apps/web/src/agent/session.ts` | `web/lib/mastery-session.ts` | One place decides which surface a conversation belongs to (both signals needed) and where opening it lands; reads our `ChatSession`; no reading, book or watching surfaces; picking a path's conversation and reading the `/learn` address added. |
+| `apps/web/src/agent/session.test.ts` | `web/tests/mastery-session.test.ts` | The ownership and stale-id cases, rewritten for vitest against our sessions. |
+| `apps/web/src/agent/outline.ts` | `web/components/space/learning/route-draft.ts`, `next-step-copy.ts`, `format.ts` | Reordering that keeps ids and positional fields coherent, the draft checks, the next-step sentences and buttons, the unnamed-path display name, relative times, knowledge-type labels; Chinese only, our outline and map-edit shapes; status changes and the review filter added. |
+| `apps/web/src/agent/outline.test.ts` | `web/tests/mastery-route-draft.test.ts` | The reorder and validation cases, rewritten for vitest; next-step, status-change, review-filter and formatting cases added. |
+| `apps/web/src/learn/Ring.tsx` | `web/components/space/learning/ProgressRing.tsx` | The hairline ring in the page's ink with a small 「%」, accent colour only when complete; plain React and our CSS tokens. |
+| `apps/web/src/learn/ModeSwitch.tsx` | `web/components/space/learning/ModeSwitch.tsx` | All three modes shown with the live one marked, disabled while a turn runs; plain React, our labels, a refused mode disabled with its reason. |
+
+The other screens under `apps/web/src/learn/` (atlas, new path, path page, outline, objective, conversation) were rebuilt in
+live-tutor's components after looking at DeepTutor's learning pages and copy no DeepTutor code.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks
