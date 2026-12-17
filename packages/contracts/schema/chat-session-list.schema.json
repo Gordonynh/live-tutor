@@ -38,6 +38,19 @@
           "description": "search only: a short excerpt around the first match in the thread",
           "title": "Match"
         },
+        "path_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.3, mastery sessions: the mastery path",
+          "title": "Path Id"
+        },
         "pinned": {
           "default": false,
           "title": "Pinned",
@@ -61,7 +74,9 @@
             "preparing",
             "ready",
             "failed",
-            "missing"
+            "missing",
+            "chat",
+            "mastery"
           ],
           "title": "Status",
           "type": "string"

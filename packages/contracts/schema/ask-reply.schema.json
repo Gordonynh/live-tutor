@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "AskAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id",
+        "text"
+      ],
+      "title": "AskAnswer",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /api/sessions/{sid}/turns/{tid}/reply``: the answers to the waiting ``ask_user`` card.",
+  "properties": {
+    "answers": {
+      "items": {
+        "$ref": "#/$defs/AskAnswer"
+      },
+      "maxItems": 4,
+      "title": "Answers",
+      "type": "array"
+    },
+    "call_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Call Id"
+    },
+    "text": {
+      "anyOf": [
+        {
+          "maxLength": 4000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "a free reply instead of the answers",
+      "title": "Text"
+    }
+  },
+  "title": "AskReply",
+  "type": "object"
+}

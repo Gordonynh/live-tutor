@@ -7,14 +7,23 @@ every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`
 
 v1.1 (docs/V11-ARCH.md §7; handoff docs/handoff/V11-0.md): an answer that drew figures is saved with a static board
 (``AnswerBoard``) in ``ChatMessageCreate.board`` and read back in ``ChatMessage.board``; absent otherwise, so a
-message without it keeps its v1.0 bytes."""
+message without it keeps its v1.0 bytes.
+
+v1.3 (docs/V13-ARCH.md §4.5; WP13-0): sessions without a lesson, driven by the agent loop (``contracts.agent``).
+``ChatSessionCreate.lesson_id`` is optional and ``mode`` (chat / mastery) and ``path_id`` are new (an old page that
+sends only ``lesson_id`` gets what it got before); ``ChatStatus`` gains chat / mastery (an agent session with no
+lesson); ``ChatSession.path_id``; ``ChatMessage.kind`` gains chat (the student's message to the agent), reply (the
+agent's answer of one turn), quiz / check (question cards), offer (a lesson offer), handoff (to guided learning), asku
+(an ``ask_user`` card; the lesson's typed question stays ``ask``), and ``ChatMessage.extra`` (``MessageExtra``). New
+fields are left out when absent, so v1.2 messages and sessions keep their bytes."""
 
 from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from .agent import AgentMode, MessageExtra
 from .anchor import AnchorIndex
 from .common import Model
 from .lesson import AnyFig, Lesson, Material, OpFigMark, OpFigMeas, OpFigPulse, OpFigShow
@@ -108,7 +117,9 @@ class StanzaReady(Model):
 # in data/sessions.db (``tutor.sessions``). Only what the feature needs: problem text or material id, lesson id,
 # typed Q&A text, titles, timestamps; never audio.
 
-ChatStatus = Literal["preparing", "ready", "failed", "missing"]
+ChatStatus = Literal["preparing", "ready", "failed", "missing", "chat", "mastery"]
+"""A session's state, read from its lesson: preparing / ready / failed, missing = the lesson folder is gone. v1.3: an
+agent session with no lesson is chat or mastery (its mode)."""
 
 ANSWER_BOARD_MAX_BYTES = 64 * 1024  # the server drops a board whose JSON is larger and keeps only the text (V11 §7)
 
@@ -148,16 +159,20 @@ class ChatSession(Model):
     reason: str | None = Field(default=None, description="failed: LessonState.reason")
     match: str | None = Field(default=None, exclude_if=lambda v: v is None,
                               description="search only: a short excerpt around the first match in the thread")
+    path_id: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                description="v1.3, mastery sessions: the mastery path")
 
 
 class ChatMessage(Model):
     """One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
     the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
-was asked aloud (its recognised text) and the answer is the one given to it; never audio."""
+was asked aloud (its recognised text) and the answer is the one given to it; never audio. v1.3 agent kinds: ``chat``
+(user: a message to the agent), ``reply`` (tutor: the text of one turn, ``extra.tools`` / ``marks``), ``quiz`` /
+``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``)."""
 
     id: int
     role: Literal["user", "tutor"]
-    kind: Literal["problem", "lesson", "ask", "answer"]
+    kind: Literal["problem", "lesson", "ask", "answer", "chat", "reply", "quiz", "check", "offer", "handoff", "asku"]
     text: str = ""
     material_id: str | None = None
     lesson_id: str | None = None
@@ -165,6 +180,8 @@ was asked aloud (its recognised text) and the answer is the one given to it; nev
     created_at: float
     board: AnswerBoard | None = Field(default=None, exclude_if=lambda v: v is None,
                                       description="v1.1, answer only: the figures it drew; absent = none")
+    extra: MessageExtra | None = Field(default=None, exclude_if=lambda v: v is None,
+                                       description="v1.3, agent messages: cards, tool rows, vet marks; absent = none")
 
 
 class ChatSessionList(Model):
@@ -180,12 +197,25 @@ class ChatSessionDetail(Model):
 
 class ChatSessionCreate(Model):
     """``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).
-    Also used for a sample lesson (``lesson_id`` p01 …, no text)."""
+    Also used for a sample lesson (``lesson_id`` p01 …, no text). v1.3: an agent session gives ``mode`` (and, for
+    mastery, ``path_id``) and may have no lesson; without ``mode`` a lesson is required, as before."""
 
-    lesson_id: str
+    lesson_id: str | None = None
     text: str | None = Field(default=None, max_length=20000)
     material_id: str | None = None
     title: str | None = Field(default=None, max_length=100)
+    mode: AgentMode | None = Field(default=None, exclude_if=lambda v: v is None,
+                                   description="v1.3: chat or mastery; absent = a lesson session")
+    path_id: str | None = Field(default=None, exclude_if=lambda v: v is None,
+                                description="v1.3, mode mastery: the mastery path (absent: chosen in the session)")
+
+    @model_validator(mode="after")
+    def _lesson_or_mode(self) -> "ChatSessionCreate":
+        if self.mode is None and not self.lesson_id:
+            raise ValueError("a session needs lesson_id or mode")
+        if self.path_id is not None and self.mode != "mastery":
+            raise ValueError("path_id needs mode mastery")
+        return self
 
 
 class ChatSessionPatch(Model):

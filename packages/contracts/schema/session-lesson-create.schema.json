@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "description": "``POST /api/sessions/{sid}/lessons``: start the lesson an offer card proposed (the same function as\n``POST /api/lessons``; a library question uses its material).",
+  "properties": {
+    "force": {
+      "default": false,
+      "title": "Force",
+      "type": "boolean"
+    },
+    "offer": {
+      "description": "message id of the offer card",
+      "title": "Offer",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "offer"
+  ],
+  "title": "SessionLessonCreate",
+  "type": "object"
+}

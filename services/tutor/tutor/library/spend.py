@@ -18,6 +18,11 @@ v1.0 (docs/V10-ARCH.md §6.3; WP10-C): scope ``memory`` (ref = learner id) is th
 at the ``task`` model; its own daily cap per learner (``LearnerSettings.daily_cap``) defaults to
 ``DEFAULT_MEMORY_CAP`` (0.5 yuan or 100 000 wtok) and is read with ``scope_total``. Its spend also counts in the
 day total of the prep cap.
+
+v1.3 (docs/V13-ARCH.md §4.1; WP13-0): scopes ``chat`` (ref = chat session id) and ``mastery`` (ref = mastery path
+id) are the agent loop's turns and their side calls, priced at the model of the role that served each call. They share
+one daily cap, "tutoring" (``agent_cap``: 3 yuan or 300 000 wtok unless the user set one), read with ``agent_total``.
+Prep keeps its own cap: ``day_total`` / ``today`` leave the agent scopes out.
 """
 
 from __future__ import annotations
@@ -41,8 +46,10 @@ DEFAULT_PER_LESSON = {"cny": 0.3, "wtok": 100_000.0}
 DEFAULT_DAILY_CAP = {"cny": 30.0, "wtok": 5_000_000.0}
 BATCH_CAP_FACTOR = 1.5  # a batch may spend 1.5 × its estimate
 OUT_WEIGHT, CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT = 5.0, 0.1, 1.25
-SCOPES = ("job", "split", "tag", "vision", "memory")
+SCOPES = ("job", "split", "tag", "vision", "memory", "chat", "mastery")
 DEFAULT_MEMORY_CAP = {"cny": 0.5, "wtok": 100_000.0}  # per learner and day (v1.0)
+AGENT_SCOPES = ("chat", "mastery")  # v1.3: the tutoring cap, apart from the prep cap
+DEFAULT_AGENT_CAP = {"cny": 3.0, "wtok": 300_000.0}  # per day, chat + mastery together (v1.3)
 
 UsageT = Mapping[str, int | float]
 
@@ -160,12 +167,34 @@ class Spend:
                          (day, scope, str(ref), cost.amount, cost.unit))
 
     def day_total(self, unit: str | None = None, now: float | None = None) -> float:
-        """Everything spent today (every scope) in ``unit`` (the current one)."""
+        """Everything spent today under the prep cap (every scope but ``AGENT_SCOPES``) in ``unit`` (the current
+        one)."""
         day = local_day(self.clock() if now is None else now)
+        marks = ", ".join("?" for _ in AGENT_SCOPES)
         with self.db.connect() as conn:
-            row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM spend WHERE day = ? AND unit = ?",
-                               (day, unit or self.unit)).fetchone()
+            row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM spend WHERE day = ? AND unit = ? "
+                               f"AND scope NOT IN ({marks})", (day, unit or self.unit, *AGENT_SCOPES)).fetchone()
         return float(row["s"])
+
+    def agent_total(self, unit: str, now: float | None = None) -> float:
+        """v1.3: today's tutoring spend (``chat`` + ``mastery``) in ``unit``."""
+        return sum(self.scope_total(scope, unit, now=now) for scope in AGENT_SCOPES)
+
+    def agent_cap(self, unit: str) -> Cost:
+        """v1.3: the daily tutoring cap in ``unit`` (the unit of the ``answerer`` model's price): the one the user set
+        when it is in that unit, else ``DEFAULT_AGENT_CAP``."""
+        raw = self.db.meta_get("agent_cap_amount")
+        if raw is not None and self.db.meta_get("agent_cap_unit") == unit:
+            try:
+                return Cost(amount=float(raw), unit=unit)  # type: ignore[arg-type]
+            except ValueError:
+                pass
+        return Cost(amount=DEFAULT_AGENT_CAP[unit], unit=unit)  # type: ignore[arg-type]
+
+    def set_agent_cap(self, amount: float, unit: str) -> Cost:
+        self.db.meta_set("agent_cap_amount", repr(float(amount)))
+        self.db.meta_set("agent_cap_unit", unit)
+        return Cost(amount=float(amount), unit=unit)  # type: ignore[arg-type]
 
     def scope_total(self, scope: str, unit: str, ref: str | None = None, now: float | None = None) -> float:
         """Today's spend of one scope (and one ref) in ``unit`` (v1.0: ``memory`` per learner)."""

@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "description": "The answer to a quiz / check card.",
+  "properties": {
+    "answer": {
+      "default": "",
+      "description": "option label (\"B\") or the answer in words / TeX",
+      "maxLength": 2000,
+      "title": "Answer",
+      "type": "string"
+    },
+    "parts": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "a grouped question: item question id -> answer",
+      "title": "Parts"
+    },
+    "question_id": {
+      "title": "Question Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question_id"
+  ],
+  "title": "QuizReply",
+  "type": "object"
+}

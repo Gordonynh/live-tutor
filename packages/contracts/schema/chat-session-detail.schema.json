@@ -1,5 +1,411 @@
 {
   "$defs": {
+    "AgentAsk": {
+      "additionalProperties": false,
+      "description": "``ask_user``: the turn pauses (``wait``) until ``AskReply`` or 10 minutes. One to four questions.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AskAnswer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "once answered",
+          "title": "Answers"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "intro": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intro"
+        },
+        "kind": {
+          "const": "ask",
+          "title": "Kind",
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Questions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "call_id",
+        "questions"
+      ],
+      "title": "AgentAsk",
+      "type": "object"
+    },
+    "AgentHandoff": {
+      "additionalProperties": false,
+      "description": "A card from chat to guided learning (upstream ``mastery_nav``); never followed automatically.",
+      "properties": {
+        "due_reviews": {
+          "default": 0,
+          "title": "Due Reviews",
+          "type": "integer"
+        },
+        "handoff": {
+          "description": "open = resume a mastery session; new = start one",
+          "enum": [
+            "open",
+            "new"
+          ],
+          "title": "Handoff",
+          "type": "string"
+        },
+        "kind": {
+          "const": "handoff",
+          "title": "Kind",
+          "type": "string"
+        },
+        "mastered": {
+          "default": 0,
+          "title": "Mastered",
+          "type": "integer"
+        },
+        "module_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Module Name"
+        },
+        "objectives": {
+          "default": 0,
+          "title": "Objectives",
+          "type": "integer"
+        },
+        "opening_message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Opening Message"
+        },
+        "path_id": {
+          "default": "",
+          "title": "Path Id",
+          "type": "string"
+        },
+        "path_name": {
+          "default": "",
+          "title": "Path Name",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the card's headline",
+          "title": "Reason"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "open: the session",
+          "title": "Session Id"
+        }
+      },
+      "required": [
+        "kind",
+        "handoff"
+      ],
+      "title": "AgentHandoff",
+      "type": "object"
+    },
+    "AgentLesson": {
+      "additionalProperties": false,
+      "description": "A lesson card started from the thread (a ``lesson`` message; a session may hold several).",
+      "properties": {
+        "kind": {
+          "const": "lesson",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lesson_id": {
+          "title": "Lesson Id",
+          "type": "string"
+        },
+        "prepared": {
+          "default": false,
+          "description": "the lesson was ready (reused), nothing was spent",
+          "title": "Prepared",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "lesson_id"
+      ],
+      "title": "AgentLesson",
+      "type": "object"
+    },
+    "AgentOffer": {
+      "additionalProperties": false,
+      "description": "An offer to teach a problem as a lesson (``start_lesson``'s default result, §5): the student starts it with\n``SessionLessonCreate``.",
+      "properties": {
+        "excerpt": {
+          "default": "",
+          "description": "the problem's first 200 characters",
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "kind": {
+          "const": "offer",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lesson_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "taken: the lesson",
+          "title": "Lesson Id"
+        },
+        "message_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "user_message: the student's message holding the problem",
+          "title": "Message Id"
+        },
+        "prepared": {
+          "default": false,
+          "description": "a ready lesson exists: starting costs nothing",
+          "title": "Prepared",
+          "type": "boolean"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "library (or a practice problem matched to the library): the question",
+          "title": "Question Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "one sentence for the student, written by the model",
+          "title": "Reason"
+        },
+        "source": {
+          "enum": [
+            "user_message",
+            "library",
+            "practice"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "state": {
+          "default": "open",
+          "enum": [
+            "open",
+            "taken",
+            "dismissed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "title": {
+          "description": "e.g. 「某卷 · 第 9 题」 or the start of the problem",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "source",
+        "title"
+      ],
+      "title": "AgentOffer",
+      "type": "object"
+    },
+    "AgentQuiz": {
+      "additionalProperties": false,
+      "description": "A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``\n(chat). Posing it ends the turn; the answer comes back as ``TurnCreate.quiz``. Never holds the expected answer\nuntil ``result``.",
+      "properties": {
+        "attempt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "quiz: the n-th question on that objective",
+          "title": "Attempt"
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Difficulty"
+        },
+        "grader": {
+          "enum": [
+            "choice",
+            "judge",
+            "model"
+          ],
+          "title": "Grader",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "quiz",
+            "check"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "objective": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "quiz: the objective (knowledge point) it tests",
+          "title": "Objective"
+        },
+        "options": {
+          "description": "choice only, usually four",
+          "items": {
+            "$ref": "#/$defs/QuizOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "prompt": {
+          "description": "the question (Markdown with $…$ maths)",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "question_type": {
+          "enum": [
+            "choice",
+            "short",
+            "open"
+          ],
+          "title": "Question Type",
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuizResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "verified": {
+          "default": false,
+          "description": "the expected answer was checked by the vet layer (「答案已核对」)",
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "question_id",
+        "prompt",
+        "question_type",
+        "grader"
+      ],
+      "title": "AgentQuiz",
+      "type": "object"
+    },
     "AnswerBoard": {
       "additionalProperties": false,
       "description": "v1.1: the static board of one live answer that drew figures (docs/V11-ARCH.md §7), stored with the answer\nmessage (``board_json``) and drawn as a card under it in the thread. No question text, no audio.",
@@ -127,6 +533,112 @@
       "title": "AnswerFig",
       "type": "object"
     },
+    "AskAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id",
+        "text"
+      ],
+      "title": "AskAnswer",
+      "type": "object"
+    },
+    "AskOption": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "AskOption",
+      "type": "object"
+    },
+    "AskQuestion": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_free_text": {
+          "default": true,
+          "title": "Allow Free Text",
+          "type": "boolean"
+        },
+        "header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Header"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "multi_select": {
+          "default": false,
+          "title": "Multi Select",
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "placeholder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Placeholder"
+        },
+        "prompt": {
+          "title": "Prompt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "prompt"
+      ],
+      "title": "AskQuestion",
+      "type": "object"
+    },
     "CalcFig": {
       "additionalProperties": false,
       "description": "The figure of a ``fig W calc`` block (docs/V05-ARCH.md §2.3.1). The block's values are facts of the\nkernel result, not part of the figure; on the board it takes no room.",
@@ -184,7 +696,7 @@
     },
     "ChatMessage": {
       "additionalProperties": false,
-      "description": "One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:\n    the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question\nwas asked aloud (its recognised text) and the answer is the one given to it; never audio.",
+      "description": "One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:\n    the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question\nwas asked aloud (its recognised text) and the answer is the one given to it; never audio. v1.3 agent kinds: ``chat``\n(user: a message to the agent), ``reply`` (tutor: the text of one turn, ``extra.tools`` / ``marks``), ``quiz`` /\n``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``).",
       "properties": {
         "board": {
           "anyOf": [
@@ -202,6 +714,18 @@
           "title": "Created At",
           "type": "number"
         },
+        "extra": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageExtra"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.3, agent messages: cards, tool rows, vet marks; absent = none"
+        },
         "id": {
           "title": "Id",
           "type": "integer"
@@ -211,7 +735,14 @@
             "problem",
             "lesson",
             "ask",
-            "answer"
+            "answer",
+            "chat",
+            "reply",
+            "quiz",
+            "check",
+            "offer",
+            "handoff",
+            "asku"
           ],
           "title": "Kind",
           "type": "string"
@@ -306,6 +837,19 @@
           "description": "search only: a short excerpt around the first match in the thread",
           "title": "Match"
         },
+        "path_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v1.3, mastery sessions: the mastery path",
+          "title": "Path Id"
+        },
         "pinned": {
           "default": false,
           "title": "Pinned",
@@ -329,7 +873,9 @@
             "preparing",
             "ready",
             "failed",
-            "missing"
+            "missing",
+            "chat",
+            "mastery"
           ],
           "title": "Status",
           "type": "string"
@@ -1018,6 +1564,110 @@
         "hi_tex"
       ],
       "title": "LineSeg",
+      "type": "object"
+    },
+    "MessageExtra": {
+      "additionalProperties": false,
+      "description": "``ChatMessage.extra``: display data of an agent message (``reply``, ``quiz``, ``check``, ``offer``,\n``handoff``, ``asku``, a ``lesson`` card started from the thread). Absent fields are left out. Never an expected\nanswer (that is ``secret_json``, server only).",
+      "properties": {
+        "card": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "ask": "#/$defs/AgentAsk",
+                  "check": "#/$defs/AgentQuiz",
+                  "handoff": "#/$defs/AgentHandoff",
+                  "lesson": "#/$defs/AgentLesson",
+                  "offer": "#/$defs/AgentOffer",
+                  "quiz": "#/$defs/AgentQuiz"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/AgentQuiz"
+                },
+                {
+                  "$ref": "#/$defs/AgentOffer"
+                },
+                {
+                  "$ref": "#/$defs/AgentLesson"
+                },
+                {
+                  "$ref": "#/$defs/AgentHandoff"
+                },
+                {
+                  "$ref": "#/$defs/AgentAsk"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Card"
+        },
+        "cut": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "reply: the turn was cancelled",
+          "title": "Cut"
+        },
+        "marks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/VetMark"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "reply: vet marks",
+          "title": "Marks"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ToolRow"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "reply: tool rows",
+          "title": "Tools"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        }
+      },
+      "title": "MessageExtra",
       "type": "object"
     },
     "Mol": {
@@ -2526,6 +3176,106 @@
       "title": "PlotWindow",
       "type": "object"
     },
+    "QuizOption": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string"
+        },
+        "label": {
+          "description": "\"A\", \"B\", …",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "body"
+      ],
+      "title": "QuizOption",
+      "type": "object"
+    },
+    "QuizResult": {
+      "additionalProperties": false,
+      "description": "The grade of a quiz / check answer, sent once graded (the right answer may show from here on).",
+      "properties": {
+        "correct_body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the right answer in words / LaTeX",
+          "title": "Correct Body"
+        },
+        "correct_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "choice: the right option's label",
+          "title": "Correct Label"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Explanation"
+        },
+        "grader": {
+          "enum": [
+            "choice",
+            "judge",
+            "model"
+          ],
+          "title": "Grader",
+          "type": "string"
+        },
+        "learner_answer": {
+          "default": "",
+          "description": "what the student answered, as received",
+          "title": "Learner Answer",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "right",
+            "wrong",
+            "partial",
+            "unclear"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id",
+        "outcome",
+        "grader"
+      ],
+      "title": "QuizResult",
+      "type": "object"
+    },
     "RoundBody": {
       "additionalProperties": false,
       "description": "A solid of revolution (2026-12: ``solid cylinder|cone|frustum``). The axis is vertical (the world z axis\ndirection): the base circle lies in the plane z = z(bottom) with centre ``bottom``, the top circle in\nz = z(top) with centre ``top`` (a cone has an apex there instead, ``r2`` = 0). The page draws the two rims\n(the hidden half dashed), the two silhouette generatrices and nothing else for ``body``; ``Fig.faces`` is empty.",
@@ -2647,6 +3397,95 @@
         "cells"
       ],
       "title": "TableRow",
+      "type": "object"
+    },
+    "ToolRow": {
+      "additionalProperties": false,
+      "description": "One tool call of a turn as the thread shows it (folded): name, label, outcome; never its arguments.",
+      "properties": {
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "label": {
+          "description": "Chinese label, e.g. 「查题库 · 二面角」",
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "description": "tool name, e.g. library_questions",
+          "title": "Name",
+          "type": "string"
+        },
+        "ok": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "null while running",
+          "title": "Ok"
+        },
+        "summary": {
+          "default": "",
+          "description": "one line, e.g. 「3 道，2 道已备好课」",
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "name",
+        "label"
+      ],
+      "title": "ToolRow",
+      "type": "object"
+    },
+    "VetMark": {
+      "additionalProperties": false,
+      "properties": {
+        "para": {
+          "description": "paragraph index within the turn's text (0-based, as ``para.index``)",
+          "title": "Para",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "bad"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "tex": {
+          "description": "the formula as written (the TeX inside its $ delimiters)",
+          "title": "Tex",
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "bad: the kernel's counterexample in Chinese",
+          "title": "Why"
+        }
+      },
+      "required": [
+        "para",
+        "tex",
+        "state"
+      ],
+      "title": "VetMark",
       "type": "object"
     }
   },

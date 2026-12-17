@@ -254,6 +254,14 @@ every payload a page receives carry the lesson with ``Poll.key`` / ``Poll.right`
 v1.1 (docs/V11-ARCH.md §7; handoff docs/handoff/V11-0.md): an answer that drew figures is saved with a static board
 (``AnswerBoard``) in ``ChatMessageCreate.board`` and read back in ``ChatMessage.board``; absent otherwise, so a
 message without it keeps its v1.0 bytes.
+
+v1.3 (docs/V13-ARCH.md §4.5; WP13-0): sessions without a lesson, driven by the agent loop (``contracts.agent``).
+``ChatSessionCreate.lesson_id`` is optional and ``mode`` (chat / mastery) and ``path_id`` are new (an old page that
+sends only ``lesson_id`` gets what it got before); ``ChatStatus`` gains chat / mastery (an agent session with no
+lesson); ``ChatSession.path_id``; ``ChatMessage.kind`` gains chat (the student's message to the agent), reply (the
+agent's answer of one turn), quiz / check (question cards), offer (a lesson offer), handoff (to guided learning), asku
+(an ``ask_user`` card; the lesson's typed question stays ``ask``), and ``ChatMessage.extra`` (``MessageExtra``). New
+fields are left out when absent, so v1.2 messages and sessions keep their bytes.
 */
 
 /*
@@ -314,6 +322,27 @@ Times are seconds since the epoch (float). Free text written by the learner or t
 instruction: the tutor cleans it before it reaches any prompt.
 */
 
+/*
+contracts.agent
+
+Agent turns in the chat thread (docs/V13-ARCH.md §4.4, §4.5; WP13-0).
+
+A session with ``mode`` chat or mastery (``ChatSessionCreate``) is driven by the agent loop. One student message
+starts a **turn**: ``POST /api/sessions/{sid}/turns`` (``TurnCreate``) answers with ``text/event-stream``; every SSE
+event is named by ``t`` and its data is the matching model of ``AgentEvent`` (``seq`` counts from 0 within the turn).
+``GET /api/sessions/{sid}/turns/{tid}/events?from=n`` reads on from event ``n`` (for 10 minutes after the turn ends,
+then the thread's messages are the record); ``POST …/turns/{tid}/reply`` (``AskReply``) answers an ``ask_user`` card;
+``POST …/turns/{tid}/cancel`` stops the turn (``done.reason = cut``). Answering a quiz or check card starts the next
+turn (``TurnCreate.quiz``). ``POST /api/sessions/{sid}/lessons`` (``SessionLessonCreate``) turns an offer card into a
+lesson.
+
+What a page sees: only text that was let through paragraph by paragraph (``para``), the vet marks of its formulas
+(``marks``), tool rows (name, label, a short summary; never tool arguments beyond a few whitelisted display fields)
+and cards. Never the model's thinking, never an expected answer: a quiz or check card carries ``result`` (with the
+right answer) only once it was graded or revealed. The same cards are stored with the thread messages
+(``ChatMessage.extra``); expected answers live in the server-only ``messages.secret_json``, which no route returns.
+*/
+
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
 export type Quad = [number, number, number, number, number, number, number, number];
 
@@ -366,7 +395,21 @@ export type NoticeCode = "model_fallback" | "vet_cut" | "tts_silent" | "stt_degr
 
 export type LessonStatus = "ocr" | "model" | "script" | "tts" | "ready" | "failed";
 
-export type ChatStatus = "preparing" | "ready" | "failed" | "missing";
+export type ChatStatus = "preparing" | "ready" | "failed" | "missing" | "chat" | "mastery";
+
+export type AgentMode = "chat" | "mastery";
+
+export type MasteryStage = "plan" | "learn" | "review";
+
+export type DoneReason = "end" | "cut" | "cap" | "budget" | "no_model" | "timeout" | "error";
+
+export type AgentErrorCode = "model_not_configured" | "model_auth" | "model_rate_limited" | "model_error" | "tool_error" | "busy" | "internal";
+
+export type Grader = "choice" | "judge" | "model";
+
+export type QuizOutcome = "right" | "wrong" | "partial" | "unclear";
+
+export type MarkState = "ok" | "bad";
 
 export type ConnKind = "anthropic" | "openai";
 
@@ -470,6 +513,10 @@ export type UpMsg = Greet | Pos | BargeOnset | Halt | Ask | Typed | Resume | Utt
 
 export type DownMsg = Ready | AsrFinal | Ruling | LiveUtt | TurnEnd | ErrorMsg | PollResult | TutorState | Notice | AsrPartial | LiveTimes | LiveSealed | LiveFig;
 
+export type AgentCard = AgentQuiz | AgentOffer | AgentLesson | AgentHandoff | AgentAsk;
+
+export type AgentEvent = TurnEv | StageEv | ParaEv | MarksEv | ToolEv | ToolDoneEv | CardEv | ProgressEv | WaitEv | ResultEv | ErrorEv | DoneEv;
+
 /** A playback adjustment the tutor made or suggests (§5.3), shown with its reason and a switch. */
 export interface Adjustment {
   /** read_first, poll_wait, … */
@@ -479,6 +526,90 @@ export interface Adjustment {
   /** 「因为…」 */
   because: string;
   on: boolean;
+}
+
+/** ``ask_user``: the turn pauses (``wait``) until ``AskReply`` or 10 minutes. One to four questions. */
+export interface AgentAsk {
+  kind: "ask";
+  call_id: string;
+  intro?: string | null;
+  questions: AskQuestion[];
+  /** once answered */
+  answers?: AskAnswer[] | null;
+}
+
+/** A card from chat to guided learning (upstream ``mastery_nav``); never followed automatically. */
+export interface AgentHandoff {
+  kind: "handoff";
+  /** open = resume a mastery session; new = start one */
+  handoff: "open" | "new";
+  path_id?: string;
+  path_name?: string;
+  /** open: the session */
+  session_id?: string | null;
+  module_name?: string | null;
+  opening_message?: string | null;
+  /** the card's headline */
+  reason?: string | null;
+  due_reviews?: number;
+  mastered?: number;
+  objectives?: number;
+}
+
+/** A lesson card started from the thread (a ``lesson`` message; a session may hold several). */
+export interface AgentLesson {
+  kind: "lesson";
+  lesson_id: string;
+  /** the lesson was ready (reused), nothing was spent */
+  prepared?: boolean;
+}
+
+/**
+ * An offer to teach a problem as a lesson (``start_lesson``'s default result, §5): the student starts it with
+ * ``SessionLessonCreate``.
+ */
+export interface AgentOffer {
+  kind: "offer";
+  source: "user_message" | "library" | "practice";
+  /** user_message: the student's message holding the problem */
+  message_id?: number | null;
+  /** library (or a practice problem matched to the library): the question */
+  question_id?: number | null;
+  /** e.g. 「某卷 · 第 9 题」 or the start of the problem */
+  title: string;
+  /** the problem's first 200 characters */
+  excerpt?: string;
+  /** a ready lesson exists: starting costs nothing */
+  prepared?: boolean;
+  /** one sentence for the student, written by the model */
+  reason?: string | null;
+  state?: "open" | "taken" | "dismissed";
+  /** taken: the lesson */
+  lesson_id?: string | null;
+}
+
+/**
+ * A question card: ``quiz`` = posed by ``mastery_quiz`` (guided learning), ``check`` = by ``check_question``
+ * (chat). Posing it ends the turn; the answer comes back as ``TurnCreate.quiz``. Never holds the expected answer
+ * until ``result``.
+ */
+export interface AgentQuiz {
+  kind: "quiz" | "check";
+  question_id: string;
+  /** the question (Markdown with $…$ maths) */
+  prompt: string;
+  question_type: "choice" | "short" | "open";
+  /** choice only, usually four */
+  options?: QuizOption[];
+  /** quiz: the objective (knowledge point) it tests */
+  objective?: string | null;
+  difficulty?: string | null;
+  /** quiz: the n-th question on that objective */
+  attempt?: number | null;
+  grader: Grader;
+  /** the expected answer was checked by the vet layer (「答案已核对」) */
+  verified?: boolean;
+  result?: QuizResult | null;
 }
 
 export interface AnchorBlock {
@@ -544,10 +675,38 @@ export interface Ask {
   via: "speech" | "typed";
 }
 
+export interface AskAnswer {
+  question_id: string;
+  text: string;
+}
+
 export interface AskDecl {
   name: string;
   expr: Call;
   line: number;
+}
+
+export interface AskOption {
+  label: string;
+  description?: string | null;
+}
+
+export interface AskQuestion {
+  id: string;
+  prompt: string;
+  header?: string | null;
+  options?: AskOption[];
+  multi_select?: boolean;
+  allow_free_text?: boolean;
+  placeholder?: string | null;
+}
+
+/** ``POST /api/sessions/{sid}/turns/{tid}/reply``: the answers to the waiting ``ask_user`` card. */
+export interface AskReply {
+  call_id?: string | null;
+  answers?: AskAnswer[];
+  /** a free reply instead of the answers */
+  text?: string | null;
 }
 
 /**
@@ -638,6 +797,14 @@ export interface CapsUpdate {
   caps: ClientCaps;
 }
 
+export interface CardEv {
+  t: "card";
+  seq: number;
+  /** the thread message holding the card */
+  message_id?: number | null;
+  card: AgentCard;
+}
+
 /** A given condition, quoted from the problem. */
 export interface CardGiven {
   /** the condition word for word as in the problem (at most 80 characters) */
@@ -675,12 +842,14 @@ export interface CardQuantity {
 /**
  * One entry of a thread. ``problem``: what the student sent (``text`` and / or ``material_id``); ``lesson``:
  *     the lesson card (``lesson_id``); ``ask`` / ``answer``: a question and the tutor's answer. ``spoken``: the question
- * was asked aloud (its recognised text) and the answer is the one given to it; never audio.
+ * was asked aloud (its recognised text) and the answer is the one given to it; never audio. v1.3 agent kinds: ``chat``
+ * (user: a message to the agent), ``reply`` (tutor: the text of one turn, ``extra.tools`` / ``marks``), ``quiz`` /
+ * ``check`` / ``offer`` / ``handoff`` / ``asku`` (tutor: a card in ``extra.card``).
  */
 export interface ChatMessage {
   id: number;
   role: "user" | "tutor";
-  kind: "problem" | "lesson" | "ask" | "answer";
+  kind: "problem" | "lesson" | "ask" | "answer" | "chat" | "reply" | "quiz" | "check" | "offer" | "handoff" | "asku";
   text?: string;
   material_id?: string | null;
   lesson_id?: string | null;
@@ -688,6 +857,8 @@ export interface ChatMessage {
   created_at: number;
   /** v1.1, answer only: the figures it drew; absent = none */
   board?: AnswerBoard | null;
+  /** v1.3, agent messages: cards, tool rows, vet marks; absent = none */
+  extra?: MessageExtra | null;
 }
 
 /**
@@ -722,17 +893,24 @@ export interface ChatSession {
   reason?: string | null;
   /** search only: a short excerpt around the first match in the thread */
   match?: string | null;
+  /** v1.3, mastery sessions: the mastery path */
+  path_id?: string | null;
 }
 
 /**
  * ``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).
- * Also used for a sample lesson (``lesson_id`` p01 …, no text).
+ * Also used for a sample lesson (``lesson_id`` p01 …, no text). v1.3: an agent session gives ``mode`` (and, for
+ * mastery, ``path_id``) and may have no lesson; without ``mode`` a lesson is required, as before.
  */
 export interface ChatSessionCreate {
-  lesson_id: string;
+  lesson_id?: string | null;
   text?: string | null;
   material_id?: string | null;
   title?: string | null;
+  /** v1.3: chat or mastery; absent = a lesson session */
+  mode?: AgentMode | null;
+  /** v1.3, mode mastery: the mastery path (absent: chosen in the session) */
+  path_id?: string | null;
 }
 
 /** ``GET /api/sessions/{id}``. */
@@ -1079,6 +1257,12 @@ export interface DiagramScene {
   items: DiagramItemDecl[];
 }
 
+export interface DoneEv {
+  t: "done";
+  seq: number;
+  reason: DoneReason;
+}
+
 /** ``POST /api/learners/{lid}/entries``: the learner writes an entry (source user). */
 export interface EntryCreate {
   section: EntrySection;
@@ -1104,6 +1288,12 @@ export interface EntryRef {
   label?: string;
   /** age of the cited evidence in whole days */
   days_ago?: number | null;
+}
+
+export interface ErrorEv {
+  t: "error";
+  seq: number;
+  code: AgentErrorCode;
 }
 
 /** Codes about audio: asr_unavailable, asr_failed, audio_too_long, bad_message (handoff V07-contracts.md §5). */
@@ -1916,6 +2106,12 @@ export interface LiveUtt {
   stream?: number | null;
 }
 
+export interface MarksEv {
+  t: "marks";
+  seq: number;
+  marks: VetMark[];
+}
+
 /** ``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``). */
 export interface MateDecl {
   a: string;
@@ -1987,6 +2183,22 @@ export interface MemoryEntry {
   run_id?: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/**
+ * ``ChatMessage.extra``: display data of an agent message (``reply``, ``quiz``, ``check``, ``offer``,
+ * ``handoff``, ``asku``, a ``lesson`` card started from the thread). Absent fields are left out. Never an expected
+ * answer (that is ``secret_json``, server only).
+ */
+export interface MessageExtra {
+  turn_id?: string | null;
+  card?: AgentCard | null;
+  /** reply: tool rows */
+  tools?: ToolRow[] | null;
+  /** reply: vet marks */
+  marks?: VetMark[] | null;
+  /** reply: the turn was cancelled */
+  cut?: boolean | null;
 }
 
 /** ``mode AR``: the inheritance mode the problem text states. */
@@ -2722,6 +2934,18 @@ export interface PaperSummary {
   updated_at: number;
 }
 
+/** One paragraph let through (cleaned, leak-checked). Paragraphs never change once sent. */
+export interface ParaEv {
+  t: "para";
+  seq: number;
+  /** loop round, 0-based */
+  round: number;
+  /** paragraph index within the turn, 0-based */
+  index: number;
+  /** Markdown with $…$ maths */
+  text: string;
+}
+
 export interface ParamDecl {
   name: string;
   /** e.g. "> 0" */
@@ -3339,6 +3563,14 @@ export interface ProblemCard {
   figure: CardFigure;
 }
 
+export interface ProgressEv {
+  t: "progress";
+  seq: number;
+  label: string;
+  done?: number | null;
+  total?: number | null;
+}
+
 /** One ``prove``: three-valued verdict plus its readings. */
 export interface Proof {
   name: string;
@@ -3643,6 +3875,35 @@ export interface QueueState {
   batches?: QueueBatch[];
 }
 
+export interface QuizOption {
+  /** "A", "B", … */
+  label: string;
+  body: string;
+}
+
+/** The answer to a quiz / check card. */
+export interface QuizReply {
+  question_id: string;
+  /** option label ("B") or the answer in words / TeX */
+  answer?: string;
+  /** a grouped question: item question id -> answer */
+  parts?: Record<string, string> | null;
+}
+
+/** The grade of a quiz / check answer, sent once graded (the right answer may show from here on). */
+export interface QuizResult {
+  question_id: string;
+  outcome: QuizOutcome;
+  grader: Grader;
+  /** what the student answered, as received */
+  learner_answer?: string;
+  /** choice: the right option's label */
+  correct_label?: string | null;
+  /** the right answer in words / LaTeX */
+  correct_body?: string | null;
+  explanation?: string | null;
+}
+
 export interface RasterPage {
   /** paper page number, from 0 */
   n: number;
@@ -3730,6 +3991,13 @@ export interface Reply {
   /** letter of the tapped option, "B" */
   pick?: string | null;
   via: "speech" | "typed" | "tap";
+}
+
+export interface ResultEv {
+  t: "result";
+  seq: number;
+  /** the turn's reply message */
+  message_id: number;
 }
 
 export interface Resume {
@@ -3873,6 +4141,16 @@ export interface SelfReport {
   question_id?: number | null;
   lesson_id?: string | null;
   value: SelfValue;
+}
+
+/**
+ * ``POST /api/sessions/{sid}/lessons``: start the lesson an offer card proposed (the same function as
+ * ``POST /api/lessons``; a library question uses its material).
+ */
+export interface SessionLessonCreate {
+  /** message id of the offer card */
+  offer: number;
+  force?: boolean;
 }
 
 /** Another question that is the same (shares the lesson) or near (variant), v0.9b (§4.6). */
@@ -4199,6 +4477,14 @@ export interface SplitUndo {
   base_rev: number;
 }
 
+export interface StageEv {
+  t: "stage";
+  seq: number;
+  /** loop stage, e.g. "exploring", "responding" */
+  stage: string;
+  state: "start" | "end";
+}
+
 export interface Stanza {
   id: string;
   title: string;
@@ -4236,6 +4522,37 @@ export interface TimingPreview {
   coverage: number;
   words?: WordTime[];
   message?: string | null;
+}
+
+export interface ToolDoneEv {
+  t: "tool_done";
+  seq: number;
+  call_id: string;
+  ok: boolean;
+  summary?: string;
+}
+
+export interface ToolEv {
+  t: "tool";
+  seq: number;
+  call_id: string;
+  name: string;
+  label: string;
+  /** whitelisted display fields only (e.g. the search keyword) */
+  show?: Record<string, string> | null;
+}
+
+/** One tool call of a turn as the thread shows it (folded): name, label, outcome; never its arguments. */
+export interface ToolRow {
+  call_id: string;
+  /** tool name, e.g. library_questions */
+  name: string;
+  /** Chinese label, e.g. 「查题库 · 二面角」 */
+  label: string;
+  /** null while running */
+  ok?: boolean | null;
+  /** one line, e.g. 「3 道，2 道已备好课」 */
+  summary?: string;
 }
 
 /**
@@ -4328,12 +4645,32 @@ export interface TrialResult {
   sample?: string | null;
 }
 
+/**
+ * ``POST /api/sessions/{sid}/turns``: one student message (or a card answer) starts a turn. 409 while the
+ * session runs one; a message sent then is read into the running turn instead (``drain_user_inputs``).
+ */
+export interface TurnCreate {
+  text?: string;
+  quiz?: QuizReply | null;
+  /** mastery: switch the path to this mode first */
+  stage?: MasteryStage | null;
+}
+
 export interface TurnEnd {
   t: "turn.end";
   /** replay from the start of this utterance */
   resume: ResumeAt | null;
   /** v0.6: the turn that ended (ruling.turn) */
   turn?: number | null;
+}
+
+export interface TurnEv {
+  t: "turn";
+  seq: number;
+  turn_id: string;
+  /** the student's message that started the turn */
+  message_id?: number | null;
+  mode: AgentMode;
 }
 
 /**
@@ -4466,6 +4803,16 @@ export interface VetCount {
   cut?: number;
 }
 
+export interface VetMark {
+  /** paragraph index within the turn's text (0-based, as ``para.index``) */
+  para: number;
+  /** the formula as written (the TeX inside its $ delimiters) */
+  tex: string;
+  state: MarkState;
+  /** bad: the kernel's counterexample in Chinese */
+  why?: string | null;
+}
+
 /**
  * The kernel's verdict on one claim (§2.4.4). ``open`` always has a ``why``; ``bad`` always has a
  * ``counter``; a timeout is open, never bad.
@@ -4506,6 +4853,14 @@ export interface VoicePreviewRequest {
   voice?: string | null;
   speed?: number | null;
   text: string;
+}
+
+/** The turn waits for ``AskReply`` on the ``ask`` card of ``call_id``. */
+export interface WaitEv {
+  t: "wait";
+  seq: number;
+  call_id: string;
+  timeout_s?: number;
 }
 
 export interface WordTime {

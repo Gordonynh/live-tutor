@@ -1,10 +1,18 @@
 {
   "additionalProperties": false,
-  "description": "``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).\nAlso used for a sample lesson (``lesson_id`` p01 …, no text).",
+  "description": "``POST /api/sessions``: after ``POST /api/lessons`` (prep runs on the server whether a page watches or not).\nAlso used for a sample lesson (``lesson_id`` p01 …, no text). v1.3: an agent session gives ``mode`` (and, for\nmastery, ``path_id``) and may have no lesson; without ``mode`` a lesson is required, as before.",
   "properties": {
     "lesson_id": {
-      "title": "Lesson Id",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lesson Id"
     },
     "material_id": {
       "anyOf": [
@@ -17,6 +25,36 @@
       ],
       "default": null,
       "title": "Material Id"
+    },
+    "mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "chat",
+            "mastery"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.3: chat or mastery; absent = a lesson session",
+      "title": "Mode"
+    },
+    "path_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.3, mode mastery: the mastery path (absent: chosen in the session)",
+      "title": "Path Id"
     },
     "text": {
       "anyOf": [
@@ -45,9 +83,6 @@
       "title": "Title"
     }
   },
-  "required": [
-    "lesson_id"
-  ],
   "title": "ChatSessionCreate",
   "type": "object"
 }

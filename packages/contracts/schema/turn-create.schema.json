@@ -1,0 +1,83 @@
+{
+  "$defs": {
+    "QuizReply": {
+      "additionalProperties": false,
+      "description": "The answer to a quiz / check card.",
+      "properties": {
+        "answer": {
+          "default": "",
+          "description": "option label (\"B\") or the answer in words / TeX",
+          "maxLength": 2000,
+          "title": "Answer",
+          "type": "string"
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a grouped question: item question id -> answer",
+          "title": "Parts"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id"
+      ],
+      "title": "QuizReply",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``POST /api/sessions/{sid}/turns``: one student message (or a card answer) starts a turn. 409 while the\nsession runs one; a message sent then is read into the running turn instead (``drain_user_inputs``).",
+  "properties": {
+    "quiz": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QuizReply"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "enum": [
+            "plan",
+            "learn",
+            "review"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "mastery: switch the path to this mode first",
+      "title": "Stage"
+    },
+    "text": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "title": "TurnCreate",
+  "type": "object"
+}

@@ -15,7 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.json_schema import models_json_schema
 
 import contracts as c
-from contracts import anchor, common, kernel, learner, lesson, library, rest, session, settings
+from contracts import agent, anchor, common, kernel, learner, lesson, library, rest, session, settings
 
 PKG = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = PKG / "schema"
@@ -90,6 +90,12 @@ ROOTS: dict[str, Any] = {
     "consolidate-run": c.ConsolidateRun,
     "recommendation-list": list[c.Recommendation],
     "learner-export": c.LearnerExport,
+    # v1.3 agent turns (docs/V13-ARCH.md §4.4; WP13-0)
+    "agent-event": c.AgentEvent,
+    "turn-create": c.TurnCreate,
+    "ask-reply": c.AskReply,
+    "quiz-reply": c.QuizReply,
+    "session-lesson-create": c.SessionLessonCreate,
 }
 
 # Named non-model types, emitted as TS aliases (order matters: earlier names are reused by later ones).
@@ -119,6 +125,13 @@ ALIASES: dict[str, Any] = {
     "NoticeCode": c.NoticeCode,
     "LessonStatus": c.LessonStatus,
     "ChatStatus": c.ChatStatus,
+    "AgentMode": c.AgentMode,
+    "MasteryStage": c.MasteryStage,
+    "DoneReason": c.DoneReason,
+    "AgentErrorCode": c.AgentErrorCode,
+    "Grader": c.Grader,
+    "QuizOutcome": c.QuizOutcome,
+    "MarkState": c.MarkState,
     "ConnKind": c.ConnKind,
     "Capability": c.Capability,
     "Role": c.Role,
@@ -169,6 +182,8 @@ ALIASES: dict[str, Any] = {
     "SplitEdit": c.SplitEdit,
     "UpMsg": c.UpMsg,
     "DownMsg": c.DownMsg,
+    "AgentCard": c.AgentCard,
+    "AgentEvent": c.AgentEvent,
 }
 
 # Python-only models (ports) are not exported.
@@ -275,7 +290,7 @@ def build() -> dict[Path, str]:
         f"export const ENTRY_TEXT_MAX = {c.ENTRY_TEXT_MAX};\n"
         f"export const LEARNER_NAME_MAX = {c.LEARNER_NAME_MAX};\n",
     ]
-    for mod in (common, lesson, anchor, kernel, session, rest, settings, library, learner):
+    for mod in (common, lesson, anchor, kernel, session, rest, settings, library, learner, agent):
         body = (mod.__doc__ or "").strip().replace("*/", "* /")
         parts.append(f"/*\n{mod.__name__}\n\n{body}\n*/\n")
     for name, tp in ALIASES.items():

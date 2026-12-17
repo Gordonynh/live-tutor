@@ -1,6 +1,46 @@
 """Shared contracts: the single source of truth. JSON Schema and TS types are generated from
 these models by ``python -m contracts.gen`` (``pnpm gen:contracts``)."""
 
+from .agent import (
+    AgentAsk,
+    AgentCard,
+    AgentErrorCode,
+    AgentEvent,
+    AgentHandoff,
+    AgentLesson,
+    AgentMode,
+    AgentOffer,
+    AgentQuiz,
+    AskAnswer,
+    AskOption,
+    AskQuestion,
+    AskReply,
+    CardEv,
+    DoneEv,
+    DoneReason,
+    ErrorEv,
+    Grader,
+    MarkState,
+    MarksEv,
+    MasteryStage,
+    MessageExtra,
+    ParaEv,
+    ProgressEv,
+    QuizOption,
+    QuizOutcome,
+    QuizReply,
+    QuizResult,
+    ResultEv,
+    SessionLessonCreate,
+    StageEv,
+    ToolDoneEv,
+    ToolEv,
+    ToolRow,
+    TurnCreate,
+    TurnEv,
+    VetMark,
+    WaitEv,
+)
 from .anchor import AnchorBlock, AnchorChar, AnchorIndex, AnchorLine
 from .common import COLUMN_W, CONTRACT_VERSION, Quad, Pair, Vec3
 from .kernel import (
