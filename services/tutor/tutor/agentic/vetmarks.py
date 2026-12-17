@@ -27,6 +27,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from typing import Any
 
@@ -289,10 +290,109 @@ class VetMarker:
 # ---------------------------------------------------------------- the leak guard
 
 
+# V13-FIX2 (docs/handoff/V13-FIX2.md §2): where a pending value appears without being stated as an answer.
+_FN_DEF = re.compile(r"(?<![A-Za-z\\])([A-Za-z])\s*(?:'|\^\{?\\prime\}?)*\s*\(\s*x\s*\)\s*=")
+_FN_NAME = r"(?<![A-Za-z\\]){n}\s*(?:'|\^\{{?\\prime\}}?)*\s*(?:\\left)?\("
+_CLAUSE = re.compile(r"[^。！？；\n]+[。！？；]?")
+_ENDPOINT = r"(?:-?\s*\\infty|\+\s*\\infty|[^\[\]()（）,，$]{1,24})"
+_BRACKET_PAIR = re.compile(rf"\[\s*{_ENDPOINT}\s*[,，]\s*{_ENDPOINT}\s*[\])]|\(\s*{_ENDPOINT}\s*[,，]\s*{_ENDPOINT}\s*\]")
+_PAREN_PAIR = re.compile(rf"(?:\\left)?\(\s*({_ENDPOINT})\s*[,，]\s*({_ENDPOINT})\s*(?:\\right)?\)")
+_INTERVAL_CUE = re.compile(r"区间|定义域|值域|\\in(?![A-Za-z])|∈|单调|递增|递减|增函数|减函数")
+_COUNT_AFTER = "项个次倍天岁元页号人张道组段份"
+
+
+def _unfence(text: str) -> str:
+    """``text`` without its ``$`` math fences (``\\$`` stays)."""
+    return re.sub(r"(?<!\\)\$", " ", text)
+
+
+def _scalar(poll: Any) -> bool:
+    key = getattr(poll, "key", None)
+    return key is not None and key.expect.kind not in ("set", "interval", "points")
+
+
+def _lesson_functions(lesson: Any) -> set[str]:
+    """Names written ``f(x)`` in the lesson's problem text (``f``, ``g`` …): the expressions the lesson is about."""
+    return set(re.findall(r"(?<![A-Za-z\\])([A-Za-z])\s*\(\s*x\s*\)", _problem_of(lesson)))
+
+
+def _mask_intervals(clause: str) -> str:
+    """``clause`` with interval literals blanked: ``[a,b]`` / ``[a,b)`` / ``(a,b]``, anything with ``\\infty``, and
+    ``(a,b)`` when the clause speaks of an interval (区间, ∈, 单调 …) or the pair is followed by 上 / 内 / 中."""
+    out = _BRACKET_PAIR.sub(" ∎ ", clause)
+    cue = bool(_INTERVAL_CUE.search(out))
+
+    def paren(m: re.Match[str]) -> str:
+        after = m.string[m.end():m.end() + 4]
+        if cue or "\\infty" in m.group(0) or re.match(r"\s*(?:上|内|中)", after):
+            return " ∎ "
+        return m.group(0)
+
+    return _PAREN_PAIR.sub(paren, out)
+
+
+def _mask_counts(clause: str, poll: Any) -> str:
+    """``clause`` with the value blanked where it counts something (前 29 项, 第 29 个, 29 次)."""
+    v = poll.key.expect
+    forms = sorted({f for f in (v.latex, v.exact, v.spoken) if f and len(f) < 16}, key=len, reverse=True)
+    for f in forms:
+        clause = re.sub(rf"(?:[第前后]\s*\$?\s*{re.escape(f)}\s*\$?\s*[{_COUNT_AFTER}]?|"
+                        rf"(?<![\d.]){re.escape(f)}\s*\$?\s*[{_COUNT_AFTER}])", " ∎ ", clause)
+    return clause
+
+
+_CUE_BEFORE = re.compile(r"(?:=|＝|是|为|得|即|答案|结果|等于|根|零点|解|所以|取|\\Rightarrow|\\to|→)[^。，,；;]{0,8}$")
+_CUE_AFTER = re.compile(r"^[^。，,；;]{0,10}(?:根|零点|答案|解|结果)")
+
+
+def _value_forms(poll: Any) -> list[re.Pattern[str]]:
+    v = poll.key.expect
+    out = []
+    for f in sorted({f for f in (v.latex, v.exact, v.spoken) if f and len(f) < 24}, key=len, reverse=True):
+        f = unicodedata.normalize("NFKC", f).replace("−", "-")
+        body = r"\s*".join(re.escape(ch) for ch in f if not ch.isspace())
+        edge_l = r"(?<![\d.])" if f[0].isdigit() or f[0] == "-" else ""
+        edge_r = r"(?![\d.])" if f[-1].isdigit() else ""
+        out.append(re.compile(edge_l + body + edge_r))
+    return out
+
+
+def _mask_uncued(clause: str, poll: Any, functions: set[str]) -> str:
+    """``clause`` with the value blanked where nothing states it as an answer: no ``=`` / 是 / 得 / 答案 / 根 … just
+    before it, no 根 / 零点 / 答案 just after it, and not the argument of a lesson function (``f(-1)``)."""
+    own = "".join(re.escape(n) for n in functions)
+    arg = re.compile(rf"(?<![A-Za-z\\])[{own}]\s*(?:'|\^\{{?\\prime\}}?)*\s*(?:\\left)?\(\s*$") if own else None
+    text = unicodedata.normalize("NFKC", clause).replace("−", "-")
+    for form in _value_forms(poll):
+        def keep(m: re.Match[str]) -> str:
+            before, after = m.string[max(0, m.start() - 16):m.start()], m.string[m.end():m.end() + 12]
+            if _CUE_BEFORE.search(before) or _CUE_AFTER.search(after) or (arg is not None and arg.search(before)):
+                return m.group(0)
+            return " ∎ "
+
+        text = form.sub(keep, text)
+    return text
+
+
 class LeakGuard:
     """``guard(paragraph) -> paragraph`` (or :data:`POLL_LEAK_SAY`). ``lessons``: ``LessonStore`` (the server copy,
     with the poll keys); ``learners``: ``LearnerService`` (the session's closed polls are its ``check`` evidence;
-    None: every poll with a key counts as pending)."""
+    None: every poll with a key counts as pending).
+
+    V13-FIX2: a paragraph is replaced only when one of its clauses states a pending answer *as an answer*. Before the
+    answerer's test (``answerer.learner_leak``, unchanged: the live answerer and the ``<lesson>`` block use it as is)
+    reads a clause, these are taken out of it:
+
+    * a clause about another function: it names a function the paragraph defines (``设 h(x)=x^2``) that the lesson's
+      problem does not, and names none of the lesson's own (``f``);
+    * for a value question (not an interval / set one): interval literals (``[-1,2]``, ``(-\\infty,-1)``, ``(a,b)``
+      next to 区间 / ∈ / 上), so an endpoint is no answer;
+    * the value where it counts something (前 29 项, 第 29 个);
+    * the value where nothing states it as an answer: no ``=`` / 是 / 得 / 答案 / 根 … just before it, no 根 / 零点 /
+      答案 just after it, and not the argument of a lesson function (``f(-1)`` still counts).
+
+    A choice question's letter (「正确的是 A」) always counts. What remains is read by the same test as before, so
+    「零点是 x=1 和 x=-1」「解出 x=-1」「所以第十项是 29」 are still caught."""
 
     def __init__(self, lessons: Any, learners: Any = None, *, ttl_s: float = 10.0) -> None:
         self.lessons, self.learners, self.ttl_s = lessons, learners, ttl_s
@@ -313,8 +413,9 @@ class LeakGuard:
             return set()
         return {r[0] for r in rows}
 
-    def pending(self, session: dict[str, Any]) -> Any:
-        """The leak test of the session's lesson (``answerer.learner_leak``), or None when nothing is pending."""
+    def state(self, session: dict[str, Any]) -> Any:
+        """``(test, [(poll, test of that poll)], lesson function names)`` of the session's lesson, or None when nothing
+        is pending. ``test`` is ``answerer.learner_leak`` over all pending polls."""
         lesson_id = session.get("lesson_id")
         if not lesson_id or self.lessons is None:
             return None
@@ -324,7 +425,7 @@ class LeakGuard:
             hit = self._cache.get(key)
             if hit is not None and now - hit[0] < self.ttl_s:
                 return hit[1]
-        test = None
+        state = None
         try:
             lesson = self.lessons.lesson(lesson_id)
         except (OSError, ValueError):
@@ -335,20 +436,54 @@ class LeakGuard:
             if polls:
                 from tutor.live.answerer import learner_leak
 
-                test = learner_leak(polls)
+                state = (learner_leak(polls), [(p, learner_leak([p])) for p in polls], _lesson_functions(lesson))
         with self._lock:
-            self._cache[key] = (now, test)
+            self._cache[key] = (now, state)
             while len(self._cache) > 64:
                 self._cache.popitem(last=False)
-        return test
+        return state
+
+    def pending(self, session: dict[str, Any]) -> Any:
+        """The leak test of the session's lesson (``answerer.learner_leak``), or None when nothing is pending."""
+        state = self.state(session)
+        return state[0] if state is not None else None
+
+    @staticmethod
+    def states_answer(paragraph: str, polls: list[tuple[Any, Any]], functions: set[str]) -> bool:
+        """True when a clause of ``paragraph`` states a pending answer as an answer (see the class docstring)."""
+        from tutor.live.vetlive import letter_leak
+
+        defined = {n for n in _FN_DEF.findall(paragraph) if n not in functions}
+        own = [re.compile(_FN_NAME.format(n=re.escape(n))) for n in functions]
+        foreign = [re.compile(_FN_NAME.format(n=re.escape(n))) for n in defined]
+        kept: list[str] = []
+        for clause in (c.strip() for c in _CLAUSE.findall(_unfence(paragraph))):
+            if not clause:
+                continue
+            if any(p.kind == "choice" and letter_leak(clause, p) for p, _ in polls):
+                return True
+            if any(r.search(clause) for r in foreign) and not any(r.search(clause) for r in own):
+                continue  # about another function (a worked example)
+            kept.append(clause)
+        for poll, test in polls:
+            texts = [_mask_uncued(_mask_counts(_mask_intervals(c), poll), poll, functions) if _scalar(poll) else c
+                     for c in kept]
+            if any(test(t) for t in texts) or (len(texts) > 1 and test("\n".join(texts))):
+                return True
+        return False
 
     def check(self, paragraph: str, session: dict[str, Any]) -> str:
-        test = self.pending(session)
-        if test is None:
+        state = self.state(session)
+        if state is None:
             return paragraph
-        lines = [ln for ln in paragraph.splitlines() if ln.strip()]
+        test, polls, functions = state
+        # V13-FIX2: the answerer's test reads ``$-1$`` as one token and misses it; the agent writes math in $…$
+        bare = _unfence(paragraph)
+        lines = [ln for ln in bare.splitlines() if ln.strip()]
         try:
-            leaked = any(test(ln) for ln in lines) or test(paragraph)
+            leaked = any(test(ln) for ln in lines) or test(bare)
+            if leaked:  # the blunt test fired: does a clause state the value as the answer?
+                leaked = self.states_answer(paragraph, polls, functions)
         except Exception as exc:  # noqa: BLE001 - when the test cannot run, the paragraph is withheld
             log.info("leak guard failed (%s)", type(exc).__name__)
             leaked = True

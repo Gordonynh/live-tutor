@@ -3,7 +3,8 @@
 # without the visual task, with an optional verify equation checked through grading.verify_question (§6.3); the
 # upstream question-notebook sync hands graded attempts (with who graded them) to the assessment sink; session data
 # through the session-store seam; no materials, rag or read_source in tool texts; name-table renames
-# (mastery_mark_explained, notion, remark).
+# (mastery_mark_explained, notion, remark). V13-FIX2: a shuffled choice card's order (as the learner sees it) goes
+# into mastery_quiz's tool result and mastery_grade's result (``_card_order``), so the tutor names the learner's labels.
 """Mastery Path tools — the seam between the chat-loop tutor and the pure
 mastery engine (:mod:`tutor.agentic.learning`).
 
@@ -294,6 +295,33 @@ def _normalize_quiz_contract(
             "the correct label."
         )
     return question_type, options, resolved_expected
+
+
+def _card_order(options: Any, expected: str = "") -> str:
+    """live-tutor (V13-FIX2): the choice card as the learner sees it, for the tutor.
+
+    ``mastery_quiz`` shuffles the options after the tutor wrote them, so the labels the tutor wrote are not the ones
+    on the card. V13-EVAL saw a tutor ask the learner what option A said. ``options``: ``[{label, body}]`` or
+    PendingOption-like objects, or ``{label: body}``; ``expected``: the right option's label on the card (omitted
+    when empty)."""
+    if isinstance(options, dict):
+        pairs = list(options.items())
+    else:
+        pairs = [
+            (str(o.get("label") if isinstance(o, dict) else getattr(o, "label", "")),
+             str(o.get("body") if isinstance(o, dict) else getattr(o, "body", "")))
+            for o in options or []
+        ]
+    if not pairs:
+        return ""
+    shown = "\n".join(f"{label}. {body}" for label, body in pairs)
+    text = (
+        "The options were shuffled after you wrote them. The learner's card shows them in this order, and these "
+        "labels are the only ones that count from now on (the order you wrote is gone):\n" + shown
+    )
+    if expected:
+        text += f"\nYour expected answer is option {expected} on the card."
+    return text
 
 
 def _shuffle_choice_options(
@@ -1444,6 +1472,8 @@ class MasteryQuizTool(BaseTool):
                 "turn, so do not call any further tools after mastery_quiz in "
                 "the same round; nothing you plan after it will run."
             )
+        if pending.question_type == "choice" and pending.options:
+            notice += "\n" + _card_order(pending.options, str(pending.expected_answer or ""))
         if echoed_options:
             # Said plainly so the next question is written correctly, rather
             # than silently repairing the same mistake every round.
@@ -1824,6 +1854,21 @@ class MasteryGradeTool(BaseTool):
                 confidence=interaction.result.get("confidence"),
                 independent=interaction.result.get("independent"),
                 grader=str(interaction.result.get("grader") or ""),
+            ),
+            # live-tutor (V13-FIX2): the card's order and the option the learner picked, by the card's labels
+            **(
+                {
+                    "options_on_card": _card_order(choice_options),
+                    "learner_picked": (
+                        f"{picked}. {choice_options[picked]}"
+                        if (picked := resolve_choice_submission(
+                            str(interaction.user_answer or answer), choice_options
+                        )) in choice_options
+                        else ""
+                    ),
+                }
+                if choice_options
+                else {}
             ),
             # A graded card is not an answer to the learner. The verdict and
             # the explanation are now on it, so the model that stops here
