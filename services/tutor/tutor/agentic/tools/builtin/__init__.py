@@ -220,6 +220,7 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "library_questions",
     "start_lesson",
     "check_question",
+    "practice_questions",
     "mastery_open_session",
     "mastery_new_session",
 )

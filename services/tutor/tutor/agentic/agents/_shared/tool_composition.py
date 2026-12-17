@@ -43,6 +43,8 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "read_memory": "has_memory",
     # A check question belongs to chat; a mastery turn quizzes with ``mastery_quiz`` (§3.3).
     "check_question": "is_chat_turn",
+    # Practice sets come out of chat (docs/V14-ARCH.md §5.2).
+    "practice_questions": "is_chat_turn",
     "mastery_open_session": "has_mastery_nav",
     "mastery_new_session": "has_mastery_nav",
 }
