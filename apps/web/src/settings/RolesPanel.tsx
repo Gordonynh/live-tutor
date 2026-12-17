@@ -4,7 +4,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { ProviderSettings, Role, RoleBinding, RoleState, TrialResult, VoiceList } from '@lt/contracts';
 import { SettingsError, type SettingsApi } from './api';
-import { bindingLabel, candidatesFor, sameBinding, type Candidate } from './form';
+import { bindingLabel, candidatesFor, sameBinding, weakToolModel, type Candidate } from './form';
 import { TrialLine } from './shared';
 import { CAP_TEXT, ROLES, ROLE_CAP, ROLE_TEXT, SOURCE_TEXT, errorText } from './text';
 import { SttTrial, VoicePreview, type RecordOnce } from './VoicePanels';
@@ -127,6 +127,11 @@ function RoleRow({
         </div>
       </div>
       {state.reason && <p className="st-hint">{state.reason}</p>}
+      {role === 'answerer' && b && weakToolModel(b.model) && (
+        <p className="st-hint" data-testid="answerer-weak-tools">
+          {b.model} 调用工具不够可靠：课堂里的临场回答可以用，聊天和导学要调工具（开课、出题、排大纲），请给这个角色选一个更强的模型。
+        </p>
+      )}
       <div className="st-role-pick">
         <label htmlFor={selectId}>指定模型</label>
         <select id={selectId} value={chosen >= 0 ? String(chosen) : AUTO} onChange={(e) => pick(e.target.value)} disabled={busy}>

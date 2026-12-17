@@ -252,6 +252,23 @@ export function trialRole(caps: readonly Capability[] | undefined): Role | null 
   return null;
 }
 
+/**
+ * V13-FIX2: chat models that did not call tools reliably in the v1.3 eval (docs/handoff/V13-EVAL.md: qwen-flash
+ * failed every tool-use gate: full solutions instead of `start_lesson`, no guided-learning tool ever called). They
+ * still do for the live answer, which needs no tools; chat and guided learning use the same `answerer` role and do.
+ * A small static list, matched on the model id (case-insensitive, any `provider/` prefix dropped): Bailian's small
+ * qwen models (`-flash`, `-turbo`, `-lite`, and open qwen sizes up to 8B). Not a network check: docs/DEPLOY.md.
+ */
+export const WEAK_TOOL_MODELS: readonly RegExp[] = [
+  /^qwen[\w.]*-(flash|turbo|lite)(?![a-z])/,
+  /^qwen[\w.]*-(0\.5|0\.6|1\.5|1\.7|1\.8|3|4|7|8)b(?![\d.])/,
+];
+
+export function weakToolModel(model: string | null | undefined): boolean {
+  const id = (model ?? '').toLowerCase().split('/').pop() ?? '';
+  return WEAK_TOOL_MODELS.some((re) => re.test(id));
+}
+
 export function bindingLabel(b: RoleBinding | null | undefined, s: ProviderSettings): string {
   if (!b) return '';
   const conn = s.connections.find((c) => c.id === b.connection);
