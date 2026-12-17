@@ -43,6 +43,11 @@ REQUEST_ROLE: dict[str, Role] = {
     # v0.9c (docs/V09-ARCH.md §3.6, §4.4): the model pass over a low-confidence page, and the optional topic tagging
     "split": "vision",
     "tag": "task",
+    # v1.3 (docs/V13-ARCH.md §4.1): the agent loop's rounds (chat, guided learning) and its side calls (open-answer
+    # grading, history summary, path naming); no new provider role
+    "agent_chat": "answerer",
+    "agent_mastery": "answerer",
+    "agent_aux": "task",
 }
 
 # Retry policy copied from DeepTutor's LLMProvider: transient failures only, 1 / 2 / 4 s.

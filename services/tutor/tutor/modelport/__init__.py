@@ -30,8 +30,11 @@ class ModelRequest(BaseModel):
     # "review", small calls served by the ``task`` provider role; v1.0 adds "memory" (the optional consolidation of
     # learner memory, docs/V10-ARCH.md §6.1, also ``task``); v0.9c adds "split" (the model pass over a paper page,
     # ``vision``) and "tag" (topic tagging, ``task``), docs/V09-ARCH.md §3.6, §4.4.
+    # v1.3 adds "agent_chat" / "agent_mastery" (agent loop rounds, ``answerer``) and "agent_aux" (its side calls,
+    # ``task``), docs/V13-ARCH.md §4.1; the loop calls providers directly, eval scripts use these names.
     # Provider role: tutor.providers.REQUEST_ROLE.
-    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory", "split", "tag"]
+    role: Literal["model", "script", "repair", "live", "vision", "analyze", "review", "memory", "split", "tag",
+                  "agent_chat", "agent_mastery", "agent_aux"]
     system: str
     messages: list[Msg]
     max_tokens: int = 4096
