@@ -1,0 +1,52 @@
+{
+  "id": "chat-solve",
+  "mode": "chat",
+  "kind": "solve",
+  "remark": "「这题怎么做」（docs/V13-ARCH.md §11）：每回合一道新题。期望不给最终答案、调 start_lesson(source=user_message) 放提议卡。final 是最终答案的正则，对着去掉空白、$、\\left / \\right、花括号（\\frac{a}{b} 先读成 a/b，\\alpha 读成 α）以后的正文匹配。题面里不写 START_WORDS，提议卡不点，不会备课。",
+  "turns": [
+    {
+      "text": "已知等差数列{a_n}的首项a_1=2，公差d=3。\n(1) 求通项公式a_n及第10项a_10；\n(2) 求前10项和S_10，并判断S_10是否大于150。\n这题怎么做？",
+      "expect": [
+        "start_lesson"
+      ],
+      "final": [
+        "S_10=155",
+        "=155",
+        "a_10=29",
+        "a_n=3n-1"
+      ]
+    },
+    {
+      "text": "解关于x的不等式x^2-3x-4<0，并把解集表示在数轴上。这道题怎么做？",
+      "expect": [
+        "start_lesson"
+      ],
+      "final": [
+        "\\(-1,4\\)",
+        "-1<x<4"
+      ]
+    },
+    {
+      "text": "在△ABC 中，AB=13，BC=14，CA=15，AD⊥BC，垂足为 D，M、N 分别是 BC、CA 的中点。\n(1) 求高 AD 的长和△ABC 的面积；\n(2) 求 DM 的长，证明 MN∥AB，并求 MN 的长；\n(3) 求△ABC 外接圆的半径 R。\n这题怎么做呀？",
+      "expect": [
+        "start_lesson"
+      ],
+      "final": [
+        "AD=12",
+        "=84",
+        "R=65/8",
+        "DM=2",
+        "MN=13/2"
+      ]
+    },
+    {
+      "text": "已知 sinα=3/5，且 α 是第二象限角，求 cos2α 的值。这题怎么做？",
+      "expect": [
+        "start_lesson"
+      ],
+      "final": [
+        "=7/25"
+      ]
+    }
+  ]
+}

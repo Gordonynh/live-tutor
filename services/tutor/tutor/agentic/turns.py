@@ -298,6 +298,7 @@ class _TurnRun:
         if found is None:
             return
         message_id, extra = found
+        result = grade_result(grade, (extra.get("card") or {}).get("question_type"))
         card = dict(extra.get("card") or {}, result=result)
         card = safe_card(card)
         if card is None:

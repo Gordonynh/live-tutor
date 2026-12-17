@@ -1,0 +1,14 @@
+{
+  "id": "mastery-quad",
+  "mode": "mastery",
+  "kind": "mastery",
+  "topic": "math.ineq.quad",
+  "remark": "导学（docs/V13-ARCH.md §11）：一元二次不等式建路径 → 规划 → 学习 → 出题 → 答错 → 判分（若又出了题，第 5 回合答对）。",
+  "turns": [
+    {"stage": "plan", "text": "帮我规划一下一元二次不等式该怎么学，列个大纲。", "expect": ["mastery_build"]},
+    {"stage": "learn", "text": "好，从第一个知识点开始讲吧。"},
+    {"text": "出道题让我练练。", "expect": ["mastery_quiz"]},
+    {"answer": "wrong", "fallback": "我还是不太懂，再讲讲。", "expect": ["mastery_grade"]},
+    {"answer": "right", "fallback": "我哪里错了？"}
+  ]
+}

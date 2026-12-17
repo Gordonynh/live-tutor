@@ -697,3 +697,16 @@ async def test_a_turn_left_running_by_an_earlier_process_is_closed(store) -> Non
     assert store.get_turn("t222222222222")["status"] == "running"  # building the hub touches nothing
     await run_turn(hub, sid, "新问题")
     assert store.get_turn("t222222222222")["status"] == "cut"
+
+
+def test_a_short_answer_matching_the_key_word_for_word_is_graded_by_the_judge_not_by_option() -> None:
+    """WP13-11 (real-model eval): upstream grades a short answer equal to the stored key with its ``rule`` grader,
+    which the card showed as ``choice`` (graded by option letter). Only a choice question is graded by option."""
+    from tutor.agentic.sse import grade_result
+
+    grade = {"question_id": "q1", "result": {"result": "correct", "grader": "rule", "learner_answer": "a_n=3n"}}
+    assert grade_result(grade, "short")["grader"] == "judge"
+    assert grade_result(grade, "choice")["grader"] == "choice"
+    assert grade_result(grade)["grader"] == "choice"  # no card type known: as before
+    assert grade_result({"question_id": "q1", "result": {"result": "correct", "grader": "kernel"}}, "short")["grader"] \
+        == "judge"

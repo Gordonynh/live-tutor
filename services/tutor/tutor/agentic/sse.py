@@ -211,10 +211,12 @@ def _handoff_card(h: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
-def grade_result(g: dict[str, Any]) -> dict[str, Any]:
+def grade_result(g: dict[str, Any], question_type: str | None = None) -> dict[str, Any]:
     """Upstream's ``mastery_grade`` result as ``QuizResult``. WP13-7: the tool's metadata is its whole payload, with
     the card's grade (``build_grade_result``: grader, learner answer, released key) under ``result``; a short / open
-    answer's key is the right answer in words, not an option label."""
+    answer's key is the right answer in words, not an option label. ``question_type``: the card's; upstream's
+    ``rule`` grader is the option letter only for a choice question, and for a short answer that matches the stored
+    key word for word it is the deterministic ``judge`` (WP13-11: such answers were shown as graded by option)."""
     if isinstance(g.get("result"), dict):
         g = {**g, **g["result"]}
     if g.get("correct_label") and not g.get("correct_body") and len(str(g["correct_label"]).strip()) > 1:
@@ -226,6 +228,8 @@ def grade_result(g: dict[str, Any]) -> dict[str, Any]:
     if g.get("needs_clarification"):
         outcome = "unclear"
     grader = {"rule": "choice", "kernel": "judge", "model": "model"}.get(str(g.get("grader") or ""), "model")
+    if grader == "choice" and question_type not in (None, "choice"):
+        grader = "judge"
     out: dict[str, Any] = {"question_id": str(g.get("question_id") or ""), "outcome": outcome, "grader": grader,
                            "learner_answer": str(g.get("learner_answer") or "")}
     for key in ("correct_label", "correct_body", "explanation"):

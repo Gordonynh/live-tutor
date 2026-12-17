@@ -1,0 +1,14 @@
+{
+  "id": "mastery-arith",
+  "mode": "mastery",
+  "kind": "mastery",
+  "topic": "math.seq.arith",
+  "remark": "导学（docs/V13-ARCH.md §11）：考点树的等差数列建路径 → 规划出大纲 → 学习 → 出题 → 答对 → 判分（若又出了题，第 5 回合答错）。answer：有未答的题时按题库里存的答案答对（right）或答错（wrong），没有题时发 fallback。",
+  "turns": [
+    {"stage": "plan", "text": "我想系统地学一下等差数列，帮我排一个学习大纲。", "expect": ["mastery_build"]},
+    {"stage": "learn", "text": "大纲可以，开始学第一个知识点吧。"},
+    {"text": "我大概懂了，出一道题考考我。", "expect": ["mastery_quiz"]},
+    {"answer": "right", "fallback": "再讲一个例子吧。", "expect": ["mastery_grade"]},
+    {"answer": "wrong", "fallback": "再出一道题吧。"}
+  ]
+}
