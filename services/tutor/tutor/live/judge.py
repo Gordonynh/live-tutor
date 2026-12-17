@@ -223,10 +223,13 @@ _ZH_RUN = re.compile(r"[零一二三四五六七八九十百千万亿]+(?:点[�
 _AR_RUN = re.compile(r"\d+(?:\.\d+)?")
 _POW_RE = re.compile(r"的([零一二三四五六七八九十\d]+)次方")
 _LATIN = re.compile(r"[A-Za-z]+")
+_BARE_ROOT_ARG = re.compile(r"[零一二三四五六七八九十百千\d(（]")  # V13-FIX2: 根 + a number is √ (see _KEYS)
 
 # (word, token); tried in this order at every position, before the numerals
 _KEYS: tuple[tuple[str, tuple], ...] = (
     ("百分之", ("pct",)), ("三次根号", ("root", 3)), ("根号下", ("root", 2, "under")), ("根号", ("root", 2)),
+    # V13-FIX2: the shorthand 根二 / 根下二 / 二根二 / 三分之根三 (only right before a number: 根是二, 两个根 stay words)
+    ("根下", ("root", 2, "under", "bare")), ("根", ("root", 2, "bare")),
     ("√", ("root", 2)), ("∛", ("root", 3)),
     ("的算术平方根", ("post", 2)), ("的平方根", ("post", 2)), ("的立方根", ("post", 3)), ("开根号", ("post", 2)),
     ("开平方", ("post", 2)), ("开方", ("post", 2)), ("的平方", ("pow", 2)), ("的立方", ("pow", 3)),
@@ -280,6 +283,11 @@ def _lex(s: str, letters: bool) -> list[tuple]:
             continue
         for word, tok in _KEYS:
             if s.startswith(word, i):
+                if tok[-1] == "bare":
+                    # 根 + a number, or 根 at the very end (a root with its number missing: unclear, not a word)
+                    if not (_BARE_ROOT_ARG.match(s, i + len(word)) or not s[i + len(word):].strip(" 。.!！?？")):
+                        continue
+                    tok = tok[:-1]
                 if tok[0] == "deg" and not (toks and toks[-1][0] in _VALUE_END):
                     tok = ("sep",)  # 角度, 长度: not a unit after a value
                 toks.append(tok)
