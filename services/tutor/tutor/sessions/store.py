@@ -17,6 +17,14 @@ What is stored (the users are minors, so only what the feature needs): the probl
 id, the lesson id, the questions (typed, or the recognised text of spoken ones) and the tutor's answers to them, titles
 and timestamps; v1.1: the static board of a live answer that drew figures (derived from the lesson, no words of the
 student). Never audio. Nothing here logs message, problem or board content. Deleting a session deletes its messages.
+
+v1.3 (docs/V13-ARCH.md §4.3, §4.5; WP13-0): sessions driven by the agent loop. ``sessions.mode`` (chat / mastery;
+NULL = a lesson session as before) and ``sessions.path_id`` (the mastery path); ``messages.extra_json`` (display data
+of an agent message, ``contracts.MessageExtra``: cards, tool rows, vet marks; returned as ``extra``) and
+``messages.secret_json`` (expected answers of quiz / check cards: server only, never returned, never searched); the
+table ``agent_turns`` (one row per turn: status, the loop's private model history ``model_turn_json`` replayed into
+the next turn, the rolling ``summary``, ``usage_json`` with token counts and prompt digests; deleted with its session).
+Reads and writes of the turns are ``tutor.agentic.session_store`` (WP13-5) through ``connection()``.
 """
 
 from __future__ import annotations
@@ -149,6 +157,32 @@ class SessionStore:
             # JSON, checked and size-limited by the api); NULL = none. Never searched, never logged
             if "board_json" not in cols:
                 conn.execute("ALTER TABLE messages ADD COLUMN board_json TEXT")
+            # v1.3 (docs/V13-ARCH.md §4.5, WP13-0): agent sessions, agent messages and the turns' private history.
+            # extra_json is display data (MessageExtra); secret_json holds expected answers and is never returned
+            if "extra_json" not in cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN extra_json TEXT")
+            if "secret_json" not in cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN secret_json TEXT")
+            if "mode" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN mode TEXT")
+            if "path_id" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN path_id TEXT")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS agent_turns (
+                    turn_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    user_message_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    model_turn_json TEXT,
+                    summary TEXT,
+                    usage_json TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_agent_turns_session ON agent_turns(session_id, created_at);
+                """
+            )
         try:
             os.chmod(self.db_path, 0o600)
         except OSError:
@@ -199,21 +233,23 @@ class SessionStore:
 
     def _insert(self, conn: sqlite3.Connection, lesson_id: str | None, text: str | None, material_id: str | None,
                 title: str, now: float | None = None, question_id: int | None = None, title_set: bool = False,
-                learner_id: str | None = None) -> str:
+                learner_id: str | None = None, mode: str | None = None, path_id: str | None = None) -> str:
         """A session with its problem and (when there is a lesson) its lesson card. ``title_set``: the title is kept
-        over the lesson's (as after a rename)."""
+        over the lesson's (as after a rename). v1.3: an agent session (``mode``) has a problem message only when it
+        was given a problem."""
         now = time.time() if now is None else now
         sid = "s" + uuid.uuid4().hex[:12]
         conn.execute(
             "INSERT INTO sessions (id, title, title_set, lesson_id, created_at, updated_at, preferences_json,"
-            " question_id, learner_id) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)",
-            (sid, title, int(title_set), lesson_id, now, now, question_id, learner_id),
+            " question_id, learner_id, mode, path_id) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
+            (sid, title, int(title_set), lesson_id, now, now, question_id, learner_id, mode, path_id),
         )
-        conn.execute(
-            "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
-            " VALUES (?, 'user', 'problem', ?, ?, NULL, ?)",
-            (sid, text or "", material_id, now),
-        )
+        if mode is None or text or material_id:
+            conn.execute(
+                "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
+                " VALUES (?, 'user', 'problem', ?, ?, NULL, ?)",
+                (sid, text or "", material_id, now),
+            )
         if lesson_id is not None:
             conn.execute(
                 "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, created_at)"
@@ -235,6 +271,8 @@ class SessionStore:
             "updated_at": row["updated_at"],
             "question_id": row["question_id"] if "question_id" in row.keys() else None,
             "learner_id": row["learner_id"] if "learner_id" in row.keys() else None,
+            "mode": row["mode"] if "mode" in row.keys() else None,
+            "path_id": row["path_id"] if "path_id" in row.keys() else None,
         }
 
     @staticmethod
@@ -253,6 +291,10 @@ class SessionStore:
         board = _json_loads(row["board_json"], None) if "board_json" in row.keys() else None
         if isinstance(board, dict):
             out["board"] = board
+        # v1.3: likewise ``extra``; ``secret_json`` is never read here (no route may return it)
+        extra = _json_loads(row["extra_json"], None) if "extra_json" in row.keys() else None
+        if isinstance(extra, dict):
+            out["extra"] = extra
         return out
 
     @staticmethod
@@ -264,11 +306,12 @@ class SessionStore:
 
     def create(self, lesson_id: str | None, text: str | None = None, material_id: str | None = None,
                title: str | None = None, question_id: int | None = None,
-               learner_id: str | None = None) -> dict[str, Any]:
+               learner_id: str | None = None, mode: str | None = None, path_id: str | None = None) -> dict[str, Any]:
         """A new session with its problem and its lesson card. v0.9: ``question_id`` (a session opened from the
         library); without one, a session with a problem is given to ``on_create`` (the chat paper 「零散题目」).
         A failing hook never fails the session. A library session's title (「卷名 · 第 n 题」) is kept over the
-        lesson's title once it is ready. v1.0: ``learner_id`` (None: ``learner_of()``, else the default learner)."""
+        lesson's title once it is ready. v1.0: ``learner_id`` (None: ``learner_of()``, else the default learner).
+        v1.3: ``mode`` / ``path_id`` of an agent session (never given to ``on_create``: its text is no problem)."""
         name = (title or "").strip()[:MAX_TITLE] or title_from_text(text)
         keep = question_id is not None and bool((title or "").strip())
         if learner_id is None and self.learner_of is not None:
@@ -278,10 +321,10 @@ class SessionStore:
                 log.warning("session learner not resolved (%s)", type(e).__name__)
         with self._db() as conn:
             sid = self._insert(conn, lesson_id, text, material_id, name, question_id=question_id, title_set=keep,
-                               learner_id=learner_id)
+                               learner_id=learner_id, mode=mode, path_id=path_id)
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
         hook = self.on_create
-        if question_id is None and hook is not None and ((text and text.strip()) or material_id):
+        if mode is None and question_id is None and hook is not None and ((text and text.strip()) or material_id):
             try:
                 qid = hook(sid, lesson_id, text, material_id)
             except Exception:  # noqa: BLE001 - the library is an extra; the chat session stands without it
@@ -387,6 +430,13 @@ class SessionStore:
                 cur = conn.execute("UPDATE sessions SET learner_id = ? WHERE learner_id = ?", (to, learner_id))
         return cur.rowcount
 
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """v1.3: the database (initialised, under the store's lock, committed on exit) for the agent turn store
+        (``agent_turns``, ``messages.extra_json`` / ``secret_json``)."""
+        with self._db() as conn:
+            yield conn
+
     def open(self) -> None:
         """Creates the database and runs the one-time import now (at startup), not on first use: the lessons found then
         are the ones made before sessions existed, not ones that appear later."""
@@ -462,17 +512,20 @@ class SessionStore:
         return [self._message(r) for r in rows]
 
     def add_message(self, session_id: str, role: str, kind: str, text: str, spoken: bool = False,
-                    board_json: str | None = None) -> dict[str, Any] | None:
+                    board_json: str | None = None, *, extra_json: str | None = None, secret_json: str | None = None,
+                    lesson_id: str | None = None) -> dict[str, Any] | None:
         """Appends a question (typed, or ``spoken``: its recognised text) or an answer; None when there is no such
-        session. Counts as use. v1.1: ``board_json``, an answer's static board (already checked by the caller)."""
+        session. Counts as use. v1.1: ``board_json``, an answer's static board (already checked by the caller).
+        v1.3: an agent message's ``extra_json`` (MessageExtra), ``secret_json`` (server only) and ``lesson_id`` (a
+        lesson card started from the thread)."""
         now = time.time()
         with self._db() as conn:
             if conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
                 return None
             cur = conn.execute(
                 "INSERT INTO messages (session_id, role, kind, content, material_id, lesson_id, spoken, created_at,"
-                " board_json) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)",
-                (session_id, role, kind, text, int(spoken), now, board_json),
+                " board_json, extra_json, secret_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                (session_id, role, kind, text, lesson_id, int(spoken), now, board_json, extra_json, secret_json),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()

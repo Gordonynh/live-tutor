@@ -97,12 +97,13 @@ def test_migration_on_a_v10_db_is_idempotent(db):
     before = columns(db)
     assert "board_json" not in before
     old = SessionStore(db).messages(sid)
-    assert columns(db) == before + ["board_json"]
+    added = ["board_json", "extra_json", "secret_json"]  # v1.3 (WP13-0) adds the last two
+    assert columns(db) == before + added
     # opened again (a restart), twice: nothing more is added, nothing fails, the messages read the same
     for _ in range(2):
         again = SessionStore(db)
         again.open()
-        assert columns(db) == before + ["board_json"]
+        assert columns(db) == before + added
         assert again.messages(sid) == old
     # the old messages read exactly as v1.0 wrote them: no board key at all
     assert [sorted(m) for m in old] == [["created_at", "id", "kind", "lesson_id", "material_id", "role", "spoken", "text"]] * 4
