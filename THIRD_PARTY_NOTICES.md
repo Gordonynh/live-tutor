@@ -67,6 +67,15 @@ Codex OAuth login; Hermes Agent, MIT — Feishu / WeCom bot registration; thinki
 `web/vendor/thinking-orbs/`). None of those parts is copied here, so none of their notices
 applies; anyone copying from those DeepTutor files must add the matching MIT notice to this file.
 
+### WP13-4 Markdown and maths (v1.3)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `apps/web/src/chat/mathNormalize.ts` | `web/lib/latex-normalize.ts`, `web/lib/latex-commands.ts` | the maths delimiter normaliser (code masking, backticked / bare LaTeX, `\(…\)` / `\[…\]`, stray-dollar escaping); the KaTeX command table replaced by the macro names of our MathJax packages (base, ams, mhchem), `\ce` / `\pu` added as triggers |
+| `apps/web/src/chat/mathNormalize.test.ts` | `web/tests/latex-normalize.test.ts` | the normaliser cases, rewritten for vitest |
+| `apps/web/src/chat/markdownFix.ts` | `web/lib/markdown-display.ts` | Chinese emphasis boundary repair (with the streaming variant), malformed bold labels, ATX headings, dense `\uXXXX` runs, invisible-control stripping, the URL transform (narrowed to http / https / mailto) |
+| `apps/web/src/chat/markdownFix.test.ts` | `web/tests/markdown-display.test.ts` | the cases of the functions taken, rewritten for vitest |
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks

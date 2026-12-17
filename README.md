@@ -106,12 +106,13 @@ pnpm test:e2e    # Playwright，用本机的 Google Chrome
 
 仓库里有改编自其他项目的代码和随网页分发的二进制文件，来源、许可和改动说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)，许可证原文在 [`licenses/`](licenses/)：
 
-- 模型连接、语音适配器和设置页试听面板中有大量代码改自 [DeepTutor](https://github.com/HKUDS/DeepTutor)（Apache-2.0），每个文件开头注明了来源。
+- 模型连接、语音适配器、设置页试听面板，以及聊天里的数学定界符清洗和 Markdown 显示修复（`apps/web/src/chat/mathNormalize.ts`、`markdownFix.ts`）中有大量代码改自 [DeepTutor](https://github.com/HKUDS/DeepTutor)（Apache-2.0），每个文件开头注明了来源。
 - 网页端的 Silero VAD 模型（MIT，随 `@ricky0123/vad-web` 安装）和 onnxruntime-web 的 wasm（MIT）在构建时从 `node_modules` 复制到 `/voice-models/`。
 
 作为普通依赖安装（没有复制进仓库）的主要库：
 
 - 网页端：React、Vite、MathJax（Apache-2.0，含 mhchem 扩展）、rough.js（MIT）、霞鹜文楷（OFL-1.1）、`@ricky0123/vad-web`（ISC）、onnxruntime-web（MIT）、linebreak（MIT）。
+  v1.3 起聊天里的 Markdown 用 react-markdown、remark-gfm、remark-math（MIT），传递依赖是 unified / micromark / mdast / hast 生态的小包（MIT，`@ungap/structured-clone` 为 ISC）；katex（MIT）作为 `micromark-extension-math` 的依赖会被装上，但没有代码引用它，不进网页构建，公式仍由 MathJax 排版。
 - 服务端：FastAPI、SymPy、Lark、RapidOCR、pypdfium2、`anthropic` 与 `openai` 官方 SDK（Apache-2.0）。edge-tts 是 LGPL-3，只在服务端原样使用；它调用的是非官方接口，仅适合开发和自用。
 
 各版本新增依赖的记录见 [`docs/HISTORY.md`](docs/HISTORY.md#依赖与许可的变化)。
