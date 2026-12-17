@@ -255,11 +255,12 @@ class LearnerService:
     # ------------------------------------------------------------------ reset
 
     def reset(self, lid: str, keep_profile: bool = True) -> Learner:
-        """「清空记忆」: evidence, stats, entries and runs go (and the profile unless kept); then ``VACUUM``."""
+        """「清空记忆」: evidence, stats, entries and runs go (and the profile unless kept); then ``VACUUM``. v1.3
+        (WP13-7): the guided-learning paths go too (their rows cascade from ``mastery_paths``)."""
         self.get(lid)
         with self.db.connect() as conn:
             gone = [r[0] for r in conn.execute("SELECT id FROM evidence WHERE learner_id = ?", (lid,))]
-            for table in ("evidence", "topic_stats", "entries", "runs"):
+            for table in ("evidence", "topic_stats", "entries", "runs", "mastery_paths"):
                 conn.execute(f"DELETE FROM {table} WHERE learner_id = ?", (lid,))
             if not keep_profile:
                 conn.execute("UPDATE learners SET profile_json = '{}', updated_at = ? WHERE id = ?",

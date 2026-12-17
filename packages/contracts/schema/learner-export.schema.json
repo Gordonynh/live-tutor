@@ -1453,6 +1453,158 @@
       "title": "LearnerSettings",
       "type": "object"
     },
+    "MasteryExport": {
+      "additionalProperties": false,
+      "description": "v1.3 (docs/V13-ARCH.md §4.5; WP13-7): the guided-learning rows of one learner, ``learner.db`` migration 0002,\none object per row with the table's columns as stored (``*_json`` columns are JSON text; ``learner_id`` left\nout). Path leases are not exported: they belong to a running turn. On import every row must have exactly the\ntable's columns.",
+      "properties": {
+        "events": {
+          "description": "mastery_events (without id), by id",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "evidence": {
+          "description": "mastery_learning_evidence",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "interactions": {
+          "description": "mastery_interactions",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Interactions",
+          "type": "array"
+        },
+        "paths": {
+          "description": "mastery_paths",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "sessions": {
+          "description": "mastery_path_sessions",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Sessions",
+          "type": "array"
+        },
+        "topics": {
+          "description": "mastery_topic_meta",
+          "items": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Topics",
+          "type": "array"
+        }
+      },
+      "title": "MasteryExport",
+      "type": "object"
+    },
     "MemoryAdd": {
       "additionalProperties": false,
       "description": "Add an entry. ``refs`` use the syntax ``ev:<evidence id>``, ``topic:<topic id>`` or ``user``.",
@@ -1840,6 +1992,18 @@
     },
     "learner": {
       "$ref": "#/$defs/Learner"
+    },
+    "mastery": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MasteryExport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "v1.3: guided learning (absent: the learner has none)"
     },
     "runs": {
       "items": {

@@ -224,6 +224,7 @@ from .learner import (
     LearnerSettings,
     LearnerStyle,
     LessonMastery,
+    MasteryExport,
     MemoryAdd,
     MemoryDelete,
     MemoryEdit,

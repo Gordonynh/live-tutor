@@ -1792,6 +1792,8 @@ export interface LearnerExport {
   topics?: TopicStatRecord[];
   entries?: MemoryEntry[];
   runs?: ConsolidateRun[];
+  /** v1.3: guided learning (absent: the learner has none) */
+  mastery?: MasteryExport | null;
 }
 
 /** ``GET /api/learners/{lid}/overview``: the 「概况」 tab and the home card. */
@@ -2110,6 +2112,27 @@ export interface MarksEv {
   t: "marks";
   seq: number;
   marks: VetMark[];
+}
+
+/**
+ * v1.3 (docs/V13-ARCH.md §4.5; WP13-7): the guided-learning rows of one learner, ``learner.db`` migration 0002,
+ * one object per row with the table's columns as stored (``*_json`` columns are JSON text; ``learner_id`` left
+ * out). Path leases are not exported: they belong to a running turn. On import every row must have exactly the
+ * table's columns.
+ */
+export interface MasteryExport {
+  /** mastery_paths */
+  paths?: (Record<string, string | number | number | null>)[];
+  /** mastery_topic_meta */
+  topics?: (Record<string, string | number | number | null>)[];
+  /** mastery_path_sessions */
+  sessions?: (Record<string, string | number | number | null>)[];
+  /** mastery_interactions */
+  interactions?: (Record<string, string | number | number | null>)[];
+  /** mastery_events (without id), by id */
+  events?: (Record<string, string | number | number | null>)[];
+  /** mastery_learning_evidence */
+  evidence?: (Record<string, string | number | number | null>)[];
 }
 
 /** ``mate II2 II3``: a couple without listed children (couples with children follow from ``of=``). */

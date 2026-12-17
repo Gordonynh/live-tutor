@@ -489,6 +489,28 @@ class LearnerOverview(Model):
     adjustments: list[Adjustment] = Field(default_factory=list)
 
 
+MasteryRow = dict[str, str | int | float | None]
+
+
+class MasteryExport(Model):
+    """v1.3 (docs/V13-ARCH.md §4.5; WP13-7): the guided-learning rows of one learner, ``learner.db`` migration 0002,
+    one object per row with the table's columns as stored (``*_json`` columns are JSON text; ``learner_id`` left
+    out). Path leases are not exported: they belong to a running turn. On import every row must have exactly the
+    table's columns."""
+
+    paths: list[MasteryRow] = Field(default_factory=list, description="mastery_paths")
+    topics: list[MasteryRow] = Field(default_factory=list, description="mastery_topic_meta")
+    sessions: list[MasteryRow] = Field(default_factory=list, description="mastery_path_sessions")
+    interactions: list[MasteryRow] = Field(default_factory=list, description="mastery_interactions")
+    events: list[MasteryRow] = Field(default_factory=list, description="mastery_events (without id), by id")
+    evidence: list[MasteryRow] = Field(default_factory=list, description="mastery_learning_evidence")
+
+
+def _no_mastery(v: object) -> bool:
+    """``exclude_if`` of ``LearnerExport.mastery``: a learner without guided learning exports the v1.0 bytes."""
+    return v is None
+
+
 class LearnerExport(Model):
     """``GET /api/learners/{lid}/export`` and ``POST …/import``: everything about one learner. Only files written by
     this project are imported (``v`` checked, every row validated)."""
@@ -500,3 +522,5 @@ class LearnerExport(Model):
     topics: list[TopicStatRecord] = Field(default_factory=list)
     entries: list[MemoryEntry] = Field(default_factory=list)
     runs: list[ConsolidateRun] = Field(default_factory=list)
+    mastery: MasteryExport | None = Field(None, exclude_if=_no_mastery,
+                                          description="v1.3: guided learning (absent: the learner has none)")
