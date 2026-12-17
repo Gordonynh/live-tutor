@@ -211,7 +211,10 @@ def _reason(s: TopicStat, checks: dict[str, tuple[int, int]], now: float) -> str
         return f"『{name}』检查题 {n} 次对 {right} 次"
     if not s.graded:
         return f"『{name}』学过 {s.lessons} 次，还没有检查记录"
-    return f"『{name}』掌握度 {s.mastery or 0:.2f}（依据 {s.graded} 条）"
+    # COPY-2: a mastery in words with the count of graded answers, never 「掌握度 0.62（依据 n 条）」
+    from .primer import tenths
+
+    return f"『{name}』{tenths(s.mastery or 0)}（做过 {s.graded} 次）"
 
 
 def last_topics(conn: sqlite3.Connection, lconn: sqlite3.Connection, lid: str, n: int) -> list[str]:

@@ -3,7 +3,7 @@
 // answer keys: `GET …/objectives/{kp}`), its next review, and the student's own mark (「我已经会了」 / 「还没掌握」,
 // `POST …/override`), which the engine keeps apart from what it measured.
 //
-// v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §5.3): 「给这个知识点出几道题」 starts a practice session on this knowledge point
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §5.3): 「练几道题」 starts a practice session on this knowledge point
 // (`PracticeRequest.point_ref`; the topic is its name) and opens it in the chat. Answers there are practice: they do
 // not move the path's gate.
 import { useEffect, useState } from 'react';
@@ -41,7 +41,7 @@ export function Objective({ pathId, kpId, revision, busy, onClose, onChanged, op
       const { session } = await createPracticeSession(req, practiceSessionTitle(req));
       (openSession ?? ((sid: string) => location.assign(`/?s=${encodeURIComponent(sid)}`)))(session.id);
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : '没有开始出题，稍后再试。');
+      setError(e instanceof Error && e.message ? e.message : '没出成题，再试一次。');
     } finally {
       setStarting(false);
     }
@@ -94,7 +94,7 @@ export function Objective({ pathId, kpId, revision, busy, onClose, onChanged, op
                 {rep.module_name} · {knowledgeTypeLabel(rep.type)} · <span data-status={rep.status}>{STATUS_TEXT[rep.status as PointStatus] ?? rep.status}</span>
               </p>
               <p className="at-muted">
-                掌握 {percent(rep.mastery)}%，门槛 {percent(rep.threshold)}%{rep.attempts.length ? ` · 做过 ${rep.attempts.length} 题，对 ${rep.correct_count} 题` : ''}
+                掌握 {percent(rep.mastery)}%，到 {percent(rep.threshold)}% 算学会{rep.attempts.length ? ` · 做过 ${rep.attempts.length} 题，对 ${rep.correct_count} 题` : ''}
               </p>
               {rep.review?.due_at && <p className="at-muted">下次复习：{formatRelative(rep.review.due_at)}</p>}
               {rep.mastery_source === 'learner' && <p className="at-muted">这是你自己标的「已经会了」。</p>}
@@ -121,7 +121,7 @@ export function Objective({ pathId, kpId, revision, busy, onClose, onChanged, op
               </button>
             )}
             <button type="button" className="lc-secondary" disabled={busy || starting} onClick={() => void practise(rep.name)} data-testid="objective-practice">
-              {starting ? '正在开始…' : '给这个知识点出几道题'}
+              {starting ? '正在出题…' : '练几道题'}
             </button>
           </div>
         </>

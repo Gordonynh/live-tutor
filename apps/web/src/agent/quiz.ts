@@ -8,6 +8,7 @@
 // grade arrive apart, often a turn later; indexing by question id lets the card that asked show the result. The
 // expected answer is never on the page before `result`.
 import type { AgentCard, AgentQuiz, ChatMessage, Grader, QuizOutcome, QuizReply, QuizResult } from '@lt/contracts';
+import { difficultyText } from './practice';
 
 export const isQuiz = (card: AgentCard | null | undefined): card is AgentQuiz => !!card && (card.kind === 'quiz' || card.kind === 'check');
 
@@ -63,7 +64,8 @@ export const OUTCOME_TEXT: Readonly<Record<QuizOutcome, string>> = {
 /** The heading of a card: 「检查题」, or 「第 2 次 · 中等」 for a guided-learning question. */
 export function quizTitle(card: AgentQuiz): string {
   if (card.kind === 'check') return '检查题';
-  const bits = [card.attempt ? `第 ${card.attempt} 次` : '', card.difficulty ?? ''].filter(Boolean);
+  // the engine sends easy / medium / hard: shown in Chinese (COPY-2), never the raw value
+  const bits = [card.attempt ? `第 ${card.attempt} 次` : '', difficultyText(card.difficulty)].filter(Boolean);
   return bits.length ? bits.join(' · ') : '练习题';
 }
 

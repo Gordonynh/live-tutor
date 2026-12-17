@@ -1,4 +1,4 @@
-// The knowledge point's detail (Objective.tsx), v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §5.3): 「给这个知识点出几道题」
+// The knowledge point's detail (Objective.tsx), v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §5.3): 「练几道题」
 // makes a practice session on the point (`point_ref`, the point's name as the topic) and opens it.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,7 +24,7 @@ const REPORT = { id: 'kp1', name: '等差数列求和', type: 'procedure', modul
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 
 describe('Objective: practice on this point', () => {
-  it('「给这个知识点出几道题」 → a practice session with point_ref, then it opens', async () => {
+  it('「练几道题」 → a practice session with point_ref, then it opens', async () => {
     const posts: [string, unknown][] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       const u = String(url);
@@ -37,7 +37,7 @@ describe('Objective: practice on this point', () => {
     act(() => root.render(<Objective pathId="mp1" kpId="kp1" revision={0} busy={false} onClose={() => {}} onChanged={() => {}} openSession={open} />));
     await flush();
     const btn = host.querySelector<HTMLButtonElement>('[data-testid="objective-practice"]')!;
-    expect(btn.textContent).toBe('给这个知识点出几道题');
+    expect(btn.textContent).toBe('练几道题');
     await act(async () => btn.click());
     await flush();
     expect(posts).toEqual([

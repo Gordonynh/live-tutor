@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { TopicNode } from '@lt/contracts';
 import { learnHref } from '../agent/mode';
-import { learnApi, LearnFailed } from './api';
+import { learnApi, LearnFailed, NO_MODEL_TEXT } from './api';
 
 export interface NewPathProps {
   ready: boolean;
@@ -151,7 +151,7 @@ export function NewPath({ ready, topic, onOpen, onBack }: NewPathProps) {
         <div className="ln-tree-box">
           <input className="sb-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索考点，比如「二面角」" aria-label="搜索考点" />
           {roots === null && <p className="at-muted">加载中…</p>}
-          {roots?.length === 0 && !error && <p className="at-muted">题库还没有考点树。</p>}
+          {roots?.length === 0 && !error && <p className="at-muted">题库里还没有考点。可以换「写一句目标」开始。</p>}
           <ul className="ln-tree" role="radiogroup" aria-label="考点" data-testid="topic-tree">
             {tree.map((n) => (
               <Node key={n.id} node={n} depth={0} picked={picked} open={shownOpen} onPick={setPicked} onToggle={(id) => setOpen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])))} />
@@ -175,7 +175,14 @@ export function NewPath({ ready, topic, onOpen, onBack }: NewPathProps) {
         <button type="button" className="lc-primary" disabled={!can} onClick={() => void start()} data-testid="start-path">
           {busy ? '正在建…' : '开始导学'}
         </button>
-        {!ready && <span className="at-muted">需要在设置里配一个模型</span>}
+        {!ready && (
+          <span className="at-muted" data-testid="learn-no-model">
+            {NO_MODEL_TEXT}。
+            <a className="settings-link" href="/settings">
+              去模型设置
+            </a>
+          </span>
+        )}
       </div>
     </div>
   );

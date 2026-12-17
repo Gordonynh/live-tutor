@@ -30,7 +30,7 @@ export function ModeSwitch({ mode, onSelect, hasOutline, disabled = false }: Mod
             className={`ln-mode${active ? ' on' : ''}`}
             aria-pressed={active}
             disabled={disabled || active || !!refusal}
-            title={disabled ? '等老师这一回合说完再切换' : (refusal ?? STAGE_TEXT[s].hint)}
+            title={disabled ? '等老师说完再切换' : (refusal ?? STAGE_TEXT[s].hint)}
             onClick={() => !active && onSelect(s)}
             data-stage={s}
           >

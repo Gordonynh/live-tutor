@@ -114,10 +114,16 @@ test.afterAll(async ({ request }) => {
 
 let errors: string[] = [];
 let bodies: Promise<string>[] = [];
+/** POST …/turns the page made (a turn started); a reply to an ask card goes to …/turns/<id>/reply instead */
+let turnStarts: string[] = [];
 test.beforeEach(async ({ page }) => {
   test.skip(!ready, `needs the tutor's settings API and the protocol mock with --scenario ...,agent at ${MOCK}`);
   errors = [];
   bodies = [];
+  turnStarts = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/api\/sessions\/[^/]+\/turns$/.test(r.url())) turnStarts.push(r.url());
+  });
   page.on('pageerror', (e) => errors.push(String(e)));
   // every turn stream (and read-on) the page gets: the thinking text must never be in one
   page.on('response', (r: Response) => {
@@ -301,8 +307,9 @@ test('§10.4 ask_user → the question card → pick an option → the same turn
   await expect(thread(page).getByText(ASK_DONE)).toBeVisible({ timeout: 10_000 });
   await idle(page);
   await expect(ask).toHaveAttribute('data-state', 'answered');
-  const body = await turnBodies();
-  expect((body.match(/"t":"turn"/g) ?? []).length).toBe(1); // one turn: the answer did not start another
+  // one turn: the answer did not start another (counted on the requests: reading a finished event stream's body back
+  // from the browser is not reliable in a long run, COPY-2)
+  expect(turnStarts).toHaveLength(1);
 });
 
 // ---------------------------------------------------------------- limits, mid-turn message, cancel, reload

@@ -37,6 +37,9 @@ describe('quiz cards (upstream mastery-question)', () => {
     expect(q?.question_id).toBe('q1');
     expect(quizTitle(q!)).toBe('第 2 次 · 中等');
     expect(quizTitle({ ...QUIZ, kind: 'check' })).toBe('检查题');
+    // COPY-2: the engine's easy / medium / hard is shown in Chinese
+    expect(quizTitle({ ...q!, difficulty: 'medium' })).toBe('第 2 次 · 中等');
+    expect(quizTitle({ ...q!, attempt: undefined, difficulty: 'hard' })).toBe('较难');
     expect(q!.options?.map((o) => o.label)).toEqual(['A', 'B']);
   });
 

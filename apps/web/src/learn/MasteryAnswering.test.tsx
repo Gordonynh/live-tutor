@@ -156,7 +156,7 @@ describe('quick replies and the next step', () => {
     expect(q('[data-testid="next-step-go"]')).toBeNull();
     const { onSend } = render([{ id: 9, role: 'tutor', kind: 'reply', text: '大纲定好了。', created_at: 9 }]);
     const go = q<HTMLButtonElement>('[data-testid="next-step-go"]')!;
-    expect(go.textContent).toBe('开始学习这个知识点');
+    expect(go.textContent).toBe('开始学');
     act(() => go.click());
     expect(onSend).toHaveBeenCalledWith('开始学「线面角」。');
   });

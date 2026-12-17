@@ -66,9 +66,9 @@ describe('a started point', () => {
     expect(pointStarted(null, '线面角')).toBe(false);
   });
   it('has no 开始学 button any more (probe / teach); other steps keep theirs', () => {
-    expect(nextStepCopy(next)).toMatchObject({ cta: '开始学习这个知识点', message: '开始学「线面角」。' });
-    expect(nextStepCopy(next, { started: true })).toEqual({ line: '线面角：先用一道探查题看看你是否已经掌握', cta: null, message: '' });
+    expect(nextStepCopy(next)).toMatchObject({ cta: '开始学', message: '开始学「线面角」。' });
+    expect(nextStepCopy(next, { started: true })).toEqual({ line: '线面角：先做一道题，看你会不会', cta: null, message: '' });
     expect(nextStepCopy({ ...next, action: 'teach' }, { started: true })?.cta).toBeNull();
-    expect(nextStepCopy({ ...next, action: 'practice' }, { started: true })).toMatchObject({ cta: '继续练习', message: '再练一道「线面角」。' });
+    expect(nextStepCopy({ ...next, action: 'practice' }, { started: true })).toMatchObject({ cta: '再练一道', message: '再练一道「线面角」。' });
   });
 });

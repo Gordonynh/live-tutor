@@ -53,10 +53,10 @@ export function Outline({ outline, stage, fresh, openId, onOpen, onReorder, busy
             </span>
             {canMove && (
               <span className="ln-move">
-                <button type="button" aria-label={`上移模块「${m.name}」`} disabled={mi === 0} onClick={() => save(moveModule(body, mi, mi - 1))}>
+                <button type="button" aria-label={`上移单元「${m.name}」`} disabled={mi === 0} onClick={() => save(moveModule(body, mi, mi - 1))}>
                   ↑
                 </button>
-                <button type="button" aria-label={`下移模块「${m.name}」`} disabled={mi === modules.length - 1} onClick={() => save(moveModule(body, mi, mi + 1))}>
+                <button type="button" aria-label={`下移单元「${m.name}」`} disabled={mi === modules.length - 1} onClick={() => save(moveModule(body, mi, mi + 1))}>
                   ↓
                 </button>
               </span>

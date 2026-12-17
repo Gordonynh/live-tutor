@@ -30,7 +30,7 @@ export function normalizeStage(value: unknown): MasteryStage {
 
 export const STAGE_TEXT: Readonly<Record<MasteryStage, { label: string; hint: string }>> = {
   plan: { label: '规划', hint: '和老师一起定大纲：要学哪些知识点、先后顺序' },
-  learn: { label: '学习', hint: '按大纲一个知识点一个知识点地学，答对了才往下走' },
+  learn: { label: '学习', hint: '按大纲一个个知识点学，答对了才往下走' },
   review: { label: '复习', hint: '只做到期该复习的知识点' },
 };
 

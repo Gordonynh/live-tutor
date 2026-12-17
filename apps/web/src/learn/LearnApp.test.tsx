@@ -296,6 +296,26 @@ describe('guided learning (§9.2 WP13-9)', () => {
     await open(`/learn?path=${PID}&s=${SID}`);
     expect(host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"] textarea')!.disabled).toBe(true);
     expect(turnPosts()).toEqual([]);
+    // COPY-2: the reason and a 「去模型设置」 link, never 「设置」 alone
+    const why = tid('learn-no-model')!;
+    expect(why.textContent).toBe('先去模型设置接上一个模型，才能开始导学。去模型设置');
+    expect(why.querySelector('a')!.getAttribute('href')).toBe('/settings');
+  });
+});
+
+describe('the header (COPY-2)', () => {
+  it('has the way back and the same entries as the sidebar', async () => {
+    await open('/learn');
+    expect(tid<HTMLAnchorElement>('back-link')!.textContent).toBe('← 返回');
+    const links = [...tid('learn-nav')!.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
+    expect(links).toEqual([
+      ['首页', '/'],
+      ['题库', '/library'],
+      ['导学', '/learn'],
+      ['我的学习', '/me'],
+      ['模型设置', '/settings'],
+    ]);
+    expect(host.textContent).not.toContain('会话');
   });
 });
 

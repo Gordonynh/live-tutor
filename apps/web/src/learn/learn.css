@@ -128,3 +128,8 @@
   .ln-path-body { flex-direction: column; }
   .ln-side { flex: none; max-height: 40vh; border-left: 0; border-top: 1px solid var(--line); order: -1; }
 }
+/* COPY-2: 「← 返回」 in the /learn header */
+.ln-top .ln-backlink { color: var(--muted); text-decoration: none; font-size: 14px; padding: 5px 8px; border-radius: 8px; }
+.ln-top .ln-backlink:hover { background: var(--hover); color: var(--ink); }
+.ln-nomodel { margin: 0 0 10px; color: var(--warm); font-size: 14px; }
+.ln-nomodel .settings-link, .ln-page .at-muted .settings-link { margin-left: 8px; }

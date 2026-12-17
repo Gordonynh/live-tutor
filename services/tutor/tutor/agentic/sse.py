@@ -120,7 +120,7 @@ TOOL_LABELS: dict[str, str] = {
     "mastery_skip_question": "跳过这道题",
     "mastery_repair_question": "修正题目",
     "mastery_defer_objective": "推迟这个知识点",
-    "mastery_assess": "测评",
+    "mastery_assess": "看你讲得对不对",
     "mastery_build": "建大纲",
     "mastery_revise": "改大纲",
     "mastery_mode": "切换模式",

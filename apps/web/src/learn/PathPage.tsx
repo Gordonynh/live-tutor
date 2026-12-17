@@ -19,7 +19,7 @@ import { dueOutline, hasOutline, newlyMastered, outlineCounts, topicDisplayName,
 import { pickPathSession } from '../agent/session';
 import { formIntent } from '../agent/answering';
 import { useTurn } from '../chat/useTurn';
-import { learnApi, LearnFailed, type TopicPayload } from './api';
+import { learnApi, LearnFailed, NO_PATH_TEXT, type TopicPayload } from './api';
 import { MasteryView } from './MasteryView';
 import { ModeSwitch } from './ModeSwitch';
 import { Objective } from './Objective';
@@ -146,7 +146,7 @@ export function PathPage({ pathId, session: askedSession, mode: askedMode, ready
         turn.resume(s);
         if (fromUrl === 'review') opened.current.add(`${s}:review-asked`);
       } catch (e) {
-        if (!dead) setError(e instanceof LearnFailed ? e.message : '读不到这条导学路径。');
+        if (!dead) setError(e instanceof LearnFailed ? e.message : NO_PATH_TEXT);
       }
     })();
     return () => {

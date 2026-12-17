@@ -43,17 +43,25 @@ export interface ObjectiveReport {
   review?: { due_at?: number | null; retrievability?: number } | null;
 }
 
+/** Without a chat model (docs/COPY-STYLE.md): the sentence; the page puts a 「去模型设置」 link beside it. */
+export const NO_MODEL_TEXT = '先去模型设置接上一个模型，才能开始导学';
+/** A path that cannot be opened (gone, or unreadable). */
+export const NO_PATH_TEXT = '这个导学打不开了，回「我的导学」重新选一个。';
+/** No connection to the back end / any other refusal: what happened and the next step, never a status code. */
+export const OFFLINE_TEXT = '连不上后台，稍后刷新再试。';
+export const FAILED_TEXT = '没成功，再试一次。';
+
 /** What the student reads for a refusal (`detail` codes of the mastery routes). */
 export const LEARN_FAIL_TEXT: Readonly<Record<string, string>> = {
   no_outline: '先和老师把大纲定下来，才能开始学习。',
-  path_busy: '老师正在这条路径上讲，等这一回合结束再改。',
-  no_path: '这条导学路径已经不在了。',
-  no_topic: '题库的考点树里找不到这个考点。',
+  path_busy: '老师正在讲，等这段说完再改。',
+  no_path: NO_PATH_TEXT,
+  no_topic: '题库里找不到这个考点了，换一个试试。',
   no_goal: '写一句想学什么，或者挑一个考点。',
-  no_model: '需要在设置里配一个模型，才能开始导学。',
+  no_model: NO_MODEL_TEXT + '。',
   draft_failed: '老师这次没排出大纲，再试一次。',
-  no_session: '这个会话已经不在了。',
-  not_mastery: '这个会话不是导学会话。',
+  no_session: '这个对话已经不在了，回「我的导学」重新打开。',
+  not_mastery: '这个对话不是导学，回「我的导学」重新打开。',
   no_objective: '这个知识点已经不在大纲里了。',
 };
 
@@ -62,7 +70,7 @@ export class LearnFailed extends Error {
     readonly status: number,
     readonly detail: string | null,
   ) {
-    super((detail && LEARN_FAIL_TEXT[detail]) || (status === 0 ? '连不上讲题服务。' : `出错了（${status}）`));
+    super((detail && LEARN_FAIL_TEXT[detail]) || (status === 0 ? OFFLINE_TEXT : FAILED_TEXT));
     this.name = 'LearnFailed';
   }
 }

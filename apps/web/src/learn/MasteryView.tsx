@@ -17,6 +17,7 @@ import { STAGE_TEXT } from '../agent/mode';
 import type { UseTurn } from '../chat/useTurn';
 import { Thread } from '../chat/Thread';
 import { ChatComposer } from '../chat/Composer';
+import { NO_MODEL_TEXT } from './api';
 
 export interface MasteryViewProps {
   session: ChatSession;
@@ -107,7 +108,15 @@ export function MasteryView({ session, messages, turn, stage, next, ready, onSen
             )}
           </div>
         )}
-        <ChatComposer enabled={ready} placeholder={ready ? PLACEHOLDER[stage] : '需要在设置里配一个模型，才能开始导学'} running={turn.running} onSend={onSend} onStop={turn.stop} />
+        {!ready && (
+          <p className="agent-notice" role="status" data-testid="learn-no-model">
+            {NO_MODEL_TEXT}。
+            <a className="settings-link" href="/settings">
+              去模型设置
+            </a>
+          </p>
+        )}
+        <ChatComposer enabled={ready} placeholder={ready ? PLACEHOLDER[stage] : NO_MODEL_TEXT} running={turn.running} onSend={onSend} onStop={turn.stop} />
       </div>
     </section>
   );

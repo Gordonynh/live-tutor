@@ -42,7 +42,8 @@ log = logging.getLogger("tutor.agentic")
 
 #: Leases are per turn and per request; any lease older than this process was left by a process that died.
 PROCESS_START = time.time()
-BUSY_TEXT = "这条导学路径正在另一个窗口里学习，等那边这一回合结束再继续。"
+BUSY_TEXT = "这个导学正在另一个窗口里学，等那边说完再继续。"
+NO_PATH_TEXT = "这个导学打不开了，回「我的导学」重新选一个。"
 OUTLINE, STUDY = "outline", "study"
 #: ``TurnCreate.stage`` / the page's words (规划 / 学习 / 复习) → the engine's mode names (``capabilities.mastery.mode``).
 STAGE_MODES = {"plan": "outline", "learn": "study", "review": "review", "outline": "outline", "study": "study"}
@@ -391,7 +392,7 @@ class MasteryTurns:
             raise TurnRefused(BUSY_TEXT) from None
         except (LearningStoreError, ValueError) as exc:
             log.warning("turn %s: path not bound (%s)", turn_id, type(exc).__name__)
-            raise TurnRefused("这条导学路径打不开了，回到导学页重新选一条。") from None
+            raise TurnRefused(NO_PATH_TEXT) from None
         token = set_aux_ref(path_id)
         prefs: dict[str, Any] = {}
         try:

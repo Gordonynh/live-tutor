@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { learnHref } from '../agent/mode';
 import { NEXT_LABELS, topicDisplayName } from '../agent/outline';
-import { learnApi, LearnFailed, type TopicPayload } from './api';
+import { learnApi, LearnFailed, NO_MODEL_TEXT, type TopicPayload } from './api';
 import { Ring } from './Ring';
 
 export interface AtlasProps {
@@ -31,19 +31,27 @@ export function Atlas({ ready, onOpen, onNew }: AtlasProps) {
   return (
     <div className="ln-page" data-testid="atlas">
       <h1 className="ln-h">我的导学</h1>
-      <p className="ln-sub">挑一个考点，老师先和你定大纲，再一个知识点一个知识点地带你学，学会了才往下走；学过的到期了会提醒你复习。</p>
+      {!ready && (
+        <p className="ln-nomodel" data-testid="learn-no-model">
+          {NO_MODEL_TEXT}。
+          <a className="settings-link" href="/settings">
+            去模型设置
+          </a>
+        </p>
+      )}
+      <p className="ln-sub">挑一个考点，老师先和你定大纲，再一个个知识点带你学，学会了才往下走；该复习时会提醒你。</p>
       {error && (
         <p className="cp-error" role="alert">
           {error}
         </p>
       )}
       <div className="ln-cards">
-        <button type="button" className="ln-card ln-card-new" disabled={!ready} onClick={onNew} data-testid="new-path" title={ready ? '' : '需要在设置里配一个模型'}>
+        <button type="button" className="ln-card ln-card-new" disabled={!ready} onClick={onNew} data-testid="new-path" title={ready ? '' : NO_MODEL_TEXT}>
           <span className="ln-plus" aria-hidden="true">
             +
           </span>
           <strong>新建导学</strong>
-          <span>{ready ? '从题库的考点树挑一个，或者写一句目标' : '需要在设置里配一个模型'}</span>
+          <span>{ready ? '从题库挑一个考点，或者写一句目标' : '先去模型设置接上一个模型'}</span>
         </button>
         {topics === null && <p className="at-muted">加载中…</p>}
         {topics?.map((t) => {
@@ -86,7 +94,7 @@ export function Atlas({ ready, onOpen, onNew }: AtlasProps) {
           );
         })}
       </div>
-      {topics?.length === 0 && !error && <p className="at-muted ln-none">还没有导学路径。</p>}
+      {topics?.length === 0 && !error && <p className="at-muted ln-none">还没有导学。点「新建导学」，挑一个考点开始。</p>}
     </div>
   );
 }

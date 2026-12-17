@@ -92,7 +92,7 @@ describe('the outline as the page reads it', () => {
   });
 
   it('the next step: a line, a button and what it sends; a waiting question has no button', () => {
-    expect(nextStepCopy(OUTLINE.next)).toEqual({ line: '线面角：先用一道探查题看看你是否已经掌握', cta: '开始学习这个知识点', message: '开始学「线面角」。' });
+    expect(nextStepCopy(OUTLINE.next)).toEqual({ line: '线面角：先做一道题，看你会不会', cta: '开始学', message: '开始学「线面角」。' });
     expect(nextStepCopy({ action: 'review', knowledge_point_name: '二面角' })?.message).toBe('我们来复习「二面角」。');
     expect(nextStepCopy({ action: 'answer_pending', knowledge_point_name: '线面角' })).toMatchObject({ cta: null, message: '' });
     expect(nextStepCopy({ action: 'complete' })).toMatchObject({ cta: null, message: '' });
@@ -102,8 +102,8 @@ describe('the outline as the page reads it', () => {
 
   it('formatting', () => {
     expect(topicDisplayName({ name: '空间角', path_id: 'topic_1' })).toBe('空间角');
-    expect(topicDisplayName({ name: 'topic_abcdef12', path_id: 'topic_abcdef12' })).toBe('导学 · ef12');
-    expect(topicDisplayName({ name: '', path_id: 'topic_9f00' })).toBe('导学 · 9f00');
+    expect(topicDisplayName({ name: 'topic_abcdef12', path_id: 'topic_abcdef12' })).toBe('导学 · 未命名');
+    expect(topicDisplayName({ name: '', path_id: 'topic_9f00' })).toBe('导学 · 未命名');
     expect(knowledgeTypeLabel('notion')).toBe('概念');
     expect(knowledgeTypeLabel('odd')).toBe('odd');
     expect(formatRelative(1000 + 3 * 86400, 1000_000)).toBe('3天后');

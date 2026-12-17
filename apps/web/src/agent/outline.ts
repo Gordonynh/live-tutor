@@ -98,22 +98,22 @@ export function dueOutline(o: Outline, due: readonly Pick<ReviewItem, 'knowledge
 // ---------------------------------------------------------------- next step (upstream next-step-copy.ts)
 
 export const NEXT_LABELS: Readonly<Record<string, string>> = {
-  probe: '先用一道探查题看看你是否已经掌握',
-  teach: '先讲解这个知识点，再检查你是否理解',
-  practice: '继续练习，直到稳定越过掌握门槛',
+  probe: '先做一道题，看你会不会',
+  teach: '先讲这个知识点，再看你懂没懂',
+  practice: '再练几道，稳定做对就算学会',
   assess: '用自己的话讲清楚这个概念',
   review: '复习这个知识点',
-  answer_pending: '老师出的题还在等你作答',
+  answer_pending: '上面的题还在等你答',
   complete: '整份大纲都掌握了',
 };
 
 export const NEXT_CTA_LABELS: Readonly<Record<string, string>> = {
-  probe: '开始学习这个知识点',
-  teach: '开始学习这个知识点',
-  practice: '继续练习',
+  probe: '开始学',
+  teach: '开始学',
+  practice: '再练一道',
   assess: '讲给老师听',
-  review: '开始本次复习',
-  complete: '继续自由提问',
+  review: '开始复习',
+  complete: '接着问老师',
 };
 
 /** The next step as the page shows it: a line, the button (none for a question still waiting), what it sends.
@@ -167,9 +167,9 @@ export type DraftIssue =
   | { code: 'blank_waypoint'; moduleIndex: number; waypointIndex: number };
 
 export const ISSUE_TEXT: Readonly<Record<DraftIssue['code'], string>> = {
-  no_regions: '大纲里还没有模块。',
-  blank_region: '有一个模块没有名字。',
-  no_waypoints: '有一个模块里没有知识点。',
+  no_regions: '大纲里还没有单元。',
+  blank_region: '有一个单元没有名字。',
+  no_waypoints: '有一个单元里没有知识点。',
   blank_waypoint: '有一个知识点没有名字。',
 };
 
@@ -228,12 +228,11 @@ export const knowledgeTypeLabel = (type: string): string => TYPE_TEXT[type] ?? t
 
 export const STATUS_TEXT: Readonly<Record<PointStatus, string>> = { new: '没学', learning: '在学', mastered: '已掌握' };
 
-/** A path's name; an unnamed one (or one named by its id) gets 「导学 · <id 尾巴>」 instead of a database-shaped id. */
+/** A path's name; an unnamed one (or one named by its id) is 「导学 · 未命名」: no id reaches the screen (COPY-2). */
 export function topicDisplayName(topic: { name?: string | null; path_id: string }): string {
   const name = (topic.name ?? '').trim();
   if (name && name !== topic.path_id && !/^(topic|unified)_[0-9a-z_]+$/i.test(name)) return name;
-  const tail = topic.path_id.split('_').at(-1)?.slice(-4) || '路径';
-  return `导学 · ${tail}`;
+  return '导学 · 未命名';
 }
 
 const MINUTE = 60;

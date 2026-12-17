@@ -13,7 +13,7 @@ export const ANSWER_TEXT = {
   formSubmit: '交上去',
   formSending: '正在交…',
   formDone: '你答的',
-  formBusy: '老师还在说，等一下再交',
+  formBusy: '老师还在说，等一下再交。',
   marks: { dont_know: '不会', unsure: '不确定' } as Readonly<Record<AskMark, string>>,
   quickLabel: '点一下就能回',
 } as const;

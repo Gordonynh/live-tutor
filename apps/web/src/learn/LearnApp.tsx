@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchAgentReady } from '../agent/api';
 import { learnRouteOf, type LearnRoute } from '../agent/session';
 import { Logo } from '../Logo';
+import { BackLink } from '../nav';
 import { Atlas } from './Atlas';
 import { NewPath } from './NewPath';
 import { PathPage } from './PathPage';
@@ -45,8 +46,11 @@ export function LearnApp() {
           <Logo size={22} />
           巧课利 <span className="brand-en">Chalkwise</span>
         </a>
-        <nav className="ln-nav">
-          <a href="/">会话</a>
+        {/* COPY-2: the way back (the page the student came from, else home) and the sidebar's entries */}
+        <BackLink className="ln-backlink" />
+        <nav className="ln-nav" aria-label="导航" data-testid="learn-nav">
+          <a href="/">首页</a>
+          <a href="/library">题库</a>
           <a
             href="/learn"
             className="on"
@@ -58,6 +62,7 @@ export function LearnApp() {
           >
             导学
           </a>
+          <a href="/me">我的学习</a>
           <a href="/settings">模型设置</a>
         </nav>
       </header>
