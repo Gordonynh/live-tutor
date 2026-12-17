@@ -142,6 +142,15 @@ def create_app(settings: Settings | None = None, get_deps: Callable[[], PrepDeps
     # audio streamed when the brain's engine can stream (LiveBrain.stream_tts: the tts role on an OpenAI-compatible
     # connection; edge-tts and silent stay whole-sentence)
     app.include_router(create_router(brains, tts_name=tts_name, stt=hub.stt, on_close=clips.drop, learner_sink=sink))
+    # v1.3 (docs/V13-ARCH.md §4.2, §4.4; WP13-5): agent turns, /api/sessions/{sid}/turns*; spend goes to the
+    # library ledger's chat / mastery scopes under the tutoring cap
+    from .agentic.api.turns import build_turn_router
+    from .agentic.session_store import AgentSessionStore
+    from .agentic.turns import TurnHub, hub_resolver
+
+    turns = TurnHub(AgentSessionStore(sessions), hub_resolver(hub), Spend(library.db))
+    app.state.turns = turns
+    app.include_router(build_turn_router(turns))
     app.include_router(build_settings_router(hub))  # /api/settings/* (v0.4)
     app.include_router(build_voice_router(hub, clips))  # /api/settings/voice*, /api/sessions/{sid}/audio (v0.4)
     # v0.8 (WP8-G): /api/settings/pictures (the switch, default off) and /api/lessons/{id}/pics/{name}

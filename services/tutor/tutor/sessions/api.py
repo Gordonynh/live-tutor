@@ -16,6 +16,10 @@ v1.1 (docs/V11-ARCH.md §7, WP11-7): an answer may carry ``board``, the static b
 ``ANSWER_BOARD_MAX_BYTES``; otherwise it is dropped and the text is stored alone (no error: the answer is what matters).
 ``GET`` returns it with the message; search never looks at it.
 
+v1.3 (docs/V13-ARCH.md §4.5; WP13-5): ``POST`` with ``mode`` (chat / mastery, and ``path_id``) makes an agent session,
+which needs no lesson; without a lesson its ``status`` is its mode. An ``extra`` this version cannot read is dropped
+like an unreadable board (the message text still shows). The agent turns are ``agentic/api/turns.py``.
+
 A session's ``status`` is read from its lesson every time (prep runs as a server task whether a page watches or
 not); a ready lesson names the session unless the user renamed it. Nothing here logs problem or message text.
 
@@ -41,6 +45,7 @@ from .store import SessionStore
 log = logging.getLogger("tutor.sessions")
 
 SESSION_ID = re.compile(r"s[0-9a-f]{12}")
+AGENT_TITLES = {"chat": "新对话", "mastery": "导学"}  # v1.3: an agent session's title until its first message
 
 
 def build_session_router(sessions: SessionStore, lessons: LessonStore, learners: Any = None) -> APIRouter:
@@ -60,7 +65,9 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
         except (OSError, ValueError):  # an unreadable lesson.json
             state = None
         title, reason = row["title"], None
-        if state is None:
+        if state is None and not lesson_id and row.get("mode") in ("chat", "mastery"):
+            status = row["mode"]  # v1.3: an agent session without a lesson
+        elif state is None:
             status = "missing"
         elif state.status == "ready":
             status = "ready"
@@ -74,17 +81,26 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
             status = "preparing"
         return ChatSession(id=row["id"], title=title, lesson_id=lesson_id, pinned=row["pinned"],
                            created_at=row["created_at"], updated_at=row["updated_at"], status=status, reason=reason,
-                           match=match if match is not None else row.get("match"))
+                           match=match if match is not None else row.get("match"), path_id=row.get("path_id"))
 
     def message(m: dict[str, Any]) -> ChatMessage:
         try:
             return ChatMessage(**m)
         except ValidationError:
-            if "board" not in m:
+            if "board" not in m and "extra" not in m:
                 raise
-            # a stored board this version cannot read (hand-edited, or written by a newer one): the text still shows
-            log.warning("message %s: unreadable board dropped", m.get("id"))
-            return ChatMessage(**{k: v for k, v in m.items() if k != "board"})
+            # a stored board / extra this version cannot read (hand-edited, or written by a newer one): the text still
+            # shows. v1.3: ``extra`` (agent cards, tool rows) is dropped the same way, never the whole thread
+            for key in ("board", "extra"):
+                if key in m:
+                    try:
+                        ChatMessage(**{k: v for k, v in m.items() if k != key})
+                    except ValidationError:
+                        continue
+                    log.warning("message %s: unreadable %s dropped", m.get("id"), key)
+                    return ChatMessage(**{k: v for k, v in m.items() if k != key})
+            log.warning("message %s: unreadable board and extra dropped", m.get("id"))
+            return ChatMessage(**{k: v for k, v in m.items() if k not in ("board", "extra")})
 
     def board_of(session_id: str, body: ChatMessageCreate) -> str | None:
         if body.board is None:
@@ -112,9 +128,16 @@ def build_session_router(sessions: SessionStore, lessons: LessonStore, learners:
 
     @router.post("")
     def create_session(body: ChatSessionCreate, x_learner: str | None = Header(None)) -> ChatSession:
-        if not LESSON_ID.fullmatch(body.lesson_id) or lessons.get(body.lesson_id) is None:
-            raise HTTPException(404, detail="no such lesson")
         text = body.text if body.text and body.text.strip() else None
+        if body.mode is not None:
+            # v1.3 (docs/V13-ARCH.md §4.5): an agent session (chat / mastery), with or without a lesson
+            if body.lesson_id and (not LESSON_ID.fullmatch(body.lesson_id) or lessons.get(body.lesson_id) is None):
+                raise HTTPException(404, detail="no such lesson")
+            title = body.title or (None if text else AGENT_TITLES[body.mode])
+            return view(sessions.create(body.lesson_id or None, text, body.material_id, title,
+                                        learner_id=who(x_learner)[0], mode=body.mode, path_id=body.path_id))
+        if not body.lesson_id or not LESSON_ID.fullmatch(body.lesson_id) or lessons.get(body.lesson_id) is None:
+            raise HTTPException(404, detail="no such lesson")
         return view(sessions.create(body.lesson_id, text, body.material_id, body.title,
                                     learner_id=who(x_learner)[0]))
 
