@@ -330,7 +330,7 @@ def test_spend_scopes_and_the_tutoring_cap(tmp_path):
     from tutor.library.spend import AGENT_SCOPES, DEFAULT_AGENT_CAP, SCOPES, Spend
 
     assert {"chat", "mastery"} <= set(SCOPES) and AGENT_SCOPES == ("chat", "mastery")
-    assert DEFAULT_AGENT_CAP == {"cny": 3.0, "wtok": 300_000.0}
+    assert DEFAULT_AGENT_CAP == {"cny": 3.0, "wtok": 3_000_000.0}  # V13-FIX2: wtok sized per model
     spend = Spend(LibraryDB(tmp_path / "library.db"), clock=lambda: 1_800_000_000.0)
     spend.add("job", "1", Cost(amount=100.0, unit="wtok"))
     spend.add("chat", "s0123456789ab", Cost(amount=40.0, unit="wtok"))
@@ -341,9 +341,9 @@ def test_spend_scopes_and_the_tutoring_cap(tmp_path):
     assert spend.agent_total("wtok") == 50.0 and spend.agent_total("cny") == 0.01
     assert spend.scope_total("chat", "wtok", ref="s0123456789ab") == 42.0
     assert spend.agent_cap("cny") == Cost(amount=3.0, unit="cny")
-    assert spend.agent_cap("wtok") == Cost(amount=300_000.0, unit="wtok")
+    assert spend.agent_cap("wtok") == Cost(amount=3_000_000.0, unit="wtok")
     spend.set_agent_cap(5.0, "cny")
-    assert spend.agent_cap("cny").amount == 5.0 and spend.agent_cap("wtok").amount == 300_000.0
+    assert spend.agent_cap("cny").amount == 5.0 and spend.agent_cap("wtok").amount == 3_000_000.0
     assert spend.daily_cap().amount == 5_000_000.0  # the prep cap is its own
 
 

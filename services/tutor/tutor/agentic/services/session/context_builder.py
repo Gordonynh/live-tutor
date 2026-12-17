@@ -1,7 +1,8 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/services/session/context_builder.py, DeepTutor 1.6.15. The summary model call goes through an injected
 # summarizer (the turn runtime binds it to the `task` role) instead of BaseAgent; token counts are a character
-# estimate (one CJK character = one token, else four characters); the TypeScript history branch removed.
+# estimate (one CJK character = one token, else four characters); the TypeScript history branch removed. V13-FIX2:
+# ``retain_runtime_snapshots`` replays every runtime snapshot as sent (guided learning's byte-stable cache prefix).
 """Build budgeted conversation history for unified chat sessions."""
 
 from __future__ import annotations
@@ -273,8 +274,13 @@ class ContextBuilder:
         history_budget_ratio: float = 0.35,
         summary_target_ratio: float = 0.40,
         summarizer: Summarizer | None = None,
+        retain_runtime_snapshots: bool = False,
     ) -> None:
         self.store = store
+        # live-tutor (V13-FIX2): replay every runtime snapshot where it was sent (model_history.replay_history's
+        # keep_snapshots), so history the previous request carried is resent byte for byte. Off: upstream's
+        # latest-snapshot-per-section replay.
+        self.retain_runtime_snapshots = retain_runtime_snapshots
         self.summarizer = summarizer
         self.history_budget_ratio = history_budget_ratio
         self.summary_target_ratio = summary_target_ratio
@@ -357,7 +363,10 @@ class ContextBuilder:
             # Rebuild each group once, then find the longest fitting suffix.
             # Images are shared across turns: adding per-group costs overcounts
             # repeats, while replaying every growing tail is quadratic work.
-            replay_groups = [replay_history(group, route=route) for group in groups]
+            keep = self.retain_runtime_snapshots
+            replay_groups = [
+                replay_history(group, route=route, keep_snapshots=keep) for group in groups
+            ]
             start, end = 0, len(groups) - 1
             while start < end:
                 middle = (start + end) // 2
@@ -393,7 +402,9 @@ class ContextBuilder:
         route: dict[str, str] | None = None,
     ) -> int:
         if any(model_turn(row) is not None for row in messages):
-            replayed = replay_history(messages, route=route)
+            replayed = replay_history(
+                messages, route=route, keep_snapshots=self.retain_runtime_snapshots
+            )
             tokens = _count_projected_model_tokens(replayed)
             # The answer loop appends the summary as a trailing snapshot, but
             # only when it differs from the revision already replayed with the
@@ -653,7 +664,10 @@ class ContextBuilder:
                 events=[],
                 token_count=current_tokens,
                 budget=budget,
-                model_history=replay_history(unsummarized, stored_summary, route),
+                model_history=replay_history(
+                    unsummarized, stored_summary, route,
+                    keep_snapshots=self.retain_runtime_snapshots,
+                ),
                 previous_model_turn=previous_model_turn,
             )
 
@@ -698,7 +712,10 @@ class ContextBuilder:
                     {"role": "system", "content": previous_model_turn["system"]},
                     *[
                         {key: value for key, value in message.items() if key != "_context_snapshot"}
-                        for message in replay_history(older_unsummarized, stored_summary, route)
+                        for message in replay_history(
+                            older_unsummarized, stored_summary, route,
+                            keep_snapshots=self.retain_runtime_snapshots,
+                        )
                     ],
                 ],
                 "tools": previous_model_turn.get("tools"),
@@ -771,7 +788,10 @@ class ContextBuilder:
             events=events,
             token_count=self._model_tokens(retained_rows, stored_summary, route),
             budget=budget,
-            model_history=replay_history(retained_rows, stored_summary, route),
+            model_history=replay_history(
+                retained_rows, stored_summary, route,
+                keep_snapshots=self.retain_runtime_snapshots,
+            ),
             previous_model_turn=previous_model_turn,
         )
 

@@ -21,8 +21,17 @@ day total of the prep cap.
 
 v1.3 (docs/V13-ARCH.md §4.1; WP13-0): scopes ``chat`` (ref = chat session id) and ``mastery`` (ref = mastery path
 id) are the agent loop's turns and their side calls, priced at the model of the role that served each call. They share
-one daily cap, "tutoring" (``agent_cap``: 3 yuan or 300 000 wtok unless the user set one), read with ``agent_total``.
+one daily cap, "tutoring" (``agent_cap``: 3 yuan unless the user set one), read with ``agent_total``.
 Prep keeps its own cap: ``day_total`` / ``today`` leave the agent scopes out.
+
+V13-FIX2 (docs/handoff/V13-FIX2.md §5; docs/DEPLOY.md): without a price for the answerer the spend is counted in wtok,
+and the default cap in wtok is about 3 yuan at that model's list input price: ``AGENT_WTOK_PRICES`` (a static table,
+yuan per million input tokens, by model name), ``3 / price`` million wtok. A wtok is one input token's worth at the
+model's own input price (output weighs 5, as on the small models of the table), so the cap means the same money for
+every model class. An unknown model counts as a small model (``SMALL_MODEL_CNY_PER_M``): 3 000 000 wtok. The cap never
+drops below v1.3's fixed 300 000 wtok (``AGENT_WTOK_FLOOR``), so the large models (Opus, Fable) keep what they had and
+may spend more than 3 yuan a day without a price. That fixed cap was about 0.03 USD on Claude Haiku 5.5 (V13-EVAL hit
+it after 22 turns).
 """
 
 from __future__ import annotations
@@ -49,7 +58,29 @@ OUT_WEIGHT, CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT = 5.0, 0.1, 1.25
 SCOPES = ("job", "split", "tag", "vision", "memory", "chat", "mastery")
 DEFAULT_MEMORY_CAP = {"cny": 0.5, "wtok": 100_000.0}  # per learner and day (v1.0)
 AGENT_SCOPES = ("chat", "mastery")  # v1.3: the tutoring cap, apart from the prep cap
-DEFAULT_AGENT_CAP = {"cny": 3.0, "wtok": 300_000.0}  # per day, chat + mastery together (v1.3)
+DEFAULT_AGENT_CAP = {"cny": 3.0, "wtok": 3_000_000.0}  # per day, chat + mastery together (v1.3; wtok: V13-FIX2)
+# V13-FIX2: list input prices, yuan per million tokens (USD at 7.2), checked 2026-12-16; first matching name wins.
+# Only used to size the no-price cap; enter a price in the settings for real accounting.
+USD_CNY = 7.2
+AGENT_WTOK_PRICES: tuple[tuple[str, float], ...] = (
+    ("haiku-4", 1.00 * USD_CNY),  # Claude Haiku 4.5: 1 USD
+    ("haiku", 0.10 * USD_CNY),  # Claude Haiku 5.5: 0.10 USD
+    ("sonnet", 2.00 * USD_CNY),  # Claude Sonnet 5.5 / 5: 2 USD
+    ("opus", 4.00 * USD_CNY),  # Claude Opus 5.5: 4 USD
+    ("fable", 8.00 * USD_CNY),  # Claude Fable 5.2: 8 USD
+    ("qwen-flash", 0.15), ("qwen-turbo", 0.3), ("qwen-plus", 0.8), ("qwen-max", 2.4),  # DashScope list prices
+    ("deepseek", 2.0),
+)
+SMALL_MODEL_CNY_PER_M = 1.0  # an unknown model: priced like a small model
+AGENT_WTOK_FLOOR = 300_000.0  # never below v1.3's fixed cap (Opus / Fable would get 7 or 4 turns otherwise)
+
+
+def agent_wtok_cap(model: str | None) -> float:
+    """V13-FIX2: the default daily tutoring cap in wtok for ``model`` (about ``DEFAULT_AGENT_CAP["cny"]`` yuan at its
+    list input price, see ``AGENT_WTOK_PRICES``); a model not in the table counts as a small model."""
+    name = (model or "").lower()
+    price = next((p for key, p in AGENT_WTOK_PRICES if key in name), SMALL_MODEL_CNY_PER_M)
+    return max(AGENT_WTOK_FLOOR, round(DEFAULT_AGENT_CAP["cny"] / price * 1_000_000, -4))
 
 UsageT = Mapping[str, int | float]
 
@@ -180,15 +211,18 @@ class Spend:
         """v1.3: today's tutoring spend (``chat`` + ``mastery``) in ``unit``."""
         return sum(self.scope_total(scope, unit, now=now) for scope in AGENT_SCOPES)
 
-    def agent_cap(self, unit: str) -> Cost:
+    def agent_cap(self, unit: str, model: str | None = None) -> Cost:
         """v1.3: the daily tutoring cap in ``unit`` (the unit of the ``answerer`` model's price): the one the user set
-        when it is in that unit, else ``DEFAULT_AGENT_CAP``."""
+        when it is in that unit, else ``DEFAULT_AGENT_CAP`` (yuan) or, in wtok, :func:`agent_wtok_cap` of ``model``
+        (the answerer's model id; V13-FIX2)."""
         raw = self.db.meta_get("agent_cap_amount")
         if raw is not None and self.db.meta_get("agent_cap_unit") == unit:
             try:
                 return Cost(amount=float(raw), unit=unit)  # type: ignore[arg-type]
             except ValueError:
                 pass
+        if unit == "wtok":
+            return Cost(amount=agent_wtok_cap(model), unit="wtok")
         return Cost(amount=DEFAULT_AGENT_CAP[unit], unit=unit)  # type: ignore[arg-type]
 
     def set_agent_cap(self, amount: float, unit: str) -> Cost:

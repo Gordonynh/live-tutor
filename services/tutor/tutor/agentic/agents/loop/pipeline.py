@@ -1,7 +1,8 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/agents/loop/pipeline.py, DeepTutor 1.6.15. Knowledge-base seed and manifests, PageIndex, MCP/CLI
 # provider views, workspace and sandbox binding, notebooks, partners, the TypeScript engine and per-tool kwargs of
-# cut tools removed; tool surface per docs/V13-ARCH.md §3.3; settlement budget read from the chat params.
+# cut tools removed; tool surface per docs/V13-ARCH.md §3.3; settlement budget read from the chat params. V13-FIX2:
+# ``retain_runtime_snapshots`` keeps a changed runtime snapshot in the history and appends the new value after it.
 """Turn assembly for the exploring-loop agent.
 
 This is the loop's *host*: it owns everything :class:`~tutor.agentic.agents.loop.agent_loop.AgentLoop`
@@ -208,6 +209,10 @@ class AgenticLoopPipeline:
     #: base one describes chat; a loop with its own protocol supplies its own
     #: (see :meth:`LoopPromptAssembler.foundation_blocks`).
     prompt_assembler_class: type[LoopPromptAssembler] = LoopPromptAssembler
+    #: live-tutor (V13-FIX2): leave snapshots the replayed history carries where they are, even when a section's
+    #: value changed (the new value is appended as usual). The history then stays the byte prefix the previous
+    #: request sent. Needs a history replayed with ``keep_snapshots`` (ContextBuilder.retain_runtime_snapshots).
+    retain_runtime_snapshots: bool = False
     def __init__(
         self,
         language: str = "en",
@@ -504,7 +509,8 @@ class AgenticLoopPipeline:
         messages = [
             item
             for item in messages
-            if not (
+            if self.retain_runtime_snapshots
+            or not (
                 item.get("role") == "user"
                 and isinstance(item.get("_context_snapshot"), str)
                 and snapshots.get(item["_context_snapshot"]) != item.get("content")

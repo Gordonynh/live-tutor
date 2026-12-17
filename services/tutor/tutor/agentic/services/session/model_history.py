@@ -1,5 +1,7 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
-# Source: deeptutor/services/session/model_history.py, DeepTutor 1.6.15. Copied unchanged apart from this header.
+# Source: deeptutor/services/session/model_history.py, DeepTutor 1.6.15. Copied unchanged apart from this header and
+# V13-FIX2's ``keep_snapshots`` switch of ``replay_history`` (guided learning keeps every runtime snapshot it sent);
+# ``replay_group`` leaves tagged snapshot messages alone.
 """Private, versioned model messages retained independently of display text.
 
 Each assistant row owns one complete turn, including its prepared user input,
@@ -175,6 +177,10 @@ def replay_group(
                 content = message.get("content")
                 if message.get("role") != "user" or not isinstance(content, str):
                     continue
+                if isinstance(message.get("_context_snapshot"), str):
+                    # live-tutor (V13-FIX2): a tagged snapshot message is not a fused legacy input; leave it as
+                    # sent (upstream dropped these later, so it never mattered there).
+                    continue
                 # Older prepared inputs fused a fresh status read with the
                 # learner's words. Remove only that exact valid suffix, never
                 # a literal quotation present in the original user message.
@@ -230,8 +236,13 @@ def replay_history(
     rows: list[dict[str, Any]],
     summary: str = "",
     route: dict[str, str] | None = None,
+    keep_snapshots: bool = False,
 ) -> list[dict[str, Any]]:
     """Replay the retained model turns. ``summary`` is *not* injected here.
+
+    ``keep_snapshots`` (live-tutor, V13-FIX2): keep every runtime snapshot message at the place it was sent instead
+    of only the latest per section, so the replayed history is byte-for-byte what earlier requests carried and stays
+    a prompt-cache hit. The loop then appends a section only when its value changed.
 
     The rolling summary is delivered by the answer loop as a trailing runtime
     snapshot instead (see :data:`SUMMARY_SNAPSHOT_NAME`, emitted from
@@ -244,6 +255,8 @@ def replay_history(
     messages: list[dict[str, Any]] = []
     for group in history_groups(rows):
         messages.extend(replay_group(group, route))
+    if keep_snapshots:
+        return messages
     # Runtime snapshots are current state, not learning history. Keep the
     # latest per section; keep every user exchange and tool protocol pair.
     latest: dict[str, int] = {}

@@ -50,6 +50,11 @@ log = logging.getLogger("tutor.agentic")
 
 CAP_TEXT = "今天的辅导额度用完了，明天再来接着聊；题库里已经备好的课可以直接听，不花钱。"
 DEFAULT_TITLES = {"chat": "新对话", "mastery": "导学"}
+# V13-FIX2 (docs/handoff/V13-FIX2.md §1): modes whose history is replayed byte for byte. Their runtime snapshots (the
+# mastery_status snapshot, the <learner> block, the date) stay in the history where they were sent, and a section is
+# appended again only when its value changed; upstream's per-request state sharing is off. Chat keeps upstream's
+# latest-snapshot replay (its snapshots rarely change, V13-EVAL measured no cache loss there).
+CACHE_STABLE = frozenset({"mastery"})
 NOTICE_KEYS = ("notices.loop_settlement", "notices.loop_budget_exhausted", "notices.context_window_guard",
                "notices.provider_retry", "notices.reasoning_progress")
 SKIPPED_TOOL_TEXT = ("Tool call not executed: this turn allows at most {limit} tool calls per round. Answer with "
@@ -422,6 +427,11 @@ class _TurnRun:
         run = self
 
         class Budgeted(base):  # type: ignore[misc, valid-type]
+            # V13-FIX2: a mastery turn resends its history exactly as earlier requests sent it (runtime snapshots
+            # stay where they were, no per-request state sharing), so the prompt cache reads it (see CACHE_STABLE)
+            retain_runtime_snapshots = run.turn.mode in CACHE_STABLE
+            share_history = run.turn.mode not in CACHE_STABLE
+
             def _settle_exhausted_instruction(self) -> str:
                 run.turn.budget_hit = True
                 return super()._settle_exhausted_instruction()
@@ -475,7 +485,8 @@ class _TurnRun:
         set_client_factory(turn_client_factory)
         hub = self.hub
         try:
-            built = await ContextBuilder(ContextView(self.store, t.turn_id), summarizer=self.summarize).build(
+            built = await ContextBuilder(ContextView(self.store, t.turn_id), summarizer=self.summarize,
+                                         retain_runtime_snapshots=t.mode in CACHE_STABLE).build(
                 session_id=t.session_id, llm_config=config, language="zh")
             metadata: dict[str, Any] = {
                 "turn_id": t.turn_id, "session_id": t.session_id, "mode": t.mode,
@@ -747,7 +758,11 @@ class TurnHub:
         if self.spend is not None:
             unit = "cny" if target.price is not None else "wtok"
             try:
-                over = self.spend.agent_total(unit) >= self.spend.agent_cap(unit).amount
+                try:  # V13-FIX2: the no-price cap is sized by the answerer's model (library/spend.agent_wtok_cap)
+                    cap = self.spend.agent_cap(unit, target.model)
+                except TypeError:  # a spend without the model argument
+                    cap = self.spend.agent_cap(unit)
+                over = self.spend.agent_total(unit) >= cap.amount
             except Exception as exc:  # noqa: BLE001 - an unreadable ledger does not block tutoring
                 log.warning("turn %s: tutoring cap not read (%s)", turn.turn_id, type(exc).__name__)
                 over = False

@@ -1,6 +1,7 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/capabilities/mastery/pipeline.py, DeepTutor 1.6.15. Source-lesson packets, the knowledge-base
-# seed, deferred outline tools (no deferred tools here) and source access around the run removed.
+# seed, deferred outline tools (no deferred tools here) and source access around the run removed. V13-FIX2: the
+# ``share_history`` switch (off in the turn runtime: history is sent as stored, for a byte-stable cache prefix).
 """The mastery tutoring loop.
 
 Mastery used to be a chat turn wearing a hat: the chat pipeline ran, and a
@@ -78,6 +79,10 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
     prompt_base_module = "chat"
     prompt_base_agent = "agentic_chat"
     prompt_assembler_class = MasteryPromptAssembler
+    #: live-tutor (V13-FIX2): upstream replaces repeated state in older tool results by references to the newest
+    #: copy, per request. The newest copy moves every turn (and inside a turn), so the history bytes change and the
+    #: prompt cache misses. The turn runtime turns this off; the cache makes the repeats cost 0.1x instead.
+    share_history: bool = True
 
     async def _capability_pre_loop_briefings(self, context, stream):
         briefing = await super()._capability_pre_loop_briefings(context, stream)
@@ -96,18 +101,20 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         snapshot = context.extension("mastery").get("status_snapshot")
         if snapshot:
             self._runtime_snapshots["mastery_status_snapshot"] = snapshot
-        return prompt + STATE_REFERENCE_NOTICE + MEMORY_NOTICE
+        return prompt + (STATE_REFERENCE_NOTICE if self.share_history else "") + MEMORY_NOTICE
 
     def project_model_request(self, messages):
         from copy import deepcopy
 
         projected = deepcopy(messages)
-        share_mastery_history(projected, len(projected))
+        if self.share_history:
+            share_mastery_history(projected, len(projected))
         return projected
 
     def _build_loop_messages(self, **kwargs):
         messages = super()._build_loop_messages(**kwargs)
-        share_mastery_history(messages, self._model_turn_start)
+        if self.share_history:
+            share_mastery_history(messages, self._model_turn_start)
         return messages
 
     async def run(self, context: UnifiedContext, stream: Any) -> dict[str, Any]:
