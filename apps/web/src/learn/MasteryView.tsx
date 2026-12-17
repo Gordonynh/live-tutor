@@ -1,0 +1,99 @@
+// The conversation of a guided-learning path (WP13-9, docs/V13-ARCH.md §1.2, §7.2 `MasteryView`; drawn after
+// DeepTutor's MasteryStudy, rebuilt in our components): the thread (WP13-8's `Thread` with `AgentTurn`, `QuizCard`,
+// `AskUserCard`, `HandoffCard`), the engine's next step as a strip with one button, and the box. Everything the
+// student sends carries the page's mode (`TurnCreate.stage`), so the tutor's tools match the mode shown above.
+// No panel switching, no materials column, no lesson panel (a lesson offered here is started and opens on the chat
+// page).
+import { useEffect, useRef } from 'react';
+import type { AgentAsk, AgentQuiz, AskReply, ChatMessage, ChatSession, MasteryStage } from '@lt/contracts';
+import { agentApi } from '../agent/api';
+import { nextStepCopy, type NextStep } from '../agent/outline';
+import { STAGE_TEXT } from '../agent/mode';
+import type { UseTurn } from '../chat/useTurn';
+import { Thread } from '../chat/Thread';
+import { ChatComposer } from '../chat/Composer';
+
+export interface MasteryViewProps {
+  session: ChatSession;
+  messages: ChatMessage[] | null;
+  turn: UseTurn;
+  stage: MasteryStage;
+  next: NextStep | null;
+  /** chat can run (an answerer is configured) */
+  ready: boolean;
+  onSend: (text: string) => void;
+  onQuiz: (card: AgentQuiz, answer: string) => Promise<void>;
+  onAsk: (card: AgentAsk, reply: AskReply) => Promise<void>;
+}
+
+const PLACEHOLDER: Readonly<Record<MasteryStage, string>> = {
+  plan: '说说想怎么学，比如「先复习线面角再学二面角」',
+  learn: '有不懂的就问，或者让老师出一道题',
+  review: '说「开始复习」，老师只出到期的知识点',
+};
+
+export function MasteryView({ session, messages, turn, stage, next, ready, onSend, onQuiz, onAsk }: MasteryViewProps) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const copy = stage === 'plan' ? null : nextStepCopy(next);
+  const count = messages?.length ?? 0;
+  const liveSize = turn.live?.state.items.length ?? 0;
+  // follow the newest message while the student is near the bottom
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) el.scrollTop = el.scrollHeight;
+  }, [count, liveSize]);
+
+  return (
+    <section className="thread-col ln-thread" aria-label="导学对话">
+      <div className="tc-scroll" ref={scroller}>
+        {messages === null ? (
+          <p className="tc-loading">加载中…</p>
+        ) : (
+          <>
+            {messages.length === 0 && !turn.live && (
+              <p className="ln-hint" data-testid="mastery-hint">
+                {STAGE_TEXT[stage].hint}
+              </p>
+            )}
+            <Thread
+              session={session}
+              messages={messages}
+              open={false}
+              onOpen={() => {}}
+              onClose={() => {}}
+              liveRef={() => {}}
+              agent={{
+                live: turn.live?.state ?? null,
+                pending: turn.live?.pending ?? null,
+                notice: turn.notice,
+                running: turn.running,
+                onQuiz,
+                onAsk,
+                onHandoff: (href) => location.assign(href),
+                // a lesson offered here is started, then opened on the chat page (it has the lesson panel)
+                onOffer: async (messageId) => {
+                  await agentApi.startLesson(session.id, { offer: messageId });
+                  location.assign(`/?s=${encodeURIComponent(session.id)}`);
+                },
+              }}
+            />
+          </>
+        )}
+      </div>
+      <div className="tc-composer">
+        {copy && !turn.running && (
+          <div className="ln-nextstep" data-testid="next-step" data-action={next?.action}>
+            <span>{copy.line}</span>
+            {copy.cta && copy.message && (
+              <button type="button" className="lc-primary" disabled={!ready} onClick={() => onSend(copy.message)} data-testid="next-step-go">
+                {copy.cta}
+              </button>
+            )}
+          </div>
+        )}
+        <ChatComposer enabled={ready} placeholder={ready ? PLACEHOLDER[stage] : '需要在设置里配一个模型，才能开始导学'} running={turn.running} onSend={onSend} onStop={turn.stop} />
+      </div>
+    </section>
+  );
+}

@@ -174,6 +174,14 @@ export function Sidebar(props: SidebarProps) {
           )}
         </a>
       )}
+      {/* v1.3 (docs/V13-ARCH.md §1.3, WP13-9): 「导学」, the guided-learning page (its own page at /learn) */}
+      <a className="sb-lib" href="/learn" data-testid="learn-entry">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M4 18.5l5-6 4 3.5 7-9" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="20" cy="7" r="1.6" fill="currentColor" />
+        </svg>
+        <span>导学</span>
+      </a>
       <input className="sb-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索会话" aria-label="搜索会话" />
 
       <nav className="sb-list" data-testid="session-list">

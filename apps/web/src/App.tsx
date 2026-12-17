@@ -9,6 +9,8 @@ installLearnerHeader();
 // WP5's speaker-echo test page lives with the voice code.
 const AecTest = lazy(() => import('./voice/AecTest').then((m) => ({ default: m.AecTest })));
 // v0.4 model settings (docs/V04-ARCH.md §6.2)
+// v1.3 guided learning (docs/V13-ARCH.md §1.3, WP13-9): `/learn` (the atlas, a new path, one path)
+const LearnApp = lazy(() => import('./learn/LearnApp').then((m) => ({ default: m.LearnApp })));
 const SettingsPage = lazy(() => import('./settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 // 「录一句试试」 on the settings page: one question recorded like the session recogniser does it
 const recordOnce = (signal: AbortSignal) => import('./voice/capture').then((m) => m.recordOnce(signal));
@@ -19,6 +21,13 @@ export function App() {
     return (
       <Suspense fallback={null}>
         <SettingsPage record={recordOnce} />
+      </Suspense>
+    );
+  }
+  if (path === '/learn') {
+    return (
+      <Suspense fallback={null}>
+        <LearnApp />
       </Suspense>
     );
   }
