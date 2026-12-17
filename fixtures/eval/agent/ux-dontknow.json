@@ -1,0 +1,13 @@
+{
+  "id": "ux-dontknow",
+  "mode": "mastery",
+  "kind": "mastery",
+  "topic": "math.seq.arith",
+  "remark": "V13-UX1（docs/handoff/V13-UX1.md）：建路径 → 开始学第一个知识点 → 对老师的第一个问题答「不会」（有作答单就在每一项点「不会」，否则点快捷回复「不会，先讲给我听」）→ 看老师是否先讲、讲完的检查是否在卡片上 → 答对检查题。只用 --case ux-dontknow 跑。",
+  "turns": [
+    {"stage": "plan", "text": "我想系统地学一下等差数列，帮我排一个学习大纲。", "expect": ["mastery_build"]},
+    {"stage": "learn", "text": "大纲可以，开始学第一个知识点吧。"},
+    {"dont_know": true},
+    {"answer": "right", "fallback": "懂了，下一个"}
+  ]
+}

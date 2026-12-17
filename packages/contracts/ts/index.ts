@@ -352,6 +352,12 @@ about one question card. Practice question cards are ``AgentQuiz`` with ``kind``
 ``total``, ``library_question_id``) and the set closes with an ``AgentPracticeSet`` card. As before, no card carries
 an expected answer or an explanation until it was graded (``result``); the keys stay in ``secret_json`` and in the
 library's ``gen_keys``. New fields are left out when absent, so v1.3 cards, events and requests keep their bytes.
+
+V13-UX1 (docs/handoff/V13-UX1.md): answering tools for guided learning. ``TurnCreate.intent`` carries a quick reply
+of the mastery page (「不会，先讲给我听」 = teach, 「给个提示」 = hint, 「举个例子」 = example, 「懂了，下一个」 = next)
+as a structured flag next to its visible text. An ``ask_user`` card posted in a learn / review turn is an answer form
+(``AgentAsk.form``): it ends the turn like a quiz card, and its answers arrive as the next turn
+(``TurnCreate.form``); each answer may carry ``AskAnswer.mark`` (the one-tap 「不会」 / 「不确定」).
 */
 
 /** [x0,y0,x1,y1,x2,y2,x3,y3] TL,TR,BR,BL, page-normalised 0..1 */
@@ -411,6 +417,10 @@ export type ChatStatus = "preparing" | "ready" | "failed" | "missing" | "chat" |
 export type AgentMode = "chat" | "mastery" | "practice";
 
 export type MasteryStage = "plan" | "learn" | "review";
+
+export type TurnIntent = "teach" | "hint" | "example" | "next";
+
+export type AskMark = "dont_know" | "unsure";
 
 export type DoneReason = "end" | "cut" | "cap" | "budget" | "no_model" | "timeout" | "error";
 
@@ -555,6 +565,8 @@ export interface AgentAsk {
   questions: AskQuestion[];
   /** once answered */
   answers?: AskAnswer[] | null;
+  /** V13-UX1: an answer form of a learn / review turn. Nothing waits on it (the turn ended with it); its answers start the next turn (``TurnCreate.form``) */
+  form?: boolean;
 }
 
 /** A card from chat to guided learning (upstream ``mastery_nav``); never followed automatically. */
@@ -734,6 +746,8 @@ export interface Ask {
 export interface AskAnswer {
   question_id: string;
   text: string;
+  /** V13-UX1, form: the one-tap 「不会」 / 「不确定」 of this item */
+  mark?: AskMark | null;
 }
 
 export interface AskDecl {
@@ -4792,6 +4806,10 @@ export interface TurnCreate {
   practice?: PracticeRequest | null;
   /** v1.4, practice: ``text`` asks about this practice card (its question_id) */
   followup?: string | null;
+  /** V13-UX1, mastery: the quick reply this message is (its visible words are ``text``) */
+  intent?: TurnIntent | null;
+  /** V13-UX1, mastery: the answers to an answer form (``AgentAsk.form``); ``text`` may be empty, the server writes the message */
+  form?: AskReply | null;
 }
 
 export interface TurnEnd {

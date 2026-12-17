@@ -3,6 +3,23 @@
     "AskAnswer": {
       "additionalProperties": false,
       "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "enum": [
+                "dont_know",
+                "unsure"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "V13-UX1, form: the one-tap 「不会」 / 「不确定」 of this item",
+          "title": "Mark"
+        },
         "question_id": {
           "title": "Question Id",
           "type": "string"

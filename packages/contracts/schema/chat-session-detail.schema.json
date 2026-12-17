@@ -24,6 +24,12 @@
           "title": "Call Id",
           "type": "string"
         },
+        "form": {
+          "default": false,
+          "description": "V13-UX1: an answer form of a learn / review turn. Nothing waits on it (the turn ended with it); its answers start the next turn (``TurnCreate.form``)",
+          "title": "Form",
+          "type": "boolean"
+        },
         "intro": {
           "anyOf": [
             {
@@ -690,6 +696,23 @@
     "AskAnswer": {
       "additionalProperties": false,
       "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "enum": [
+                "dont_know",
+                "unsure"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "V13-UX1, form: the one-tap 「不会」 / 「不确定」 of this item",
+          "title": "Mark"
+        },
         "question_id": {
           "title": "Question Id",
           "type": "string"

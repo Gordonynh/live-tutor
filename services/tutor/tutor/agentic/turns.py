@@ -35,6 +35,13 @@ message in a practice session asks for a set on that topic; an answer to a pract
 ``quiz_grader`` before any model is needed (a question in it becomes a follow-up). Requests that would start a set
 or a follow-up while the session runs a turn get 409. Every paragraph passes the guard chain: the hook's guard (the
 lesson's ``poll_leak``) and then ``keyguard.KeyGuard`` (the session's pending card answers, ``key_leak``).
+
+V13-UX1 (docs/handoff/V13-UX1.md, ``agentic/answering.py``): in a mastery turn, ``TurnCreate.intent`` (a quick reply)
+or a form answer marked 「不会」 / 「不确定」 makes the turn a teach turn (``mastery_intent``, read by the loop's seed and
+by :class:`answering.TeachGate`, which turns away a question before the turn has taught anything); an ``ask_user`` call
+in a learn / review turn is an answer form that ends the turn (``AgentAsk.form``), answered by the next turn
+(``TurnCreate.form``); a question list written as prose is taken out of the reply and posted as a form when the turn
+posted no card.
 """
 
 from __future__ import annotations
@@ -50,6 +57,7 @@ from typing import Any
 
 from contracts import AskReply, TurnCreate
 
+from . import answering as A
 from . import limits as L
 from .session_store import AgentSessionStore, ContextView, safe_card
 from .sse import (Guard, ParaGate, TurnEvents, card_of, clean_text, grade_result, tool_label, tool_show,
@@ -202,6 +210,12 @@ class _TurnRun:
         self.notices: set[str] = set()
         self.model_turn: dict[str, Any] | None = None
         self.target: ModelTarget | None = None
+        # V13-UX1: the answering tools of a mastery turn
+        self.context: Any = None
+        self.teach_gate: A.TeachGate | None = None
+        self.cards_posted = 0
+        self.held_questions: list[str] = []
+        self.held_intro: str | None = None
         self.scope = turn.mode if turn.mode in ("mastery", "practice") else "chat"
         self.ref = str(session.get("path_id") or turn.session_id) if turn.mode == "mastery" else turn.session_id
 
@@ -252,6 +266,50 @@ class _TurnRun:
 
     # ---------------------------------------------------------------- messages
 
+    # ---------------------------------------------------------------- V13-UX1: answer forms and the teach gate
+
+    def form_mode(self) -> bool:
+        """A learn / review turn of a mastery session: its questions go out as answer forms."""
+        if self.turn.mode != "mastery" or self.context is None:
+            return False
+        return str(self.context.metadata.get("mastery_session_mode") or "") in ("study", "review")
+
+    def gate_for(self, context: Any) -> A.TeachGate:
+        """The turn's :class:`answering.TeachGate`, made at its first tool batch (the status snapshot is read by
+        then): teach when the student asked to be taught or the point's plan says teach first; probe when the point
+        is untouched and the plan says test first."""
+        if self.teach_gate is None:
+            meta = context.metadata if context is not None else {}
+            action = A.next_action(context.extension("mastery").get("status_snapshot") if context is not None
+                                   else None)
+            teach = meta.get("mastery_intent") == "teach" or action == "teach"
+            self.teach_gate = A.TeachGate(teach=teach, probe=action == "probe" and not teach)
+        return self.teach_gate
+
+    def taught_chars(self) -> int:
+        return sum(len(p) for p in self.paras)
+
+    def prose_card(self, reason: str) -> None:
+        """At the end of a learn / review turn that posted no card: the questions it wrote as prose, as a form."""
+        if reason not in ("end", "budget") or not self.form_mode():
+            return
+        questions, intro = list(self.held_questions), self.held_intro
+        if self.cards_posted:
+            if questions:
+                log.info("turn %s: %d prose question(s) dropped (a card was posted)", self.turn.turn_id,
+                         len(questions))
+            return
+        if not questions and self.paras:
+            single = A.last_question(self.paras[-1])
+            if single is not None:
+                index = len(self.paras) - 1
+                self.paras.pop()
+                self.marks = [m for m in self.marks if m.get("para") != index]
+                questions = [single]
+        if questions:
+            log.info("turn %s: %d prose question(s) posted as a form", self.turn.turn_id, len(questions))
+            self.save_card(A.prose_form(questions, intro))
+
     def ensure_reply(self) -> int | None:
         if self.reply_id is None:
             msg = self.store.add_reply(self.turn.session_id, self.turn.turn_id)
@@ -272,6 +330,14 @@ class _TurnRun:
             except Exception as exc:  # noqa: BLE001 - a failing guard withholds the paragraph
                 log.warning("turn %s: paragraph guard failed (%s)", self.turn.turn_id, type(exc).__name__)
                 text = ""
+        if text and self.form_mode():
+            rest, questions = A.split_questions(text)
+            if questions:  # V13-UX1: a question list goes on a form, not in the reply
+                self.held_questions.extend(questions)
+                lead = A.lead_of(rest)
+                if lead is not None:
+                    self.held_intro, rest = lead, ""
+                text = rest
         if not text:
             return
         self.ensure_reply()
@@ -300,7 +366,8 @@ class _TurnRun:
         msg = self.store.add_card(self.turn.session_id, card, self.turn.turn_id,
                                   secret=secret if isinstance(secret, dict) else None)
         message_id = msg["id"] if msg else None
-        if card["kind"] == "ask":
+        self.cards_posted += 1
+        if card["kind"] == "ask" and not card.get("form"):  # V13-UX1: nothing waits on an answer form
             self.turn.pending_ask = card["call_id"]
             self.turn.ask_message_id = message_id
         self.emit("card", message_id=message_id, card=card)
@@ -369,6 +436,8 @@ class _TurnRun:
             self.emit("tool_done", call_id=call_id, ok=ok, summary=summary)
             card, secret = card_of(name, call_id, tool_meta)
             if card is not None:
+                if card.get("kind") == "ask" and self.form_mode():
+                    card = {**card, "form": True}
                 self.save_card(card, secret)
             if isinstance(tool_meta, dict) and isinstance(tool_meta.get("mastery_grade"), dict):
                 self.grade_card(tool_meta["mastery_grade"])
@@ -467,6 +536,35 @@ class _TurnRun:
                 return super()._finish_exhausted_instruction()
 
             async def _dispatch_tool_calls(self, *, tool_calls, **kwargs):
+                if run.turn.mode == "mastery":  # V13-UX1: teach before testing, one question at a time
+                    gate = run.gate_for(kwargs.get("context"))
+                    refused: list[dict[str, Any]] = []
+                    allowed: list[Any] = []
+                    for c in tool_calls:
+                        remark = gate.check(str(c.get("name") or ""), c.get("arguments"), run.taught_chars())
+                        if remark is None:
+                            allowed.append(c)
+                        else:
+                            refused.append({"role": "tool", "tool_call_id": str(c.get("id") or ""),
+                                            "name": str(c.get("name") or ""), "content": remark})
+                    if refused:
+                        log.info("turn %s: %d question call(s) turned away (teach first / one at a time)",
+                                 run.turn.turn_id, len(refused))
+                        outcome = await self._dispatch_capped(tool_calls=allowed, **kwargs)
+                        outcome.tool_messages.extend(refused)
+                        return outcome
+                return await self._dispatch_capped(tool_calls=tool_calls, **kwargs)
+
+            async def _await_user_reply_and_resolve(self, *, context, stream, dispatch):
+                if run.form_mode():  # V13-UX1: an answer form ends the turn; its answers are the next message
+                    for tm in dispatch.tool_messages:
+                        if tm.get("tool_call_id") == dispatch.pause_tool_call_id:
+                            tm["content"] = A.FORM_SENT_REMARK
+                    return False
+                return await super()._await_user_reply_and_resolve(context=context, stream=stream,
+                                                                   dispatch=dispatch)
+
+            async def _dispatch_capped(self, *, tool_calls, **kwargs):
                 cap = run.turn.limits.tools_per_round
                 if len(tool_calls) <= cap:
                     return await super()._dispatch_tool_calls(tool_calls=tool_calls, **kwargs)
@@ -525,6 +623,7 @@ class _TurnRun:
             }
             if t.mode == "mastery":
                 metadata.update(mastery_mode=True, mastery_path_id=self.session.get("path_id") or "")
+                self.teach_gate = None
             memory = ""
             if hub.memory_of is not None:
                 try:
@@ -537,6 +636,7 @@ class _TurnRun:
                 runtime=TurnRuntimeContext(turn_id=t.turn_id, wait_for_user_reply=self.wait_for_reply,
                                            drain_user_inputs=self.drain, model_history=built.model_history,
                                            previous_model_turn=built.previous_model_turn))
+            self.context = context
             if hub.memory_reader is not None:
                 context.extension("memory")["read"] = lambda: hub.memory_reader(self.session)
             pipeline = self.pipeline()
@@ -667,7 +767,19 @@ class TurnHub:
             raise TurnError(404, "no_session")
         quiz = body.quiz.model_dump(mode="json") if body.quiz is not None else None
         practice = body.practice
+        form_items: list[dict[str, Any]] | None = None
+        form_at: tuple[int, dict[str, Any]] | None = None
+        if body.form is not None:  # V13-UX1: the answers to an answer form
+            form_at = self.store.find_card(session_id, "asku", "call_id", body.form.call_id or "")
+            card = (form_at[1].get("card") or {}) if form_at else {}
+            if form_at is None or not card.get("form"):
+                raise TurnError(404, "no_card")
+            if card.get("answers"):
+                raise TurnError(409, "answered")
+            form_items = A.form_items(card, [a.model_dump(mode="json") for a in body.form.answers])
         text = (body.text or "").strip() or (str(quiz.get("answer") or "").strip() if quiz else "")
+        if form_items is not None and not text:
+            text = A.form_message(form_items)
         if practice is not None:
             from .practice import user_text
 
@@ -677,8 +789,8 @@ class TurnHub:
         running = self.running.get(session_id)
         if running is not None and running in self.turns and not self.turns[running].events.done:
             turn = self.turns[running]
-            if practice is not None or body.followup or session.get("mode") == "practice":
-                raise TurnError(409, "busy")  # v1.4: one set or follow-up at a time (§4.2)
+            if practice is not None or body.followup or session.get("mode") == "practice" or form_at is not None:
+                raise TurnError(409, "busy")  # v1.4: one set or follow-up at a time (§4.2); V13-UX1: a form
             msg = self.store.add_user(session_id, text, turn.turn_id)
             if turn.reply_future is not None and not turn.reply_future.done():
                 self.reply(session_id, turn.turn_id, AskReply(text=text[:4000]))  # the waiting card's answer
@@ -693,6 +805,11 @@ class TurnHub:
             msg = self._add_user(session_id, "chat", text, {"turn_id": turn_id, "followup": body.followup})
         else:
             msg = self.store.add_user(session_id, text, turn_id)
+        if form_at is not None and form_items is not None:
+            message_id, stored = form_at
+            answered = safe_card({**(stored.get("card") or {}), "answers": A.stored_answers(form_items)})
+            if answered is not None:
+                self.store.update_message(message_id, extra={**stored, "card": answered})
         title = session.get("title")
         if session.get("mode") and title in DEFAULT_TITLES.values():
             from ..sessions.store import title_from_text
@@ -707,6 +824,12 @@ class TurnHub:
             extra["practice"] = practice.model_dump(mode="json")
         if body.followup:
             extra["followup"] = body.followup
+        if session.get("mode") == "mastery":  # V13-UX1: a quick reply, a form, or a short 「不会」
+            intent = A.intent_of(body.intent, text, form_items)
+            if intent is not None:
+                extra["mastery_intent"] = intent
+            if form_items is not None:
+                extra["mastery_form"] = form_items
         return "started", self._launch(session, turn_id, text, msg["id"] if msg else None, extra)
 
     def _add_user(self, session_id: str, kind: str, text: str, extra: dict[str, Any]) -> dict[str, Any] | None:
@@ -898,6 +1021,10 @@ class TurnHub:
                 _, pending = await asyncio.wait(run.vet_tasks, timeout=self.vet_wait_s)
                 for task in pending:
                     task.cancel()
+            try:
+                run.prose_card(reason)
+            except Exception as exc:  # noqa: BLE001 - the reply is stored either way
+                log.warning("turn %s: prose questions not posted (%s)", turn.turn_id, type(exc).__name__)
             text = "\n\n".join(run.paras)
             if run.reply_id is not None:
                 if run.paras or run.tools:
@@ -915,6 +1042,8 @@ class TurnHub:
             usage = {"calls": turn.calls, **turn.usage, "cost": turn.cost, "rounds": run.round,
                      "limits": turn.limits.as_dict(), "reason": reason,
                      "model": run.target.label if run.target else None}
+            if run.teach_gate is not None and run.teach_gate.refused:
+                usage["refused"] = dict(run.teach_gate.refused)
             try:
                 from .services.prompt import get_prompt_manager
 

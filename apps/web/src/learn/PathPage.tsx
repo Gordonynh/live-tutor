@@ -13,10 +13,11 @@
 // - After every turn (and a quiz grade is a turn) the outline, the next step and the reviews are read again; points that
 //   became mastered flash.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, ChatSession, MasteryStage } from '@lt/contracts';
+import type { ChatMessage, ChatSession, MasteryStage, TurnIntent } from '@lt/contracts';
 import { initialStage, learnHref, normalizeStage, openingMessage, stageRefusal, STAGE_TEXT } from '../agent/mode';
 import { dueOutline, hasOutline, newlyMastered, outlineCounts, topicDisplayName, type ModuleInput, type Outline as OutlineData, type ReviewItem } from '../agent/outline';
 import { pickPathSession } from '../agent/session';
+import { formIntent } from '../agent/answering';
 import { useTurn } from '../chat/useTurn';
 import { learnApi, LearnFailed, type TopicPayload } from './api';
 import { MasteryView } from './MasteryView';
@@ -155,9 +156,9 @@ export function PathPage({ pathId, session: askedSession, mode: askedMode, ready
   }, [pathId, askedSession]);
 
   const send = useCallback(
-    (text: string): void => {
+    (text: string, intent?: TurnIntent): void => {
       if (!sid || !stage) return;
-      void turn.send(sid, { text, stage });
+      void turn.send(sid, intent ? { text, stage, intent } : { text, stage });
     },
     [sid, stage, turn],
   );
@@ -246,7 +247,12 @@ export function PathPage({ pathId, session: askedSession, mode: askedMode, ready
             ready={ready}
             onSend={send}
             onQuiz={(card, answer) => turn.send(session.id, { text: '', quiz: { question_id: card.question_id, answer }, stage })}
-            onAsk={(card, r) => turn.reply(card, r)}
+            onAsk={(card, r) => {
+              if (!card.form) return turn.reply(card, r);
+              // V13-UX1: an answer form ended its turn; its answers are the next message
+              const intent = formIntent(r);
+              return turn.send(session.id, { text: '', stage, form: r, ...(intent ? { intent } : {}) });
+            }}
           />
         ) : (
           <section className="thread-col">

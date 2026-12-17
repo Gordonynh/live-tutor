@@ -1,6 +1,7 @@
 # Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 # Source: deeptutor/capabilities/mastery/loop.py, DeepTutor 1.6.15. read_source and rag mounts, knowledge-base and
 # image kwargs, mastery_prepare_lesson binding, its settlement recovery and the knowledge-base seed skip removed.
+# V13-UX1: the turn's seed also states the learner's quick reply / answer-form answers (``_intent_seed``).
 """Mastery path loop-capability hooks.
 
 A posed question ends its turn (see
@@ -351,7 +352,27 @@ class MasteryLoopCapability:
             return ""
         skipped = self._skip_seed(context)
         graded = self._grade_seed(context)
-        return "\n\n".join(part for part in (skipped, graded) if part)
+        chosen = self._intent_seed(context)
+        return "\n\n".join(part for part in (skipped, graded, chosen) if part)
+
+    def _intent_seed(self, context: UnifiedContext) -> str:
+        """live-tutor V13-UX1: what the learner picked, as fact: a quick reply (``mastery_intent``) and / or the
+        answers of an answer form (``mastery_form``). The wording is the prompt pack's ``intents`` section."""
+        intent = context.metadata.get("mastery_intent")
+        form = context.metadata.get("mastery_form")
+        if not intent and not form:
+            return ""
+        from tutor.agentic.answering import form_seed
+        from tutor.agentic.services.prompt import get_prompt_manager
+        from tutor.agentic.services.prompt.lookup import prompt_text
+
+        pack = get_prompt_manager().load_prompts("mastery", "mastery_loop", context.language)
+        parts: list[str] = []
+        if isinstance(form, list) and form:
+            parts.append((prompt_text(pack, ("intents", "form")) or "[Form answers]") + "\n" + form_seed(form))
+        if isinstance(intent, str) and intent:
+            parts.append(prompt_text(pack, ("intents", intent)))
+        return "\n\n".join(part.strip() for part in parts if part and part.strip())
 
     def _skip_seed(self, context: UnifiedContext) -> str:
         """State that the learner's declined question is already gone.

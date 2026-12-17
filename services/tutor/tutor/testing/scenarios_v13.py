@@ -33,7 +33,16 @@ Guided learning (V13-FIX1, ``apps/web/e2e/v13-learn.spec.ts``): requests of the 
 |---|---|
 | ``M_PLAN`` 排成一份学习大纲 (the plan opening) | 1: ``mastery_build`` (one module with the point ``M_POINT``) → 2: ``M_PLAN_DONE`` |
 | ``M_LEARN`` 开始学 / ``M_PRACTICE`` 再练一道 (the next-step button) | 1: ``mastery_quiz`` on that point (its id from the turn's status snapshot; short answer √2/2 with ``verify``; terminal) |
-| ``M_ANSWER`` 二分之根号二 (the quiz answer) | 1: ``mastery_grade`` → 2: ``M_GRADED`` |
+| ``M_ANSWER`` 二分之根号二 (the quiz answer), or an option label A–D | 1: ``mastery_grade`` → 2: ``M_GRADED`` |
+
+V13-UX1 (answering tools, ``services/tutor/tests/agentic/test_ux1_answering.py`` and the last test of
+``apps/web/e2e/v13-learn.spec.ts``):
+
+| trigger | rounds |
+|---|---|
+| ``M_RECALL`` 用自己的话说说 | 1: a sentence + ``ask_user`` with the two ``M_RECALL_QS`` (a learn turn: an answer form, the turn ends) |
+| ``M_PROSE`` 考考我的理解 | 1: a sentence and the three ``M_PROSE_QS`` as a quoted numbered list, no tool (the runtime posts a form) |
+| the runtime's teach seed ``M_TEACH_SEED`` (a 「不会」 quick reply or form answer) | 1: ``mastery_quiz`` with no text (the teach gate turns it away) → 2: ``M_TEACH`` + a choice ``mastery_quiz`` on what was taught |
 
 The engine's gate needs three right answers on a procedure point (``learner/mastery.py``: one or two cannot master
 it), so each ``mastery_quiz`` asks the next of ``M_QUIZZES``.
@@ -55,7 +64,8 @@ from .agent_script import AgentScript, Call, Round
 
 AGENT_MARKER = "这一步是代理辅导"  # system prompt of the chat loop (docs/V13-ARCH.md §4.6)
 MASTERY_MARKER = "这一步是导学"
-MASTERY_SNAPSHOT = "[Current-turn mastery_status snapshot]"  # the runtime's fresh read at the start of a mastery turn
+MASTERY_SNAPSHOT = "[Current-turn mastery_status snapshot]"
+SEED_MARK = "[导学 · "  # V13-UX1: the runtime's seed of a quick reply / answer form (mastery_loop.v4 `intents`)  # the runtime's fresh read at the start of a mastery turn
 THINK = "（mock 的思考 THINK-7f3a，不该出现在页面和网络响应里）"
 
 # ---------------------------------------------------------------- trigger phrases
@@ -92,6 +102,17 @@ M_QUIZZES = (
     "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $B_1D$ 与底面 $ABCD$ 所成角的正切值是多少？",
     "棱长为 2 的正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $AC_1$ 与平面 $ABCD$ 所成角的正切值是多少？",
 )
+# V13-UX1
+M_RECALL = "用自己的话说说"
+M_RECALL_QS = ("直线与平面所成的角是怎么定义的？", "这个角的取值范围是多少？")
+M_PROSE = "考考我的理解"
+M_PROSE_QS = ("什么是直线在平面内的射影？", "斜线与平面所成的角怎么找？", "直线与平面垂直时这个角是多少？")
+M_PROSE_TEXT = "好，先回忆一下：\n\n> 用你自己的话回答：\n> 1. " + "\n> 2. ".join(M_PROSE_QS)
+M_TEACH_SEED = "[导学 · 学习者要你先讲]"
+M_TEACH = ("没关系，我们从头讲。直线与平面所成的角，就是这条直线和它在平面内的射影所成的角：从直线上一点向平面作垂线，"
+           "垂足和斜足连起来就是射影。比如正方体里，$A_1C$ 在底面的射影是 $AC$，所以所成角就是 $\\angle A_1CA$。")
+M_TEACH_Q = "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $A_1C$ 在底面 $ABCD$ 内的射影是哪条线段？"
+M_TEACH_OPTIONS = ("$AC$", "$A_1A$", "$BD$", "$A_1C_1$")
 _KP_ID = re.compile(r'"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"[^{}]*?"name"\s*:\s*"' + M_POINT + '"'
                     r'|"name"\s*:\s*"' + M_POINT + r'"[^{}]*?"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"')
 
@@ -194,8 +215,8 @@ def _turn(body: dict[str, Any]) -> tuple[str, str, int, list[str]]:
     for i in range(len(items) - 1, -1, -1):
         kind, text = items[i]
         after_tool = i > 0 and items[i - 1][0] == "tool"  # the loop's directive (settlement, budget, a drained message)
-        if after_tool and MASTERY_SNAPSHOT in text:  # a guided-learning turn after a terminal tool (mastery_quiz): its
-            after_tool = False                       # result and the learner's reply travel in one user turn
+        if after_tool and (MASTERY_SNAPSHOT in text or SEED_MARK in text):  # a guided-learning turn after a terminal
+            after_tool = False  # tool (mastery_quiz, an answer form): its result and the learner's reply share a user turn
         if kind == "user" and not after_tool and (not text.lstrip().startswith("[") or "[Runtime context:" in text
                                                   or MASTERY_SNAPSHOT in text):
             start = i
@@ -339,10 +360,36 @@ class AgentScenario:
     def mastery(self, body: dict[str, Any], student: str, n: int, tools: list[str]) -> Round:
         """A request of the guided-learning loop (see the module docstring)."""
         squashed = "".join(student.split())
-        q = next((t for t in (M_PLAN, M_ANSWER, M_LEARN, M_PRACTICE) if t in squashed), "")
+        _, raw, _, _ = _turn(body)
+        teach = M_TEACH_SEED in raw
+        q = "teach" if teach else next((t for t in (M_PLAN, M_ANSWER, M_LEARN, M_PRACTICE, M_RECALL, M_PROSE)
+                                         if t in squashed), "")
+        if not q and re.fullmatch(r"[A-D]", squashed):  # V13-UX1: a choice card's answer (its label) is graded too
+            q = M_ANSWER
         self.seen["mastery:" + q] = self.seen.get("mastery:" + q, 0) + 1
         if tool_free(body):
             return _round(DEFAULT_TEXT)
+        history = [t for _, t in reversed(entries(body)[1])]  # an unchanged snapshot stays where it was first sent
+        kp = next((m.group(1) or m.group(2) for t in (*reversed(tools), turn_context(body), *history)
+                   if (m := _KP_ID.search(t))), None)
+        if q == M_RECALL and n == 0:
+            return _round("先别看书，说说你现在的理解。", (Call("ask_user", {"intro": "用自己的话答一答", "questions": [
+                {"id": f"r{i}", "prompt": p} for i, p in enumerate(M_RECALL_QS, 1)]}),))
+        if q == M_PROSE:
+            return _round(M_PROSE_TEXT)
+        if q == "teach":
+            if n == 0 and kp is not None:  # a question before teaching: the gate turns it away
+                return _round("", (Call("mastery_quiz", {
+                    "knowledge_point_id": kp, "question": M_TEACH_Q, "question_type": "choice",
+                    "options": [{"label": "ABCD"[i], "body": b} for i, b in enumerate(M_TEACH_OPTIONS)],
+                    "expected_answer": "A", "explanation": "垂足是 A，斜足是 C。", "difficulty": "easy"}),))
+            if kp is None:
+                return _round(M_TEACH)
+            self.seen["mastery:teach_quiz"] = self.seen.get("mastery:teach_quiz", 0) + 1
+            return _round(M_TEACH, (Call("mastery_quiz", {
+                "knowledge_point_id": kp, "question": M_TEACH_Q, "question_type": "choice",
+                "options": [{"label": "ABCD"[i], "body": b} for i, b in enumerate(M_TEACH_OPTIONS)],
+                "expected_answer": "A", "explanation": "垂足是 A，斜足是 C。", "difficulty": "easy"}),))
         if q == M_PLAN:
             if n == 0:
                 return _round("我先把大纲排出来。", (Call("mastery_build", {"path_name": M_POINT, "modules": [
@@ -352,8 +399,6 @@ class AgentScenario:
         if q in (M_LEARN, M_PRACTICE):
             # the point's id: from the turn's mastery_status snapshot (the runtime reads it before the first round),
             # else from a mastery_status call of this turn
-            kp = next((m.group(1) or m.group(2) for t in (*reversed(tools), turn_context(body))
-                       if (m := _KP_ID.search(t))), None)
             if kp is None and n == 0:
                 return _round("", (Call("mastery_status", {}),))
             if kp is None or n > 1:
@@ -386,7 +431,8 @@ def describe(body: dict[str, Any]) -> str:
 
 
 __all__ = [
-    "AGENT_MARKER", "ASK_DONE", "ASK_OPTIONS", "AgentScenario", "BUDGET_FINAL", "BURN_TEXT", "CANCEL_FIRST",
+    "AGENT_MARKER", "ASK_DONE", "M_PROSE", "M_PROSE_QS", "M_RECALL", "M_RECALL_QS", "M_TEACH", "M_TEACH_OPTIONS",
+    "M_TEACH_Q", "M_TEACH_SEED", "ASK_OPTIONS", "AgentScenario", "BUDGET_FINAL", "BURN_TEXT", "CANCEL_FIRST",
     "CANCEL_SECOND", "CHECK_ANSWER", "CHECK_EXPLAIN", "CHECK_PROMPT", "CHECK_VERIFY", "FAST_BAD_TEX", "FAST_OK_TEX",
     "FAST_PARAS", "FAST_TEXT", "FOLLOW_TEXT", "LEAK_PARAS", "LESSON_SEEN", "LESSON_UNSEEN", "LIBRARY_NONE",
     "P01_REWRITTEN", "P01_TEXT", "Q_ASK", "Q_BUDGET", "Q_BURN", "Q_CANCEL", "Q_CHECK", "Q_DIRECT", "Q_FAST",

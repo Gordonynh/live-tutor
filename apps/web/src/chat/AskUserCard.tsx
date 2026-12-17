@@ -2,16 +2,24 @@
 // its draft syncing): one to four questions, each single- or multi-select with an optional free answer. The turn waits
 // (10 minutes) until it is submitted; an answered card shows what was answered; a card nothing waits for any more is
 // read-only.
+//
+// V13-UX1: an answer form (`card.form`, a learn / review turn's question) is drawn compact — each question with one
+// short input and the one-tap 「不会」 / 「不确定」 — and nothing waits on it: it stays open until answered, and its
+// answers go out as one message (the page sends `TurnCreate.form`). Questions may hold maths ($…$).
 import { useState } from 'react';
 import type { AgentAsk, AskReply } from '@lt/contracts';
+import { ANSWER_TEXT, MARKS, canSubmitForm, emptyForm, formReplyOf, tapItem, typeItem, type FormDraft } from '../agent/answering';
 import { askReplyOf, canSubmitAsk, emptyDraft, setFree, toggleOption, type AskDraft } from '../agent/askUser';
 import { Logo } from '../Logo';
+import { MdText } from './AgentTurn';
 
 export interface AskUserCardProps {
   card: AgentAsk;
   /** the running turn waits on this card */
   waiting: boolean;
   onSubmit: (reply: AskReply) => Promise<void>;
+  /** a turn is running (an answer form waits until it is over) */
+  busy?: boolean;
 }
 
 export const ASK_TEXT = {
@@ -22,7 +30,11 @@ export const ASK_TEXT = {
   free: '也可以自己写',
 } as const;
 
-export function AskUserCard({ card, waiting, onSubmit }: AskUserCardProps) {
+export function AskUserCard(props: AskUserCardProps) {
+  return props.card.form ? <AnswerForm {...props} /> : <AskCard {...props} />;
+}
+
+function AskCard({ card, waiting, onSubmit }: AskUserCardProps) {
   const [draft, setDraft] = useState<AskDraft>(emptyDraft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -108,6 +120,98 @@ export function AskUserCard({ card, waiting, onSubmit }: AskUserCardProps) {
         </div>
       )}
       {!open && !answered && <p className="lc-remark">{ASK_TEXT.stale}</p>}
+      {error && (
+        <p className="cp-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** V13-UX1: the compact answer form. */
+function AnswerForm({ card, onSubmit, busy = false }: AskUserCardProps) {
+  const [draft, setDraft] = useState<FormDraft>(emptyForm);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const answered = card.answers?.length ? card.answers : null;
+  const open = !answered;
+  const ok = canSubmitForm(card, draft);
+
+  const submit = async (): Promise<void> => {
+    if (!open || busy || sending || !ok) return;
+    setSending(true);
+    setError('');
+    try {
+      await onSubmit(formReplyOf(card, draft));
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : ASK_TEXT.stale);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="bubble tutor lesson-card ask-card ask-form" data-testid="answer-form" data-state={answered ? 'answered' : 'open'} role="group" aria-label={card.intro || ANSWER_TEXT.formIntro}>
+      <div className="lc-head">
+        <span className="lc-avatar" aria-hidden="true">
+          <Logo size={14} />
+        </span>
+        <strong>{card.intro || ANSWER_TEXT.formIntro}</strong>
+      </div>
+      {open && <p className="af-hint at-muted">{ANSWER_TEXT.formHint}</p>}
+      <ol className="af-list">
+        {card.questions.map((q) => {
+          const answer = answered?.find((a) => a.question_id === q.id);
+          const mark = draft.mark[q.id];
+          return (
+            <li key={q.id} className="af-item" data-testid="form-item">
+              <MdText text={q.prompt} className="af-q" />
+              {answer ? (
+                <p className="ask-answer" data-mark={answer.mark ?? ''}>
+                  <span className="at-muted">{ANSWER_TEXT.formDone}：</span>
+                  {answer.text}
+                </p>
+              ) : (
+                <div className="af-row">
+                  <input
+                    className="ask-free af-input"
+                    value={draft.text[q.id] ?? ''}
+                    maxLength={2000}
+                    disabled={sending}
+                    onChange={(e) => setDraft((d) => typeItem(d, q.id, e.target.value))}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), void submit())}
+                    placeholder={q.placeholder || ANSWER_TEXT.formPlaceholder}
+                    aria-label={q.prompt}
+                    data-testid="form-input"
+                  />
+                  {MARKS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className="af-mark"
+                      aria-pressed={mark === m}
+                      disabled={sending}
+                      onClick={() => setDraft((d) => tapItem(d, q.id, m))}
+                      data-testid={`form-${m}`}
+                    >
+                      {ANSWER_TEXT.marks[m]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {open && (
+        <div className="lc-actions">
+          <button type="button" className="lc-primary" disabled={busy || sending || !ok} onClick={() => void submit()} data-testid="form-submit">
+            {sending ? ANSWER_TEXT.formSending : ANSWER_TEXT.formSubmit}
+          </button>
+          {busy && <span className="lc-remark">{ANSWER_TEXT.formBusy}</span>}
+        </div>
+      )}
       {error && (
         <p className="cp-error" role="alert">
           {error}

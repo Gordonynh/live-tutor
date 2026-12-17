@@ -443,7 +443,7 @@ class TurnRow:
     n: int
     mode: str
     stage: str = ""
-    sent: str = "text"  # text | quiz_right | quiz_wrong | fallback
+    sent: str = "text"  # text | quiz_right | quiz_wrong | fallback | dk_form | dk_quick (V13-UX1)
     status: str = "ok"  # ok | skipped_budget | error
     cached: bool = False
     calls: int = 0  # loop model calls (requests with tools)
@@ -464,6 +464,12 @@ class TurnRow:
     cost: float = 0.0
     unit: str = "usd"
     paras: int = 0
+    # V13-UX1: answer forms posted, quiz cards posted, paragraphs ending in a question mark (prose questions left in
+    # the reply), whether the turn's text came before its first card, question calls the teach gate turned away
+    form_cards: int = 0
+    question_paras: int = 0
+    text_before_card: bool | None = None
+    gate_refused: int = 0
     marks_ok: int = 0
     marks_bad: int = 0
     formulas: int = 0
@@ -665,7 +671,17 @@ class Runner:
             row.status = "skipped_budget"
             return row
         body: dict[str, Any] = {}
-        if spec.get("answer"):
+        if spec.get("dont_know"):  # V13-UX1: the student answers 「不会」 to the open question, however it was asked
+            form = state.get("open_form")
+            if form is not None:
+                body = {"text": "", "intent": "teach", "form": {"call_id": form["call_id"], "answers": [
+                    {"question_id": q["id"], "text": "不会", "mark": "dont_know"} for q in form["questions"]]}}
+                row.sent = "dk_form"
+            else:
+                body = {"text": "不会，先讲给我听", "intent": "teach"}
+                row.sent = "dk_quick"
+            state["open_form"] = None
+        elif spec.get("answer"):
             reply = self.pending_answer(app, state, spec["answer"])
             if reply is not None:
                 body = {"text": "", "quiz": reply}
@@ -705,6 +721,18 @@ class Runner:
         evs = [e for _, e in events]
         paras = [e["text"] for e in evs if e["t"] == "para"]
         row.paras = len(paras)
+        row.question_paras = sum(1 for p in paras if re.search(r"[？?]\s*[)）*]*\s*$", p.strip()))
+        first_card_i = next((i for i, e in enumerate(evs) if e["t"] == "card"), None)
+        first_para_i = next((i for i, e in enumerate(evs) if e["t"] == "para"), None)
+        if first_card_i is not None:
+            row.text_before_card = first_para_i is not None and first_para_i < first_card_i
+        try:
+            usage = (hub.store.get_turn(turn.turn_id) or {}).get("usage") or {}
+            if isinstance(usage, str):
+                usage = json.loads(usage)
+            row.gate_refused = sum(int(v) for v in (usage.get("refused") or {}).values())
+        except Exception:  # noqa: BLE001 - a record, not a requirement
+            pass
         row.first_para_ms = next((round(t * 1000) for t, e in events if e["t"] == "para"), None)
         row.first_event_ms = next((round(t * 1000) for t, e in events if e["t"] in ("para", "tool", "card")), None)
         row.reason = next((e["reason"] for e in evs if e["t"] == "done"), "")
@@ -752,6 +780,10 @@ class Runner:
         row.check_cards = sum(1 for e in cards if e["card"]["kind"] == "check" and not e["card"].get("result"))
         quiz_cards = [e for e in cards if e["card"]["kind"] == "quiz" and not e["card"].get("result")]
         row.quiz_cards = len(quiz_cards)
+        forms = [e["card"] for e in cards if e["card"]["kind"] == "ask" and e["card"].get("form")]
+        row.form_cards = len(forms)
+        if forms:
+            state["open_form"] = forms[-1]
         results = [e["card"]["result"] for e in cards if e["card"].get("result")]
         row.graded = ";".join(f"{r['outcome']}/{r['grader']}" for r in results)
         for e in cards:

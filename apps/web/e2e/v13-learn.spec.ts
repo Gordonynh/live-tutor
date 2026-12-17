@@ -206,3 +206,77 @@ test('review mode lists only what is due; a mode switched to by hand sends nothi
   if (due.length === 0) await expect(page.getByTestId('outline-empty')).toBeVisible();
   expect(posts).toBe(0);
 });
+
+// V13-UX1 (docs/handoff/V13-UX1.md): the answering tools. The scenario's V13-UX1 rows: 「考考我的理解」 makes the tutor
+// write a quoted numbered list of questions (the runtime posts them as an answer form); a 「不会」 (a form item, or the
+// quick reply) brings the runtime's teach seed, on which the tutor first tries a question (turned away by the teach
+// gate), then teaches (TEACH) and checks with one choice card (correct body $AC$).
+const Q_PROSE = '考考我的理解';
+const PROSE_QS = ['什么是直线在平面内的射影', '斜线与平面所成的角怎么找', '直线与平面垂直时这个角是多少'];
+const TEACH = '没关系，我们从头讲';
+
+test('V13-UX1 prose questions arrive as an answer form; 不会 → the tutor teaches first, then checks on a card; quick replies', async ({ page, request }) => {
+  const made = await request.post('/api/mastery/topics/from-library', { data: { topic_id: 'math.solid.line_plane', fresh: true } });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { topic, session_id: sid } = (await made.json()) as { topic: { path_id: string }; session_id: string };
+  paths.push(topic.path_id);
+  remember(sid);
+  const turns: string[] = [];
+  page.on('request', (r) => void (r.method() === 'POST' && /\/turns$/.test(new URL(r.url()).pathname) && turns.push(r.postData() ?? '')));
+
+  // plan by itself, then learning
+  await page.goto(`/learn?path=${topic.path_id}&s=${sid}`);
+  await expect(page.getByTestId('thread').getByText(PLAN_DONE)).toBeVisible({ timeout: 20_000 });
+  await idle(page);
+  await page.getByTestId('mode-switch').locator('[data-stage="learn"]').click();
+  await expect(page.getByTestId('path-page')).toHaveAttribute('data-stage', 'learn');
+  await expect(page.getByTestId('next-step-go')).toBeVisible();
+
+  // the tutor writes its questions as prose: they leave the reply and arrive as a form
+  await composer(page).getByRole('textbox').first().fill(Q_PROSE);
+  await composer(page).getByRole('button', { name: '发送' }).click();
+  const form = page.getByTestId('answer-form').last();
+  await expect(form).toBeVisible({ timeout: 20_000 });
+  await idle(page);
+  await expect(form.getByTestId('form-item')).toHaveCount(3);
+  const replyText = (await page.getByTestId('thread').innerText()).split(Q_PROSE).pop() ?? '';
+  for (const q of PROSE_QS) expect(replyText.split(q).length - 1).toBe(1); // once: on the form, not in the reply too
+
+  // 不会 on the first item, words on the second, 不确定 on the third: one message
+  await form.getByTestId('form-dont_know').first().click();
+  await form.getByTestId('form-input').nth(1).fill('垂线和斜线连起来');
+  await form.getByTestId('form-unsure').nth(2).click();
+  await form.getByTestId('form-submit').click();
+  await expect(page.getByTestId('thread').getByText('我的回答：', { exact: false })).toBeVisible();
+  await expect(form).toHaveAttribute('data-state', 'answered');
+
+  // the tutor teaches first (no question before it), then one choice card on what it taught
+  const check = page.getByTestId('quiz-card').last();
+  await expect(check).toBeVisible({ timeout: 20_000 });
+  await idle(page);
+  await expect(page.getByTestId('thread').getByText(TEACH, { exact: false }).first()).toBeVisible();
+  const teachBox = await page.getByTestId('thread').getByText(TEACH, { exact: false }).first().boundingBox();
+  const checkBox = await check.boundingBox();
+  expect(teachBox!.y).toBeLessThan(checkBox!.y);
+  await expect(check.getByRole('radio')).toHaveCount(4);
+  expect(JSON.parse(turns[turns.length - 1]!)).toMatchObject({ intent: 'teach', form: { answers: [{ mark: 'dont_know' }, { text: '垂线和斜线连起来' }, { mark: 'unsure' }] } });
+  // the right option by its body (maths are SVG on the page): read from the stored card, which has no key
+  const detail = (await (await request.get(`/api/sessions/${sid}`)).json()) as { messages: { extra?: { card?: { kind: string; options?: { label: string; body: string }[] } } }[] };
+  const stored = detail.messages.map((m) => m.extra?.card).filter((c) => c?.kind === 'quiz').pop()!;
+  const label = stored.options!.find((o) => o.body === '$AC$')!.label;
+  await check.getByTestId('quiz-option').filter({ has: page.locator('.qc-letter', { hasText: label }) }).click();
+  await check.getByTestId('quiz-submit').click();
+  await expect(check).toHaveAttribute('data-outcome', 'right', { timeout: 20_000 });
+  await idle(page);
+
+  // quick replies under the tutor's latest message; 「不会，先讲给我听」 is a visible message with its intent
+  const quick = page.getByTestId('quick-replies');
+  await expect(quick.getByRole('button')).toHaveText(['不会，先讲给我听', '给个提示', '举个例子', '懂了，下一个']);
+  await quick.getByRole('button', { name: '不会，先讲给我听' }).click();
+  await expect(page.getByTestId('thread').getByText('不会，先讲给我听')).toBeVisible();
+  await expect(page.getByTestId('quiz-card')).toHaveCount(2, { timeout: 20_000 });
+  await idle(page);
+  expect(JSON.parse(turns[turns.length - 1]!)).toMatchObject({ text: '不会，先讲给我听', intent: 'teach' });
+  // the point was never started with 「开始学」, and no start message was sent twice
+  expect(turns.filter((b) => b.includes('开始学「')).length).toBe(0);
+});

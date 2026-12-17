@@ -4,9 +4,14 @@
 // student sends carries the page's mode (`TurnCreate.stage`), so the tutor's tools match the mode shown above.
 // No panel switching, no materials column, no lesson panel (a lesson offered here is started and opens on the chat
 // page).
+//
+// V13-UX1: in learn / review, quick replies sit under the tutor's latest message (「不会，先讲给我听」…: a short visible
+// message plus `TurnCreate.intent`), and once a point was started its next-step button is gone (it used to send the
+// start message again).
 import { useEffect, useRef } from 'react';
-import type { AgentAsk, AgentQuiz, AskReply, ChatMessage, ChatSession, MasteryStage } from '@lt/contracts';
+import type { AgentAsk, AgentQuiz, AskReply, ChatMessage, ChatSession, MasteryStage, TurnIntent } from '@lt/contracts';
 import { agentApi } from '../agent/api';
+import { ANSWER_TEXT, QUICK_REPLIES, pointStarted, quickRepliesDue } from '../agent/answering';
 import { nextStepCopy, type NextStep } from '../agent/outline';
 import { STAGE_TEXT } from '../agent/mode';
 import type { UseTurn } from '../chat/useTurn';
@@ -21,7 +26,7 @@ export interface MasteryViewProps {
   next: NextStep | null;
   /** chat can run (an answerer is configured) */
   ready: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, intent?: TurnIntent) => void;
   onQuiz: (card: AgentQuiz, answer: string) => Promise<void>;
   onAsk: (card: AgentAsk, reply: AskReply) => Promise<void>;
 }
@@ -34,7 +39,8 @@ const PLACEHOLDER: Readonly<Record<MasteryStage, string>> = {
 
 export function MasteryView({ session, messages, turn, stage, next, ready, onSend, onQuiz, onAsk }: MasteryViewProps) {
   const scroller = useRef<HTMLDivElement>(null);
-  const copy = stage === 'plan' ? null : nextStepCopy(next);
+  const copy = stage === 'plan' ? null : nextStepCopy(next, { started: pointStarted(messages, next?.knowledge_point_name) });
+  const quick = stage !== 'plan' && ready && !turn.running && !turn.live?.state.items.length && quickRepliesDue(messages);
   const count = messages?.length ?? 0;
   const liveSize = turn.live?.state.items.length ?? 0;
   // follow the newest message while the student is near the bottom
@@ -78,6 +84,15 @@ export function MasteryView({ session, messages, turn, stage, next, ready, onSen
                 },
               }}
             />
+            {quick && (
+              <div className="ln-quick" role="group" aria-label={ANSWER_TEXT.quickLabel} data-testid="quick-replies">
+                {QUICK_REPLIES.map((q) => (
+                  <button key={q.intent} type="button" onClick={() => onSend(q.text, q.intent)} data-testid={`quick-${q.intent}`}>
+                    {q.text}
+                  </button>
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>

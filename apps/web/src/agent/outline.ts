@@ -116,13 +116,19 @@ export const NEXT_CTA_LABELS: Readonly<Record<string, string>> = {
   complete: '继续自由提问',
 };
 
-/** The next step as the page shows it: a line, the button (none for a question still waiting), what it sends. */
-export function nextStepCopy(next: NextStep | null | undefined): { line: string; cta: string | null; message: string } | null {
+/** The next step as the page shows it: a line, the button (none for a question still waiting), what it sends.
+ * V13-UX1: `started` = the point's start message was already sent in this conversation; a probe / teach step then has
+ * no button (the quick replies under the tutor's message take over, and the start message is never sent twice). */
+export function nextStepCopy(
+  next: NextStep | null | undefined,
+  opts: { started?: boolean } = {},
+): { line: string; cta: string | null; message: string } | null {
   if (!next?.action) return null;
   const name = next.knowledge_point_name?.trim() ?? '';
   const line = NEXT_LABELS[next.action] ?? '';
   if (!line) return null;
   if (next.action === 'answer_pending') return { line, cta: null, message: '' };
+  if (opts.started && (next.action === 'probe' || next.action === 'teach')) return { line: name ? `${name}：${line}` : line, cta: null, message: '' };
   const cta = NEXT_CTA_LABELS[next.action] ?? null;
   const message =
     next.action === 'complete'

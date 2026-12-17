@@ -561,7 +561,7 @@ def test_the_new_prompt_versions_are_loaded() -> None:
 
     pm = get_prompt_manager()
     assert pm.resolve("agentic_chat").name == "agentic_chat.v3.yaml"  # V14-FIX1
-    assert pm.resolve("mastery_loop").name == "mastery_loop.v3.yaml"
+    assert pm.resolve("mastery_loop").name == "mastery_loop.v4.yaml"  # V13-UX1
     chat = pm.load_prompts("chat", "agentic_chat", "zh")
     loop = pm.load_prompts("capabilities.mastery", "mastery_loop", "zh")
     assert "practice_questions" in chat["runtime_policy"] and "mimic_message_id" in chat["runtime_policy"]

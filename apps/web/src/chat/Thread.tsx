@@ -269,7 +269,7 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
         />
       );
     if (isPracticeSet(c)) return <PracticeSetCard key={key} card={c} onOpenPaper={agent?.onOpenPaper} />;
-    if (isAsk(c)) return <AskUserCard key={key} card={c} waiting={waiting} onSubmit={(r) => (agent?.onAsk ?? NOOP_ASYNC)(c, r)} />;
+    if (isAsk(c)) return <AskUserCard key={key} card={c} waiting={waiting} busy={!!agent?.running} onSubmit={(r) => (agent?.onAsk ?? NOOP_ASYNC)(c, r)} />;
     if (c.kind === 'offer') {
       if (messageId !== null && agent?.dismissed?.has(messageId)) return null;
       return (

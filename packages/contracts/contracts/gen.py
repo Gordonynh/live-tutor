@@ -129,6 +129,8 @@ ALIASES: dict[str, Any] = {
     "ChatStatus": c.ChatStatus,
     "AgentMode": c.AgentMode,
     "MasteryStage": c.MasteryStage,
+    "TurnIntent": c.TurnIntent,
+    "AskMark": c.AskMark,
     "DoneReason": c.DoneReason,
     "AgentErrorCode": c.AgentErrorCode,
     "Grader": c.Grader,

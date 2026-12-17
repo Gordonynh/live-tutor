@@ -1,5 +1,84 @@
 {
   "$defs": {
+    "AskAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "enum": [
+                "dont_know",
+                "unsure"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "V13-UX1, form: the one-tap 「不会」 / 「不确定」 of this item",
+          "title": "Mark"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 2000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id",
+        "text"
+      ],
+      "title": "AskAnswer",
+      "type": "object"
+    },
+    "AskReply": {
+      "additionalProperties": false,
+      "description": "``POST /api/sessions/{sid}/turns/{tid}/reply``: the answers to the waiting ``ask_user`` card.",
+      "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AskAnswer"
+          },
+          "maxItems": 4,
+          "title": "Answers",
+          "type": "array"
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Call Id"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a free reply instead of the answers",
+          "title": "Text"
+        }
+      },
+      "title": "AskReply",
+      "type": "object"
+    },
     "PracticePointRef": {
       "additionalProperties": false,
       "description": "v1.4: a knowledge point of a mastery path (the topic page's 「给这个知识点出几道题」).",
@@ -190,6 +269,37 @@
       "default": null,
       "description": "v1.4, practice: ``text`` asks about this practice card (its question_id)",
       "title": "Followup"
+    },
+    "form": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AskReply"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "V13-UX1, mastery: the answers to an answer form (``AgentAsk.form``); ``text`` may be empty, the server writes the message"
+    },
+    "intent": {
+      "anyOf": [
+        {
+          "enum": [
+            "teach",
+            "hint",
+            "example",
+            "next"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "V13-UX1, mastery: the quick reply this message is (its visible words are ``text``)",
+      "title": "Intent"
     },
     "practice": {
       "anyOf": [

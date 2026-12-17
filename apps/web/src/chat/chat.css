@@ -223,6 +223,18 @@
 .ask-free, .qc-input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--field); outline: none; }
 .ask-free:focus, .qc-input:focus { border-color: var(--accent); background: var(--field-on); }
 .ask-answer { margin: 0; font-size: 14px; }
+/* V13-UX1: the answer form and the quick replies of guided learning */
+.ask-form .af-hint { margin: 4px 0 0; font-size: 12.5px; }
+.af-list { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 10px; }
+.af-item .af-q { font-size: 14.5px; }
+.af-item .af-q p { margin: 0 0 6px; }
+.af-row { display: flex; gap: 6px; align-items: center; }
+.af-row .af-input { flex: 1; min-width: 0; }
+.af-mark { flex: none; border: 1.5px solid var(--line); border-radius: 999px; padding: 4px 11px; background: var(--card); font-size: 13px; color: var(--muted); }
+.af-mark[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ln-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px 36px; }
+.ln-quick button { border: 1.5px solid var(--line); border-radius: 999px; padding: 4px 12px; background: var(--card); font-size: 13px; }
+.ln-quick button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .at-muted { color: var(--muted); }
 .quiz-card .qc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .qc-tag { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--warm-soft); color: var(--warm); font-size: 12px; }

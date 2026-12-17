@@ -422,6 +422,15 @@ live-tutor's components drawn after looking at DeepTutor's `web/components/quiz/
 `agents/question/pipeline.py` keeps its WP14-1 row; its header names the FIX1 change (a strict explore cap). The
 other FIX1 files and tests are written for this repository.
 
+### V13-UX1 Answering tools in guided learning (v1.4)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `services/tutor/tutor/agentic/prompts/zh/mastery_loop.v4.yaml` | `deeptutor/capabilities/mastery/prompts/zh/mastery_loop.yaml` | As mastery_loop.v3.yaml, plus: every question on a card (an ask_user answer form ends a learn / review turn), 「不会」 means teach now, a pretest of one question on prerequisites or intuition, a check of only what was taught, and the `intents` seeds. |
+
+`capabilities/mastery/loop.py` keeps its WP13-3 row; its header names the V13-UX1 change (the intent seed). The other
+V13-UX1 files (`agentic/answering.py`, the web answer form and quick replies) and tests are written for this repository.
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks

@@ -21,6 +21,12 @@ about one question card. Practice question cards are ``AgentQuiz`` with ``kind``
 ``total``, ``library_question_id``) and the set closes with an ``AgentPracticeSet`` card. As before, no card carries
 an expected answer or an explanation until it was graded (``result``); the keys stay in ``secret_json`` and in the
 library's ``gen_keys``. New fields are left out when absent, so v1.3 cards, events and requests keep their bytes.
+
+V13-UX1 (docs/handoff/V13-UX1.md): answering tools for guided learning. ``TurnCreate.intent`` carries a quick reply
+of the mastery page (「不会，先讲给我听」 = teach, 「给个提示」 = hint, 「举个例子」 = example, 「懂了，下一个」 = next)
+as a structured flag next to its visible text. An ``ask_user`` card posted in a learn / review turn is an answer form
+(``AgentAsk.form``): it ends the turn like a quiz card, and its answers arrive as the next turn
+(``TurnCreate.form``); each answer may carry ``AskAnswer.mark`` (the one-tap 「不会」 / 「不确定」).
 """
 
 from __future__ import annotations
@@ -36,6 +42,13 @@ AgentMode = Literal["chat", "mastery", "practice"]
 (the same loop with the tutor's prompt pack and the mastery tools); practice (v1.4) = the question pipeline: a message
 asks for a set of practice questions (``TurnCreate.practice``, or plain text taken as the topic) or about one of them
 (``TurnCreate.followup``)."""
+
+TurnIntent = Literal["teach", "hint", "example", "next"]
+"""V13-UX1: what a mastery quick reply asks for. teach = 「不会，先讲给我听」 (teach the point now, no test first); hint
+= 「给个提示」; example = 「举个例子」; next = 「懂了，下一个」 (check what was taught, then move on)."""
+
+AskMark = Literal["dont_know", "unsure"]
+"""V13-UX1: a form answer given with one tap: dont_know = 「不会」, unsure = 「不确定」."""
 
 MasteryStage = Literal["plan", "learn", "review"]
 """The three modes of a mastery path (upstream ``mode.py``): plan the outline, learn objective by objective, review
@@ -257,6 +270,8 @@ class AskQuestion(Model):
 class AskAnswer(Model):
     question_id: str
     text: str = Field(max_length=2000)
+    mark: AskMark | None = Field(default=None, exclude_if=lambda v: v is None,
+                                 description="V13-UX1, form: the one-tap 「不会」 / 「不确定」 of this item")
 
 
 class AgentAsk(Model):
@@ -268,6 +283,9 @@ class AgentAsk(Model):
     questions: list[AskQuestion] = Field(min_length=1, max_length=4)
     answers: list[AskAnswer] | None = Field(default=None, exclude_if=lambda v: v is None,
                                             description="once answered")
+    form: bool = Field(default=False, exclude_if=lambda v: not v,
+                       description="V13-UX1: an answer form of a learn / review turn. Nothing waits on it (the turn "
+                                   "ended with it); its answers start the next turn (``TurnCreate.form``)")
 
 
 AgentCard = Annotated[Union[AgentQuiz, AgentPracticeSet, AgentOffer, AgentLesson, AgentHandoff, AgentAsk],
@@ -321,6 +339,14 @@ class QuizReply(Model):
                                          description="a grouped question: item question id -> answer")
 
 
+class AskReply(Model):
+    """``POST /api/sessions/{sid}/turns/{tid}/reply``: the answers to the waiting ``ask_user`` card."""
+
+    call_id: str | None = None
+    answers: list[AskAnswer] = Field(default_factory=list, max_length=4)
+    text: str | None = Field(default=None, max_length=4000, description="a free reply instead of the answers")
+
+
 class TurnCreate(Model):
     """``POST /api/sessions/{sid}/turns``: one student message (or a card answer) starts a turn. 409 while the
     session runs one; a message sent then is read into the running turn instead (``drain_user_inputs``)."""
@@ -334,22 +360,20 @@ class TurnCreate(Model):
     followup: str | None = Field(default=None, exclude_if=lambda v: v is None, min_length=1, max_length=64,
                                  description="v1.4, practice: ``text`` asks about this practice card (its "
                                              "question_id)")
+    intent: TurnIntent | None = Field(default=None, exclude_if=lambda v: v is None,
+                                      description="V13-UX1, mastery: the quick reply this message is (its visible "
+                                                  "words are ``text``)")
+    form: AskReply | None = Field(default=None, exclude_if=lambda v: v is None,
+                                    description="V13-UX1, mastery: the answers to an answer form (``AgentAsk.form``); "
+                                                "``text`` may be empty, the server writes the message")
 
     @model_validator(mode="after")
     def _one_kind_of_turn(self) -> "TurnCreate":
-        if sum(x is not None for x in (self.quiz, self.practice, self.followup)) > 1:
-            raise ValueError("quiz, practice and followup exclude each other")
+        if sum(x is not None for x in (self.quiz, self.practice, self.followup, self.form)) > 1:
+            raise ValueError("quiz, practice, followup and form exclude each other")
         if self.followup is not None and not self.text.strip():
             raise ValueError("followup needs text")
         return self
-
-
-class AskReply(Model):
-    """``POST /api/sessions/{sid}/turns/{tid}/reply``: the answers to the waiting ``ask_user`` card."""
-
-    call_id: str | None = None
-    answers: list[AskAnswer] = Field(default_factory=list, max_length=4)
-    text: str | None = Field(default=None, max_length=4000, description="a free reply instead of the answers")
 
 
 class SessionLessonCreate(Model):
