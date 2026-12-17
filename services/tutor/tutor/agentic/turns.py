@@ -31,6 +31,7 @@ counts and reason codes only: never the student's words, the answer, tool argume
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -71,6 +72,7 @@ class ModelTarget:
 
 
 Resolver = Callable[[str], ModelTarget | None]
+Around = Callable[[Any, dict[str, Any], Any], Any]
 Vet = Callable[[int, str, dict[str, Any]], Awaitable[list[dict[str, Any]]]]
 QuizGrader = Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any] | None]]
 
@@ -92,6 +94,15 @@ def hub_resolver(hub: Any) -> Resolver:
                            max_output=info.max_output_tokens if info is not None else None)
 
     return resolve
+
+
+class TurnRefused(Exception):
+    """Raised by the ``around`` hook (WP13-7) before the loop runs: the turn ends ``end`` with ``say`` as its only
+    paragraph (e.g. the mastery path is being tutored in another window)."""
+
+    def __init__(self, say: str) -> None:
+        super().__init__("refused")
+        self.say = say
 
 
 class TurnError(Exception):
@@ -494,8 +505,13 @@ class _TurnRun:
                     await super().emit(event)
                     await run.on_event(event)
 
+            # WP13-7: the learner scope, path binding, lease and mastery flags of the turn (docs/handoff/V13-7.md)
+            around = hub.around(t, self.session, context) if hub.around is not None else contextlib.nullcontext()
             try:
-                await pipeline.run(context, Bus())
+                async with around:
+                    await pipeline.run(context, Bus())
+            except TurnRefused as exc:
+                self.release(exc.say)
             finally:
                 self.model_turn = context.runtime.model_turn
         finally:
@@ -513,8 +529,9 @@ class TurnHub:
     ``<learner>`` block), ``memory_reader`` (``read_memory``), ``quiz_grader`` (a card answer → metadata for the
     turn; WP13-6: it may also return ``card`` = ``(message id, card)`` to store and re-send, ``say`` = a fixed
     paragraph, and ``finish`` = end the turn without a model call), ``tool_env`` (WP13-6: ``(turn, session, text)``
-    binds the per-turn environment of the project's tools in the turn's task). ``limits``: settings overrides per
-    mode (``agentic/limits.py``)."""
+    binds the per-turn environment of the project's tools in the turn's task), ``around`` (WP13-7:
+    ``(turn, session, context)`` → an async context manager the loop runs inside; it may raise ``TurnRefused``).
+    ``limits``: settings overrides per mode (``agentic/limits.py``)."""
 
     def __init__(self, store: AgentSessionStore, resolve: Resolver, spend: Any = None, *,
                  limits: dict[str, dict[str, Any]] | None = None, concurrency: int = L.GLOBAL_CONCURRENCY,
@@ -523,6 +540,7 @@ class TurnHub:
                  memory_reader: Callable[[dict[str, Any]], str] | None = None,
                  quiz_grader: QuizGrader | None = None,
                  tool_env: Callable[[Turn, dict[str, Any], str], None] | None = None,
+                 around: Around | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  vet_wait_s: float = 2.0, watch_s: float = 0.25) -> None:
         self.store = store
@@ -538,6 +556,7 @@ class TurnHub:
         self.memory_reader = memory_reader
         self.quiz_grader = quiz_grader
         self.tool_env = tool_env
+        self.around = around
         self.clock = clock
         self.vet_wait_s = vet_wait_s
         self.watch_s = watch_s
@@ -821,4 +840,4 @@ class TurnHub:
                         task.cancel()
 
 
-__all__ = ["CAP_TEXT", "ModelTarget", "Turn", "TurnError", "TurnHub", "hub_resolver"]
+__all__ = ["CAP_TEXT", "ModelTarget", "Turn", "TurnError", "TurnHub", "TurnRefused", "hub_resolver"]
