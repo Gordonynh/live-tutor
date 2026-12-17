@@ -6,6 +6,11 @@
 // lesson and can open other sessions or start new ones meanwhile. The list is polled while something is being prepared;
 // a session that becomes ready while it is not open gets the 可以听了 mark and counts in the tab title. Nothing plays by
 // itself: the lesson starts when the student clicks 「开始听课」.
+//
+// v1.3 (WP13-8, docs/V13-ARCH.md §1.3, §7): with a chat model (`answerer`) configured, the home box can also start an
+// agent chat (「先聊聊」), and inside a session the box under the thread talks to the agent while the lesson panel is
+// closed (the panel's own box still asks the lesson, as before). Offer cards become lessons in the session; each lesson
+// card opens its own lesson. Without a chat model, or while the server has no turn routes, everything is as before.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnswerBoard, ChatSession, ChatSessionDetail, ChatStatus, ImportBatch, ProbeQuestion } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
@@ -13,7 +18,9 @@ import { LessonFailed } from '../lessonSource';
 import { Logo } from '../Logo';
 import { readReadFirst, writeReadFirst } from '../lesson/prefs';
 import { sendProblem, sessionsApi } from './api';
-import { AskComposer, ProblemComposer } from './Composer';
+import { AskComposer, ChatComposer, ProblemComposer } from './Composer';
+import { agentApi, fetchAgentReady, lessonIdOf } from '../agent/api';
+import { useTurn } from './useTurn';
 import { Sidebar } from './Sidebar';
 import { ImportCard, PhotoPicker, Thread } from './Thread';
 import { importAndPrep, importFiles, importSummary, probePhoto } from './importFiles';
@@ -39,6 +46,8 @@ const POLL_IDLE_MS = 30_000;
 
 /** Statuses that will still change by themselves. */
 const moving = (s: ChatStatus): boolean => s === 'preparing';
+/** v1.3: a session driven by the agent with no lesson (yet). */
+const agentOnly = (s: ChatStatus): boolean => s === 'chat' || s === 'mastery';
 
 /**
  * The ids that went from preparing to ready between two lists, other than the open one. A session that was ready before
@@ -60,6 +69,7 @@ function urlFor(id: string | null): string {
 
 interface Panel {
   session: string;
+  /** v1.3: the lesson open in the panel (a thread may hold several) */
   lessonId: string;
   ask: string | null;
   key: number;
@@ -104,6 +114,16 @@ export function ChatApp() {
   const [pickerError, setPickerError] = useState('');
   const statuses = useRef(new Map<string, ChatStatus>());
   const wasReady = useRef(new Set<string>());
+  // v1.3: chat needs an `answerer` model; `agentDown` = the server refused a turn (no turn routes yet)
+  const [agentReady, setAgentReady] = useState(false);
+  const [agentDown, setAgentDown] = useState(false);
+  const chatOn = agentReady && !agentDown;
+  const [dismissed, setDismissed] = useState<Set<number>>(() => new Set());
+  useEffect(() => {
+    const c = new AbortController();
+    void fetchAgentReady(c.signal).then((ok) => !c.signal.aborted && setAgentReady(ok));
+    return () => c.abort();
+  }, []);
   // v1.0 (docs/V10-ARCH.md §7.4): the page's learner; switching reloads the page at the home (sessions and preferences
   // are the new learner's)
   const learners = useLearners(() => location.assign(urlFor(null)));
@@ -215,6 +235,25 @@ export function ChatApp() {
     setDetail(null);
     if (active) void loadDetail(active);
   }, [active, loadDetail]);
+
+  // ---------------------------------------------------------------- the agent turn (v1.3)
+  const openLessonRef = useRef<(ask: string | null, lessonId?: string | null) => void>(() => {});
+  const turn = useTurn({
+    active,
+    reload: async (sid: string): Promise<void> => {
+      await loadDetail(sid);
+      void refresh();
+    },
+    onUnavailable: (sid, body) => {
+      setAgentDown(true);
+      // the lesson answers instead, as before v1.3
+      if (activeRef.current === sid && body.text) openLessonRef.current(body.text);
+    },
+  });
+  const { resume } = turn;
+  useEffect(() => {
+    if (active && chatOn) resume(active);
+  }, [active, chatOn, resume]);
 
   // the panel closes on narrow screens' drawer etc.; restoring the sidebar the panel folded away
   const closePanel = useCallback((): void => {
@@ -391,14 +430,53 @@ export function ChatApp() {
   const session = useMemo(() => all?.find((s) => s.id === active) ?? detail?.session ?? null, [all, active, detail]);
   const lessonId = session?.lesson_id ?? null;
 
-  const openLesson = (ask: string | null = null): void => {
-    if (!active || !lessonId) return;
-    setPanel({ session: active, lessonId, ask, key: Date.now() });
+  const openLesson = (ask: string | null = null, which: string | null = lessonId): void => {
+    if (!active || !which) return;
+    setPanel({ session: active, lessonId: which, ask, key: Date.now() });
     // like an artifact: the lesson takes the room, the sidebar folds away (it comes back when the lesson closes)
     if (!narrow() && sbOpen) {
       sbBefore.current = true;
       setSbOpen(false);
     }
+  };
+
+  openLessonRef.current = openLesson;
+
+  // v1.3: a chat from the home box: an agent session, then the first message as its first turn
+  const startChat = async (text: string): Promise<void> => {
+    setError('');
+    setSending(text.slice(0, 20) || '新的对话');
+    try {
+      const s = await agentApi.createSession('chat', text.slice(0, 30));
+      statuses.current.set(s.id, s.status);
+      setAll((a) => [s, ...(a ?? []).filter((x) => x.id !== s.id)]);
+      go(s.id);
+      void turn.send(s.id, { text });
+    } catch (err) {
+      setError(err instanceof Error && err.message && !/^(http_|network|busy)/.test(err.message) ? err.message : '聊天没有开始，连不上讲题服务。');
+    } finally {
+      setSending(null);
+    }
+  };
+  const startOffer = async (messageId: number): Promise<void> => {
+    if (!active) return;
+    const sid = active;
+    const r = await agentApi.startLesson(sid, { offer: messageId });
+    await loadDetail(sid);
+    void refresh();
+    const id = lessonIdOf(r);
+    // a ready lesson opens at once; one being prepared shows its card (开始听课 once ready)
+    if (id && activeRef.current === sid) {
+      const st = await fetch(`/api/lessons/${encodeURIComponent(id)}`)
+        .then((x) => (x.ok ? (x.json() as Promise<{ status?: string }>) : null))
+        .catch(() => null);
+      if (st?.status === 'ready') openLesson(null, id);
+    }
+  };
+  const followHandoff = (href: string): void => {
+    const m = /^\/\?s=([^&]+)$/.exec(href);
+    if (m) go(decodeURIComponent(m[1]!));
+    else location.assign(href);
   };
 
   /** one append at a time, so a question is stored before its answer */
@@ -512,7 +590,29 @@ export function ChatApp() {
           <div className="tc-scroll">
             {active ? (
               detail && session ? (
-                <Thread session={session} messages={detail.messages} open={panelOpen} onOpen={() => openLesson()} onClose={closePanel} liveRef={setThreadSlot} />
+                <Thread
+                  session={session}
+                  messages={detail.messages}
+                  open={panelOpen}
+                  onOpen={() => openLesson()}
+                  onClose={closePanel}
+                  liveRef={setThreadSlot}
+                  agent={{
+                    live: turn.live?.state ?? null,
+                    pending: turn.live?.pending ?? null,
+                    notice: turn.notice,
+                    running: turn.running,
+                    openLesson: panelOpen ? panel.lessonId : null,
+                    onOpenLesson: (id) => openLesson(null, id),
+                    onQuiz: (card, answer) => turn.send(session.id, { text: '', quiz: { question_id: card.question_id, answer } }),
+                    onAsk: (card, reply) => turn.reply(card, reply),
+                    onOffer: (messageId) => startOffer(messageId),
+                    onDismissOffer: (messageId) => messageId !== null && setDismissed((d) => new Set([...d, messageId])),
+                    dismissed,
+                    onHandoff: followHandoff,
+                    onAskInLesson: (text) => openLesson(text),
+                  }}
+                />
               ) : (
                 <p className="tc-loading">加载中…</p>
               )
@@ -521,7 +621,15 @@ export function ChatApp() {
                 <Logo size={48} />
                 <h2>今天想弄懂哪道题？</h2>
                 <p className="welcome-sub">发来题目，老师在后台备课；备好了再听，不用干等。</p>
-                <ProblemComposer busy={!!sending} error={error} onSend={(i) => void send(i)} onImport={(f) => void importPaper(f)} readFirst={readFirst} onReadFirst={onReadFirst} />
+                <ProblemComposer
+                  busy={!!sending}
+                  error={error}
+                  onSend={(i) => void send(i)}
+                  onImport={(f) => void importPaper(f)}
+                  readFirst={readFirst}
+                  onReadFirst={onReadFirst}
+                  chat={{ available: chatOn, onChat: (t) => void startChat(t) }}
+                />
                 {probing && (
                   <p className="welcome-hint" role="status" data-testid="probing">
                     正在看这张图里有几道题…
@@ -583,6 +691,16 @@ export function ChatApp() {
             <div className="tc-composer">
               {panelOpen ? (
                 <div className="composer-slot" ref={setComposerSlot} />
+              ) : chatOn ? (
+                <ChatComposer
+                  enabled
+                  running={turn.running}
+                  placeholder={turn.running ? '老师在回答；可以接着说，或者点停止' : session.lesson_id ? '有问题直接问老师；想在白板上听，点课卡的「开始听课」' : '接着聊，或者发一道题让老师讲一节课'}
+                  onSend={(text) => void turn.send(session.id, { text })}
+                  onStop={turn.stop}
+                />
+              ) : agentOnly(session.status) ? (
+                <AskComposer enabled={false} placeholder="需要在设置里配一个模型，才能和老师聊" onAsk={() => {}} />
               ) : (
                 <AskComposer
                   enabled={session.status === 'ready'}

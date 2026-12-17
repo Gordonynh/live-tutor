@@ -1,12 +1,27 @@
 // A session's thread (docs/handoff/CHAT.md): the problem the student sent, the lesson card (prep progress in the
 // background → 「开始听课」), then the typed questions and answers. While the lesson is open its live chat lines are
 // drawn at the end (the `live` slot, filled by LessonPage through a portal).
-import { Fragment, useEffect, useState } from 'react';
-import type { ChatMessage, ChatSession, LessonState } from '@lt/contracts';
+//
+// v1.3 (WP13-8, docs/V13-ARCH.md §1.2, §7.2): agent sessions and lesson sessions with chat. The student's messages to
+// the agent (`chat`), its answers (`reply`: rounds of Markdown, tool rows, vet marks, a footnote), the cards (`asku`
+// the agent's question, `quiz` / `check` question cards with their grades, `offer` a lesson offer, `handoff` to
+// guided learning) and any number of lesson cards, each opening its own lesson. The turn being followed is drawn
+// after the stored messages from its events; the stored messages it already wrote are held back meanwhile.
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { AgentAsk, AgentCard, AgentOffer, AgentQuiz, AskReply, ChatMessage, ChatSession, ChatStatus, LessonState } from '@lt/contracts';
 import { failureText, materialImage } from '../lessonSource';
 import { STEP_TEXT, prepLine, usePrep } from '../lesson/prepInfo';
 import { Logo } from '../Logo';
+import { isAsk } from '../agent/askUser';
+import { handoffOf } from '../agent/handoff';
+import { collectQuizResults, isQuiz, quizOfMessage, withResult } from '../agent/quiz';
+import { turnCards, type TurnItem, type TurnState } from '../agent/rounds';
+import { AgentReply, AgentTurn } from './AgentTurn';
+import { AskUserCard } from './AskUserCard';
 import { FigCard } from './FigCard';
+import { HandoffCard } from './HandoffCard';
+import { OfferCard } from './OfferCard';
+import { QuizCard } from './QuizCard';
 
 export function ProblemMessage({ msg }: { msg: ChatMessage }) {
   const [img, setImg] = useState<{ url: string; text: string } | null | undefined>(msg.material_id ? undefined : null);
@@ -131,14 +146,159 @@ export interface ThreadProps {
   onClose: () => void;
   /** the end of the thread, where the open lesson draws its live chat lines */
   liveRef: (el: HTMLDivElement | null) => void;
+  /** v1.3: the agent's part of the thread; absent = a lesson thread as before */
+  agent?: ThreadAgent;
 }
 
-export function Thread({ session, messages, open, onOpen, onClose, liveRef }: ThreadProps) {
+/** v1.3 (WP13-8): what the thread needs for agent messages, cards and several lessons. */
+export interface ThreadAgent {
+  /** the turn being followed (drawn after the stored messages) */
+  live?: TurnState | null;
+  /** what the student just sent, until the stored thread has it */
+  pending?: string | null;
+  /** a line after the thread (why a turn ended without an answer) */
+  notice?: { text: string; settings?: boolean } | null;
+  /** a turn is running: card answers wait */
+  running?: boolean;
+  /** the lesson open in the panel; each lesson card opens its own lesson */
+  openLesson?: string | null;
+  onOpenLesson?: (lessonId: string) => void;
+  onQuiz?: (card: AgentQuiz, answer: string) => Promise<void>;
+  onAsk?: (card: AgentAsk, reply: AskReply) => Promise<void>;
+  onOffer?: (messageId: number, card: AgentOffer) => Promise<void>;
+  onDismissOffer?: (messageId: number | null) => void;
+  /** offers closed in this page */
+  dismissed?: ReadonlySet<number>;
+  onHandoff?: (href: string) => void;
+  /** 「到课堂里问」 under a reply: the student's question to the lesson (only when the session has a ready lesson) */
+  onAskInLesson?: (text: string) => void;
+}
+
+const LESSON_STATUSES: ReadonlySet<ChatStatus> = new Set(['preparing', 'ready', 'failed', 'missing']);
+
+/** The state of a lesson that is not the session's current one (a thread may hold several lesson cards). */
+function useLessonStatus(lessonId: string, enabled: boolean): { status: ChatStatus; title: string; reason: string | null } {
+  const [st, setSt] = useState<{ status: ChatStatus; title: string; reason: string | null }>({ status: 'preparing', title: '', reason: null });
+  useEffect(() => {
+    if (!enabled || !lessonId) return;
+    let dead = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = (): void => {
+      void fetch(`/api/lessons/${encodeURIComponent(lessonId)}`)
+        .then(async (r) => (r.status === 404 ? 'missing' : r.ok ? ((await r.json()) as LessonState) : null))
+        .catch(() => null)
+        .then((s) => {
+          if (dead) return;
+          if (s === 'missing') return setSt({ status: 'missing', title: '', reason: null });
+          const status: ChatStatus = s?.status === 'ready' ? 'ready' : s?.status === 'failed' ? 'failed' : 'preparing';
+          setSt({ status, title: s?.lesson?.title ?? '', reason: s?.reason ?? null });
+          if (status === 'preparing') timer = setTimeout(poll, 3000);
+        });
+    };
+    poll();
+    return () => {
+      dead = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [lessonId, enabled]);
+  return st;
+}
+
+/** A lesson card of the thread: the session's current lesson reads its status from the session (as before); an
+ * earlier lesson of the thread reads its own. */
+function ThreadLessonCard({ session, lessonId, open, onOpen, onClose }: LessonCardProps & { lessonId: string }) {
+  const own = lessonId === session.lesson_id && LESSON_STATUSES.has(session.status);
+  const other = useLessonStatus(lessonId, !own);
+  const shown: ChatSession = own ? session : { ...session, lesson_id: lessonId, status: other.status, title: other.title, reason: other.reason };
+  return <LessonCard session={shown} lessonId={lessonId} open={open} onOpen={onOpen} onClose={onClose} />;
+}
+
+const NOOP_ASYNC = async (): Promise<void> => {};
+
+export function Thread({ session, messages, open, onOpen, onClose, liveRef, agent }: ThreadProps) {
+  const live = agent?.live ?? null;
+  // the stored messages the followed turn already wrote are held back while it is drawn from its events
+  const cutoff = live?.messageId ?? null;
+  const shown = useMemo(() => (live && cutoff !== null ? messages.filter((m) => m.id <= cutoff) : messages), [messages, live, cutoff]);
+  const liveCards = useMemo(() => (live ? turnCards(live) : []), [live]);
+  const results = useMemo(() => collectQuizResults(messages, liveCards), [messages, liveCards]);
+  const lessonReady = !!session.lesson_id && session.status === 'ready';
+
+  const lessonCard = (key: string | number, lessonId: string): ReactNode => {
+    const many = agent?.onOpenLesson !== undefined;
+    return (
+      <ThreadLessonCard
+        key={key}
+        session={session}
+        lessonId={lessonId}
+        open={many ? agent!.openLesson === lessonId : open}
+        onOpen={many ? () => agent!.onOpenLesson!(lessonId) : onOpen}
+        onClose={onClose}
+      />
+    );
+  };
+
+  /** One card, stored or live. `messageId`: the thread message holding it. */
+  const card = (key: string | number, c: AgentCard, messageId: number | null, waiting: boolean): ReactNode => {
+    if (isQuiz(c)) return <QuizCard key={key} card={withResult(c, results)} busy={!!agent?.running} onAnswer={(a) => (agent?.onQuiz ?? NOOP_ASYNC)(c, a)} />;
+    if (isAsk(c)) return <AskUserCard key={key} card={c} waiting={waiting} onSubmit={(r) => (agent?.onAsk ?? NOOP_ASYNC)(c, r)} />;
+    if (c.kind === 'offer') {
+      if (messageId !== null && agent?.dismissed?.has(messageId)) return null;
+      return (
+        <OfferCard
+          key={key}
+          card={c}
+          messageId={messageId}
+          onStart={() => (messageId === null ? NOOP_ASYNC() : (agent?.onOffer ?? NOOP_ASYNC)(messageId, c))}
+          onDismiss={() => agent?.onDismissOffer?.(messageId)}
+        />
+      );
+    }
+    if (c.kind === 'handoff') {
+      const h = handoffOf(c);
+      return h ? <HandoffCard key={key} card={h} onOpen={(href) => (agent?.onHandoff ? agent.onHandoff(href) : location.assign(href))} /> : null;
+    }
+    if (c.kind === 'lesson') return lessonCard(key, c.lesson_id);
+    return null;
+  };
+
+  // a question card shows once, where it was first posed, with the newest grade
+  const seenQuiz = new Set<string>();
+  const lastChat = (before: number): string | null => {
+    for (let i = before - 1; i >= 0; i -= 1) {
+      const m = shown[i]!;
+      if (m.kind === 'chat') return m.text ?? '';
+      if (m.kind === 'reply') return null;
+    }
+    return null;
+  };
+  const askInLesson = (text: string | null): (() => void) | undefined =>
+    agent?.onAskInLesson && lessonReady && text ? () => agent.onAskInLesson!(text) : undefined;
+  const liveQuestion = agent?.pending ?? (cutoff !== null ? (shown.find((m) => m.id === cutoff)?.text ?? null) : null);
+  const lastStored = shown[shown.length - 1];
+  const pendingShown =
+    !!agent?.pending && !(cutoff !== null && shown.some((m) => m.id === cutoff)) && !(cutoff === null && lastStored?.kind === 'chat' && lastStored.text === agent.pending);
+
   return (
     <div className="thread-msgs" data-testid="thread">
-      {messages.map((m) => {
+      {shown.map((m, i) => {
         if (m.kind === 'problem') return <ProblemMessage key={m.id} msg={m} />;
-        if (m.kind === 'lesson') return <LessonCard key={m.id} session={session} lessonId={m.lesson_id ?? session.lesson_id ?? null} open={open} onOpen={onOpen} onClose={onClose} />;
+        if (m.kind === 'lesson') return lessonCard(m.id, m.lesson_id ?? (m.extra?.card?.kind === 'lesson' ? m.extra.card.lesson_id : null) ?? session.lesson_id ?? '');
+        if (m.kind === 'chat')
+          return (
+            <p key={m.id} className="bubble me agent-me" data-kind="chat">
+              {m.text}
+            </p>
+          );
+        if (m.kind === 'reply')
+          return <AgentReply key={m.id} text={m.text ?? ''} tools={m.extra?.tools} marks={m.extra?.marks} cut={m.extra?.cut} onAskInLesson={askInLesson(lastChat(i))} />;
+        if (m.kind === 'quiz' || m.kind === 'check') {
+          const q = quizOfMessage(m);
+          if (!q || seenQuiz.has(q.question_id) || liveCards.some((c) => isQuiz(c) && c.question_id === q.question_id)) return null;
+          seenQuiz.add(q.question_id);
+          return card(m.id, q, m.id, false);
+        }
+        if (m.kind === 'offer' || m.kind === 'handoff' || m.kind === 'asku') return m.extra?.card ? card(m.id, m.extra.card, m.id, false) : null;
         const line = (
           <p key={m.id} className={`bubble ${m.role === 'user' ? 'me' : 'tutor'} qa`} data-kind={m.kind} data-spoken={m.spoken ? '1' : undefined}>
             {m.spoken && m.kind === 'ask' && (
@@ -158,6 +318,28 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef }: Th
           </Fragment>
         );
       })}
+      {pendingShown && (
+        <p className="bubble me agent-me pending" data-kind="chat" data-pending="1">
+          {agent!.pending}
+        </p>
+      )}
+      {live && (
+        <AgentTurn
+          state={live}
+          onAskInLesson={askInLesson(liveQuestion)}
+          card={(it: Extract<TurnItem, { kind: 'card' }>) => card(it.key, it.card, it.messageId, isAsk(it.card) && !live.done && (!live.waiting || live.waiting === it.card.call_id) && !it.card.answers?.length)}
+        />
+      )}
+      {agent?.notice && (
+        <p className="agent-notice" role="status" data-testid="agent-notice">
+          {agent.notice.text}
+          {agent.notice.settings && (
+            <a className="settings-link" href="/settings">
+              去设置
+            </a>
+          )}
+        </p>
+      )}
       <div className="thread-live" ref={liveRef} />
     </div>
   );

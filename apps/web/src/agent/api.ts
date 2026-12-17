@@ -1,0 +1,328 @@
+// The agent turn routes (docs/V13-ARCH.md §4.4, §7.4; contracts.agent; the routes are WP13-5's
+// `agentic/api/turns.py`). One student message starts a turn: `POST /api/sessions/{sid}/turns` (`TurnCreate`)
+// answers with `text/event-stream`, every event named by `t` with an `AgentEvent` as its data and a `seq` counting
+// from 0 within the turn. The stream is read with `fetch` (an EventSource cannot send `X-Learner` nor POST); when it
+// breaks before `done` it is read on with `GET …/turns/{tid}/events?from=<next seq>`, and events already seen are
+// dropped, so nothing is shown twice or lost. The turn id is kept in sessionStorage while the turn runs, so a reload
+// picks it up again (`savedTurn` + `resumeTurn`). `reply` answers an `ask_user` card, `cancel` stops the turn.
+import type { AgentEvent, AskReply, ChatSession, DoneReason, ProviderSettings, SessionLessonCreate, TurnCreate } from '@lt/contracts';
+import { learnerHeaders } from '../learner/api';
+
+export type AgentFailCode = 'busy' | 'unavailable' | 'not_found' | 'gone' | 'network' | `http_${number}`;
+
+export class AgentFailed extends Error {
+  constructor(
+    readonly code: AgentFailCode,
+    message: string = code,
+  ) {
+    super(message);
+    this.name = 'AgentFailed';
+  }
+}
+
+/** How a followed turn ended for this page. `drained`: the session was running a turn already and the message was
+ * read into it (HTTP 409 / 202); `gone`: the turn's events are no longer kept (read the thread's messages). */
+export type TurnOutcome = { kind: 'done'; reason: DoneReason } | { kind: 'drained' } | { kind: 'gone' } | { kind: 'aborted' };
+
+export interface FollowOptions {
+  signal?: AbortSignal;
+  /** reconnects after a broken stream before giving up (default 5) */
+  retries?: number;
+  /** wait before reconnect n (1-based), ms */
+  backoff?: (n: number) => number;
+  /** storage for the running turn's id (default sessionStorage; null = none) */
+  store?: Storage | null;
+}
+
+// ---------------------------------------------------------------- SSE parsing
+
+export interface SseMessage {
+  event: string;
+  data: string;
+  id?: string;
+}
+
+/** An incremental parser for `text/event-stream` (WHATWG rules: `\n`, `\r\n` or `\r` line ends, `:` comments,
+ * several `data:` lines joined by `\n`, one optional space after the colon, a blank line dispatches). */
+export function sseParser(onMessage: (m: SseMessage) => void): { push(chunk: string): void; end(): void } {
+  let buf = '';
+  let event = '';
+  let data: string[] = [];
+  let id: string | undefined;
+  const dispatch = (): void => {
+    if (data.length) onMessage({ event: event || 'message', data: data.join('\n'), ...(id !== undefined ? { id } : {}) });
+    event = '';
+    data = [];
+  };
+  const line = (l: string): void => {
+    if (l === '') return dispatch();
+    if (l.startsWith(':')) return;
+    const c = l.indexOf(':');
+    const field = c < 0 ? l : l.slice(0, c);
+    let value = c < 0 ? '' : l.slice(c + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') event = value;
+    else if (field === 'data') data.push(value);
+    else if (field === 'id') id = value;
+  };
+  return {
+    push(chunk: string): void {
+      buf += chunk;
+      for (;;) {
+        const m = /\r\n|\r|\n/.exec(buf);
+        if (!m) break;
+        // a lone \r at the very end may be the first half of \r\n: wait for the next chunk
+        if (m[0] === '\r' && m.index === buf.length - 1) break;
+        line(buf.slice(0, m.index));
+        buf = buf.slice(m.index + m[0].length);
+      }
+    },
+    end(): void {
+      if (buf) line(buf);
+      buf = '';
+      dispatch();
+    },
+  };
+}
+
+const EVENT_NAMES = new Set(['turn', 'stage', 'para', 'marks', 'tool', 'tool_done', 'card', 'progress', 'wait', 'result', 'error', 'done']);
+
+/** The `AgentEvent` an SSE message carries, or null (unknown names, broken JSON, no seq). */
+export function toAgentEvent(m: SseMessage): AgentEvent | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(m.data);
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const o = body as Record<string, unknown>;
+  const t = typeof o.t === 'string' ? o.t : m.event;
+  if (!EVENT_NAMES.has(t) || typeof o.seq !== 'number') return null;
+  return { ...o, t } as AgentEvent;
+}
+
+// ---------------------------------------------------------------- the running turn, across reloads
+
+const TURN_KEY = 'lt.agentTurn.';
+/** A turn's events are kept 10 minutes after it ends; a turn runs at most 90 s. */
+export const TURN_KEEP_MS = 12 * 60_000;
+
+const pageStore = (): Storage | null => {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
+export function rememberTurn(sid: string, tid: string, store: Storage | null = pageStore(), now = Date.now()): void {
+  try {
+    store?.setItem(TURN_KEY + sid, JSON.stringify({ tid, at: now }));
+  } catch {
+    /* storage full or off */
+  }
+}
+
+export function forgetTurn(sid: string, store: Storage | null = pageStore()): void {
+  try {
+    store?.removeItem(TURN_KEY + sid);
+  } catch {
+    /* off */
+  }
+}
+
+/** The turn this page was following in session `sid` when it was left, if recent enough to read on. */
+export function savedTurn(sid: string, store: Storage | null = pageStore(), now = Date.now()): string | null {
+  try {
+    const raw = store?.getItem(TURN_KEY + sid);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { tid?: unknown; at?: unknown };
+    if (typeof v.tid === 'string' && typeof v.at === 'number' && now - v.at < TURN_KEEP_MS) return v.tid;
+    store?.removeItem(TURN_KEY + sid);
+  } catch {
+    /* broken entry */
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- requests
+
+const at = (sid: string): string => `/api/sessions/${encodeURIComponent(sid)}`;
+const turnAt = (sid: string, tid: string): string => `${at(sid)}/turns/${encodeURIComponent(tid)}`;
+
+function headers(extra: Record<string, string> = {}): Record<string, string> {
+  return { ...learnerHeaders(), ...extra };
+}
+
+const post = (url: string, body: unknown, signal?: AbortSignal): Promise<Response> =>
+  fetch(url, { method: 'POST', headers: headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }), body: JSON.stringify(body), signal });
+
+function failOf(res: Response): AgentFailed {
+  if (res.status === 409) return new AgentFailed('busy');
+  if (res.status === 404) return new AgentFailed('not_found');
+  if (res.status === 410) return new AgentFailed('gone');
+  return new AgentFailed(`http_${res.status}`, `${res.status} ${res.statusText}`);
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+  });
+
+/** Reads one response's events; returns the done reason, or null when the stream ended (or broke) before `done`. */
+async function readEvents(res: Response, take: (e: AgentEvent) => boolean): Promise<DoneReason | null> {
+  if (!res.body) return null;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let done: DoneReason | null = null;
+  const parser = sseParser((m) => {
+    if (done) return;
+    const e = toAgentEvent(m);
+    if (e && take(e) && e.t === 'done') done = e.reason;
+  });
+  try {
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      parser.push(decoder.decode(r.value, { stream: true }));
+      if (done) break;
+    }
+    if (!done) parser.end();
+  } catch {
+    /* the connection broke: the caller reads on */
+  } finally {
+    if (done) void reader.cancel().catch(() => {});
+  }
+  return done;
+}
+
+async function follow(sid: string, first: Response, tid0: string | null, from: number, onEvent: (e: AgentEvent) => void, o: FollowOptions): Promise<TurnOutcome> {
+  const store = o.store === undefined ? pageStore() : o.store;
+  const retries = o.retries ?? 5;
+  const backoff = o.backoff ?? ((n: number) => Math.min(8000, 500 * 2 ** (n - 1)));
+  let tid = tid0;
+  let last = from - 1;
+  let res = first;
+  let tries = 0;
+  const take = (e: AgentEvent): boolean => {
+    if (e.seq <= last) return false; // seen already (a resumed stream starts where we asked, or a little before)
+    last = e.seq;
+    if (e.t === 'turn') tid = e.turn_id;
+    if (tid) rememberTurn(sid, tid, store);
+    onEvent(e);
+    if (e.t === 'done') forgetTurn(sid, store);
+    return true;
+  };
+  for (;;) {
+    const reason = await readEvents(res, take);
+    if (reason) return { kind: 'done', reason };
+    if (o.signal?.aborted) return { kind: 'aborted' };
+    if (!tid) throw new AgentFailed('network', '回合的连接断了');
+    tries += 1;
+    if (tries > retries) throw new AgentFailed('network', '回合的连接断了，重连没有成功');
+    await sleep(backoff(tries), o.signal);
+    if (o.signal?.aborted) return { kind: 'aborted' };
+    try {
+      res = await fetch(`${turnAt(sid, tid)}/events?from=${last + 1}`, { headers: headers({ Accept: 'text/event-stream' }), signal: o.signal });
+    } catch {
+      if (o.signal?.aborted) return { kind: 'aborted' };
+      res = new Response(null, { status: 599 });
+      continue;
+    }
+    if (res.status === 404 || res.status === 410) {
+      forgetTurn(sid, store);
+      return { kind: 'gone' };
+    }
+    if (!res.ok) res = new Response(null, { status: 599 });
+  }
+}
+
+/**
+ * Starts a turn and follows it to `done`, calling `onEvent` once per event in seq order. Throws `AgentFailed`:
+ * `unavailable` when the server has no turn routes (404 / 405 / 501 on the POST), `http_<n>` for other refusals,
+ * `network` when the stream broke and could not be read on.
+ */
+export async function startTurn(sid: string, body: TurnCreate, onEvent: (e: AgentEvent) => void, o: FollowOptions = {}): Promise<TurnOutcome> {
+  let res: Response;
+  try {
+    res = await post(`${at(sid)}/turns`, body, o.signal);
+  } catch (err) {
+    if (o.signal?.aborted) return { kind: 'aborted' };
+    throw new AgentFailed('network', err instanceof Error ? err.message : 'network');
+  }
+  if (res.status === 409 || res.status === 202) return { kind: 'drained' };
+  if (res.status === 404 || res.status === 405 || res.status === 501) throw new AgentFailed('unavailable');
+  if (!res.ok) throw failOf(res);
+  return follow(sid, res, null, 0, onEvent, o);
+}
+
+/** Reads a turn on from event `from` (0 after a reload: the whole turn is replayed and rebuilt). */
+export async function resumeTurn(sid: string, tid: string, from: number, onEvent: (e: AgentEvent) => void, o: FollowOptions = {}): Promise<TurnOutcome> {
+  let res: Response;
+  try {
+    res = await fetch(`${turnAt(sid, tid)}/events?from=${from}`, { headers: headers({ Accept: 'text/event-stream' }), signal: o.signal });
+  } catch (err) {
+    if (o.signal?.aborted) return { kind: 'aborted' };
+    throw new AgentFailed('network', err instanceof Error ? err.message : 'network');
+  }
+  if (res.status === 404 || res.status === 410) {
+    forgetTurn(sid, o.store === undefined ? pageStore() : o.store);
+    return { kind: 'gone' };
+  }
+  if (!res.ok) throw failOf(res);
+  return follow(sid, res, tid, from, onEvent, o);
+}
+
+async function call<T>(url: string, init: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, headers: headers((init.headers as Record<string, string> | undefined) ?? {}) });
+  } catch (err) {
+    throw new AgentFailed('network', err instanceof Error ? err.message : 'network');
+  }
+  if (!res.ok) throw failOf(res);
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+export const agentApi = {
+  /** Answers the waiting `ask_user` card. `not_found` / `busy` / `gone`: nothing waits for it any more. */
+  reply: (sid: string, tid: string, body: AskReply): Promise<void> => call<void>(`${turnAt(sid, tid)}/reply`, json(body)),
+  /** Stops the turn; it ends with `done.reason = cut`, the text so far is kept. */
+  cancel: (sid: string, tid: string): Promise<void> => call<void>(`${turnAt(sid, tid)}/cancel`, { method: 'POST' }),
+  /** Starts the lesson an offer card proposed; answers the lesson message (or anything carrying its lesson id). */
+  startLesson: (sid: string, body: SessionLessonCreate): Promise<unknown> => call<unknown>(`${at(sid)}/lessons`, json(body)),
+  /** A new agent session (no lesson); the first message is then sent as a turn. */
+  createSession: (mode: 'chat' | 'mastery', title?: string): Promise<ChatSession> =>
+    call<ChatSession>('/api/sessions', json({ mode, ...(title ? { title } : {}) })),
+};
+
+/** The lesson id in whatever `startLesson` answered (a lesson message, a card, a session). */
+export function lessonIdOf(v: unknown): string | null {
+  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : null;
+  if (!o) return null;
+  if (typeof o.lesson_id === 'string' && o.lesson_id) return o.lesson_id;
+  for (const k of ['card', 'extra', 'message', 'session']) {
+    const id = lessonIdOf(o[k]);
+    if (id) return id;
+  }
+  return null;
+}
+
+/** Whether chat can run: an `answerer` model is configured (docs/V13-ARCH.md §1.3). False when it cannot be read. */
+export async function fetchAgentReady(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch('/api/settings/providers', { signal });
+    if (!res.ok) return false;
+    const s = (await res.json()) as Partial<ProviderSettings>;
+    return !!s.roles?.some((r) => r.role === 'answerer' && !!r.binding);
+  } catch {
+    return false;
+  }
+}

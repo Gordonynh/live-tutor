@@ -227,6 +227,21 @@ paths with `deeptutor.` renamed to `tutor.agentic.`; each file's header names it
 | `services/tutor/tutor/agentic/utils/json_parser.py` | `deeptutor/utils/json_parser.py` | Copied unchanged apart from the import prefix. !/usr/bin/env python |
 | `services/tutor/tutor/agentic/utils/text_display.py` | `deeptutor/utils/text_display.py` | Copied unchanged apart from the import prefix. |
 
+### WP13-8 Thread and chat UI (v1.3)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `apps/web/src/agent/rounds.ts` | `web/features/chat/trace/model.ts`, `web/features/chat/trace/selectors.ts` | the idea of one turn as rounds of text plus grouped tool calls and the streaming-mode reading; rewritten as a pure reducer over our SSE events (seq dedupe, cards replaced in place) |
+| `apps/web/src/agent/rounds.test.ts` | `web/tests/trace-selectors.test.ts` | the grouping / pending / streaming-mode cases, rewritten for vitest against the reducer |
+| `apps/web/src/agent/toolEvent.ts` | `web/lib/tool-event.ts`, `web/features/chat/trace/selectors.ts` | one row per call id, pending until its own terminal event; reads our `tool` / `tool_done` events; Chinese labels |
+| `apps/web/src/agent/toolEvent.test.ts` | `web/tests/trace-selectors.test.ts` | the call-order and pending cases, rewritten for vitest |
+| `apps/web/src/agent/quiz.ts` | `web/lib/mastery-question.ts` | question card and grade arriving apart, matched by question id across the conversation; our cards, no grouped / visual questions; grader badge ours |
+| `apps/web/src/agent/quiz.test.ts` | `web/tests/mastery-question.test.ts` | the posed / generic / graded-later / ungraded cases, rewritten for vitest |
+| `apps/web/src/agent/handoff.ts` | `web/lib/mastery-handoff.ts` | hand-off validation (path required, open needs a session), dedupe by destination, percent-encoded routes; our routes and fewer fields |
+| `apps/web/src/agent/handoff.test.ts` | `web/tests/mastery-handoff.test.ts` | the validation, counts, dedupe and route cases, rewritten for vitest |
+| `apps/web/src/agent/askUser.ts` | `web/lib/ask-user-state.ts` | the pending-pause rule (unanswered ask card of this turn; question cards never count) and the two not-delivered sentences (in Chinese); draft helpers ours |
+| `apps/web/src/agent/askUser.test.ts` | `web/tests/ask-user-state.test.ts` | the pending / resolved / other-turn / question-card cases, rewritten for vitest |
+
 ## Binary assets shipped with the web app (v0.7)
 
 `scripts/fetch-voice-models.mjs` copies two files out of `node_modules` (never from the network), checks

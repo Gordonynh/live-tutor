@@ -1,0 +1,37 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the agent thread > live, finishing: round text → tools → the next round → a check card → an offer, then the footnote 1`] = `
+[
+  "agent-me:chat | 什么是二面角，和线面角有什么区别？",
+  "agent-turn [live=1] | 先看定义。 用了 1 个工具出一道检查题",
+  "quiz-card [outcome=] | 检查题答案已核对正方体中，底面与面 所成的二面角是多少度？A0°B90°提交",
+  "agent-turn [live=1] | 想听完整的讲解，可以上一节课。聊天里的讲解没有逐步核验：带 ✓ 的式子核对过，标红的是算错的。要完整讲一道题，就开一节课。",
+  "offer-card [state=open] | 你发的题 · 你发的题已知等差数列 a_1=2开始听课先不了",
+  "thread-live: | ",
+]
+`;
+
+exports[`the agent thread > live: the turn is drawn from its events after the stored messages it started from 1`] = `
+[
+  "agent-turn [live=1] | 我先查一下题库。 用了 1 个工具查题库 · 二面角3 道",
+  "ask-card [state=open] | 先问你一下要难一点的吗？要不要回答",
+  "agent-turn [live=1] | 等你回答上面的问题",
+  "thread-live: | ",
+]
+`;
+
+exports[`the agent thread > stored: rounds of text → tool rows → the question card → the check card → the offer → lesson cards → the lesson Q&A 1`] = `
+[
+  "agent-me:chat | 什么是二面角，和线面角有什么区别？",
+  "agent-reply | 二面角是从一条直线出发的两个半平面组成的图形。线面角在 到 度之间。✓✗左边等于 4 用了 1 个工具查题库 · 二面角3 道，2 道已备好课聊天里的讲解没有逐步核验：带 ✓ 的式子核对过，标红的是算错的。要完整讲一道题，就开一节课。到课堂里问",
+  "ask-card [state=answered] | 先确认一下想弄懂哪一部分？你的回答：求法",
+  "quiz-card [outcome=right] | 检查题答案已核对正方体中，底面与面 所成的二面角是多少度？A0°✓B90°答对了判分：按选项两个面平行。",
+  "agent-me:chat | A",
+  "offer-card [state=taken] | 题库 · 某卷 · 第 9 题已备好，不花钱如图，在四棱锥 P-ABCD 中……这道题正好练二面角。已经开课了，见下面的课卡",
+  "lesson-card [status=ready lesson=lB000000000] | 等差数列求项开始听课",
+  "lesson-card [status=ready lesson=lA000000000] | 什么是二面角开始听课",
+  "qa:ask | 为什么 PC 垂直于平面 BDE",
+  "qa:answer | 因为 PC 垂直于平面内两条相交直线。",
+  "thread-live: | ",
+]
+`;
