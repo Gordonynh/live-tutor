@@ -26,7 +26,8 @@ Order of the steps
    numerals, 两 → 二, ``²`` → ``^2``, LaTeX ``\\frac`` ``\\sqrt`` ``\\pi`` …), cut after the last 等于 / = / 是 / 为
    (「a 十等于二十九」 → 二十九) and read with a small parser of spoken and written math: Arabic and Chinese
    numerals (``compiler.zh_number``), decimals, 负 / 正, 三分之二, 一又二分之一, 百分之五十, 根号 / 根号下 / √ /
-   三次根号, 二倍根号六, 派 / π, 度 / °, 的平方, ^, 加 减 乘 除以, 括号. 「X 分之 Y 加 Z」 is read both ways
+   三次根号, 二倍根号六 / 二倍的根号六, 派 / π / 圆周率 (not 派 inside 派对, 一派胡言 …), 度 / °, 的平方, ^, 加 减 乘
+   除以, 括号. 「X 分之 Y 加 Z」 is read both ways
    (the kernel's own reading 「二分之一加根号五」 = (1+√5)/2, and 1/2+√5); either reading may match.
    The value is compared exactly (SymPy, ``simplify(a − b) == 0`` after a 30-digit numeric screen). A
    decimal answer is right when it is the expected value rounded half up to the places said, with at least
@@ -231,11 +232,13 @@ _KEYS: tuple[tuple[str, tuple], ...] = (
     ("开平方", ("post", 2)), ("开方", ("post", 2)), ("的平方", ("pow", 2)), ("的立方", ("pow", 3)),
     ("分之", ("fen",)), ("一半", ("half",)), ("又", ("you",)),
     ("乘以", ("mul",)), ("乘上", ("mul",)), ("乘", ("mul",)), ("×", ("mul",)), ("*", ("mul",)), ("·", ("mul",)),
-    ("倍", ("mul",)), ("除以", ("div", "said")), ("÷", ("div",)), ("/", ("div",)),
+    ("倍的", ("mul",)), ("倍", ("mul",)), ("除以", ("div", "said")), ("÷", ("div",)), ("/", ("div",)),
     ("加上", ("add",)), ("加", ("add",)), ("+", ("add",)), ("减去", ("sub",)), ("减", ("sub",)), ("-", ("sub",)),
     ("负", ("neg",)), ("正无穷", ("inf",)), ("正", ("pos",)), ("^", ("caret",)),
     ("括号完", ("rp",)), ("括号", ("lp",)), ("(", ("lp",)), (")", ("rp",)),
-    ("派", ("pi",)), ("π", ("pi",)), ("无穷大", ("inf",)), ("无穷", ("inf",)), ("无限大", ("inf",)), ("∞", ("inf",)),
+    # V13-FIX1: 派 in an ordinary word is no π (派对, 一派胡言), and 圆周率 is
+    *((w, ("word", w)) for w in ("一派胡言", "派对", "派出", "派人", "派系", "派别", "派遣", "派送", "派发", "派头", "派生")),
+    ("圆周率", ("pi",)), ("派", ("pi",)), ("π", ("pi",)), ("无穷大", ("inf",)), ("无穷", ("inf",)), ("无限大", ("inf",)), ("∞", ("inf",)),
     ("°", ("deg",)), ("度", ("deg",)), ("%", ("pctpost",)),
     ("大于等于", ("rel", "ge")), ("大于或等于", ("rel", "ge")), ("不小于", ("rel", "ge")), ("≥", ("rel", "ge")),
     (">=", ("rel", "ge")), ("小于等于", ("rel", "le")), ("小于或等于", ("rel", "le")), ("不大于", ("rel", "le")),
