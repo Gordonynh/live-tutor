@@ -63,6 +63,13 @@ describe('Markdown', () => {
     expect(el.textContent).toBe('价格是 $5 和 $10。');
   });
 
+  it('letters-only maths renders: point names, single letters, subscripts, \\triangle', () => {
+    const el = show('面 $ABCD$ 中，连接 $AB$，设 $x$ 与 $a$，棱 $A_1B_1$，在 $\\triangle ABC$ 中');
+    const labels = [...el.querySelectorAll('[data-math="inline"]')].map((n) => n.getAttribute('aria-label'));
+    expect(labels).toEqual(['ABCD', 'AB', 'x', 'a', 'A_1B_1', '\\triangle ABC']);
+    expect(el.textContent).not.toContain('$');
+  });
+
   it('<script> and <img onerror> are shown as text, never as elements', () => {
     const el = show('<script>alert(1)</script>\n\n前 <img src=x onerror="alert(1)"> 后\n\n<div onclick="x()">块</div>');
     expect(el.querySelector('script, img, div[onclick]')).toBeNull();

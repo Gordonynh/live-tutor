@@ -1,7 +1,8 @@
 // Adapted from DeepTutor (https://github.com/HKUDS/DeepTutor), Apache-2.0; modified for live-tutor.
 // Sources: web/lib/latex-normalize.ts, web/lib/latex-commands.ts. Changes: the two files merged; the KaTeX
 // command table replaced by the control sequences of the MathJax packages typesetMath loads (base, ams,
-// mhchem; regenerated and checked by mathNormalize.test.ts); mask sentinel renamed; `\ce` / `\pu` count as triggers.
+// mhchem; regenerated and checked by mathNormalize.test.ts); mask sentinel renamed; `\ce` / `\pu` count as triggers;
+// a tight `$ABCD$` (capital point names) counts as a formula.
 //
 // WP13-4 (docs/V13-ARCH.md §7.1, §7.3): turn the maths a model actually writes into the `$…$` / `$$…$$`
 // spans remark-math parses, and escape every other `$` so it stays a dollar ("$5 和 $10" is prose).
@@ -311,7 +312,11 @@ function plausibleMathBody(body: string, tight: boolean): boolean {
   // Latin prose gives itself away with words. `x + y`, `f(x)` and `E = mc` are
   // all formulas; "5 and the value of " is not.
   const words = value.match(/[A-Za-z]{3,}/g) ?? [];
-  return words.every((word) => MATH_WORDS.has(word.toLowerCase()));
+  if (words.every((word) => MATH_WORDS.has(word.toLowerCase()))) return true;
+  // live-tutor: geometry names point by point — `$ABCD$`, `$ABC$`, `A'B'C'` — so a run of capitals
+  // is a formula when the pair is tight and nothing in it reads as an English word (any lowercase
+  // run of two letters or more that is not a function name). "$5 at ABC$" and "$HOME and $" stay text.
+  return tight && words.every((word) => word.length <= 8 && word === word.toUpperCase()) && (value.match(/[a-z]{2,}/g) ?? []).every((word) => MATH_WORDS.has(word));
 }
 
 /**

@@ -148,6 +148,55 @@ describe('dollars', () => {
 });
 
 // ---------------------------------------------------------------------------
+// letters-only maths (live-tutor: geometry and algebra lessons)
+// ---------------------------------------------------------------------------
+
+describe('letters-only maths', () => {
+  const kept = (input: string): void => {
+    expect(normalizeMathMarkup(input), input).toBe(input);
+    expect(hasMarkdownMath(input), input).toBe(true);
+  };
+
+  it('point names made of capitals stay formulas', () => {
+    kept('面 $ABCD$ 是正方形');
+    kept('面 $ABCD$');
+    kept('在 $ABC$ 中');
+    kept('连接 $AB$ 与 $CD$');
+    kept('四棱锥 $P$-$ABCD$ 的底面');
+    kept("像 $A'B'C'$ 与原图全等");
+    kept('In $ABC$ we have $AB = AC$.');
+    kept('Let $ABCD$ be a square.');
+  });
+
+  it('single letters, subscripts, superscripts and \\triangle names stay formulas', () => {
+    kept('设 $x$ 为实数');
+    kept('令 $a$ 大于 0');
+    kept('The point $P$ and $Q$');
+    kept('棱 $A_1B_1$ 的中点');
+    kept('$A_1B_1C_1D_1$ 是上底面');
+    kept('$x^2$ 与 $a_n$');
+    kept('在 $\\triangle ABC$ 中');
+  });
+
+  it('currency stays text', () => {
+    expect(normalizeMathMarkup('价格是 $5 和 $10。')).toBe('价格是 \\$5 和 $10。');
+    expect(normalizeMathMarkup('Costs $5 and $10 each')).toBe('Costs \\$5 and $10 each');
+    expect(normalizeMathMarkup('Pay $5, get $10')).toBe('Pay \\$5, get $10');
+    expect(normalizeMathMarkup('It was $5 at ABC$ yesterday')).toBe('It was \\$5 at ABC$ yesterday');
+    expect(normalizeMathMarkup('Pay $5 USD now, $10 later')).toBe('Pay \\$5 USD now, $10 later');
+  });
+
+  it('English prose and shell variables stay text', () => {
+    expect(normalizeMathMarkup('用 `$HOME` 目录')).toBe('用 `$HOME` 目录');
+    expect(normalizeMathMarkup('Echo $HOME and $PATH now')).toBe('Echo \\$HOME and $PATH now');
+    expect(normalizeMathMarkup('between $A and $B')).toBe('between \\$A and $B');
+    expect(normalizeMathMarkup('the $Total$ price')).toBe('the \\$Total$ price');
+    expect(normalizeMathMarkup('a $ABCDEFGHIJ$ code')).toBe('a \\$ABCDEFGHIJ$ code');
+    expect(normalizeMathMarkup('loose $ ABCD $ pair')).toBe('loose \\$ ABCD $ pair');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // invariants
 // ---------------------------------------------------------------------------
 
