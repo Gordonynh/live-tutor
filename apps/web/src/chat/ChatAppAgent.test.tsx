@@ -282,6 +282,40 @@ describe('ChatApp with the agent', () => {
     expect(host.textContent).toContain('接着回答你补充的那句。');
   });
 
+  it('a follow-up turn that is already over when /turns/current is asked: the thread is read again and shows its answer', async () => {
+    const first = controlled();
+    const sid = CHAT_SESSION.id;
+    let posts = 0;
+    extra.push((method, url) => {
+      if (method === 'POST' && url === `/api/sessions/${sid}/turns`) {
+        posts += 1;
+        return posts === 1 ? first.res : new Response(JSON.stringify({ turn_id: 't000000000001', queued: true }), { status: 202 });
+      }
+      if (method === 'GET' && url === `/api/sessions/${sid}/turns/current`) {
+        // after the turn (not when the page opens): the quick follow-up finished between the page's reload and this
+        if (posts > 1) messages[sid]!.push({ id: 11, role: 'tutor', kind: 'reply', text: '后续回合已经答完了。', created_at: 11 });
+        return new Response('{"detail":"no running turn"}', { status: 404 });
+      }
+      return null;
+    });
+    await open(`/?s=${sid}`);
+    typeInto(tid<HTMLFormElement>('chat-composer')!.querySelector('textarea')!, '慢慢想');
+    await submit(tid<HTMLFormElement>('chat-composer')!);
+    first.push([{ t: 'turn', seq: 0, turn_id: 't000000000001', message_id: 8, mode: 'chat' }]);
+    await settle();
+    typeInto(tid<HTMLFormElement>('chat-composer')!.querySelector('textarea')!, '补充一句');
+    await submit(tid<HTMLFormElement>('chat-composer')!);
+    expect(tid('agent-notice')?.textContent).toContain('这一回合里读到');
+    first.push([
+      { t: 'para', seq: 1, round: 0, index: 0, text: '想好了。' },
+      { t: 'done', seq: 2, reason: 'end' },
+    ]);
+    first.close();
+    await settle(10);
+    expect(host.textContent).toContain('后续回合已经答完了。');
+    expect(tid('agent-notice')).toBeNull();
+  });
+
   it('a reload in the middle of a turn finds it through /turns/current and reads it from the start', async () => {
     const sid = CHAT_SESSION.id;
     const run = controlled();

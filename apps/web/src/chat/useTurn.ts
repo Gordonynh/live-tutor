@@ -141,6 +141,9 @@ export function useTurn(opts: { active: string | null; reload: (sid: string) => 
         void follow(sid, (onEvent, signal) => resumeTurn(sid, next.turnId, 0, onEvent, { signal }), null);
         return;
       }
+      // WP13-10: a quick follow-up turn may already be over (stored after the reload above): read the thread again
+      if (!next) await optsRef.current.reload(sid).catch(() => {});
+      setNotice((n) => (n?.sid === sid && n.text === TURN_TEXT.drained ? null : n));
     }
     setLive((l) => (l?.sid === sid && l.state === state ? null : l));
     if (failed) setNotice({ sid, text: TURN_TEXT.network });
