@@ -20,6 +20,8 @@ How the runner touches the user's settings:
 
 ## Spend (exact, at list price)
 
+> **Correction (2026-12-17, V13-FIX2):** the run priced Haiku at the Haiku 4.5 list price ($1 / $5 per MTok). Claude Haiku 5.5 is $0.10 / $0.50 per MTok (prompts ≤ 100K tokens), so every Claude USD figure in this file is about 10× too high: the run cost ≈ 0.048 USD, a chat turn ≈ 0.0006 USD and a guided-learning turn ≈ 0.0027 USD. Ratios, call counts, tokens and times are unaffected.
+
 | Arm | Model | Spent | Cap | Calls |
 |---|---|---|---|---|
 | Claude | claude-haiku-5-5 (answerer and task) | **0.479276 USD** | 0.5 USD | 5 real runs. 0.3009 for the first full pass. 0.1784 for redoing mastery turns 3–5: the first rerun replayed answers naming another run's path, and 2 turns hit the app's daily cap (see below). |
