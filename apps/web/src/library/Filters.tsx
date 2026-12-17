@@ -1,5 +1,6 @@
 // The filter strip under the search bar (docs/V09-ARCH.md §7.2): 学科, 年份 (from – to), 卷别, 题型, 考点, 状态, 有图, 有
-// 答案, the sort when there is a search, and the 按卷 | 按题 switch. Every control writes into the shared `FindState` (the
+// 答案, the sort when there is a search, and the 按卷 | 按题 switch. v1.4 (WP14-4): 来源 (generated questions only, or
+// none of them). Every control writes into the shared `FindState` (the
 // URL). Under 760 px the strip is a bottom sheet behind a 「筛选」 button (the CSS does it; the markup is the same).
 import { useState } from 'react';
 import type { QType, QuestionPrep, QuestionSort, Subject, TopicNode } from '@lt/contracts';
@@ -141,6 +142,18 @@ export function Filters({ state, onChange, topics, exams, questionView, onView }
                 {PREP_TEXT[p]}
               </option>
             ))}
+          </select>
+        </label>
+        <label>
+          来源
+          <select
+            value={state.generated === true ? 'gen' : state.generated === false ? 'paper' : ''}
+            onChange={(e) => set({ generated: e.target.value === 'gen' ? true : e.target.value === 'paper' ? false : null })}
+            data-testid="f-source"
+          >
+            <option value="">全部</option>
+            <option value="gen">生成的题</option>
+            <option value="paper">不含生成的题</option>
           </select>
         </label>
         <label className="lib-check">

@@ -3,7 +3,7 @@
 // cancel / offer, the X-Learner header, whether chat can run.
 import type { AgentEvent } from '@lt/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentFailed, LESSON_FAIL_TEXT, TURN_KEEP_MS, agentApi, currentTurn, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
+import { AgentFailed, LESSON_FAIL_TEXT, PRACTICE_FAIL_TEXT, TURN_KEEP_MS, agentApi, createPracticeSession, currentTurn, followupTurn, fetchAgentReady, forgetTurn, lessonIdOf, rememberTurn, resumeTurn, savedTurn, sseParser, startTurn, toAgentEvent, type SseMessage } from './api';
 
 const sse = (events: readonly object[]): string => events.map((e) => `event: ${(e as { t: string }).t}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 
@@ -268,5 +268,71 @@ describe('agentApi', () => {
     expect(await fetchAgentReady()).toBe(false);
     f.mockRejectedValueOnce(new TypeError('offline'));
     expect(await fetchAgentReady()).toBe(false);
+  });
+});
+
+// v1.4 (WP14-4, docs/V14-ARCH.md §7.3): a practice session and its first turn; a follow-up about one card.
+describe('practice (v1.4)', () => {
+  const SESSION = { id: 's9', title: '等差数列 · 练习', status: 'practice', created_at: 1, updated_at: 1 };
+  const PRACTICE_EVENTS: AgentEvent[] = [
+    { t: 'turn', seq: 0, turn_id: 'tp1', message_id: 1, mode: 'practice' },
+    { t: 'stage', seq: 1, stage: 'exploring', state: 'start' },
+    { t: 'done', seq: 2, reason: 'end' },
+  ];
+
+  it('createPracticeSession: POST /api/sessions {mode: practice}, then POST …/turns {practice}; reads only the turn id and remembers it', async () => {
+    let body: ReadableStream<Uint8Array> | null = null;
+    const f = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url) === '/api/sessions') return new Response(JSON.stringify(SESSION), { status: 200 });
+      const res = stream([sse(PRACTICE_EVENTS.slice(0, 1)), sse(PRACTICE_EVENTS.slice(1))]);
+      body = res.body;
+      return res;
+    });
+    const req = { mode: 'custom' as const, topic: '等差数列', count: 3 };
+    const out = await createPracticeSession(req, '等差数列 · 练习', { store });
+    expect(out.session.id).toBe('s9');
+    expect(out.turnId).toBe('tp1');
+    expect(f.mock.calls.map(([u, i]) => [u, i?.method, JSON.parse(String(i?.body))])).toEqual([
+      ['/api/sessions', 'POST', { mode: 'practice', title: '等差数列 · 练习' }],
+      ['/api/sessions/s9/turns', 'POST', { practice: req }],
+    ]);
+    expect(f.mock.calls.every(([, i]) => (i?.headers as Record<string, string>)['X-Learner'] === 'lr0123456789ab')).toBe(true);
+    expect(savedTurn('s9', store)).toBe('tp1'); // the chat page reads the turn on from here
+    expect((body as ReadableStream<Uint8Array> | null)?.locked).toBe(true); // read, then cancelled (the turn runs on in the server)
+  });
+
+  it('a refused practice turn says why in Chinese (the route\'s detail, a cap, a busy session)', async () => {
+    const reply = (status: number, detail?: string): Response => new Response(detail ? JSON.stringify({ detail }) : null, { status });
+    for (const [res, text] of [
+      [reply(429, 'cap'), PRACTICE_FAIL_TEXT.cap],
+      [reply(429), PRACTICE_FAIL_TEXT.cap],
+      [reply(422, 'topic_required'), PRACTICE_FAIL_TEXT.topic_required],
+      [reply(500), '没有开始出题，稍后再试。'],
+    ] as const) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (String(url) === '/api/sessions' ? new Response(JSON.stringify(SESSION)) : res.clone()));
+      const err = await createPracticeSession({ mode: 'custom', topic: 'x' }, undefined, { store }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AgentFailed);
+      expect((err as AgentFailed).message).toBe(text);
+      vi.restoreAllMocks();
+    }
+    // a session already running a turn: the turn it runs is the one to read
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url) === '/api/sessions' ? new Response(JSON.stringify(SESSION)) : new Response(JSON.stringify({ turn_id: 'tq', queued: false }), { status: 409 }),
+    );
+    expect((await createPracticeSession({ mode: 'custom', topic: 'x' }, undefined, { store })).turnId).toBe('tq');
+  });
+
+  it('followupTurn / agentApi.followup: the text and the card it asks about', async () => {
+    expect(followupTurn('pq2', '  为什么公差是 2 ')).toEqual({ text: '为什么公差是 2', followup: 'pq2' });
+    const f = vi.spyOn(globalThis, 'fetch').mockResolvedValue(stream([sse(EVENTS)]));
+    const out = await agentApi.followup('s9', 'pq2', '为什么公差是 2', () => {}, { store });
+    expect(out).toEqual({ kind: 'done', reason: 'end' });
+    expect(JSON.parse(String(f.mock.calls[0]![1]?.body))).toEqual({ text: '为什么公差是 2', followup: 'pq2' });
+  });
+
+  it('createSession accepts the practice mode', async () => {
+    const f = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(SESSION)));
+    await agentApi.createSession('practice');
+    expect(JSON.parse(String(f.mock.calls[0]![1]?.body))).toEqual({ mode: 'practice' });
   });
 });

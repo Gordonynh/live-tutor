@@ -2,9 +2,15 @@
 // (the estimate, or the teacher's own value), the same questions (they share one lesson) and the similar ones (with what
 // differs), and the printed answer behind a fold. Edits go to `PATCH /questions/{id}`; the rows of the page are told
 // what changed so they update at once.
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §7.2, §12.3 #6): a generated question says 「生成」 (and 「答案已核对」 when its
+// key was checked); its answer shows only once this learner has done it (`?answer=1` answers null before), otherwise
+// the drawer says 「做过以后显示」 and offers 「做这道题」 (a practice session with this one card, no model call).
+// Any question offers 「出几道类似的题」 (the practice dialog, mimicking it) when a chat model is configured.
 import { useEffect, useRef, useState } from 'react';
-import type { QuestionDetail, QuestionPatch, QuestionSummary, SimilarQuestion, TopicNode } from '@lt/contracts';
-import { AnswerCheckMark, PrepBadge } from './QuestionRow';
+import type { QuestionAnswer, QuestionDetail, QuestionPatch, QuestionSummary, SimilarQuestion, TopicNode } from '@lt/contracts';
+import { MdText } from '../chat/AgentTurn';
+import { AnswerCheckMark, GeneratedTags, PrepBadge } from './QuestionRow';
 import { QTYPE_TEXT, errorText, libraryApi } from './api';
 import { topicOptions } from './Filters';
 
@@ -25,6 +31,51 @@ export interface QuestionDrawerProps {
   onChanged: (id: number, patch: Partial<QuestionSummary>) => void;
   /** the topic tree, if the page has it; the drawer asks for it otherwise */
   topics?: readonly TopicNode[] | null;
+  /** v1.4: 「做这道题」 (a generated question) / 「出几道类似的题」; absent = no buttons */
+  onPractice?: (action: 'do' | 'similar', q: QuestionDetail) => void;
+  /** v1.4: a chat model is configured (「出几道类似的题」 needs one; 「做这道题」 does not) */
+  practiceReady?: boolean;
+}
+
+/** v1.4: a generated question's key, once the learner has done it; else 「做过以后显示」 and 「做这道题」. */
+function GeneratedAnswer({ id, q, onDo }: { id: number; q: QuestionDetail; onDo?: () => void }) {
+  const [key, setKey] = useState<QuestionAnswer | null | 'loading' | 'error'>('loading');
+  useEffect(() => {
+    let dead = false;
+    setKey('loading');
+    libraryApi
+      .answer(id)
+      .then((d) => !dead && setKey(d.answer ?? null))
+      .catch(() => !dead && setKey('error'));
+    return () => {
+      dead = true;
+    };
+  }, [id]);
+  return (
+    <section className="qd-sec" data-testid="drawer-gen-answer" data-state={key === null ? 'hidden' : typeof key === 'string' ? key : 'shown'}>
+      <h3>答案</h3>
+      {key === 'loading' && <p className="lib-remark">加载中…</p>}
+      {key === 'error' && <p className="lib-remark">答案没有读出来。</p>}
+      {key === null && (
+        <p className="lib-remark" data-testid="gen-answer-later">
+          做过以后显示
+        </p>
+      )}
+      {key && typeof key === 'object' && (
+        <div data-testid="gen-answer-text">
+          <MdText text={key.text} className="qd-answer" />
+          {key.explanation && <MdText text={key.explanation} className="qd-explain" />}
+        </div>
+      )}
+      {key === null && onDo && (
+        <div className="lc-actions">
+          <button type="button" className="lc-secondary" onClick={onDo} data-testid="gen-do" disabled={!q.generated}>
+            做这道题
+          </button>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function SimilarList({ title, items, onOpen, testid }: { title: string; items: SimilarQuestion[]; onOpen: (id: number) => void; testid: string }) {
@@ -57,7 +108,7 @@ function SimilarList({ title, items, onOpen, testid }: { title: string; items: S
   );
 }
 
-export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics: given }: QuestionDrawerProps) {
+export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics: given, onPractice, practiceReady }: QuestionDrawerProps) {
   const [d, setD] = useState<QuestionDetail | null>(null);
   const [same, setSame] = useState<SimilarQuestion[]>([]);
   const [near, setNear] = useState<SimilarQuestion[]>([]);
@@ -186,10 +237,23 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
             <div className="qd-meta">
               <span className="q-tag">{QTYPE_TEXT[d.qtype]}</span>
               {d.score != null && <span className="q-tag soft">{d.score} 分</span>}
+              <GeneratedTags q={d} />
               <PrepBadge prep={d.prep} reason={d.prep_reason} />
               <button type="button" className="lc-secondary qd-open" onClick={() => onOpenQuestion(d.id)} data-testid="drawer-open">
                 打开这道题
               </button>
+              {onPractice && (
+                <button
+                  type="button"
+                  className="lc-secondary"
+                  disabled={!practiceReady || d.has_figure}
+                  title={!practiceReady ? '需要在设置里配一个模型' : d.has_figure ? '有图的题不能仿' : undefined}
+                  onClick={() => onPractice('similar', d)}
+                  data-testid="drawer-similar-practice"
+                >
+                  出几道类似的题
+                </button>
+              )}
             </div>
             <p className="qd-text" data-testid="drawer-text">
               {d.text || d.excerpt}
@@ -257,7 +321,9 @@ export function QuestionDrawer({ id, onClose, onOpenQuestion, onChanged, topics:
             {!same.length && !near.length && simRemark && <p className="lib-remark">{simRemark}</p>}
             {!same.length && !near.length && !simRemark && d.same && <p className="lib-remark">没有找到相同或相似的题。</p>}
 
-            {d.answer_known && (
+            {d.generated && <GeneratedAnswer id={d.id} q={d} onDo={onPractice ? () => onPractice('do', d) : undefined} />}
+
+            {d.answer_known && !d.generated && (
               <section className="qd-sec" data-testid="drawer-answer">
                 <button type="button" className="lib-link" aria-expanded={showAnswer} onClick={() => void toggleAnswer()} data-testid="answer-toggle">
                   {showAnswer ? '收起卷面答案' : '显示卷面答案'}

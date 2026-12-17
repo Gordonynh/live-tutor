@@ -2,7 +2,8 @@
 // what the paper is (title, subject / year / exam, number of questions) and where it stands: 「导入中 5/12 页」 with a
 // progress bar while it is imported (§3.1, from the `import` events), else a bar stacked from its question badges
 // (PrepCounts) with the same numbers in words, 「待校对 n 页」, 「部分完成」 or 「导入失败」. Files of a running import that
-// have no paper yet are listed on top. The list is a listbox: arrows / J K move, Enter opens.
+// have no paper yet are listed on top. The list is a listbox: arrows / J K move, Enter opens. v1.4 (WP14-4): a paper
+// written by the question pipeline (`source = gen`, one per practice set) says 「生成」.
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { ImportItem, ImportProgress, ImportStep, PaperSummary, PrepCounts } from '@lt/contracts';
 import { SUBJECT_TEXT } from './api';
@@ -71,6 +72,7 @@ export function PaperCard({ paper: p, progress, active, onOpen, onFocusCard, onK
       className={`lib-card${importing ? ' importing' : ''}`}
       data-paper={p.id}
       data-status={p.status}
+      data-source={p.source}
       data-testid="paper-card"
       onClick={() => onOpen(p.id)}
       onFocus={() => onFocusCard(p.id)}
@@ -78,6 +80,11 @@ export function PaperCard({ paper: p, progress, active, onOpen, onFocusCard, onK
     >
       <div className="lib-card-head">
         <strong className="lib-card-title">{p.title}</strong>
+        {p.source === 'gen' && (
+          <span className="q-tag gen" data-testid="paper-generated" title="练习时出题模型出的一组题">
+            生成
+          </span>
+        )}
         <span className="lib-card-n">{p.question_count} 题</span>
       </div>
       {meta && <p className="lib-card-meta">{meta}</p>}

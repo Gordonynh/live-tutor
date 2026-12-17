@@ -5,9 +5,14 @@
 //
 // The Markdown renderer (react-markdown + remark, about 64 KB gzipped) is loaded on first use: the thread shows the
 // plain text meanwhile, so the home page and lesson-only threads never fetch it.
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.2, §4.3): a practice turn says what the pipeline is doing (「看你的情况…」,
+// 「定题型…」, 「出题中 · 第 2/5 题」) and, when it ends with one of the pipeline's error codes, why no set came out.
+// The footnote about unchecked explanations is left out in practice sessions (`foot={false}`).
 import { Fragment, Suspense, lazy, type ReactNode } from 'react';
 import type { ToolRow, VetMark } from '@lt/contracts';
 import { MODE_TEXT, marksFor, streamingMode, type TurnState } from '../agent/rounds';
+import { PRACTICE_ERROR_TEXT, practiceStatus } from '../agent/practice';
 import { isToolPending, toolLabel, toolsSummary } from '../agent/toolEvent';
 import { Logo } from '../Logo';
 
@@ -133,10 +138,12 @@ export interface AgentReplyProps {
   marks?: readonly VetMark[] | null;
   cut?: boolean | null;
   onAskInLesson?: () => void;
+  /** the footnote under the text (default true; a practice session's preface has none) */
+  foot?: boolean;
 }
 
 /** A stored `reply` message: its paragraphs, their marks, the tool rows it used. */
-export function AgentReply({ text, tools, marks, cut, onAskInLesson }: AgentReplyProps) {
+export function AgentReply({ text, tools, marks, cut, onAskInLesson, foot = true }: AgentReplyProps) {
   const paras = splitParas(text);
   return (
     <Shell testid="agent-reply" extra={{ 'data-kind': 'reply', 'data-cut': cut ? '1' : undefined }}>
@@ -144,7 +151,12 @@ export function AgentReply({ text, tools, marks, cut, onAskInLesson }: AgentRepl
         <Para key={i} text={p} index={i} marks={marks ?? []} />
       ))}
       {tools && tools.length > 0 && <ToolRows rows={tools} />}
-      {(paras.length > 0 || cut) && <Foot cut={!!cut} onAskInLesson={onAskInLesson} />}
+      {foot && (paras.length > 0 || cut) && <Foot cut={!!cut} onAskInLesson={onAskInLesson} />}
+      {!foot && cut && (
+        <p className="at-foot" data-testid="agent-foot">
+          <span className="at-cut">{AGENT_TEXT.cut}</span>
+        </p>
+      )}
     </Shell>
   );
 }
@@ -154,10 +166,12 @@ export interface AgentTurnProps {
   /** draws a card the turn produced (shared with the stored thread's cards) */
   card: (item: Extract<TurnState['items'][number], { kind: 'card' }>) => ReactNode;
   onAskInLesson?: () => void;
+  /** the footnote under the text once the turn is over (default true) */
+  foot?: boolean;
 }
 
 /** A turn being followed: its rounds' text and tool rows, its cards, what it is doing now. */
-export function AgentTurn({ state, card, onAskInLesson }: AgentTurnProps) {
+export function AgentTurn({ state, card, onAskInLesson, foot = true }: AgentTurnProps) {
   const mode = streamingMode(state);
   // the reply bubbles hold the text and tool rows; cards are drawn between them as thread entries of their own
   type Group = { shell: true; text: boolean; nodes: ReactNode[] } | { shell: false; node: ReactNode };
@@ -175,15 +189,27 @@ export function AgentTurn({ state, card, onAskInLesson }: AgentTurnProps) {
       g.text = true;
       for (const p of it.paras) g.nodes.push(<Para key={`p${p.index}`} text={p.text} index={p.index} marks={state.marks} />);
     } else if (it.kind === 'tools') shell().nodes.push(<ToolRows key={`t${i}`} rows={it.calls.map((c) => state.tools.find((t) => t.call_id === c)!).filter(Boolean)} />);
-    else groups.push({ shell: false, node: <Fragment key={`c${it.key}`}>{card(it)}</Fragment> });
+    else {
+      const node = card(it);
+      if (node !== null && node !== undefined) groups.push({ shell: false, node: <Fragment key={`c${it.key}`}>{node}</Fragment> });
+    }
   });
-  if (mode !== 'done') {
+  const practice = state.mode === 'practice';
+  const failed = state.error ? PRACTICE_ERROR_TEXT[state.error] : undefined;
+  if (failed)
     shell().nodes.push(
-      <p key="mode" className="at-mode" role="status" data-testid="agent-mode" data-mode={mode}>
-        {mode !== 'waiting' && <i className="spin" aria-hidden="true" />} {state.progress?.label || MODE_TEXT[mode]}
+      <p key="perr" className="at-mode at-error" role="alert" data-testid="practice-error" data-code={state.error}>
+        {failed}
       </p>,
     );
-  } else {
+  if (mode !== 'done') {
+    const line = (practice || state.stage === 'quizzing' || state.stage === 'planning' ? practiceStatus(state.stage, state.progress) : null) ?? (state.progress?.label || MODE_TEXT[mode]);
+    shell().nodes.push(
+      <p key="mode" className="at-mode" role="status" data-testid="agent-mode" data-mode={mode}>
+        {mode !== 'waiting' && <i className="spin" aria-hidden="true" />} {line}
+      </p>,
+    );
+  } else if (foot) {
     // the footnote goes under the last bubble that has text
     const last = [...groups].reverse().find((g): g is Extract<Group, { shell: true }> => g.shell && g.text);
     if (last) last.nodes.push(<Foot key="foot" cut={state.done === 'cut'} onAskInLesson={onAskInLesson} />);

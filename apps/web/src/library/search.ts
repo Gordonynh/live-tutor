@@ -14,6 +14,8 @@ export interface FindState {
   prep?: QuestionPrep | null;
   has_figure?: boolean;
   answer_known?: boolean;
+  /** v1.4 (WP14-4): true = only generated questions (「生成」), false = none of them; absent = all */
+  generated?: boolean | null;
   sort?: QuestionSort | null;
   /** 「按题」 chosen by hand without any search or filter */
   by?: 'question' | null;
@@ -21,7 +23,7 @@ export interface FindState {
 
 export const EMPTY_FIND: FindState = { find: '' };
 
-const KEYS = ['find', 'subject', 'year_from', 'year_to', 'exam', 'qtype', 'topic', 'prep', 'has_figure', 'answer_known', 'sort', 'by'] as const;
+const KEYS = ['find', 'subject', 'year_from', 'year_to', 'exam', 'qtype', 'topic', 'prep', 'has_figure', 'answer_known', 'gen', 'sort', 'by'] as const;
 
 const SUBJECTS = ['math', 'physics', 'chem', 'bio', 'chinese', 'english', 'history', 'geo', 'politics', 'other'];
 const QTYPES = ['choice', 'multi', 'blank', 'answer', 'judge', 'other'];
@@ -54,6 +56,8 @@ export function readFind(search: string): FindState {
   if (prep) f.prep = prep;
   if (p.get('has_figure') === '1') f.has_figure = true;
   if (p.get('answer_known') === '1') f.answer_known = true;
+  if (p.get('gen') === '1') f.generated = true;
+  else if (p.get('gen') === '0') f.generated = false;
   const sort = oneOf<QuestionSort>(p.get('sort'), SORTS);
   if (sort) f.sort = sort;
   if (p.get('by') === 'q') f.by = 'question';
@@ -74,6 +78,7 @@ export function writeFind(p: URLSearchParams, f: FindState | undefined): void {
   if (f.prep) p.set('prep', f.prep);
   if (f.has_figure) p.set('has_figure', '1');
   if (f.answer_known) p.set('answer_known', '1');
+  if (f.generated === true || f.generated === false) p.set('gen', f.generated ? '1' : '0');
   if (f.sort) p.set('sort', f.sort);
   if (f.by === 'question') p.set('by', 'q');
 }
@@ -85,7 +90,8 @@ export function hasQuery(f: FindState | undefined): boolean {
 
 /** The filters set, not counting the search text (the number on the narrow screen's 「筛选」 button). */
 export function filterCount(f: FindState): number {
-  return [f.subject, f.year_from, f.year_to, f.exam, f.qtype, f.topic, f.prep, f.has_figure || null, f.answer_known || null].filter(Boolean).length;
+  const gen = f.generated === true || f.generated === false ? 'gen' : null;
+  return [f.subject, f.year_from, f.year_to, f.exam, f.qtype, f.topic, f.prep, f.has_figure || null, f.answer_known || null, gen].filter(Boolean).length;
 }
 
 /** 按题 view: a search, a filter, or the user's own choice. */
@@ -104,6 +110,7 @@ export function toQuery(f: FindState, cursor?: string | null, limit = 50): Quest
   if (f.prep) q.prep = f.prep;
   if (f.has_figure) q.has_figure = true;
   if (f.answer_known) q.answer_known = true;
+  if (f.generated === true || f.generated === false) q.generated = f.generated;
   if (f.sort) q.sort = f.sort;
   if (cursor) q.cursor = cursor;
   return q;

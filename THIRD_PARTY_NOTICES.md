@@ -390,6 +390,17 @@ live-tutor's components after looking at DeepTutor's learning pages and copy no 
 
 `services/tutor/tests/agentic/question/conftest.py` and `test_v14_pipeline_acceptance.py` are written for this repository.
 
+### WP14-4 Practice web UI (v1.4)
+
+| live-tutor file | DeepTutor source | What was taken |
+|---|---|---|
+| `apps/web/src/agent/practice.ts` | `web/lib/quiz-question-type.ts` | The question-type aliases and the four type checks (true/false as `true_false`, coding read as written); the answer-key resolvers dropped (no answer on the page before the grade); card, set, request and status helpers ours. |
+| `apps/web/src/agent/practice.test.ts` | `web/tests/quiz-question-type.test.ts` | The alias and canonical-type cases, rewritten for vitest; the answer-key and payload-extraction cases cut. |
+
+`chat/PracticeSetCard.tsx`, `library/PracticeDialog.tsx` and the practice parts of `chat/QuizCard.tsx` are
+live-tutor's components drawn after looking at DeepTutor's `web/components/quiz/QuizViewer.tsx` and
+`QuizConfigPanel.tsx`; they copy no code. The other WP14-4 files and tests are written for this repository.
+
 ### WP14-3b Chat practice tool and guided learning (v1.4)
 
 | live-tutor file | DeepTutor source | What was taken |

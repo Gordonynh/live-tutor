@@ -68,6 +68,13 @@ export function StatusMark({ session, unread }: { session: ChatSession; unread: 
         没讲成
       </span>
     );
+  // v1.4 (WP14-4, docs/V14-ARCH.md §7.2): a practice session (a set of generated questions) says so
+  if (session.status === 'practice')
+    return (
+      <span className="sb-mark practice" data-mark="practice">
+        练习
+      </span>
+    );
   return unread ? (
     <span className="sb-mark ready" data-mark="ready">
       可以听了

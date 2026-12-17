@@ -1,0 +1,38 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the practice thread > live: 请求卡 → 前言 (tool row) → 「出题中 · 第 i/n 题」 → 题卡 × n, no answer anywhere; then the set card 1`] = `
+[
+  "practice-req [kind=practice_req] | 出一组题等差数列 · 3 题 · 选择 / 填空 · 中等",
+  "agent-turn [kind=reply live=1] | 用了 1 个工具查题库 · 等差数列5 道我看了你最近两次等差数列都错在求和公式，这组侧重 。",
+  "quiz-card [kind=practice index=1] | 1/3选择 · 中等已知等差数列 中 ，，则 ？ABCD提交",
+  "quiz-card [kind=practice index=2] | 2/3填空 · 简单答案已核对等差数列中 ，，则公差 ____。提交",
+  "agent-turn [kind=reply live=1] | 出题中 · 第 3/3 题",
+  "thread-live: | ",
+]
+`;
+
+exports[`the practice thread > live: 请求卡 → 前言 (tool row) → 「出题中 · 第 i/n 题」 → 题卡 × n, no answer anywhere; then the set card 2`] = `
+[
+  "practice-req [kind=practice_req] | 出一组题等差数列 · 3 题 · 选择 / 填空 · 中等",
+  "agent-turn [kind=reply live=1] | 用了 1 个工具查题库 · 等差数列5 道我看了你最近两次等差数列都错在求和公式，这组侧重 。",
+  "quiz-card [kind=practice index=1] | 1/3选择 · 中等已知等差数列 中 ，，则 ？ABCD提交",
+  "quiz-card [kind=practice index=2] | 2/3填空 · 简单答案已核对等差数列中 ，，则公差 ____。提交",
+  "quiz-card [kind=practice index=3] | 3/3判断 · 简单判断：常数列一定是等差数列。A对B错提交",
+  "practice-set [completed=3] | 等差数列 · 3 题已存进题库「练习 · 等差数列 · 12-17」",
+  "thread-live: | ",
+]
+`;
+
+exports[`the practice thread > stored: 请求卡 → 前言 → 题卡 (one graded) → 题组卡 → 追问 marked with its card 1`] = `
+[
+  "practice-req [kind=practice_req] | 出一组题等差数列 · 3 题 · 选择 / 填空 · 中等",
+  "agent-reply [kind=reply] | 我看了你最近两次等差数列都错在求和公式，这组侧重 。 用了 1 个工具查题库5 道",
+  "quiz-card [kind=practice index=1 outcome=right] | 1/3选择 · 中等已知等差数列 中 ，，则 ？AB✓CD答对了判分：按选项由 a_3+a_7=18 得 a_5=9，所以和为九倍中项。问这道题",
+  "quiz-card [kind=practice index=2] | 2/3填空 · 简单答案已核对等差数列中 ，，则公差 ____。提交问这道题",
+  "quiz-card [kind=practice index=3] | 3/3判断 · 简单判断：常数列一定是等差数列。A对B错提交问这道题",
+  "practice-set [completed=3] | 等差数列 · 3 题已存进题库「练习 · 等差数列 · 12-17」",
+  "followup:chat [kind=chat followup=pq2] | 问第 2 题为什么公差不是 1",
+  "agent-reply [kind=reply] | 这道题先自己做，交了答案我们再细说。",
+  "thread-live: | ",
+]
+`;

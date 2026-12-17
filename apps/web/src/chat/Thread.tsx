@@ -7,6 +7,12 @@
 // the agent's question, `quiz` / `check` question cards with their grades, `offer` a lesson offer, `handoff` to
 // guided learning) and any number of lesson cards, each opening its own lesson. The turn being followed is drawn
 // after the stored messages from its events; the stored messages it already wrote are held back meanwhile.
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.2, §7.2): practice sessions. The student's request card (`practice_req`), the
+// pipeline's preface (a `reply`), the status line 「出题中 · 第 i/n 题」 while the set comes, one `practice` card per
+// question (each answered on its own, with 「问这道题」), the set card (`practice_set`), and follow-up messages
+// marked with the card they ask about. A practice card stays where it was posed: its grade (which arrives as the same
+// card in a later turn) is folded into it rather than drawing the card again at the end.
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AgentAsk, AgentCard, AgentOffer, AgentQuiz, AskReply, ChatMessage, ChatSession, ChatStatus, LessonState } from '@lt/contracts';
 import { failureText, materialImage } from '../lessonSource';
@@ -15,12 +21,14 @@ import { Logo } from '../Logo';
 import { isAsk } from '../agent/askUser';
 import { handoffOf } from '../agent/handoff';
 import { collectQuizResults, isQuiz, quizOfMessage, withResult } from '../agent/quiz';
+import { collectPracticeResults, followupLabel, isPracticeCard, isPracticeSet, practiceIndex, practiceOfMessage, requestSummary } from '../agent/practice';
 import { turnCards, type TurnItem, type TurnState } from '../agent/rounds';
 import { AgentReply, AgentTurn } from './AgentTurn';
 import { AskUserCard } from './AskUserCard';
 import { FigCard } from './FigCard';
 import { HandoffCard } from './HandoffCard';
 import { OfferCard } from './OfferCard';
+import { PracticeSetCard } from './PracticeSetCard';
 import { QuizCard } from './QuizCard';
 
 export function ProblemMessage({ msg }: { msg: ChatMessage }) {
@@ -164,6 +172,10 @@ export interface ThreadAgent {
   openLesson?: string | null;
   onOpenLesson?: (lessonId: string) => void;
   onQuiz?: (card: AgentQuiz, answer: string) => Promise<void>;
+  /** v1.4: 「问这道题」 on a practice card: the student's question about it (a turn with `followup`) */
+  onFollowup?: (card: AgentQuiz, text: string) => Promise<void>;
+  /** v1.4: the set card's link to its library paper */
+  onOpenPaper?: (paperId: string) => void;
   onAsk?: (card: AgentAsk, reply: AskReply) => Promise<void>;
   onOffer?: (messageId: number, card: AgentOffer) => Promise<void>;
   onDismissOffer?: (messageId: number | null) => void;
@@ -222,6 +234,11 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
   const shown = useMemo(() => (live && cutoff !== null ? messages.filter((m) => m.id <= cutoff) : messages), [messages, live, cutoff]);
   const liveCards = useMemo(() => (live ? turnCards(live) : []), [live]);
   const results = useMemo(() => collectQuizResults(messages, liveCards), [messages, liveCards]);
+  const practiceResults = useMemo(() => collectPracticeResults(messages, liveCards), [messages, liveCards]);
+  const practiceCards = useMemo(() => practiceIndex(messages, liveCards), [messages, liveCards]);
+  // practice cards held by a stored message shown above: a live copy (its grade) is folded into that one
+  const storedPractice = useMemo(() => new Set(shown.flatMap((m) => practiceOfMessage(m)?.question_id ?? [])), [shown]);
+  const practiceAgent = session.status === 'practice';
   const lessonReady = !!session.lesson_id && session.status === 'ready';
 
   const lessonCard = (key: string | number, lessonId: string): ReactNode => {
@@ -241,6 +258,17 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
   /** One card, stored or live. `messageId`: the thread message holding it. */
   const card = (key: string | number, c: AgentCard, messageId: number | null, waiting: boolean): ReactNode => {
     if (isQuiz(c)) return <QuizCard key={key} card={withResult(c, results)} busy={!!agent?.running} onAnswer={(a) => (agent?.onQuiz ?? NOOP_ASYNC)(c, a)} />;
+    if (isPracticeCard(c))
+      return (
+        <QuizCard
+          key={key}
+          card={withResult(c, practiceResults)}
+          busy={!!agent?.running}
+          onAnswer={(a) => (agent?.onQuiz ?? NOOP_ASYNC)(c, a)}
+          onFollowup={agent?.onFollowup ? (t) => agent.onFollowup!(c, t) : undefined}
+        />
+      );
+    if (isPracticeSet(c)) return <PracticeSetCard key={key} card={c} onOpenPaper={agent?.onOpenPaper} />;
     if (isAsk(c)) return <AskUserCard key={key} card={c} waiting={waiting} onSubmit={(r) => (agent?.onAsk ?? NOOP_ASYNC)(c, r)} />;
     if (c.kind === 'offer') {
       if (messageId !== null && agent?.dismissed?.has(messageId)) return null;
@@ -284,14 +312,45 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
       {shown.map((m, i) => {
         if (m.kind === 'problem') return <ProblemMessage key={m.id} msg={m} />;
         if (m.kind === 'lesson') return lessonCard(m.id, m.lesson_id ?? (m.extra?.card?.kind === 'lesson' ? m.extra.card.lesson_id : null) ?? session.lesson_id ?? '');
+        if (m.kind === 'chat' && m.extra?.followup)
+          return (
+            <p key={m.id} className="bubble me agent-me followup" data-kind="chat" data-followup={m.extra.followup}>
+              <span className="fu-label">{followupLabel(practiceCards.get(m.extra.followup))}</span>
+              {m.text}
+            </p>
+          );
         if (m.kind === 'chat')
           return (
             <p key={m.id} className="bubble me agent-me" data-kind="chat">
               {m.text}
             </p>
           );
+        if (m.kind === 'practice_req')
+          return (
+            <div key={m.id} className="bubble me agent-me practice-req" data-kind="practice_req" data-testid="practice-req">
+              <span className="pr-tag">出一组题</span>
+              {requestSummary(m.extra?.practice) || m.text}
+            </div>
+          );
+        if (m.kind === 'practice') {
+          const q = practiceOfMessage(m);
+          if (!q || seenQuiz.has(q.question_id)) return null;
+          seenQuiz.add(q.question_id);
+          return card(m.id, q, m.id, false);
+        }
+        if (m.kind === 'practice_set') return m.extra?.card ? card(m.id, m.extra.card, m.id, false) : null;
         if (m.kind === 'reply')
-          return <AgentReply key={m.id} text={m.text ?? ''} tools={m.extra?.tools} marks={m.extra?.marks} cut={m.extra?.cut} onAskInLesson={askInLesson(lastChat(i))} />;
+          return (
+            <AgentReply
+              key={m.id}
+              text={m.text ?? ''}
+              tools={m.extra?.tools}
+              marks={m.extra?.marks}
+              cut={m.extra?.cut}
+              foot={!practiceAgent}
+              onAskInLesson={askInLesson(lastChat(i))}
+            />
+          );
         if (m.kind === 'quiz' || m.kind === 'check') {
           const q = quizOfMessage(m);
           if (!q || seenQuiz.has(q.question_id) || liveCards.some((c) => isQuiz(c) && c.question_id === q.question_id)) return null;
@@ -327,7 +386,12 @@ export function Thread({ session, messages, open, onOpen, onClose, liveRef, agen
         <AgentTurn
           state={live}
           onAskInLesson={askInLesson(liveQuestion)}
-          card={(it: Extract<TurnItem, { kind: 'card' }>) => card(it.key, it.card, it.messageId, isAsk(it.card) && !live.done && (!live.waiting || live.waiting === it.card.call_id) && !it.card.answers?.length)}
+          foot={!practiceAgent}
+          card={(it: Extract<TurnItem, { kind: 'card' }>) =>
+            isPracticeCard(it.card) && storedPractice.has(it.card.question_id)
+              ? null
+              : card(it.key, it.card, it.messageId, isAsk(it.card) && !live.done && (!live.waiting || live.waiting === it.card.call_id) && !it.card.answers?.length)
+          }
         />
       )}
       {agent?.notice && (

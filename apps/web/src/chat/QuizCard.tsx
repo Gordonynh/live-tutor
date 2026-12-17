@@ -3,9 +3,16 @@
 // options as buttons (or a box for a short answer), one submit; the badge says who grades (「答案已核对」 /
 // 「模型判分」). Answering starts the next turn; the grade comes back as the same card with `result`, and only then is
 // the right answer on the page.
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.2, §7.2): a `practice` card is one question of a practice set: its number in a
+// corner badge (「2/5」), the type and difficulty as the heading, each card answered on its own. 「问这道题」 opens a
+// box under the card; what is written there starts a follow-up turn about this question (`TurnCreate.followup`),
+// before or after it was answered. As for every card, the answer and the explanation are on the page only with
+// `result`.
 import { useMemo, useState } from 'react';
 import type { AgentQuiz } from '@lt/contracts';
 import { GRADER_TEXT, OUTCOME_TEXT, quizBadge, quizOpen, quizReplyOf, quizTitle } from '../agent/quiz';
+import { practiceNumber, practiceTitle } from '../agent/practice';
 import { MdText } from './AgentTurn';
 
 export interface QuizCardProps {
@@ -13,9 +20,63 @@ export interface QuizCardProps {
   /** a turn is running (answers wait until it is over) */
   busy: boolean;
   onAnswer: (answer: string) => Promise<void>;
+  /** v1.4, practice: 「问这道题」 sends the question about this card; absent = no button */
+  onFollowup?: (text: string) => Promise<void>;
 }
 
-export function QuizCard({ card, busy, onAnswer }: QuizCardProps) {
+/** The follow-up box of a practice card: one line and 「问」. */
+function FollowupBox({ busy, onSend, onClose }: { busy: boolean; onSend: (text: string) => Promise<void>; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const can = !busy && !sending && !!text.trim();
+  const send = async (): Promise<void> => {
+    if (!can) return;
+    setSending(true);
+    setError('');
+    try {
+      await onSend(text.trim());
+      setText('');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : '没有发出去，再试一次。');
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="qc-follow" data-testid="quiz-followup-box">
+      <input
+        className="qc-input"
+        value={text}
+        maxLength={2000}
+        autoFocus
+        disabled={busy || sending}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          } else if (e.key === 'Escape') onClose();
+        }}
+        placeholder="想问这道题的什么？比如：为什么公差是 2"
+        aria-label="问这道题"
+      />
+      <button type="button" className="lc-secondary" disabled={!can} onClick={() => void send()} data-testid="quiz-followup-send">
+        问
+      </button>
+      {error && (
+        <p className="cp-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function QuizCard({ card, busy, onAnswer, onFollowup }: QuizCardProps) {
+  const [asking, setAsking] = useState(false);
+  const practice = card.kind === 'practice';
   const [pick, setPick] = useState<string>('');
   const [text, setText] = useState('');
   const [sent, setSent] = useState<string | null>(null);
@@ -50,9 +111,23 @@ export function QuizCard({ card, busy, onAnswer }: QuizCardProps) {
   };
 
   return (
-    <div className="bubble tutor lesson-card quiz-card" data-testid="quiz-card" data-kind={card.kind} data-question={card.question_id} data-outcome={r?.outcome ?? ''} role="group" aria-label={quizTitle(card)}>
+    <div
+      className="bubble tutor lesson-card quiz-card"
+      data-testid="quiz-card"
+      data-kind={card.kind}
+      data-question={card.question_id}
+      data-index={practice && card.index ? card.index : undefined}
+      data-outcome={r?.outcome ?? ''}
+      role="group"
+      aria-label={practice ? `${practiceNumber(card) || '练习题'} · ${practiceTitle(card)}` : quizTitle(card)}
+    >
       <div className="qc-head">
-        <span className="qc-tag">{quizTitle(card)}</span>
+        {practice && card.index ? (
+          <span className="qc-index" data-testid="quiz-index" aria-label={practiceNumber(card)}>
+            {card.total ? `${card.index}/${card.total}` : card.index}
+          </span>
+        ) : null}
+        <span className="qc-tag">{practice ? practiceTitle(card) : quizTitle(card)}</span>
         {card.objective && <span className="qc-obj">{card.objective}</span>}
         {badge && (
           <span className="qc-badge" data-testid="quiz-badge">
@@ -119,6 +194,17 @@ export function QuizCard({ card, busy, onAnswer }: QuizCardProps) {
         <p className="cp-error" role="alert">
           {error}
         </p>
+      )}
+      {onFollowup && (
+        <div className="qc-foot">
+          {asking ? (
+            <FollowupBox busy={busy} onSend={onFollowup} onClose={() => setAsking(false)} />
+          ) : (
+            <button type="button" className="lib-link qc-ask" onClick={() => setAsking(true)} data-testid="quiz-followup">
+              问这道题
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

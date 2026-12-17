@@ -19,6 +19,12 @@
 // Keyboard (§7.5): in the lists ↓ ↑ / J K, Home / End, Enter, X select, B prepare, I details; `/` searches; Esc closes
 // the drawer or dialog, then the panel, then clears the selection. No Space shortcut.
 // Narrow screens (§7.6): under 900 px the panel covers the list and has a 「← 题目」 back button.
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §1.3, §7.2): practice. 「出一组题」 on the home and 「仿这份卷出题」 on a paper open
+// the practice dialog; the drawer offers 「出几道类似的题」 (the dialog, mimicking the question) and, on a generated
+// question not done yet, 「做这道题」 (straight to a practice session holding that card, no model call). A started
+// set opens its practice session in the chat (`/?s=`), where the running turn is read on. Without a chat model the
+// two set buttons are greyed out with the reason; 「做这道题」 stays.
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { AnswerBoard, ChatMessage, ChatSession, ChatStatus, ImportBatch, ImportItem, ImportProgress, PaperDetail, PaperSummary, PrepRequest, QuestionSummary, QueueState, TopicNode } from '@lt/contracts';
 import { LessonPage, type LessonEmbed } from '../LessonPage';
@@ -26,6 +32,9 @@ import { LessonFailed } from '../lessonSource';
 import { sessionsApi } from '../chat/api';
 import { LessonCard, ProblemMessage } from '../chat/Thread';
 import { errorText, isLibraryPath, lessonStatus, libraryApi, openQuestion, prepOf, readRoute, routeUrl, type LibraryRoute } from './api';
+import { createPracticeSession, fetchAgentReady, type PracticeStarted } from '../agent/api';
+import { MIMIC_MAX, type PracticeForm } from '../agent/practice';
+import { NOT_READY_TEXT, PracticeDialog } from './PracticeDialog';
 import { useLibraryEvents } from './events';
 import { Filters } from './Filters';
 import { ImportDialog } from './ImportDialog';
@@ -98,9 +107,17 @@ export interface LibraryViewProps {
   onSessions?: () => void;
   /** the number of papers changed (the sidebar entry shows it) */
   onCount?: (n: number, more: boolean) => void;
+  /** v1.4: a practice session was started: open it (default: the chat page's `/?s=` through history) */
+  onPracticeSession?: (sid: string) => void;
 }
 
-export function LibraryView({ headStart, onPanel, onSessions, onCount }: LibraryViewProps) {
+/** v1.4: opens a chat session from the library inside the same shell (ChatApp follows `popstate`). */
+export function openChatSession(sid: string): void {
+  history.pushState(null, '', `/?s=${encodeURIComponent(sid)}`);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+export function LibraryView({ headStart, onPanel, onSessions, onCount, onPracticeSession }: LibraryViewProps) {
   const [route, setRoute] = useState<LibraryRoute>(() => readRoute());
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -119,6 +136,14 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   const [drawer, setDrawer] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const [reviewing, setReviewing] = useState(false); // v0.9c: the split editor over the paper view
+  // v1.4: the practice dialog, and whether a chat model is configured
+  const [practice, setPractice] = useState<{ initial: Partial<PracticeForm>; mimicLabel?: string } | null>(null);
+  const [agentReady, setAgentReady] = useState(false);
+  useEffect(() => {
+    const c = new AbortController();
+    void fetchAgentReady(c.signal).then((ok) => !c.signal.aborted && setAgentReady(ok));
+    return () => c.abort();
+  }, []);
   const searchRef = useRef<HTMLInputElement>(null);
   const selection = useSelection();
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -394,12 +419,12 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (dialog || prepAsk || routeRef.current.paper || t?.closest?.('input, textarea, select, [contenteditable=true], .lesson-panel, .modal-scrim')) return;
+        if (dialog || prepAsk || practice || routeRef.current.paper || t?.closest?.('input, textarea, select, [contenteditable=true], .lesson-panel, .modal-scrim')) return;
         e.preventDefault();
         searchRef.current?.focus();
         return;
       }
-      if (e.key !== 'Escape' || dialog || prepAsk || drawer != null || reviewing) return;
+      if (e.key !== 'Escape' || dialog || prepAsk || practice || drawer != null || reviewing) return;
       if (t?.closest?.('.lesson-panel, .modal-scrim, .sb')) return;
       if (panelRef.current) {
         e.preventDefault();
@@ -411,7 +436,7 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, prepAsk, drawer, closePanel, selection, reviewing]);
+  }, [dialog, prepAsk, practice, drawer, closePanel, selection, reviewing]);
 
   // ---------------------------------------------------------------- search, queue, prep (v0.9b)
   const setFind = useCallback(
@@ -477,6 +502,29 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
   const openFromDrawer = (id: number): void => {
     setDrawer(null);
     navigate({ paper: routeRef.current.paper, question: id });
+  };
+
+  // ---------------------------------------------------------------- practice (v1.4)
+  const practiceStarted = (s: PracticeStarted): void => {
+    setPractice(null);
+    setDrawer(null);
+    onSessionsRef.current?.();
+    (onPracticeSession ?? openChatSession)(s.session.id);
+  };
+  const practiceFromDrawer = (action: 'do' | 'similar', q: { id: number; label: string; paper_title: string }): void => {
+    const label = questionTitle(q.paper_title, q.label);
+    if (action === 'similar') {
+      setDrawer(null);
+      return setPractice({ initial: { source: 'mimic', questionIds: [q.id] }, mimicLabel: label });
+    }
+    // 「做这道题」: the generated question itself, as one card (the server places it without a model call)
+    void createPracticeSession({ mode: 'mimic', question_ids: [q.id], count: 1 }, label)
+      .then(practiceStarted)
+      .catch((e: unknown) => setNotice(e instanceof Error && e.message ? e.message : '没有打开这道题。'));
+  };
+  const practicePaper = (): void => {
+    const p = detail?.paper;
+    if (p) setPractice({ initial: { source: 'mimic', paperId: p.id }, mimicLabel: `${p.title}（前 ${MIMIC_MAX} 道没有图的题）` });
   };
 
   // ---------------------------------------------------------------- imports
@@ -553,6 +601,29 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
         <header className="tc-head lib-head">
           {headStart}
           <h1 className="tc-title lib-title">题库</h1>
+          {route.paper ? (
+            <button
+              type="button"
+              className="lc-secondary lib-practice-btn"
+              disabled={!agentReady || !detail || detail.paper.id !== route.paper}
+              title={agentReady ? undefined : NOT_READY_TEXT}
+              onClick={practicePaper}
+              data-testid="practice-paper"
+            >
+              仿这份卷出题
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="lc-secondary lib-practice-btn"
+              disabled={!agentReady}
+              title={agentReady ? undefined : NOT_READY_TEXT}
+              onClick={() => setPractice({ initial: {} })}
+              data-testid="practice-open"
+            >
+              出一组题
+            </button>
+          )}
           <button type="button" className="lc-primary lib-import-btn" onClick={() => setDialog({})} data-testid="import-open">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <path d="M12 16V4M6.5 9.5L12 4l5.5 5.5M4 20h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
@@ -710,7 +781,20 @@ export function LibraryView({ headStart, onPanel, onSessions, onCount }: Library
           }}
         />
       )}
-      {drawer != null && <QuestionDrawer id={drawer} topics={topics} onClose={() => setDrawer(null)} onOpenQuestion={openFromDrawer} onChanged={patchQuestion} />}
+      {drawer != null && (
+        <QuestionDrawer
+          id={drawer}
+          topics={topics}
+          onClose={() => setDrawer(null)}
+          onOpenQuestion={openFromDrawer}
+          onChanged={patchQuestion}
+          onPractice={practiceFromDrawer}
+          practiceReady={agentReady}
+        />
+      )}
+      {practice && (
+        <PracticeDialog initial={practice.initial} mimicLabel={practice.mimicLabel} topics={topics} ready={agentReady} onClose={() => setPractice(null)} onStarted={practiceStarted} />
+      )}
       {prepAsk && <PrepDialog request={prepAsk.request} title={prepAsk.title} onClose={() => setPrepAsk(null)} onQueued={onQueued} />}
       {dialog && <ImportDialog initialFiles={dialog.files} onClose={() => setDialog(null)} onStarted={onStarted} />}
       {dragging && !dialog && (

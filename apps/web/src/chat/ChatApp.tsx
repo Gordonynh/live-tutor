@@ -19,7 +19,7 @@ import { Logo } from '../Logo';
 import { readReadFirst, writeReadFirst } from '../lesson/prefs';
 import { sendProblem, sessionsApi } from './api';
 import { AskComposer, ChatComposer, ProblemComposer } from './Composer';
-import { agentApi, fetchAgentReady, lessonIdOf } from '../agent/api';
+import { agentApi, fetchAgentReady, followupTurn, lessonIdOf } from '../agent/api';
 import { sessionRoute } from '../agent/session';
 import { useTurn } from './useTurn';
 import { Sidebar } from './Sidebar';
@@ -48,7 +48,7 @@ const POLL_IDLE_MS = 30_000;
 /** Statuses that will still change by themselves. */
 const moving = (s: ChatStatus): boolean => s === 'preparing';
 /** v1.3: a session driven by the agent with no lesson (yet). */
-const agentOnly = (s: ChatStatus): boolean => s === 'chat' || s === 'mastery';
+const agentOnly = (s: ChatStatus): boolean => s === 'chat' || s === 'mastery' || s === 'practice';
 
 /**
  * The ids that went from preparing to ready between two lists, other than the open one. A session that was ready before
@@ -622,6 +622,7 @@ export function ChatApp() {
                     openLesson: panelOpen ? panel.lessonId : null,
                     onOpenLesson: (id) => openLesson(null, id),
                     onQuiz: (card, answer) => turn.send(session.id, { text: '', quiz: { question_id: card.question_id, answer } }),
+                    onFollowup: (card, text) => turn.send(session.id, followupTurn(card.question_id, text)), // v1.4 「问这道题」
                     onAsk: (card, reply) => turn.reply(card, reply),
                     onOffer: (messageId) => startOffer(messageId),
                     onDismissOffer: (messageId) => messageId !== null && dismissOffer(messageId),
@@ -712,7 +713,7 @@ export function ChatApp() {
                 <ChatComposer
                   enabled
                   running={turn.running}
-                  placeholder={turn.running ? '老师在回答；可以接着说，或者点停止' : session.lesson_id ? '有问题直接问老师；想在白板上听，点课卡的「开始听课」' : '接着聊，或者发一道题让老师讲一节课'}
+                  placeholder={turn.running ? '老师在回答；可以接着说，或者点停止' : session.status === 'practice' ? '写一个主题再出一组；想问某道题，点题卡上的「问这道题」' : session.lesson_id ? '有问题直接问老师；想在白板上听，点课卡的「开始听课」' : '接着聊，或者发一道题让老师讲一节课'}
                   onSend={(text) => void turn.send(session.id, { text })}
                   onStop={turn.stop}
                 />

@@ -5,7 +5,11 @@
 // breaks before `done` it is read on with `GET …/turns/{tid}/events?from=<next seq>`, and events already seen are
 // dropped, so nothing is shown twice or lost. The turn id is kept in sessionStorage while the turn runs, so a reload
 // picks it up again (`savedTurn` + `resumeTurn`). `reply` answers an `ask_user` card, `cancel` stops the turn.
-import type { AgentEvent, AskReply, ChatSession, DoneReason, ProviderSettings, SessionLessonCreate, TurnCreate } from '@lt/contracts';
+//
+// v1.4 (WP14-4, docs/V14-ARCH.md §7.3): `createPracticeSession` makes a practice session and starts its first turn
+// (`TurnCreate.practice`) from wherever the request was made (the library, a topic page); the chat page then reads
+// the running turn on (`currentTurn` + `resumeTurn`). `followupTurn` asks about one practice card.
+import type { AgentEvent, AskReply, ChatSession, DoneReason, PracticeRequest, ProviderSettings, SessionLessonCreate, TurnCreate } from '@lt/contracts';
 import { learnerHeaders } from '../learner/api';
 
 export type AgentFailCode = 'busy' | 'unavailable' | 'not_found' | 'gone' | 'network' | `http_${number}`;
@@ -205,7 +209,7 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   });
 
 /** Reads one response's events; returns the done reason, or null when the stream ended (or broke) before `done`. */
-async function readEvents(res: Response, take: (e: AgentEvent) => boolean): Promise<DoneReason | null> {
+async function readEvents(res: Response, take: (e: AgentEvent) => boolean, stop?: () => boolean): Promise<DoneReason | null> {
   if (!res.body) return null;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -220,13 +224,13 @@ async function readEvents(res: Response, take: (e: AgentEvent) => boolean): Prom
       const r = await reader.read();
       if (r.done) break;
       parser.push(decoder.decode(r.value, { stream: true }));
-      if (done) break;
+      if (done || stop?.()) break;
     }
-    if (!done) parser.end();
+    if (!done && !stop?.()) parser.end();
   } catch {
     /* the connection broke: the caller reads on */
   } finally {
-    if (done) void reader.cancel().catch(() => {});
+    if (done || stop?.()) void reader.cancel().catch(() => {});
   }
   return done;
 }
@@ -361,9 +365,71 @@ export const agentApi = {
     call<unknown>(`${at(sid)}/offers/${encodeURIComponent(String(messageId))}/dismiss`, { method: 'POST' }),
   /** A new agent session (no lesson); the first message is then sent as a turn (the server titles the session from
    * it unless a title is given). */
-  createSession: (mode: 'chat' | 'mastery', title?: string): Promise<ChatSession> =>
+  createSession: (mode: 'chat' | 'mastery' | 'practice', title?: string): Promise<ChatSession> =>
     call<ChatSession>('/api/sessions', json({ mode, ...(title ? { title } : {}) })),
+  /** v1.4: asks about one practice card (`TurnCreate.followup`), followed like any turn. */
+  followup: (sid: string, questionId: string, text: string, onEvent: (e: AgentEvent) => void, o: FollowOptions = {}): Promise<TurnOutcome> =>
+    startTurn(sid, followupTurn(questionId, text), onEvent, o),
 };
+
+/** v1.4: the turn that asks about practice card `questionId` (§5.4); the text is what the student wrote. */
+export function followupTurn(questionId: string, text: string): TurnCreate {
+  return { text: text.trim().slice(0, 2000), followup: questionId };
+}
+
+/** v1.4: what a refused practice request means (the turn route's `detail`, else the status). */
+export const PRACTICE_FAIL_TEXT: Readonly<Record<string, string>> = {
+  cap: '今天的辅导额度用完了，明天再出题；题库里出好的题可以直接做。',
+  busy: '这个会话正在出题，等这一组出完。',
+  no_model: '需要在设置里配一个模型，才能出题。',
+  model_not_configured: '需要在设置里配一个模型，才能出题。',
+  topic_required: '先写一个想练的主题。',
+  mimic_empty: '选的题都带图或者读不出来，没法仿着出题。',
+};
+
+export interface PracticeStarted {
+  session: ChatSession;
+  /** the running turn (remembered for the chat page), or null when the server did not name it */
+  turnId: string | null;
+}
+
+/**
+ * v1.4 (§7.3): a new practice session (`POST /api/sessions {mode: practice}`), then its first turn
+ * (`POST …/turns {practice}`). Only the turn's first event is read here (its id, remembered so the chat page reads
+ * the turn on after it opens the session); the turn runs on in the server either way. Throws `AgentFailed` with a
+ * Chinese message; the session may then exist without a turn (it shows as an empty practice session).
+ */
+export async function createPracticeSession(req: PracticeRequest, title?: string, o: { signal?: AbortSignal; store?: Storage | null } = {}): Promise<PracticeStarted> {
+  const session = await call<ChatSession>('/api/sessions', json({ mode: 'practice', ...(title ? { title } : {}) }));
+  let res: Response;
+  try {
+    res = await post(`${at(session.id)}/turns`, { practice: req } satisfies TurnCreate, o.signal);
+  } catch (err) {
+    throw new AgentFailed('network', err instanceof Error && err.message ? err.message : '连不上讲题服务。');
+  }
+  if (res.status === 202 || res.status === 409) {
+    const b = (await res.json().catch(() => null)) as { turn_id?: unknown } | null;
+    return { session, turnId: typeof b?.turn_id === 'string' ? b.turn_id : null };
+  }
+  if (!res.ok) {
+    const detail = await detailOf(res);
+    const text = (detail && PRACTICE_FAIL_TEXT[detail]) ?? (res.status === 429 ? PRACTICE_FAIL_TEXT.cap : undefined);
+    const f = failOf(res, detail);
+    throw new AgentFailed(f.code, text ?? '没有开始出题，稍后再试。', detail);
+  }
+  const seen: { turnId: string | null } = { turnId: null };
+  await readEvents(
+    res,
+    (e) => {
+      if (seen.turnId) return false;
+      if (e.t === 'turn') seen.turnId = e.turn_id;
+      return true;
+    },
+    () => seen.turnId !== null,
+  ).catch(() => {});
+  if (seen.turnId) rememberTurn(session.id, seen.turnId, o.store === undefined ? pageStore() : o.store);
+  return { session, turnId: seen.turnId };
+}
 
 /** The lesson id in whatever `startLesson` answered (a lesson message, a card, a session). */
 export function lessonIdOf(v: unknown): string | null {

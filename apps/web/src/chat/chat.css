@@ -248,3 +248,19 @@
 .oc-excerpt { margin: 8px 0 0; font-size: 14px; color: var(--ink); max-height: 6.5em; overflow: hidden; white-space: pre-wrap; }
 .hc-open { margin: 8px 0 0; font-size: 14px; }
 .handoff-card .lc-primary { text-decoration: none; }
+
+/* v1.4 (WP14-4, docs/V14-ARCH.md §1.2, §7.2): practice sets */
+.sb-mark.practice { color: var(--warm); background: var(--warm-soft); }
+.practice-req { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.practice-req .pr-tag, .followup .fu-label { flex: none; font-size: 12px; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.followup .fu-label { margin-right: 8px; }
+.qc-index { flex: none; min-width: 34px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; display: inline-grid; place-items: center; background: var(--step-bg); color: var(--ink); font-size: 12px; font-weight: 700; }
+.qc-foot { margin-top: 8px; }
+.qc-follow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qc-follow .qc-input { flex: 1 1 220px; width: auto; }
+.qc-follow .cp-error { flex-basis: 100%; }
+.practice-set .ps-count { margin-left: auto; font-size: 12px; padding: 0 8px; border-radius: 999px; background: var(--pill-bg); color: var(--muted); }
+.practice-set .lc-head { flex-wrap: wrap; }
+.at-error { color: var(--bad); }
+.q-tag.gen { background: var(--warm-soft); color: var(--warm); }
+.qd-answer, .qd-explain { margin: 4px 0; }

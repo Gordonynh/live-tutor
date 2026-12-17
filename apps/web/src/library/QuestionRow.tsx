@@ -3,7 +3,8 @@
 // the paper's listbox: click or Enter opens it in the lesson panel; there is no button that Space could press (Space is
 // the lesson's interrupt key): the checkbox and 「详情」 are out of the tab order, the keys are X (select) and I (details).
 // v0.9b adds, all optional: the selection checkbox, the highlighted search excerpt, the paper name (a result list mixes
-// papers), topic tags, difficulty and 「相似 n」. v0.9c: the printed-answer check (§5.3) as a small mark.
+// papers), topic tags, difficulty and 「相似 n」. v0.9c: the printed-answer check (§5.3) as a small mark. v1.4 (WP14-4,
+// docs/V14-ARCH.md §7.2): a generated question says 「生成」, and 「答案已核对」 when the vet layer checked its key.
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AnswerCheck, QuestionPrep, QuestionSummary } from '@lt/contracts';
 import { failureText } from '../lessonSource';
@@ -39,6 +40,23 @@ export function AnswerCheckMark({ check }: { check?: AnswerCheck | null }) {
       </span>
     );
   return null;
+}
+
+/** v1.4: 「生成」 and, when its key was checked, 「答案已核对」 (never the key itself). */
+export function GeneratedTags({ q }: { q: Pick<QuestionSummary, 'generated' | 'key_status'> }) {
+  if (!q.generated) return null;
+  return (
+    <>
+      <span className="q-tag gen" data-testid="q-generated" title="出题模型按主题或参考题出的题">
+        生成
+      </span>
+      {q.key_status === 'ok' && (
+        <span className="q-tag soft" data-testid="q-key-ok">
+          答案已核对
+        </span>
+      )}
+    </>
+  );
 }
 
 export interface QuestionRowProps {
@@ -106,6 +124,7 @@ export function QuestionRow({ q, active, open, onOpen, onFocusRow, onKeyDown, on
       <div className="q-body">
         <div className="q-tags">
           <span className="q-tag">{QTYPE_TEXT[q.qtype]}</span>
+          <GeneratedTags q={q} />
           {q.score != null && <span className="q-tag soft">{q.score} 分</span>}
           {q.answer_known && <span className="q-tag soft">有答案</span>}
           <AnswerCheckMark check={q.answer_check} />

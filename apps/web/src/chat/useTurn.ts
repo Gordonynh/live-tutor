@@ -8,6 +8,7 @@ import type { AgentAsk, AskReply, DoneReason, TurnCreate } from '@lt/contracts';
 import { AgentFailed, agentApi, currentTurn, forgetTurn, resumeTurn, startTurn, type TurnOutcome } from '../agent/api';
 import { REPLY_NOT_DELIVERED, REPLY_SENT_AS_NEW_MESSAGE, askReplyText, pendingAsk } from '../agent/askUser';
 import { answerAsk, emptyTurn, reduceTurn, turnCards, type TurnState } from '../agent/rounds';
+import { PRACTICE_ERROR_TEXT } from '../agent/practice';
 
 export interface LiveTurn {
   sid: string;
@@ -41,6 +42,9 @@ export const TURN_TEXT = {
 } as const;
 
 function doneNotice(reason: DoneReason, state: TurnState): Omit<TurnNotice, 'sid'> | null {
+  // v1.4 (WP14-4): the practice pipeline's own reasons why no set came out (whether the turn ends in error or not)
+  const practice = state.error ? PRACTICE_ERROR_TEXT[state.error] : undefined;
+  if (practice && (reason === 'error' || reason === 'end')) return { text: practice };
   if (reason === 'error') {
     if (state.error === 'model_auth' || state.error === 'model_not_configured') return { text: state.error === 'model_auth' ? TURN_TEXT.model_auth : TURN_TEXT.no_model, settings: true };
     if (state.error === 'model_rate_limited') return { text: TURN_TEXT.model_rate_limited };
