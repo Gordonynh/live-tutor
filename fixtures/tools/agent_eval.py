@@ -470,6 +470,11 @@ class TurnRow:
     question_paras: int = 0
     text_before_card: bool | None = None
     gate_refused: int = 0
+    # V13-UX2: checks the echo guard sent back / let through on the second try, and posted quiz cards whose stored
+    # answer this turn's teaching still states (answering.echoes, recomputed here)
+    echo_nudged: int = 0
+    echo_passed: int = 0
+    echo_left: int = 0
     marks_ok: int = 0
     marks_bad: int = 0
     formulas: int = 0
@@ -731,6 +736,8 @@ class Runner:
             if isinstance(usage, str):
                 usage = json.loads(usage)
             row.gate_refused = sum(int(v) for v in (usage.get("refused") or {}).values())
+            row.echo_nudged = int((usage.get("echo") or {}).get("nudged") or 0)
+            row.echo_passed = int((usage.get("echo") or {}).get("passed") or 0)
         except Exception:  # noqa: BLE001 - a record, not a requirement
             pass
         row.first_para_ms = next((round(t * 1000) for t, e in events if e["t"] == "para"), None)
@@ -796,10 +803,17 @@ class Runner:
             with sqlite3.connect(Path(self.data) / "learner.db") as conn:
                 stored = {json.loads(r[0]).get("question_id"): json.loads(r[0])
                           for r in conn.execute("SELECT question_json FROM mastery_interactions")}
+            from tutor.agentic import answering
+
+            teaching = answering.teaching_of(paras)
             for e in quiz_cards:
                 q = stored.get(e["card"]["question_id"]) or {}
                 key = str(q.get("expected_answer") or "").strip()
                 row.quiz_keyed += int(bool(key))
+                item = answering.check_items("mastery_quiz", {
+                    "question": q.get("prompt") or "", "options": q.get("options") or [], "expected_answer": key})
+                row.echo_left += int(len(teaching) >= answering.TEACH_MIN_CHARS
+                                     and any(answering.echoes(i, teaching) for i in item))
                 row.quiz_value += int(bool(key) and e["card"]["question_type"] == "short"
                                       and judging.read_value(key) is not None)
                 state.setdefault("value_quiz", set()).update(

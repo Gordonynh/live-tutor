@@ -210,7 +210,9 @@ test('review mode lists only what is due; a mode switched to by hand sends nothi
 // V13-UX1 (docs/handoff/V13-UX1.md): the answering tools. The scenario's V13-UX1 rows: 「考考我的理解」 makes the tutor
 // write a quoted numbered list of questions (the runtime posts them as an answer form); a 「不会」 (a form item, or the
 // quick reply) brings the runtime's teach seed, on which the tutor first tries a question (turned away by the teach
-// gate), then teaches (TEACH) and checks with one choice card (correct body $AC$).
+// gate), then teaches (TEACH) and checks with one choice card. V13-UX2: its first check asks about the example it
+// just taught (A_1C → AC); the echo guard sends it back once and the card is the rewrite on a new line (correct body
+// $BD$).
 const Q_PROSE = '考考我的理解';
 const PROSE_QS = ['什么是直线在平面内的射影', '斜线与平面所成的角怎么找', '直线与平面垂直时这个角是多少'];
 const TEACH = '没关系，我们从头讲';
@@ -263,7 +265,8 @@ test('V13-UX1 prose questions arrive as an answer form; 不会 → the tutor tea
   // the right option by its body (maths are SVG on the page): read from the stored card, which has no key
   const detail = (await (await request.get(`/api/sessions/${sid}`)).json()) as { messages: { extra?: { card?: { kind: string; options?: { label: string; body: string }[] } } }[] };
   const stored = detail.messages.map((m) => m.extra?.card).filter((c) => c?.kind === 'quiz').pop()!;
-  const label = stored.options!.find((o) => o.body === '$AC$')!.label;
+  expect(detail.messages.filter((m) => m.extra?.card?.kind === 'quiz')).toHaveLength(1); // the echo never reached the page
+  const label = stored.options!.find((o) => o.body === '$BD$')!.label;
   await check.getByTestId('quiz-option').filter({ has: page.locator('.qc-letter', { hasText: label }) }).click();
   await check.getByTestId('quiz-submit').click();
   await expect(check).toHaveAttribute('data-outcome', 'right', { timeout: 20_000 });

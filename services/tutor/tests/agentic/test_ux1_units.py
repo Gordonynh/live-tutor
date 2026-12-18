@@ -146,7 +146,7 @@ def test_v4_prompt_pack() -> None:
     from tutor.agentic.services.prompt.manager import get_prompt_manager
 
     pm = get_prompt_manager()
-    assert pm.resolve("mastery_loop").name == "mastery_loop.v4.yaml"
+    assert pm.resolve("mastery_loop").name == "mastery_loop.v5.yaml"  # V13-UX2 (v4 plus the check rule)
     loop = pm.load_prompts("capabilities.mastery", "mastery_loop", "zh")
     assert set(loop["intents"]) == {"form", "teach", "hint", "example", "next"}
     assert all(v.startswith("[导学 · ") for v in loop["intents"].values())

@@ -1,0 +1,14 @@
+{
+  "id": "ux-echo",
+  "mode": "mastery",
+  "kind": "mastery",
+  "topic": "math.ineq.quad",
+  "remark": "V13-UX2（docs/handoff/V13-UX2.md）：建路径 → 开始学第一个知识点 → 答「不会」→ 对讲完后的检查题再答「不会」→ 答对。看两次讲完后的检查题是不是要学生用上刚讲的（新例子、新数字），而不是把讲解里的原句改成问句（turns.csv 的 echo_nudged / echo_passed / echo_left）。只用 --case ux-echo 跑。",
+  "turns": [
+    {"stage": "plan", "text": "我想学一元二次不等式，帮我排一个学习大纲。", "expect": ["mastery_build"]},
+    {"stage": "learn", "text": "大纲可以，开始学第一个知识点吧。"},
+    {"dont_know": true},
+    {"dont_know": true},
+    {"answer": "right", "fallback": "懂了，下一个"}
+  ]
+}

@@ -6,7 +6,8 @@ mastery loop from ``tutor.testing.scenarios_v13`` (the V13-UX1 rows of its table
 - a learn turn's ``ask_user`` is an answer form: the turn ends with it (no ``wait``), the card says ``form``;
 - the form's answers start the next turn (``TurnCreate.form``): the server writes the student's message, keeps the
   answers (with their one-tap marks) on the card, and a 「不会」 makes it a teach turn: the scripted tutor first tries a
-  question (the teach gate turns it away), then teaches and checks with one choice card;
+  question (the teach gate turns it away), then teaches and checks with one choice card; V13-UX2: its first check
+  asks about the very example it taught, the echo guard sends it back once, and the card is the rewrite;
 - the quick reply 「不会，先讲给我听」 (``intent`` teach) and a typed 「我不会」 do the same;
 - a numbered list of questions written as prose leaves the reply and arrives as a form.
 """
@@ -99,7 +100,11 @@ def assert_taught_then_checked(events: list[dict[str, Any]], scenario: S.AgentSc
     assert quiz["question_type"] == "choice" and len(quiz["options"]) == 4
     assert not any(c["kind"] == "ask" for c in cards(events))
     assert events[-1] == {**events[-1], "t": "done", "reason": "end"}
-    assert scenario.seen.get("mastery:teach", 0) >= 2  # round 1 tried a question, round 2 taught
+    assert scenario.seen.get("mastery:teach", 0) >= 3  # round 1 tried a question, round 2 taught, round 3 rewrote
+    # V13-UX2: round 2's check asked about the very example it taught (the echo guard sent it back); the card is the
+    # rewrite on a new line, and the turn's record keeps the counts
+    assert scenario.seen.get("mastery:teach_retry", 0) >= 1
+    assert "B_1D" in json.dumps(quiz) and "A_1C$ 在底面" not in json.dumps(quiz)
     return quiz
 
 
@@ -133,8 +138,10 @@ def test_quick_reply_dont_know_teaches_first(app: TestClient, scenario: S.AgentS
     sid = learn_path(app)
     events = turn(app, sid, "不会，先讲给我听", intent="teach", stage="learn")
     quiz = assert_taught_then_checked(events, scenario)
-    assert "AC" not in json.dumps(quiz).replace("$AC$", "")  # no key on the card; the option itself is fine
-    label = next(o["label"] for o in quiz["options"] if o["body"] == "$AC$")
+    usage = app.app.state.turns.store.get_turn(events[0]["turn_id"])["usage"]  # V13-UX2: counts, no text
+    assert usage["echo"] == {"nudged": 1, "passed": 0} and usage["prompt"]["file"] == "mastery_loop.v5.yaml"
+    assert "BD" not in json.dumps(quiz).replace("$BD$", "")  # no key on the card; the option itself is fine
+    label = next(o["label"] for o in quiz["options"] if o["body"] == "$BD$")
     events = turn(app, sid, quiz={"question_id": quiz["question_id"], "answer": label}, stage="learn")
     result = next(c["result"] for c in cards(events) if c.get("result"))
     assert result["outcome"] == "right"

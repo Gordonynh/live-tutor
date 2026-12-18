@@ -42,7 +42,7 @@ V13-UX1 (answering tools, ``services/tutor/tests/agentic/test_ux1_answering.py``
 |---|---|
 | ``M_RECALL`` 用自己的话说说 | 1: a sentence + ``ask_user`` with the two ``M_RECALL_QS`` (a learn turn: an answer form, the turn ends) |
 | ``M_PROSE`` 考考我的理解 | 1: a sentence and the three ``M_PROSE_QS`` as a quoted numbered list, no tool (the runtime posts a form) |
-| the runtime's teach seed ``M_TEACH_SEED`` (a 「不会」 quick reply or form answer) | 1: ``mastery_quiz`` with no text (the teach gate turns it away) → 2: ``M_TEACH`` + a choice ``mastery_quiz`` on what was taught |
+| the runtime's teach seed ``M_TEACH_SEED`` (a 「不会」 quick reply or form answer) | 1: ``mastery_quiz`` with no text (the teach gate turns it away) → 2: ``M_TEACH`` + a choice ``mastery_quiz`` on the very example it taught (``M_TEACH_Q``; V13-UX2's echo guard sends it back) → 3: the same question on a new line (``M_CHECK_Q``, right option ``$BD$``) |
 
 The engine's gate needs three right answers on a procedure point (``learner/mastery.py``: one or two cannot master
 it), so each ``mastery_quiz`` asks the next of ``M_QUIZZES``.
@@ -113,6 +113,10 @@ M_TEACH = ("没关系，我们从头讲。直线与平面所成的角，就是�
            "垂足和斜足连起来就是射影。比如正方体里，$A_1C$ 在底面的射影是 $AC$，所以所成角就是 $\\angle A_1CA$。")
 M_TEACH_Q = "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $A_1C$ 在底面 $ABCD$ 内的射影是哪条线段？"
 M_TEACH_OPTIONS = ("$AC$", "$A_1A$", "$BD$", "$A_1C_1$")
+# V13-UX2: the rewrite after the echo guard's remark (a new line in the same cube; its key is not in M_TEACH)
+M_CHECK_Q = "正方体 $ABCD-A_1B_1C_1D_1$ 中，直线 $B_1D$ 在底面 $ABCD$ 内的射影是哪条线段？"
+M_CHECK_OPTIONS = ("$BD$", "$B_1B$", "$AC$", "$B_1D_1$")
+ECHO_MARK = "检查题的答案，刚才讲的话里已经写着了"  # in answering.ECHO_REMARK
 _KP_ID = re.compile(r'"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"[^{}]*?"name"\s*:\s*"' + M_POINT + '"'
                     r'|"name"\s*:\s*"' + M_POINT + r'"[^{}]*?"(?:knowledge_point_id|id)"\s*:\s*"([^"]+)"')
 
@@ -385,6 +389,12 @@ class AgentScenario:
                     "expected_answer": "A", "explanation": "垂足是 A，斜足是 C。", "difficulty": "easy"}),))
             if kp is None:
                 return _round(M_TEACH)
+            if any(ECHO_MARK in t for t in tools):  # V13-UX2: the check echoed the teaching; ask on a new line
+                self.seen["mastery:teach_retry"] = self.seen.get("mastery:teach_retry", 0) + 1
+                return _round("", (Call("mastery_quiz", {
+                    "knowledge_point_id": kp, "question": M_CHECK_Q, "question_type": "choice",
+                    "options": [{"label": "ABCD"[i], "body": b} for i, b in enumerate(M_CHECK_OPTIONS)],
+                    "expected_answer": "A", "explanation": "垂足是 B，斜足是 D。", "difficulty": "easy"}),))
             self.seen["mastery:teach_quiz"] = self.seen.get("mastery:teach_quiz", 0) + 1
             return _round(M_TEACH, (Call("mastery_quiz", {
                 "knowledge_point_id": kp, "question": M_TEACH_Q, "question_type": "choice",
@@ -431,7 +441,8 @@ def describe(body: dict[str, Any]) -> str:
 
 
 __all__ = [
-    "AGENT_MARKER", "ASK_DONE", "M_PROSE", "M_PROSE_QS", "M_RECALL", "M_RECALL_QS", "M_TEACH", "M_TEACH_OPTIONS",
+    "AGENT_MARKER", "ASK_DONE", "ECHO_MARK", "M_CHECK_OPTIONS", "M_CHECK_Q",
+    "M_PROSE", "M_PROSE_QS", "M_RECALL", "M_RECALL_QS", "M_TEACH", "M_TEACH_OPTIONS",
     "M_TEACH_Q", "M_TEACH_SEED", "ASK_OPTIONS", "AgentScenario", "BUDGET_FINAL", "BURN_TEXT", "CANCEL_FIRST",
     "CANCEL_SECOND", "CHECK_ANSWER", "CHECK_EXPLAIN", "CHECK_PROMPT", "CHECK_VERIFY", "FAST_BAD_TEX", "FAST_OK_TEX",
     "FAST_PARAS", "FAST_TEXT", "FOLLOW_TEXT", "LEAK_PARAS", "LESSON_SEEN", "LESSON_UNSEEN", "LIBRARY_NONE",

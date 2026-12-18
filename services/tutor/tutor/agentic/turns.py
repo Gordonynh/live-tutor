@@ -42,6 +42,10 @@ by :class:`answering.TeachGate`, which turns away a question before the turn has
 in a learn / review turn is an answer form that ends the turn (``AgentAsk.form``), answered by the next turn
 (``TurnCreate.form``); a question list written as prose is taken out of the reply and posted as a form when the turn
 posted no card.
+
+V13-UX2 (docs/handoff/V13-UX2.md): in a learn / review turn that has taught, a check question (``mastery_quiz``, an
+answer form, a resumed card) whose answer that teaching already states is sent back once with a remark to rewrite it
+(:class:`answering.EchoGuard`); a second one goes through. ``agent_turns.usage.echo`` keeps the counts.
 """
 
 from __future__ import annotations
@@ -213,6 +217,7 @@ class _TurnRun:
         # V13-UX1: the answering tools of a mastery turn
         self.context: Any = None
         self.teach_gate: A.TeachGate | None = None
+        self.echo = A.EchoGuard()  # V13-UX2: a check the turn's teaching already answers is sent back once
         self.cards_posted = 0
         self.held_questions: list[str] = []
         self.held_intro: str | None = None
@@ -288,6 +293,27 @@ class _TurnRun:
 
     def taught_chars(self) -> int:
         return sum(len(p) for p in self.paras)
+
+    def echo_check(self, name: str, args: Any, skipping: bool = False) -> str | None:
+        """V13-UX2: :class:`answering.EchoGuard` on a learn / review turn's question call (the open question it would
+        bring back is read from the path; ``skipping``: the batch skips that question first)."""
+        if not self.form_mode():
+            return None
+        before = self.echo.passed
+        remark = self.echo.check(name, args, self.paras, pending=self.pending_items, skipping=skipping)
+        if remark is not None:
+            log.info("turn %s: a check question echoed the teaching, sent back once", self.turn.turn_id)
+        elif self.echo.passed > before:
+            log.info("turn %s: a check question echoed the teaching again, let through", self.turn.turn_id)
+        return remark
+
+    def pending_items(self) -> list[A.CheckItem]:
+        """The path's open question (``learner.db``), as the echo guard reads it."""
+        from .learning.storage import LearningStore
+
+        path_id = str((self.context.metadata if self.context is not None else {}).get("mastery_path_id") or "")
+        progress = LearningStore().load(path_id) if path_id else None
+        return A.pending_items(progress.pending_question if progress is not None else None)
 
     def prose_card(self, reason: str) -> None:
         """At the end of a learn / review turn that posted no card: the questions it wrote as prose, as a form."""
@@ -538,17 +564,21 @@ class _TurnRun:
             async def _dispatch_tool_calls(self, *, tool_calls, **kwargs):
                 if run.turn.mode == "mastery":  # V13-UX1: teach before testing, one question at a time
                     gate = run.gate_for(kwargs.get("context"))
+                    skipping = any(str(c.get("name") or "") == "mastery_skip_question" for c in tool_calls)
                     refused: list[dict[str, Any]] = []
                     allowed: list[Any] = []
                     for c in tool_calls:
-                        remark = gate.check(str(c.get("name") or ""), c.get("arguments"), run.taught_chars())
+                        name = str(c.get("name") or "")
+                        remark = gate.check(name, c.get("arguments"), run.taught_chars())
+                        if remark is None:  # V13-UX2: the check must not be answered by this turn's teaching
+                            remark = run.echo_check(name, c.get("arguments"), skipping)
                         if remark is None:
                             allowed.append(c)
                         else:
                             refused.append({"role": "tool", "tool_call_id": str(c.get("id") or ""),
                                             "name": str(c.get("name") or ""), "content": remark})
                     if refused:
-                        log.info("turn %s: %d question call(s) turned away (teach first / one at a time)",
+                        log.info("turn %s: %d question call(s) turned away (teach first / one at a time / echo)",
                                  run.turn.turn_id, len(refused))
                         outcome = await self._dispatch_capped(tool_calls=allowed, **kwargs)
                         outcome.tool_messages.extend(refused)
@@ -624,6 +654,7 @@ class _TurnRun:
             if t.mode == "mastery":
                 metadata.update(mastery_mode=True, mastery_path_id=self.session.get("path_id") or "")
                 self.teach_gate = None
+                self.echo = A.EchoGuard()
             memory = ""
             if hub.memory_of is not None:
                 try:
@@ -1044,6 +1075,8 @@ class TurnHub:
                      "model": run.target.label if run.target else None}
             if run.teach_gate is not None and run.teach_gate.refused:
                 usage["refused"] = dict(run.teach_gate.refused)
+            if run.echo.nudged or run.echo.passed:  # V13-UX2: counts only
+                usage["echo"] = {"nudged": run.echo.nudged, "passed": run.echo.passed}
             try:
                 from .services.prompt import get_prompt_manager
 
